@@ -30,9 +30,10 @@ const can = (p) => S.me && S.me.permissions.includes(p);
 function toast(msg, kind = "") {
   const t = document.createElement("div");
   t.className = "toast " + kind;
-  t.innerHTML = `<span>${kind === "err" ? "⚠️" : kind === "ok" ? "✅" : "ℹ️"}</span><span>${esc(msg)}</span>`;
+  t.setAttribute("role", kind === "err" ? "alert" : "status");
+  t.innerHTML = `<span class="ti">${kind === "err" ? I.warn : kind === "ok" ? I.ok : I.info}</span><span>${esc(msg)}</span>`;
   $("#toasts").appendChild(t);
-  setTimeout(() => { t.style.transition = "opacity .4s"; t.style.opacity = 0; setTimeout(() => t.remove(), 400); }, 3800);
+  setTimeout(() => { t.style.transition = "opacity .4s"; t.style.opacity = 0; setTimeout(() => t.remove(), 400); }, kind === "err" ? 7000 : 3800); // 오류는 읽을 시간을 더 줍니다
 }
 async function busy(btn, fn) {
   const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spin"></span> 처리 중…`;
@@ -137,11 +138,26 @@ function confetti() {
 }
 const chip = (st, label) => `<span class="chip ${esc(st)}"><span class="dot"></span>${esc(label || STATUS[st] || st)}</span>`;
 const ring = (score, st, size = 84) => `<div class="ring" data-p="${score}" style="--c:${COLOR[st] || "var(--blue)"};width:${size}px;height:${size}px"><b>0</b></div>`;
+const dt = (s) => esc(String(s || "").replace("T", " ").slice(0, 16)); // 날짜·시각은 YYYY-MM-DD HH:mm 로 통일
 const fmtBytes = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n / 1024).toFixed(0) + " KB";
 const gb = (v) => v >= 1024 ? (v / 1024).toFixed(1) + " TB" : (v || 0).toFixed(0) + " GB";
 
 // ───────────────────────── 아이콘 ─────────────────────────
 const I = {
+  cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  tool: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/></svg>',
+  puzzle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/></svg>',
+  slide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M12 17v4M8 21h8"/></svg>',
+  sheet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M4 9h16M4 15h16M10 3v18"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>',
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>',
   doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h6"/></svg>',
@@ -211,11 +227,11 @@ function render() {
     </aside>
     <div class="main">
       <header class="top">
-        <button class="btn ghost burger" id="burger">☰</button>
+        <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
         <h2 id="page-title">MRS</h2>
         <div class="right row">
-          ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>⬇ 내 PC에 MRS 설치</button>`}
-          <button class="btn sm ghost" id="theme-btn" title="테마">🌓</button>
+          ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
+          <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
           <span class="chip gray">${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}</span>
           ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm" id="pw-btn">비밀번호</button><button class="btn sm" id="logout-btn">로그아웃</button>'}
         </div>
@@ -228,7 +244,6 @@ function render() {
   $("#theme-btn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("mrs-theme", t); } catch (_) {} };
   $("#install-btn") && ($("#install-btn").onclick = async () => { if (!deferredInstall) return toast("브라우저 메뉴 › '앱 설치'를 이용하세요."); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $("#install-btn").hidden = true; });
   $("#pw-btn") && ($("#pw-btn").onclick = changePassword);
-  updateCollectBadge();
   route();
   if (S.offline) return;
   OFF.prep();
@@ -304,32 +319,33 @@ async function pageDashboard(v) {
   const stack = (k) => { const t = k.c + k.w + k.n + k.x || 1; return `<div class="stack">${[["c", k.c], ["w", k.w], ["n", k.n], ["x", k.x]].map(([c, n]) => n ? `<span class="${c}" style="width:${n / t * 100}%" title="${n}"></span>` : "").join("")}</div>`; };
   S.dashBy = S.dashBy || "eng";
   const groups = (by) => { const g = {}; E.forEach((x) => { const k = by === "dept" ? (x.dept || "부서 없음") : (x.engineer || "정 담당 없음"); (g[k] = g[k] || []).push(x); }); return Object.entries(g).sort((a, b) => cnt(b[1]).c - cnt(a[1]).c || cnt(b[1]).w - cnt(a[1]).w || b[1].length - a[1].length); };
-  const ST = { critical: ["위험", "var(--red)"], warning: ["요주의", "var(--amber)"], normal: ["정상", "var(--green)"], nolog: ["로그 없음", "#b8c2ce"] };
+  const ST = { critical: ["위험", "var(--red)", "var(--red-t)"], warning: ["요주의", "var(--amber)", "var(--amber-t)"], normal: ["정상", "var(--green)", "var(--green-t)"], nolog: ["로그 없음", "#b8c2ce", "var(--muted)"] };
+  const risky = E.filter((x) => x.status === "critical" || x.status === "warning");
   v.innerHTML = `
   <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
     <div class="tabs right" style="margin:0;border:0" id="dsc">${[["all", "전체"], ...(d.can_team ? [["team", "우리 부서"]] : []), ["mine", "내 담당"]].map(([k, l]) => `<button data-ds="${k}" class="${S.dashScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 새 보고서</a>' : ""}</div>
-  <div class="grid g4" style="margin-top:10px">
-    ${[["고객", d.customers, "customers"], ["관리 장비", d.equipment, "eq"], ["보관 로그 · 최근 3개월", d.logs, "logs"], ["보고서 · 최근 3개월+진행 중", d.reports, "reports"]].map(([l, n, k]) =>
-      `<div class="card kpi click" data-kp="${k}" tabindex="0"><div class="row"><div class="l">${l}</div><span class="go right">목록 →</span></div><div class="v" data-count="${n}">0</div></div>`).join("")}
+  <div class="grid g5 dash-kpi" style="margin-top:10px">
+    ${[["위험 · 요주의 장비", risky.length, "risk"], ["고객", d.customers, "customers"], ["관리 장비", d.equipment, "eq"], ["보관 로그 · 최근 3개월", d.logs, "logs"], ["보고서 · 3개월+진행 중", d.reports, "reports"]].map(([l, n, k]) =>
+      `<div class="card kpi click${k === "risk" ? " kpi-risk" + (n ? " on" : "") : ""}" data-kp="${k}" tabindex="0" role="button"><div class="row"><div class="l">${l}</div><span class="go right">${k === "risk" ? "보기 →" : "목록 →"}</span></div><div class="v" data-count="${n}">0</div></div>`).join("")}
   </div>
-  <div class="grid g2" style="margin-top:12px">
+  <div class="grid dash-main" style="margin-top:12px">
+<div class="card" id="risk-card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">위험 · 요주의 장비</h3><span class="small muted right">줄을 누르면 장비 · 로그 보관함</span></div>
+      <div class="dash-risk" style="overflow:auto;max-height:420px"><table class="t mlist"><thead><tr><th>판정</th><th>고객</th><th>장비</th><th>정 담당</th><th>진단 건수</th><th>최근 로그</th></tr></thead><tbody>
+      ${risky.slice().sort((a, b) => (a.status === "critical" ? 0 : 1) - (b.status === "critical" ? 0 : 1) || b.crit - a.crit).map((x) => `<tr class="click" data-eqc="${x.customer_id}"><td>${chip(x.status)} <b class="m-only">${esc(x.customer)} · ${esc(x.name)}</b></td><td class="m-hide">${esc(x.customer)}</td><td class="m-hide"><b>${esc(x.name)}</b> <span class="small muted">${esc(x.model)}</span>${x.serial ? `<div class="small muted mono">S/N ${esc(x.serial)}</div>` : ""}</td><td class="small" data-l="정 담당">${esc(x.engineer || "-")}${x.dept ? `<div class="muted">${esc(x.dept)}</div>` : ""}</td><td class="small" data-l="진단">${x.crit ? `<b style="color:var(--red-t)">위험 ${x.crit}</b>` : ""}${x.crit && x.warn ? " · " : ""}${x.warn ? `<span style="color:var(--amber-t)">요주의 ${x.warn}</span>` : ""}</td><td class="small muted" data-l="최근 로그">${dt(x.at)}</td></tr>`).join("") || '<tr><td colspan="6"><div class="ok-box">위험·요주의 장비가 없습니다.</div></td></tr>'}</tbody></table></div></div>
     <div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">장비 판정 현황</h3><span class="small muted">장비별 최신 로그 기준 · 총 ${E.length}대</span>
       <div class="tabs right" style="margin:0;border:0">${[["eng", "담당자별"], ["dept", "부서별"]].map(([k, l]) => `<button data-by="${k}" class="${S.dashBy === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <div class="row" style="gap:18px;margin-bottom:10px">${Object.entries(ST).map(([k, [l, c]]) => `<div><div class="small muted">${l}</div><b style="font-size:20px;color:${c}">${all_[{ critical: "c", warning: "w", normal: "n", nolog: "x" }[k]]}</b></div>`).join("")}<div class="grow">${stack(all_)}</div></div>
+      <div class="row" style="gap:18px;margin-bottom:10px">${Object.entries(ST).map(([k, [l, c]]) => `<div><div class="small muted">${l}</div><b style="font-size:20px;color:${ST[k][2]}">${all_[{ critical: "c", warning: "w", normal: "n", nolog: "x" }[k]]}</b></div>`).join("")}<div class="grow">${stack(all_)}</div></div>
       <div class="legend" style="margin-bottom:6px">${Object.values(ST).map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>
-      <table class="t dash-grp"><thead><tr><th>${S.dashBy === "dept" ? "부서" : "정 담당자"}</th><th style="width:45%">판정 분포</th><th style="text-align:center">위험</th><th style="text-align:center">요주의</th><th style="text-align:center">정상</th><th style="text-align:center">계</th></tr></thead><tbody>
-      ${groups(S.dashBy).map(([k, rows]) => { const c = cnt(rows); return `<tr class="click" data-grp="${esc(k)}"><td><b>${esc(k)}</b></td><td>${stack(c)}</td><td style="text-align:center;color:var(--red);font-weight:700">${c.c || ""}</td><td style="text-align:center;color:#b9790f;font-weight:700">${c.w || ""}</td><td style="text-align:center">${c.n || ""}</td><td style="text-align:center">${rows.length}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted small">장비가 없습니다.</td></tr>'}</tbody></table></div>
-    <div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">위험 · 요주의 장비</h3><span class="small muted right">줄을 누르면 장비 · 로그 보관함</span></div>
-      <div class="dash-risk" style="overflow:auto;max-height:420px"><table class="t mlist"><thead><tr><th>판정</th><th>고객</th><th>장비</th><th>정 담당</th><th>진단</th><th>최근 로그</th></tr></thead><tbody>
-      ${E.filter((x) => x.status === "critical" || x.status === "warning").sort((a, b) => (a.status === "critical" ? 0 : 1) - (b.status === "critical" ? 0 : 1) || b.crit - a.crit).map((x) => `<tr class="click" data-eqc="${x.customer_id}"><td>${chip(x.status)} <b class="m-only">${esc(x.customer)} · ${esc(x.name)}</b></td><td class="m-hide">${esc(x.customer)}</td><td class="m-hide"><b>${esc(x.name)}</b> <span class="small muted">${esc(x.model)}</span></td><td class="small" data-l="정 담당">${esc(x.engineer || "-")}${x.dept ? `<div class="muted">${esc(x.dept)}</div>` : ""}</td><td class="small" data-l="진단">${x.crit ? `<span style="color:var(--red)">위험 ${x.crit}</span> ` : ""}${x.warn ? `요주의 ${x.warn}` : ""}</td><td class="small muted" data-l="최근 로그">${esc(x.at)}</td></tr>`).join("") || '<tr><td colspan="6"><div class="ok-box">위험·요주의 장비가 없습니다.</div></td></tr>'}</tbody></table></div></div>
+      <table class="t dash-grp"><thead><tr><th>${S.dashBy === "dept" ? "부서" : "정 담당자"}</th><th style="width:34%">판정 분포</th><th style="text-align:center">위험</th><th style="text-align:center">요주의</th><th style="text-align:center">정상</th><th style="text-align:center">계</th></tr></thead><tbody>
+      ${groups(S.dashBy).map(([k, rows]) => { const c = cnt(rows); return `<tr class="click" data-grp="${esc(k)}"><td><b>${esc(k)}</b></td><td>${stack(c)}</td><td style="text-align:center;color:var(--red-t);font-weight:700">${c.c || ""}</td><td style="text-align:center;color:var(--amber-t);font-weight:700">${c.w || ""}</td><td style="text-align:center">${c.n || ""}</td><td style="text-align:center">${rows.length}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted small">장비가 없습니다.</td></tr>'}</tbody></table></div>
   </div>
   <div class="card" style="margin-top:12px"><h3>최근 보고서</h3>${reportTable(d.recent, true)}</div>
   ${d.attention.length ? `<div class="card" style="margin-top:12px"><h3>위험 판정 보고서</h3>${reportTable(d.attention, true)}</div>` : ""}
   ${(d.team || []).length ? `<div class="card" style="margin-top:12px"><h3>${S.me.role === "admin" || can("user.manage") ? "전체 담당자 현황" : "우리 부서 현황"}</h3><div style="overflow:auto"><table class="t"><thead><tr><th>담당자</th><th>부서</th><th style="text-align:center">정 담당 고객</th><th style="text-align:center">진행 중</th><th style="text-align:center">이번 달 완료</th><th style="text-align:center">위험 보고서</th><th style="text-align:center">위험 고객</th><th>최근 로그인</th></tr></thead><tbody>
     ${d.team.map((t) => `<tr class="click" data-eng="${t.id}"><td><b>${esc(t.name)}</b> <span class="small muted">${esc(t.title)} · ${esc(t.role_label)}</span></td><td class="small">${t.dept ? esc(t.dept) : '<span class="muted">-</span>'}</td>
       <td style="text-align:center">${t.main}</td><td style="text-align:center">${t.in_progress}</td><td style="text-align:center">${t.done_month}</td>
-      <td style="text-align:center">${t.critical ? `<span class="chip critical">${t.critical}</span>` : "0"}</td><td style="text-align:center">${t.crit_customers ? `<span class="chip critical">${t.crit_customers}</span>` : "0"}</td><td class="small muted">${esc(t.last_login)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
+      <td style="text-align:center">${t.critical ? `<span class="chip critical">${t.critical}</span>` : "0"}</td><td style="text-align:center">${t.crit_customers ? `<span class="chip critical">${t.crit_customers}</span>` : "0"}</td><td class="small muted">${dt(t.last_login)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
   $$("[data-by]", v).forEach((b) => b.onclick = () => { S.dashBy = b.dataset.by; route(); });
   $$("[data-eqc]", v).forEach((r) => r.onclick = () => { location.hash = "#/logs/" + r.dataset.eqc; });
   $$("[data-grp]", v).forEach((r) => r.onclick = () => eqListModal(`${r.dataset.grp} 장비`, groups(S.dashBy).find(([k]) => k === r.dataset.grp)[1]));
@@ -339,6 +355,7 @@ async function pageDashboard(v) {
     if (k === "customers") { S.custScope = "all"; location.hash = "#/customers"; }
     else if (k === "reports") { S.repEngineer = ""; location.hash = "#/reports"; }
     else if (k === "eq") eqListModal("관리 장비", E);
+    else if (k === "risk") $("#risk-card").scrollIntoView({ behavior: "smooth", block: "start" });
     else logListModal();
   });
   bindReportRows(v);
@@ -361,29 +378,25 @@ async function logListModal() {
     <div style="overflow:auto;max-height:60vh;margin-top:8px"><table class="t"><thead><tr><th>수집 시점</th><th>고객</th><th>장비</th><th>파일</th><th>판정</th></tr></thead><tbody id="lgb"></tbody></table></div>
     <div class="actions"><button class="btn" data-close>닫기</button></div>`, "wide");
   const draw = () => { const q = $("#lgf", m).value.trim();
-    $("#lgb", m).innerHTML = rows.filter((x) => !q || [x.customer_name, x.equipment_name, x.original_name].join(" ").includes(q)).map((x) => `<tr class="click" data-lc="${x.customer_id}"><td class="small">${esc(x.collected_at)}</td><td>${esc(x.customer_name)}</td><td>${esc(x.equipment_name || "-")}</td><td class="small">${esc(x.original_name)}</td><td>${chip(x.status || "normal")}</td></tr>`).join("");
+    $("#lgb", m).innerHTML = rows.filter((x) => !q || [x.customer_name, x.equipment_name, x.original_name].join(" ").includes(q)).map((x) => `<tr class="click" data-lc="${x.customer_id}"><td class="small">${dt(x.collected_at)}</td><td>${esc(x.customer_name)}</td><td>${esc(x.equipment_name || "-")}</td><td class="small">${esc(x.original_name)}</td><td>${chip(x.status || "normal")}</td></tr>`).join("");
     $$("[data-lc]", m).forEach((r) => r.onclick = () => { m.remove(); location.hash = "#/logs/" + r.dataset.lc; }); };
   periodBind(m, "lgm", async () => { rows = await api("logs-recent?" + periodQs("lgm", new URLSearchParams({ limit: 500 }))); $("#lgn", m).textContent = rows.length + "건"; draw(); });
   $("#lgf", m).oninput = draw; draw();
 }
 function reportTable(rows, compact = false) {
-  if (!rows.length) return `<div class="empty"><div class="big">🗂️</div>아직 보고서가 없습니다.</div>`;
+  if (!rows.length) return `<div class="empty"><div class="big">${I.folder}</div>아직 보고서가 없습니다.${can("report.create") ? '<div style="margin-top:10px"><a class="btn sm primary" href="#/new">＋ 새 보고서</a></div>' : ""}</div>`;
   return `<table class="t mlist"><thead><tr><th>보고서</th><th>고객</th><th>담당</th><th>유형</th>${compact ? "" : "<th>장비</th>"}<th>판정</th><th>상태</th><th>수정일</th>${compact ? "" : "<th></th>"}</tr></thead><tbody>
-  ${rows.map((r) => `<tr class="click" data-open="${r.id}"><td><b>${esc(r.title)}</b><div class="small muted mono">${esc(r.report_no)}</div></td><td data-l="고객">${esc(r.customer_name)}</td>
+  ${rows.map((r) => `<tr class="click" data-open="${r.id}"><td><a class="rlink" href="#/report/${r.id}"><b>${esc(r.title)}</b></a><div class="small muted mono">${esc(r.report_no)}</div></td><td data-l="고객">${esc(r.customer_name)}</td>
     <td class="small" data-l="담당">${esc(r.engineer_name || "-")}${r.created_by_name && r.created_by_name !== r.engineer_name ? `<div class="muted">작성 ${esc(r.created_by_name)}</div>` : ""}</td>
     <td data-l="유형">${esc(r.report_type_label)}${r.work_subtype_label ? `<div class="small muted">${esc(r.work_subtype_label)}</div>` : ""}</td>
     ${compact ? "" : `<td data-l="장비">${r.equipment_count}대 <span class="small muted">(${esc(r.variant_label)})</span></td>`}
-    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}</td><td class="small muted" data-l="수정일">${esc(r.updated_at)}</td>
-    ${compact ? "" : `<td style="white-space:nowrap">${can("report.delete") ? `<button class="btn sm danger" data-del="${r.id}">삭제</button>` : ""}</td>`}</tr>`).join("")}
+    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}</td><td class="small muted" data-l="수정일">${dt(r.updated_at)}</td>
+    ${compact ? "" : `<td style="white-space:nowrap" class="m-hide"><a class="btn sm" href="#/report/${r.id}">열기</a></td>`}</tr>`).join("")}
   </tbody></table>`;
 }
 function bindReportRows(v, reload) {
-  $$("[data-open]", v).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("button")) location.hash = "#/report/" + tr.dataset.open; });
-  $$("[data-del]", v).forEach((b) => b.onclick = async (e) => {
-    e.stopPropagation();
-    if (!(await confirmBox("이 보고서와 생성된 파일을 삭제할까요?"))) return;
-    await api("reports/" + b.dataset.del, { method: "DELETE" }).then(() => { toast("삭제되었습니다.", "ok"); reload && reload(); }).catch((er) => toast(er.message, "err"));
-  });
+  // 줄 어디를 눌러도 열림 (삭제는 보고서 상세 화면에서만 — 목록에서 잘못 누르는 일을 막습니다)
+  $$("[data-open]", v).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("button, a")) location.hash = "#/report/" + tr.dataset.open; });
 }
 
 // ───────────────────────── 보고서 생성 마법사 ─────────────────────────
@@ -403,7 +416,8 @@ async function pageNew(v) {
         ${can("customer.edit") ? '<a class="btn right" href="#/customers">＋ 고객 등록/기존 DB 연결</a>' : ""}</div><div id="cl" style="margin-top:10px"></div></div>`;
       const list = () => {
         const q = $("#cq").value.trim();
-        const rows = S.customers.filter((c) => !q || c.name.includes(q) || (c.address || "").includes(q));
+        const rank = (c) => !c.health ? 3 : c.health.crit ? 0 : c.health.warn ? 1 : 2; // 위험 → 요주의 → 정상 → 장비 없음
+        const rows = S.customers.filter((c) => !q || c.name.includes(q) || (c.address || "").includes(q)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ko"));
         $("#cl").innerHTML = rows.length ? `<div style="overflow:auto;max-height:560px"><table class="t"><thead><tr><th style="width:28px"></th><th>고객</th><th>주소 · 사이트</th><th>내 담당</th><th>정 담당자</th><th style="text-align:center">장비</th><th style="text-align:center">보고서</th><th>최근 상태</th></tr></thead><tbody>
           ${rows.map((c) => `<tr class="click ${W.customer?.id === c.id ? "sel" : ""}" data-c="${c.id}"><td><input type="radio" name="wzc" ${W.customer?.id === c.id ? "checked" : ""} tabindex="-1"></td>
             <td><b>${esc(c.name)}</b></td><td class="small muted">${esc(c.address || c.site || "-")}</td><td>${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
@@ -414,7 +428,7 @@ async function pageNew(v) {
       $("#cq").oninput = list; list();
       $$("[data-cs]", z).forEach((b) => b.onclick = async () => { W.cs = b.dataset.cs; $$("[data-cs]", z).forEach((x) => x.classList.toggle("on", x === b)); S.customers = await api("customers?scope=" + W.cs); list(); });
     } else if (W.step === 2) {
-      const types = [["regular", "🗓️", "정기점검 보고서", "정기 예방 점검 결과"], ["special", "🔍", "특별점검 보고서", "장애·이상 징후 집중 점검"], ["workplan", "🛠️", "작업계획서", "OS·컨트롤러·디스크·장애처리 등"], ["custom", "🧩", "고객 양식 보고서", "고객이 요청한 별도 양식"]];
+      const types = [["regular", I.cal, "정기점검 보고서", "정기 예방 점검 결과"], ["special", I.search, "특별점검 보고서", "장애·이상 징후 집중 점검"], ["workplan", I.tool, "작업계획서", "OS·컨트롤러·디스크·장애처리 등"], ["custom", I.puzzle, "고객 양식 보고서", "고객이 요청한 별도 양식"]];
       const tpls = await api("templates?customer_id=" + W.customer.id);
       z.innerHTML = `<div class="card"><h3>보고서 종류</h3><div class="pick">${types.map(([k, e, t, d]) => `<div class="opt ${W.type === k ? "on" : ""}" data-t="${k}"><div class="em">${e}</div><b>${t}</b><small>${d}</small></div>`).join("")}</div>
         <div id="sub" style="margin-top:18px"></div></div>`;
@@ -422,7 +436,7 @@ async function pageNew(v) {
         let h = "";
         if (W.type === "workplan") h += `<h3>작업 유형</h3><div class="pick">${Object.entries(C.work_subtypes).map(([k, l]) => `<div class="opt ${W.subtype === k ? "on" : ""}" data-s="${k}"><b>${esc(l)}</b></div>`).join("")}</div>`;
         h += `<h3 style="margin-top:16px">고객 양식 ${W.type === "custom" ? '<span class="chip critical">필수</span>' : '<span class="chip gray">선택</span>'}</h3>
-          ${tpls.length ? `<div class="pick">${tpls.map((t) => `<div class="opt ${W.template_id === t.id ? "on" : ""}" data-tp="${t.id}"><div class="em">${t.file_format === "pptx" ? "📽️" : "📗"}</div><b>${esc(t.name)}</b><small>${esc(t.original_name)}</small></div>`).join("")}</div>`
+          ${tpls.length ? `<div class="pick">${tpls.map((t) => `<div class="opt ${W.template_id === t.id ? "on" : ""}" data-tp="${t.id}"><div class="em">${t.file_format === "pptx" ? I.slide : I.sheet}</div><b>${esc(t.name)}</b><small>${esc(t.original_name)}</small></div>`).join("")}</div>`
             : '<div class="muted small">등록된 고객 양식이 없습니다. (고객 양식 메뉴에서 등록)</div>'}
           <p class="small muted">※ 어떤 종류든 PPT · 엑셀 · PDF 세 가지 파일이 항상 함께 만들어집니다.</p>`;
         $("#sub").innerHTML = h;
@@ -438,7 +452,7 @@ async function pageNew(v) {
       W.ct = W.ct || nowLocal();
       const unassigned = logs.filter((l) => !l.equipment_id);
       const logRow = (l) => `<label class="file-row"><input type="checkbox" data-l="${l.id}" data-le="${l.equipment_id}" ${W.logs.includes(l.id) ? "checked" : ""}><div class="grow"><b class="small">${esc(l.original_name)}</b>
-        <div class="small muted">수집 ${esc(l.collected_at)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}</label>`;
+        <div class="small muted">수집 ${dt(l.collected_at)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}</label>`;
       z.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:10px"><span id="vt"></span><span class="right"></span>
           <label class="small muted">로그 수집 시점</label><input type="datetime-local" id="ct" style="max-width:220px" value="${esc(W.ct)}">
           <button class="btn sm" data-cmd="${W.type === "special" ? "special" : "regular"}">📋 점검 명령어</button>${can("equipment.edit") ? '<button class="btn sm" id="add-eq">＋ 장비 추가</button>' : ""}</div>
@@ -451,7 +465,7 @@ async function pageNew(v) {
           ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
           <div style="max-height:190px;overflow:auto;margin-top:8px">${logs.filter((l) => l.equipment_id === e.id).map(logRow).join("") || '<div class="small muted">이 장비의 로그가 없습니다.</div>'}</div></div>`).join("") || '<div class="card empty">장비가 없습니다. 장비를 추가하세요.</div>'}</div>
       ${unassigned.length ? `<div class="card" style="margin-top:14px"><h3>장비가 지정되지 않은 로그 ${unassigned.length}건</h3><p class="small muted">예전에 장비 없이 올린 로그는 보고서에 쓰지 않습니다. [장비 · 로그 보관함]에서 장비를 지정하면 여기 장비 칸에 나타납니다.</p>
-        ${unassigned.slice(0, 10).map((l) => `<div class="file-row"><b class="grow small">${esc(l.original_name)}</b><span class="small muted">${esc(l.collected_at)}</span></div>`).join("")}</div>` : ""}`;
+        ${unassigned.slice(0, 10).map((l) => `<div class="file-row"><b class="grow small">${esc(l.original_name)}</b><span class="small muted">${dt(l.collected_at)}</span></div>`).join("")}</div>` : ""}`;
       const vt = () => { $("#vt").innerHTML = W.eq.length ? `<span class="variant">📐 ${W.eq.length}대 선택 → ${variantOf(W.eq.length)}</span>` : '<span class="muted small">장비 수에 따라 1대 / 2~3대 / 4대+ 양식이 자동 선택됩니다.</span>'; };
       vt();
       const pick = (id, on) => { W.eq = on ? [...new Set([...W.eq, id])] : W.eq.filter((x) => x !== id); const cb = $(`[data-e="${id}"]`, z); if (cb) cb.checked = on; const bx = $(`[data-box="${id}"]`, z); if (bx) bx.style.outline = on ? "2px solid var(--blue)" : ""; vt(); };
@@ -588,7 +602,7 @@ async function pageReport(v, id) {
       ${R.status === "draft" ? '<div class="muted">보고서(검토본)를 먼저 생성하면 최종 확정 단계가 열립니다.</div>' : `
       ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0) ? `<div class="missing" style="margin-bottom:10px">⚡ 로그에서 이상이 보인 항목 ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0)}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
       <div style="overflow:auto"><table class="vis"><thead><tr><th>점검 항목</th>${R.equipments.map((e) => `<th>#${e.seq} ${esc(e.name)}${editable ? `<div><button class="btn sm ghost" data-allok="${e.id}">전체 정상</button></div>` : ""}</th>`).join("")}</tr></thead>
-      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<div class="small" style="color:var(--red);margin-top:3px;max-width:240px" title="${esc(auto[e.id][k])}">⚡ 로그 자동 · ${esc(String(auto[e.id][k]).slice(0, 48))}</div>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<div class="small" style="color:var(--red-t);margin-top:3px;max-width:240px" title="${esc(auto[e.id][k])}">⚡ 로그 자동 · ${esc(String(auto[e.id][k]).slice(0, 48))}</div>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <label class="f">엔지니어 최종 Comment <span class="req">*</span></label><textarea id="final" placeholder="점검/작업 결과를 정리하는 최종 의견을 입력하세요.">${esc(R.final_comment)}</textarea>
       ${R.missing.length ? `<div class="missing" style="margin-top:10px">완료 전 필요한 항목: ${R.missing.map(esc).join(" · ")}</div>` : '<div class="ok-box" style="margin-top:10px">모든 필수 항목이 입력되었습니다.</div>'}
       ${editable ? '<div class="row" style="margin-top:12px"><button class="btn primary right" id="fin-btn">🏁 최종 확정 · 최종본 생성</button></div>' : ""}`}
@@ -596,10 +610,10 @@ async function pageReport(v, id) {
 
     <div class="grid g2" style="margin-top:22px">
       <div class="card"><h3>생성된 문서</h3>${R.files.length ? `<div class="grid">${R.files.map((f) => `<a class="file-card" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}"><div class="file-ico ${f.format}">${f.format.toUpperCase()}</div>
-        <div class="grow"><b>${esc(f.filename)}</b><div class="small muted">${f.kind === "custom" ? "고객 양식 · " : ""}${fmtBytes(f.size)} · ${esc(f.created_at)}</div></div>${f.format === "pdf" ? `<span class="btn sm" data-view="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1">보기</span>` : ""}<span class="small muted">⬇</span></a>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}</div>
+        <div class="grow"><b>${esc(f.filename)}</b><div class="small muted">${f.kind === "custom" ? "고객 양식 · " : ""}${fmtBytes(f.size)} · ${dt(f.created_at)}</div></div>${f.format === "pdf" ? `<span class="btn sm" role="button" title="새 탭에서 PDF 보기" data-pdfview="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1">보기</span>` : ""}<span class="small muted">⬇</span></a>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}</div>
       <div class="card"><h3>⑥ 고객 담당자 메일 발송</h3>
         ${["completed", "sent"].includes(R.status) && can("report.send") ? `<button class="btn primary" id="send-btn">✉️ 메일로 보내기</button>` : '<div class="muted">최종 확정된 보고서만 발송할 수 있습니다.</div>'}
-        ${R.mails.length ? `<div class="timeline" style="margin-top:14px">${R.mails.map((m) => `<div class="tl"><b>${m.status === "sent" ? "발송 완료" : "발송 실패"}</b> <span class="small muted">${esc(m.at)}</span><div class="small">${esc(m.to.join(", "))}</div>${m.error ? `<div class="small" style="color:var(--red)">${esc(m.error)}</div>` : ""}</div>`).join("")}</div>` : ""}
+        ${R.mails.length ? `<div class="timeline" style="margin-top:14px">${R.mails.map((m) => `<div class="tl"><b>${m.status === "sent" ? "발송 완료" : "발송 실패"}</b> <span class="small muted">${dt(m.at)}</span><div class="small">${esc(m.to.join(", "))}</div>${m.error ? `<div class="small" style="color:var(--red-t)">${esc(m.error)}</div>` : ""}</div>`).join("")}</div>` : ""}
       </div>
     </div>`;
     bind();
@@ -616,7 +630,7 @@ async function pageReport(v, id) {
     $("#diag-save") && ($("#diag-save").onclick = (e) => busy(e.target, async () => { await saveDiag(); await reload("저장되었습니다."); }));
     $("#gen-btn") && ($("#gen-btn").onclick = (e) => busy(e.target, async () => {
       if (!$("#diag-ok").checked) throw new Error("진단 의견 검토 확인란을 체크하세요.");
-      await saveDiag(); await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안점검과 최종 Comment로 마무리하세요.");
+      await saveDiag(); const g = await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안점검과 최종 Comment로 마무리하세요."); (g.warnings || []).forEach((w) => toast(w, "err"));
     }));
     $("#svc-save") && ($("#svc-save").onclick = (e) => busy(e.target, async () => {
       const svc = {}; $$("[data-svc]", v).forEach((t) => { const [c, k] = t.dataset.svc.split("."); (svc[c] = svc[c] || {})[k] = t.value.trim(); });
@@ -631,10 +645,11 @@ async function pageReport(v, id) {
     $$("[data-allok]", v).forEach((b) => b.onclick = () => { const e = b.dataset.allok; vis[e] = vis[e] || {}; C.visual_items.forEach(([k]) => { if (!vis[e][k]) vis[e][k] = "정상"; });
       $$(`.seg button[data-eq="${e}"]`, v).forEach((x) => x.classList.toggle("on", vis[e][x.dataset.k] === x.dataset.v)); });
     $("#fin-btn") && ($("#fin-btn").onclick = (e) => busy(e.target, async () => {
-      await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
-      await reload("최종본이 완성되었습니다! 🎉"); confetti();
+      const f = await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
+      await reload("최종본이 완성되었습니다!"); confetti(); (f.warnings || []).forEach((w) => toast(w, "err"));
     }));
     $("#send-btn") && ($("#send-btn").onclick = () => sendMail(R, reload));
+    $$("[data-pdfview]", v).forEach((b) => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.open(b.dataset.pdfview, "_blank", "noopener"); }); // PDF 는 내려받지 않고 새 탭에서 보기
     $$("[data-pv]", v).forEach((a) => a.onclick = (ev) => { ev.preventDefault(); perfDetail(+a.dataset.pv); });
     bindIgnore(v, R, reload);
   };
@@ -720,7 +735,7 @@ async function editReportMeta(R, reload) {
     <div><label class="f">담당 엔지니어 <span class="small muted">(보고서 연락처)</span></label><select id="m-en">${(C.engineers || []).map((u) => `<option value="${u.id}" ${u.id === R.engineer_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
     <div><label class="f">고객 양식</label><select id="m-tp"><option value="">(없음)</option>${tpls.map((t) => `<option value="${t.id}" ${t.id === R.template_id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div></div>
     <label class="f">장비</label><div class="row">${cust.equipment.map((e) => `<label class="chip gray"><input type="checkbox" class="m-eq" value="${e.id}" ${R.equipment_ids.includes(e.id) ? "checked" : ""}> ${esc(e.name)}</label>`).join("")}</div>
-    <label class="f">로그</label><div style="max-height:200px;overflow:auto">${logs.map((l) => `<label class="file-row"><input type="checkbox" class="m-lg" value="${l.id}" ${R.log_ids.includes(l.id) ? "checked" : ""}><span class="grow">${esc(l.original_name)} <span class="small muted">${esc(l.equipment_name)} · ${esc(l.collected_at)}</span></span></label>`).join("")}</div>
+    <label class="f">로그</label><div style="max-height:200px;overflow:auto">${logs.map((l) => `<label class="file-row"><input type="checkbox" class="m-lg" value="${l.id}" ${R.log_ids.includes(l.id) ? "checked" : ""}><span class="grow">${esc(l.original_name)} <span class="small muted">${esc(l.equipment_name)} · ${dt(l.collected_at)}</span></span></label>`).join("")}</div>
     <label class="row small" style="margin-top:10px;gap:6px"><input type="checkbox" id="m-pf" ${R.include_perf !== false ? "checked" : ""}> 성능 아카이브 분석 결과를 보고서에 넣기 (특별점검 보고서만)</label>
     <p class="small muted">장비/로그를 바꾸면 분석이 다시 실행되고, 완료된 보고서는 '검토 중'으로 돌아가 최종 확정을 다시 받습니다.</p>
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="m-save">저장 · 재분석</button></div>`, "wide");
@@ -805,12 +820,12 @@ async function pageCustomers(v, id) {
   if (id) return customerDetail(v, +id);
   const users = can("customer.edit") ? await api("users").catch(() => []) : [];
   const mgrU = can("user.manage") || S.me.role === "manager"; // 정 담당 지정은 관리자·팀장
-  if (!S.custScope || S.custScope === "mine") S.custScope = "main";
+  if (!S.custScope || S.custScope === "mine") S.custScope = mgrU ? "all" : "main"; // 관리자·팀장은 전체부터, 엔지니어는 내 정 사이트부터
   v.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:8px">
       <div class="tabs" style="margin:0;border:0" id="sc">${[["main", "정 (내가 정 담당)"], ["sub", "부 (그 외 모든 사이트)"], ...(S.me.role === "manager" ? [["team", "우리 부서 고객"]] : []), ["all", "전체"], ["unassigned", "정 담당 미지정"]].map(([k, l]) => `<button data-sc="${k}" class="${S.custScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
       ${users.length ? `<select id="su" style="max-width:180px"><option value="">담당자별 정 사이트…</option>${users.filter((u) => u.is_active).map((u) => `<option value="user:${u.id}" ${S.custScope === "user:" + u.id ? "selected" : ""}>${esc(u.full_name || u.username)} (정 ${u.assigned.main})</option>`).join("")}</select>` : ""}
       <input type="search" id="cq" placeholder="고객명·주소 검색" style="max-width:240px">
-      <span class="right"></span>${can("customer.edit") ? '<button class="btn sm" id="legacy">🔗 PMS 고객 불러오기</button><button class="btn sm primary" id="new-c">＋ 신규 고객</button>' : ""}</div>
+      <span class="right"></span>${can("customer.edit") ? '<button class="btn sm" id="legacy">${I.link} PMS 고객 불러오기</button><button class="btn sm primary" id="new-c">＋ 신규 고객</button>' : ""}</div>
     <div id="sum" class="row small muted" style="margin-top:10px;gap:14px"></div>
     <div style="overflow:auto;margin-top:8px"><table class="t cust-t"><thead><tr><th>고객</th><th>정 담당</th><th style="text-align:center">운영 장비</th><th>현재 상태 (최신 로그)</th><th>최근 로그</th><th>최근 보고서</th><th style="text-align:center">내 담당</th></tr></thead><tbody id="cl"></tbody></table></div></div>`;
   let rows = [];
@@ -819,7 +834,7 @@ async function pageCustomers(v, id) {
     const q = $("#cq").value.trim();
     const list = rows.filter((c) => !q || c.name.includes(q) || (c.address || "").includes(q) || (c.site || "").includes(q));
     const eqs = list.reduce((a, c) => a + c.equipment_count, 0), bad = list.filter((c) => c.health && (c.health.crit || c.health.warn)).length;
-    $("#sum").innerHTML = `<span>고객 <b>${list.length}</b>곳</span><span>운영 장비 <b>${eqs}</b>대</span><span>문제 있는 고객 <b style="color:var(--red)">${bad}</b>곳</span>`;
+    $("#sum").innerHTML = `<span>고객 <b>${list.length}</b>곳</span><span>운영 장비 <b>${eqs}</b>대</span><span>문제 있는 고객 <b style="color:var(--red-t)">${bad}</b>곳</span>`;
     $("#cl").innerHTML = list.map((c) => `<tr data-c="${c.id}" style="cursor:pointer">
       <td><b>${esc(c.name)}</b> ${c.linked ? '<span class="chip gray" style="font-size:10px">PMS</span>' : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
       <td class="small">${c.main ? `<b>${esc(c.main.name)}</b>` : '<span class="muted">없음</span>'}</td>
@@ -829,7 +844,9 @@ async function pageCustomers(v, id) {
       <td class="small">${c.last_report ? `${esc(c.last_report.date || "")} ${esc(c.last_report.type)}<div>${chip(c.last_report.status, (S.catalog?.status || {})[c.last_report.status])}</div>` : '<span class="muted">-</span>'}</td>
       <td style="text-align:center;white-space:nowrap">${c.my_role ? roleChip(c.my_role) : ""}
         ${c.my_role === "main" ? `<button class="btn sm" data-as="${c.id}" data-k="none">정 해제</button>` : !c.main || mgrU ? `<button class="btn sm" data-as="${c.id}" data-k="main">${c.main ? "정 가져오기" : "정 담당하기"}</button>` : ""}</td></tr>`).join("")
-      || `<tr><td colspan="7" class="empty">${S.custScope === "main" ? "내가 정 담당인 고객이 없습니다. [부] 또는 [전체] 탭에서 고객을 골라 [정 담당하기]를 누르세요." : "고객이 없습니다."}</td></tr>`;
+      || `<tr><td colspan="7" class="empty">${$("#cq").value.trim() ? `'${esc($("#cq").value.trim())}' 검색 결과가 없습니다.` : S.custScope === "main" ? `내가 정 담당인 고객이 아직 없습니다.<div style="margin-top:10px"><button class="btn sm primary" data-goscope="unassigned">정 담당 미지정 고객 보기</button> <button class="btn sm" data-goscope="all">전체 고객 보기</button></div>` : S.custScope === "unassigned" ? "모든 고객에 정 담당이 있습니다." : `고객이 없습니다.${can("customer.edit") ? '<div style="margin-top:10px"><button class="btn sm primary" data-gonew>＋ 신규 고객 등록</button></div>' : ""}`}</td></tr>`;
+    $$("[data-goscope]", v).forEach((b) => b.onclick = () => $(`[data-sc="${b.dataset.goscope}"]`, v).click());
+    $("[data-gonew]", v) && ($("[data-gonew]", v).onclick = () => $("#new-c").click());
     $$("[data-c]", v).forEach((r) => r.onclick = (e) => { if (!e.target.closest("select,button")) location.hash = "#/customers/" + r.dataset.c; });
     $$("[data-as]", v).forEach((b) => b.onclick = (e) => busy(b, async () => {
       e.stopPropagation();
@@ -952,7 +969,7 @@ const PERF_ST = { uploading: "올리는 중", uploaded: "분석 대기", done: "
 const PERF_KO = { cpu: "CPU", latency: "지연시간", ops: "IOPS", throughput: "처리량", disk: "디스크", net: "네트워크", other: "기타" };
 const nfmt = (v) => v == null || isNaN(v) ? "-" : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Math.abs(v) >= 10 ? (+v).toFixed(1) : (+v).toFixed(2);
 const SPIN = '<span style="display:inline-block;width:14px;height:14px;border:2px solid var(--blue);border-right-color:transparent;border-radius:50%;animation:rot .7s linear infinite"></span>';
-const perfLine = (lp) => lp ? `📈 성능 아카이브 ${esc(lp.at)} · ${esc(PERF_ST[lp.status] || lp.status)}` : '<span class="muted">📈 성능 아카이브 없음</span>';
+const perfLine = (lp) => lp ? `📈 성능 아카이브 ${dt(lp.at)} · ${esc(PERF_ST[lp.status] || lp.status)}` : '<span class="muted">📈 성능 아카이브 없음</span>';
 
 // 성능 아카이브(perf_archive.7z)는 PHP 호스팅에서 풀 수 없어서, 브라우저 안의 7-Zip(WASM)으로 풀고 요약만 서버로 보냅니다.
 function extractPerf(file, onProg) {
@@ -1014,7 +1031,7 @@ async function perfDetail(id, reload) {
   const p = await api("perf/" + id); const a = p.analysis || {}; const sm = p.summary || {}; const k = a.kpi || {}; const as = sm.asup || null;
   const kp = [["cpu", "CPU 평균(최대 노드)", "%"], ["latency_ms", "지연시간", "ms"], ["disk_util", "디스크 사용률", "%"], ["ops", "IOPS", ""]].filter(([x]) => k[x] != null);
   const m = modal(`<h3>📈 ${esc(p.original_name)}</h3>
-    <div class="row small" style="gap:8px;flex-wrap:wrap">${p.verdict ? chip(p.verdict) : ""}<span class="chip gray">${esc(p.status_label)}</span><span class="muted">기간 ${esc(p.period_from || "-")} ~ ${esc(p.period_to || "-")} · ${fmtSize(p.size_bytes)} · 올린 날 ${esc(p.created_at)}</span></div>
+    <div class="row small" style="gap:8px;flex-wrap:wrap">${p.verdict ? chip(p.verdict) : ""}<span class="chip gray">${esc(p.status_label)}</span><span class="muted">기간 ${esc(p.period_from || "-")} ~ ${esc(p.period_to || "-")} · ${fmtSize(p.size_bytes)} · 올린 날 ${dt(p.created_at)}</span></div>
     ${as ? `<div class="small muted" style="margin-top:6px">🗄️ ${esc(as.hostname || "")} ${esc(as.model || "")} · ONTAP ${esc(as.os || "-")} ${as.cluster ? "· 클러스터 " + esc(as.cluster) : ""}</div>` : ""}
     ${kp.length ? `<div class="grid g4" style="margin-top:12px">${kp.map(([x, l, u]) => `<div class="card kpi"><div class="l">${l}</div><div class="v" style="font-size:20px">${nfmt(k[x])}${u}</div></div>`).join("")}</div>` : ""}
     ${sm.note ? `<div class="missing" style="margin-top:10px">${esc(sm.note)}</div>` : ""}
@@ -1075,7 +1092,7 @@ async function pageLogs(v, cid) {
     const qs = new URLSearchParams(); if (S.showDisposed) qs.set("disposed", "1"); if ($("#le").value) qs.set("equipment_id", $("#le").value); periodQs("log", qs);
     const [logs, perfs] = await Promise.all([api(`customers/${cid}/logs?` + qs), api(`customers/${cid}/perf?` + qs)]);
     $("#pl").innerHTML = perfs.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>파일</th><th>장비</th><th>수집 기간</th><th>분석</th><th>원본 보관</th><th></th></tr></thead><tbody>${perfs.map((p) => `<tr>
-      <td><b class="small">${esc(p.original_name)}</b><div class="small muted">${fmtSize(p.size_bytes)} · ${esc(p.created_at)}</div></td><td class="small">${esc(eqName[p.equipment_id] || "-")}</td>
+      <td><b class="small">${esc(p.original_name)}</b><div class="small muted">${fmtSize(p.size_bytes)} · ${dt(p.created_at)}</div></td><td class="small">${esc(eqName[p.equipment_id] || "-")}</td>
       <td class="small">${esc(p.period_from || "-")}<br>~ ${esc(p.period_to || "-")}</td>
       <td>${p.verdict ? chip(p.verdict) : ""} <span class="small muted">${esc(p.status_label)}${p.findings_count ? ` · 진단 ${p.findings_count}건` : ""}</span></td>
       <td class="small">${p.file_available ? (p.keep_forever ? "계속 보관" : `${esc(p.expires_at)}까지`) : p.file_deleted_at ? `<span class="muted">원본 삭제됨 ${esc(p.file_deleted_at)}</span>` : p.status === "uploading" ? `<span class="muted">올리는 중 ${Math.round(p.received_bytes / Math.max(1, p.size_bytes) * 100)}%</span>` : "-"}</td>
@@ -1084,7 +1101,7 @@ async function pageLogs(v, cid) {
     $$("[data-pv]", v).forEach((b) => b.onclick = () => perfDetail(+b.dataset.pv, load));
     const byDay = {}; logs.forEach((l) => (byDay[l.collected_at.slice(0, 10)] = byDay[l.collected_at.slice(0, 10)] || []).push(l));
     $("#tl").innerHTML = Object.keys(byDay).length ? `<div class="timeline">${Object.entries(byDay).map(([d, ls]) => `<div class="tl"><b>${d}</b> <span class="small muted">${ls.length}건</span>
-      ${ls.map((l) => `<div class="file-row"><div class="grow"><b>${esc(l.original_name)}</b><div class="small muted">🗄️ ${l.equipment_name ? esc(l.equipment_name) : '<span style="color:var(--red)">장비 미지정 (보고서에 쓰이지 않음)</span>'} · ${esc(l.collected_at.slice(11))} · ${fmtBytes(l.size_bytes)}
+      ${ls.map((l) => `<div class="file-row"><div class="grow"><b>${esc(l.original_name)}</b><div class="small muted">🗄️ ${l.equipment_name ? esc(l.equipment_name) : '<span style="color:var(--red-t)">장비 미지정 (보고서에 쓰이지 않음)</span>'} · ${esc(l.collected_at.slice(11))} · ${fmtBytes(l.size_bytes)}
         · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes} ${l.summary.failed_disks ? "· ❗Failed Disk " + l.summary.failed_disks : ""}</div></div>${chip(l.summary.status)}
         <button class="btn sm" data-view="${l.id}">상세</button>${up ? `<select class="small" data-as="${l.id}" style="width:auto"><option value="">장비 지정…</option>${eqs.map((e) => `<option value="${e.id}" ${e.id === l.equipment_id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>` : ""}
         <a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}">⬇</a>${can("log.delete") ? `<button class="btn sm danger" data-rm="${l.id}">삭제</button>` : ""}</div>`).join("")}</div>`).join("")}</div>`
@@ -1125,7 +1142,7 @@ async function pageTemplates(v) {
   v.innerHTML = `<div class="grid" style="grid-template-columns:1fr minmax(280px,380px);align-items:start" id="tg">
     <div class="card"><div class="row"><h3 style="margin:0">등록된 고객 양식</h3>${ed ? '<button class="btn primary sm right" id="new-t">＋ 양식 등록</button>' : ""}</div>
       <table class="t" style="margin-top:12px"><thead><tr><th>양식</th><th>고객</th><th>종류</th><th>치환자</th><th></th></tr></thead><tbody>
-      ${tpls.map((t) => `<tr><td><b>${t.file_format === "pptx" ? "📽️" : "📗"} ${esc(t.name)}</b><div class="small muted">${esc(t.original_name)} · ${esc(t.updated_at)}</div></td><td>${esc(cname[t.customer_id] || "공용")}</td>
+      ${tpls.map((t) => `<tr><td><b>${t.file_format === "pptx" ? "📽️" : "📗"} ${esc(t.name)}</b><div class="small muted">${esc(t.original_name)} · ${dt(t.updated_at)}</div></td><td>${esc(cname[t.customer_id] || "공용")}</td>
         <td>${esc(S.catalog.report_types[t.report_type] || t.report_type)}</td><td class="small">${t.placeholders.length}개</td>
         <td style="white-space:nowrap"><a class="btn sm" href="${apiUrl(`templates/${t.id}/download`)}">⬇</a>${ed ? `<button class="btn sm" data-et="${t.id}">수정</button><button class="btn sm danger" data-rt="${t.id}">삭제</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">등록된 양식이 없습니다.</td></tr>'}</tbody></table></div>
     <div class="card"><h3>양식 작성 방법</h3><p class="small muted">고객 양식(PPT/엑셀)의 원하는 위치에 <code>{{치환자}}</code>를 입력해 등록하면, 보고서 생성 시 자동으로 값이 채워집니다. 표준 PPT·엑셀도 항상 함께 생성됩니다.</p>
@@ -1157,7 +1174,7 @@ async function pageUsers(v) {
   const [users, cat, depts] = await Promise.all([api("users"), api("permissions"), api("depts")]);
   const admin = can("user.manage"), leader = S.me.role === "manager" && !admin;
   const deptOpts = (sel) => `<option value="">부서 없음</option>${depts.map((d) => `<option value="${d.id}" ${sel === d.id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}`;
-  const deptCell = (u) => admin ? `<select class="small" data-dept="${u.id}" style="width:auto">${deptOpts(u.dept_id)}</select>` : esc(u.dept_name || "-");
+  const deptCell = (u) => u.dept_name ? esc(u.dept_name) : '<span class="muted">-</span>'; // 부서 변경은 [수정] 창에서
   const fDept = S.userDept || "";
   const mine = (u) => admin || (leader && !!u.dept_id && u.dept_id === S.me.dept_id); // 팀장은 같은 부서 사람만
   v.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">사용자</h3>${admin ? '<button class="btn primary sm right" id="new-u">＋ 사용자 등록</button>' : ""}</div>
@@ -1165,7 +1182,7 @@ async function pageUsers(v) {
     <table class="t" style="margin-top:8px"><thead><tr><th>아이디</th><th>이름</th><th>부서</th><th>역할</th><th>연락처</th><th>담당 고객</th><th>권한</th><th>최근 로그인</th><th></th></tr></thead><tbody>
     ${users.filter((u) => !fDept || (fDept === "none" ? !u.dept_id : String(u.dept_id) === String(fDept))).map((u) => `<tr style="${u.is_active ? "" : "opacity:.5"}"><td class="mono">${esc(u.username)}</td><td><b>${esc(u.full_name)}</b> <span class="small muted">${esc(u.title)}</span></td><td class="small">${deptCell(u)}</td><td>${chip(u.role === "admin" ? "critical" : u.role === "manager" ? "warning" : u.role === "engineer" ? "sent" : "gray", u.role_label)}</td>
       <td class="small">${esc(u.email)}<br>${esc(u.phone)}</td><td class="small"><a href="#/customers" data-uc="${u.id}">정 ${u.assigned.main}곳</a></td><td class="small">${u.permissions.length}/${Object.keys(cat.permissions).length}</td><td class="small muted">${esc((u.last_login_at || "").replace("T", " ").slice(0, 16))}</td>
-      <td style="white-space:nowrap">${admin ? `<button class="btn sm" data-eu="${u.id}">수정</button>` : ""}${mine(u) && u.assigned.main ? `<button class="btn sm" data-tr="${u.id}">담당 이관</button>` : ""}${admin && u.id !== S.me.id ? `<button class="btn sm danger" data-ru="${u.id}">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
+      <td style="white-space:nowrap">${admin ? `<button class="btn sm" data-eu="${u.id}">수정</button>` : ""}${mine(u) && u.assigned.main ? `<button class="btn sm" data-tr="${u.id}">담당 이관</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
     ${admin ? `<div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">부서 설정</h3><span class="small muted">사용자를 부서에 배정하면 대시보드에서 부서별 장비 현황을 볼 수 있습니다.</span></div>
       <table class="t" style="margin-top:8px;max-width:640px"><thead><tr><th style="width:70px">순서</th><th>부서 이름</th><th style="width:80px">인원</th><th style="width:150px"></th></tr></thead><tbody>
       ${depts.map((d) => `<tr><td><input type="number" data-dso="${d.id}" value="${d.sort_no}" style="width:60px"></td><td><input type="text" data-dnm="${d.id}" value="${esc(d.name)}"></td><td class="small">${d.users}명</td>
@@ -1173,7 +1190,6 @@ async function pageUsers(v) {
       <tr><td><input type="number" id="nd-so" value="${depts.length + 1}" style="width:60px"></td><td><input type="text" id="nd-nm" placeholder="새 부서 이름 (예: 기술지원1팀)"></td><td></td><td><button class="btn sm primary" id="nd-add">＋ 추가</button></td></tr></tbody></table></div>` : ""}
     ${admin ? `<div class="card" style="margin-top:16px"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">감사 로그</h3><span class="right">${periodHtml("aud")}</span></div><div id="audit"></div></div>` : ""}`;
   $("#u-df").onchange = (e) => { S.userDept = e.target.value; route(); };
-  $$("[data-dept]", v).forEach((sel) => sel.onchange = async () => { try { await api(`users/${sel.dataset.dept}/dept`, { method: "POST", body: { dept_id: sel.value ? +sel.value : null } }); toast("부서를 지정했습니다.", "ok"); } catch (e) { toast(e.message, "err"); } route(); });
   if (admin) {
     $("#nd-add").onclick = (e) => busy(e.target, async () => { await api("depts", { method: "POST", body: { name: $("#nd-nm").value.trim(), sort_no: +$("#nd-so").value || 0 } }); toast("부서를 추가했습니다.", "ok"); route(); });
     $$("[data-dsv]", v).forEach((b) => b.onclick = (e) => busy(e.target, async () => { const id = b.dataset.dsv; await api("depts/" + id, { method: "PUT", body: { name: $(`[data-dnm="${id}"]`, v).value.trim(), sort_no: +$(`[data-dso="${id}"]`, v).value || 0 } }); toast("저장되었습니다.", "ok"); route(); }));
@@ -1191,7 +1207,8 @@ async function pageUsers(v) {
       <div><label class="f">역할</label><select id="ur">${Object.entries(cat.roles).map(([k, l]) => `<option value="${k}" ${(u?.role || "engineer") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div><label class="row" style="margin-top:28px"><input type="checkbox" id="ua" ${u?.is_active !== false ? "checked" : ""}> 활성</label></div></div>
       <label class="f">세부 권한 (역할 기본값에서 개별 조정)</label><div class="perm-grid" id="pg"></div>
-      <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="us">저장</button></div>`, "wide");
+      <div class="actions">${u && u.id !== S.me.id ? '<button class="btn danger" id="udel" style="margin-right:auto">사용자 삭제</button>' : ""}<button class="btn" data-close>취소</button><button class="btn primary" id="us">저장</button></div>`, "wide");
+    $("#udel", m) && ($("#udel", m).onclick = async () => { if (await confirmBox(`'${u.full_name || u.username}' 사용자를 삭제할까요? 정 담당 고객은 '정 담당 미지정'이 됩니다.`)) { try { await api("users/" + u.id, { method: "DELETE" }); m.remove(); toast("삭제되었습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); } } });
     const drawPerm = () => {
       const base = new Set(cat.role_defaults[$("#ur", m).value]);
       $("#pg", m).innerHTML = Object.entries(cat.permissions).map(([k, l]) => { const on = k in ov ? ov[k] : base.has(k); return `<label><input type="checkbox" data-pm="${k}" ${on ? "checked" : ""}> ${esc(l)} ${k in ov ? '<span class="chip warning" style="font-size:10px">개별</span>' : ""}</label>`; }).join("");
@@ -1215,7 +1232,6 @@ async function pageUsers(v) {
     $("#tgo", m).onclick = (e) => busy(e.target, async () => { const r = await api(`users/${u.id}/transfer`, { method: "POST", body: { to_user_id: +$("#tto", m).value, reports: $("#trep", m).checked } }); m.remove(); toast(`${r.moved}개 고객을 옮겼습니다.`, "ok"); route(); });
   });
   $$("[data-eu]", v).forEach((b) => b.onclick = () => form(users.find((u) => u.id === +b.dataset.eu)));
-  $$("[data-ru]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("사용자를 삭제할까요?")) { await api("users/" + b.dataset.ru, { method: "DELETE" }).catch((e) => toast(e.message, "err")); route(); } });
   if (admin) {
     const loadAudit = async () => { const logs = await api("audit?" + periodQs("aud", new URLSearchParams({ limit: 300 })));
     $("#audit").innerHTML = `<table class="t"><thead><tr><th>시각</th><th>사용자</th><th>작업</th><th>대상</th></tr></thead><tbody>${logs.map((l) => `<tr><td class="small muted">${esc(l.at.replace("T", " ").slice(0, 16))}</td><td>${esc(l.user)}</td><td class="mono small">${esc(l.action)}</td><td class="small">${esc(l.target)} ${esc(l.detail).slice(0, 80)}</td></tr>`).join("")}</tbody></table>`;
@@ -1249,12 +1265,12 @@ async function pageSettings(v) {
     "일반 SMTP": "보내는 사람 주소를 비우면 SMTP 계정 주소로 보냅니다. Gmail·네이버웍스 등은 앱 비밀번호가 필요할 수 있습니다.",
     "Microsoft 365 (OAuth)": "Azure 포털 → Microsoft Entra ID → 앱 등록에서 만든 앱의 값을 넣습니다. API 권한에 Microsoft Graph의 Mail.Send(애플리케이션 권한)를 추가하고 \"관리자 동의\"를 눌러야 합니다. 자세한 순서는 설치 안내서(README_설치안내.md)를 보세요.",
     "Claude AI": "API 키는 Claude Console(platform.claude.com) → API Keys에서 발급합니다. 사용한 만큼 과금되며 결제 수단 등록이 필요합니다. 키가 없으면 규칙 기반 초안으로 대신 작성합니다.",
-    "기존 고객 DB 연동": `PMS 파트관리시스템의 고객 테이블(기본 pms_customers)을 읽기 전용으로 불러옵니다. 현재 상태: ${d.legacy_ok ? '<b style="color:var(--green)">연결됨</b>' : '<b style="color:var(--red)">테이블 없음</b>'}`,
+    "기존 고객 DB 연동": `PMS 파트관리시스템의 고객 테이블(기본 pms_customers)을 읽기 전용으로 불러옵니다. 현재 상태: ${d.legacy_ok ? '<b style="color:var(--green-t)">연결됨</b>' : '<b style="color:var(--red-t)">테이블 없음</b>'}`,
   };
   const chk = (ok, label) => `<span class="chip ${ok ? "" : "warning"}">${ok ? "✔" : "!"} ${label}</span>`;
   v.innerHTML = groups.map(([t, ks]) => `<div class="card" data-grp="${esc(t)}" style="margin-bottom:16px"><h3>${t}</h3><div class="grid g2">${ks.map((k) => field(by[k])).join("")}</div>
     <p class="small muted" style="margin-top:10px">${note[t]}</p>
-    ${t === "메일 발송" ? `<div class="row" style="margin-top:8px"><input type="email" id="tm-to" placeholder="테스트 받을 주소" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button></div>` : ""}</div>`).join("")
+    ${t === "메일 발송" ? `<label class="f" for="tm-to">테스트 메일 받을 주소</label><div class="row" style="margin-top:0"><input type="email" id="tm-to" placeholder="예: me@company.com" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button></div>` : ""}</div>`).join("")
     + `<div class="card" style="margin-bottom:16px"><h3>서버 점검</h3><div class="row">${chk(d.zip, "zip (PPT·엑셀)")}${chk(d.curl, "cURL (Claude)")}${chk(d.openssl, "openssl (암호화·메일)")}<span class="chip gray">PHP ${esc(d.php)}</span><span class="chip gray">업로드 한도 ${esc(d.upload_max)} / ${esc(d.post_max)}</span></div>
       <p class="small muted" style="margin-top:8px">대용량 로그(수십 MB)를 올리려면 호스팅 관리 화면에서 upload_max_filesize·post_max_size 를 늘려 주세요.</p></div>`
     + `<div class="card" style="margin-bottom:16px"><h3>무시 설정 항목</h3><p class="small muted" style="margin:0 0 8px">보고서 화면의 진단 항목에서 [무시]를 누르면 여기에 쌓입니다. 같은 장비의 이후 보고서(그리고 다시 분석하는 과거 보고서)에서 판정·점수에 자동으로 빠집니다.</p><div id="ign-list" class="small muted">불러오는 중…</div></div>`
@@ -1262,7 +1278,7 @@ async function pageSettings(v) {
   const ignDraw = async () => {
     const rs = await api("ignore-rules"); const box = $("#ign-list", v); if (!box) return;
     box.className = ""; box.innerHTML = rs.length ? `<table class="t"><thead><tr><th>적용 범위</th><th>항목</th><th>사유</th><th>설정</th><th></th></tr></thead><tbody>${rs.map((r) => `<tr><td class="small">${r.equipment_id ? `${esc(r.customer_name)} · <b>${esc(r.equipment_name)}</b>` : '<span class="chip warning">모든 장비</span>'}</td>
-      <td><span class="small muted">${esc(r.category)}</span> ${esc(r.title)}</td><td class="small">${esc(r.reason || "-")}</td><td class="small muted">${esc(r.created_by)} · ${esc(r.created_at)}</td><td><button class="btn sm" data-ignx="${r.id}">해제</button></td></tr>`).join("")}</tbody></table>`
+      <td><span class="small muted">${esc(r.category)}</span> ${esc(r.title)}</td><td class="small">${esc(r.reason || "-")}</td><td class="small muted">${esc(r.created_by)} · ${dt(r.created_at)}</td><td><button class="btn sm" data-ignx="${r.id}">해제</button></td></tr>`).join("")}</tbody></table>`
       : '<span class="small muted">설정된 항목이 없습니다.</span>';
     $$("[data-ignx]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("무시 설정을 해제할까요? 다음 분석부터 다시 판정에 포함됩니다.")) { try { await api("ignore-rules/" + b.dataset.ignx, { method: "DELETE" }); toast("해제했습니다.", "ok"); } catch (e) { toast(e.message, "err"); } ignDraw(); } });
   };
@@ -1342,10 +1358,6 @@ const OFF = {
   me() { try { return JSON.parse(localStorage.getItem("mrs-off-me") || "null"); } catch (_) { return null; } },
 };
 const TYPE_KO = { regular: "정기점검", special: "특별점검" };
-async function updateCollectBadge() {
-  const b = $("#col-btn"); if (!b) return;
-  const n = await OFF.count(); b.innerHTML = `📥 수집함${n ? ` <b class="chip ${S.offline ? "gray" : ""}" style="font-size:11px;padding:1px 7px">${n}</b>` : ""}`;
-}
 function accessHtml(e) {
   const a = e.access || {}; const L = [];
   if (e.mgmt_host) L.push(["관리 IP", e.mgmt_host]);
@@ -1406,12 +1418,12 @@ async function pageCollect(v, arg) {
     const items = await OFF.list(); if (!items.length) return toast("수집함이 비어 있습니다.", "err");
     const stamp = nowLocal().replace(/[-:T]/g, "").slice(0, 12);
     saveBlob(await OFF.exportBox(items.slice().reverse()), `MRS_box_${safeName()}_${stamp}.mrsbox`);
-    if (await confirmBox(`${items.length}건을 파일로 내보냈습니다. 파일이 제대로 저장된 것을 확인했다면, 이 PC 수집함에서 지울까요? (지우지 않아도 됩니다)`, "지우기")) { for (const it of items) await OFF.del(it.id); listItems(); updateCollectBadge(); }
+    if (await confirmBox(`${items.length}건을 파일로 내보냈습니다. 파일이 제대로 저장된 것을 확인했다면, 이 PC 수집함에서 지울까요? (지우지 않아도 됩니다)`, "지우기")) { for (const it of items) await OFF.del(it.id); listItems(); }
   });
   $("#col-im").onclick = () => $("#col-imf").click();
   $("#col-imf").onchange = async (e) => {
     for (const f of [...e.target.files]) { try { const r = await OFF.importBox(f); toast(`${f.name}: ${r.added}건 가져옴${r.skip ? ` · 이미 있는 ${r.skip}건 건너뜀` : ""} (${r.by || "-"} · ${r.made_at || ""})`, "ok"); } catch (err) { toast(`${f.name}: ${err.message}`, "err"); } }
-    e.target.value = ""; listItems(); updateCollectBadge();
+    e.target.value = ""; listItems();
   };
   $("#col-all") && ($("#col-all").onchange = () => { S.colScope = $("#col-all").checked ? "all" : ""; pageCollect(v); });
   $("#col-cp").onclick = async () => { try { await navigator.clipboard.writeText(script); } catch (_) { $("#col-sc").select(); document.execCommand("copy"); } toast("명령어를 복사했습니다.", "ok"); };
@@ -1424,7 +1436,7 @@ async function pageCollect(v, arg) {
       for (const f of picked) await OFF.add({ ...base, kind: isPerfFile(f) ? "perf" : "log", name: f.name, blob: f, size: f.size });
     } catch (e) { return toast("보관하지 못했습니다: " + e.message, "err"); }
     toast(`${(txt ? 1 : 0) + picked.length}건을 수집함에 담았습니다.`, "ok");
-    $("#col-tx").value = ""; picked = []; showPicked(); listItems(); updateCollectBadge();
+    $("#col-tx").value = ""; picked = []; showPicked(); listItems();
   };
   const listItems = async () => {
     let items = []; try { items = await OFF.list(); } catch (e) { $("#col-list").innerHTML = `<div class="missing">${esc(e.message)}</div>`; return; }
@@ -1433,31 +1445,30 @@ async function pageCollect(v, arg) {
       <td class="small">${it.kind === "perf" ? "📈" : "📄"} ${esc(it.name)} <span class="muted">${fmtSize(it.size)}</span><div data-ub="${it.id}"></div></td><td class="small">${esc(it.collected_at.replace("T", " "))}</td>
       <td style="white-space:nowrap">${online ? `<button class="btn sm primary" data-ui="${it.id}">⬆ 올리기</button>` : ""}<button class="btn sm danger" data-di="${it.id}">삭제</button></td></tr>`).join("")}</tbody></table></div>`
       : '<div class="small muted">수집함이 비어 있습니다.</div>';
-    $$("[data-di]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("이 PC에서 수집 자료를 지울까요? (올리지 않은 자료는 되살릴 수 없습니다)")) { await OFF.del(+b.dataset.di); listItems(); updateCollectBadge(); } });
-    $$("[data-ui]", v).forEach((b) => b.onclick = () => busy(b, async () => { await uploadItem(items.find((x) => x.id === +b.dataset.ui)); listItems(); updateCollectBadge(); }));
+    $$("[data-di]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("이 PC에서 수집 자료를 지울까요? (올리지 않은 자료는 되살릴 수 없습니다)")) { await OFF.del(+b.dataset.di); listItems(); } });
+    $$("[data-ui]", v).forEach((b) => b.onclick = () => busy(b, async () => { await uploadItem(items.find((x) => x.id === +b.dataset.ui)); listItems(); }));
   };
   const uploadItem = async (it) => {
     const box = $(`[data-ub="${it.id}"]`, v) || document.createElement("div");
     const f = it.blob instanceof File ? it.blob : new File([it.blob], it.name, { type: it.blob.type || "application/octet-stream" });
     try { await dropToEquipment(it.cid, it.eid, [f], it.collected_at, box, `오프라인 수집함 · ${TYPE_KO[it.type]}`); }
-    catch (e) { box.innerHTML = `<span style="color:var(--red)">⚠️ ${esc(e.message)}</span>`; throw e; }
+    catch (e) { box.innerHTML = `<span style="color:var(--red-t)">⚠️ ${esc(e.message)}</span>`; throw e; }
     await OFF.del(it.id);
   };
   $("#col-upall") && ($("#col-upall").onclick = (e) => busy(e.target, async () => {
     const items = await OFF.list(); let ok = 0, bad = 0;
     for (const it of items.reverse()) { try { await uploadItem(it); ok++; } catch (_) { bad++; } }
     toast(`올리기 완료 ${ok}건${bad ? ` · 실패 ${bad}건 (수집함에 남아 있습니다)` : ""}`, bad ? "err" : "ok");
-    await listItems(); updateCollectBadge();
+    await listItems();
   }));
   listItems();
 }
 // 오프라인 ↔ 온라인 전환: 인터넷이 다시 되면 로그인 상태를 확인하고 일반 화면으로
 addEventListener("online", async () => {
-  if (!S.offline || S.standalone) return updateCollectBadge();
+  if (!S.offline || S.standalone) return;
   try { const me = await api("auth/me"); S.me = me; S.offline = false; toast("인터넷에 연결되었습니다. 수집함 자료를 올릴 수 있습니다.", "ok"); render(); }
   catch (e) { if (!(e instanceof TypeError)) { S.offline = false; S.me = null; render(); } }
 });
-addEventListener("offline", () => updateCollectBadge());
 // 파일 이름은 영문·숫자만 (한글 이름은 일부 브라우저에서 'download'로 바뀌어 저장됨)
 const safeName = () => String(S.me.username || "user").replace(/[^A-Za-z0-9_.-]/g, "") || "user";
 function saveBlob(blob, name) {

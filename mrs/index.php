@@ -2,6 +2,9 @@
 /* MRS 화면 진입점 — 설치 전이면 설치 화면으로 보냅니다. */
 if (!is_file(__DIR__ . '/config.php')) { header('Location: install.php'); exit; }
 header('Cache-Control: no-cache');
+header('X-Frame-Options: SAMEORIGIN'); // 다른 사이트가 MRS 화면을 몰래 틀(iframe)에 넣지 못하게
+header('Referrer-Policy: same-origin');
+header('X-Content-Type-Options: nosniff');
 $v = @filemtime(__DIR__ . '/assets/app.js') ?: 1;
 ?><!doctype html>
 <html lang="ko">

@@ -10,6 +10,8 @@ error_reporting(E_ALL);
 ob_start();
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: SAMEORIGIN');
+header('Referrer-Policy: same-origin');
 
 function out($d, $code = 200) { if (ob_get_level()) ob_clean(); http_response_code($code); header('Content-Type: application/json; charset=utf-8'); echo json_encode($d, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR); exit; }
 function fail($m, $code = 400) { out(['detail' => $m], $code); }
@@ -90,7 +92,8 @@ function user_out($u) {
 route('POST', 'auth/login', function () use ($in) {
     $u = one("SELECT * FROM mrs_user WHERE username=?", [s($in['username'] ?? '', 64)]);
     if ($u && $u['locked_until'] && $u['locked_until'] > now()) fail('로그인 5회 실패로 10분간 잠겼습니다. 잠시 후 다시 시도하세요.', 429);
-    if (!$u || !(int)$u['is_active'] || !password_verify((string)($in['password'] ?? ''), $u['password_hash'])) {
+    $okpw = password_verify((string)($in['password'] ?? ''), $u ? $u['password_hash'] : '$2y$10$abcdefghijklmnopqrstuuJ8m4mCkG7F1nA8V8l9m6S5x0zZQyY1C'); // 없는 아이디도 같은 시간이 걸리게 (아이디 추측 방지)
+    if (!$u || !(int)$u['is_active'] || !$okpw) {
         if ($u) { $fc = (int)$u['fail_count'] + 1; upd('mrs_user', ['fail_count' => $fc >= 5 ? 0 : $fc, 'locked_until' => $fc >= 5 ? date('Y-m-d H:i:s', time() + 600) : null], $u['id']); }
         fail('아이디 또는 비밀번호가 올바르지 않습니다.', 401);
     }
@@ -775,14 +778,14 @@ function eq_status_rows($me, $scope) {
     log_stat_fill();
     $ids = null;
     if ($scope === 'mine') $ids = [(int)$me['id']]; elseif ($scope === 'team') $ids = visible_user_ids($me);
-    $rows = all("SELECT e.id, e.name, e.model, e.customer_id, c.name cname, a.user_id, u.full_name, u.username, u.dept_id, d.name dname
+    $rows = all("SELECT e.id, e.name, e.model, e.serial, e.customer_id, c.name cname, a.user_id, u.full_name, u.username, u.dept_id, d.name dname
         FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id
         LEFT JOIN mrs_customer_assign a ON a.customer_id=e.customer_id AND a.kind='main' LEFT JOIN mrs_user u ON u.id=a.user_id LEFT JOIN mrs_dept d ON d.id=u.dept_id
         WHERE e.is_active=1 AND e.disposed_at IS NULL" . ($ids !== null ? ' AND a.user_id IN (' . (implode(',', array_map('intval', $ids)) ?: '0') . ')' : '') . " ORDER BY c.name, e.name");
     $last = []; foreach (all("SELECT l.equipment_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) $last[(int)$l['equipment_id']] = $l;
     return array_map(function ($r) use ($last) {
         $l = $last[(int)$r['id']] ?? null;
-        return ['id' => (int)$r['id'], 'name' => $r['name'], 'model' => $r['model'] ?: '', 'customer_id' => (int)$r['customer_id'], 'customer' => $r['cname'],
+        return ['id' => (int)$r['id'], 'name' => $r['name'], 'model' => $r['model'] ?: '', 'serial' => $r['serial'] ?: '', 'customer_id' => (int)$r['customer_id'], 'customer' => $r['cname'],
             'engineer_id' => $r['user_id'] ? (int)$r['user_id'] : null, 'engineer' => $r['user_id'] ? ($r['full_name'] ?: $r['username']) : '', 'dept' => $r['dname'] ?: '',
             'status' => $l ? ($l['status'] ?: 'normal') : 'nolog', 'crit' => $l ? (int)$l['n_crit'] : 0, 'warn' => $l ? (int)$l['n_warn'] : 0, 'at' => $l ? substr($l['collected_at'], 0, 10) : ''];
     }, $rows);
@@ -876,9 +879,9 @@ route('POST', 'reports/(\d+)/generate', function ($id) {
     if (!$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     if (!(int)$r['diagnosis_reviewed'] || trim($r['diagnosis']) === '') fail('엔지니어가 진단 의견을 검토·확정해야 보고서를 생성할 수 있습니다.');
     if (!class_exists('ZipArchive')) fail('서버에 PHP zip 확장이 없어 PPT/엑셀을 만들 수 없습니다. 호스팅 관리 화면에서 zip 확장을 켜 주세요.', 500);
-    run_analysis($r); generate_files(report_get($id), false);
+    run_analysis($r); $warn = generate_files(report_get($id), false);
     if ($r['status'] === 'draft') upd('mrs_report', ['status' => 'review'], $id);
-    audit('report.generate', $r['report_no']); out(report_detail($id));
+    audit('report.generate', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id);
@@ -887,9 +890,9 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id); // 입력값은 임시 저장
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
-    generate_files(report_get($id), true);
+    $warn = generate_files(report_get($id), true);
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id);
-    audit('report.complete', $r['report_no']); out(report_detail($id));
+    audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
 route('GET', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
     need('report.view'); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);

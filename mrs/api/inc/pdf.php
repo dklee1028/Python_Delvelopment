@@ -41,14 +41,19 @@ class TtfFont {
     function encode($s) {
         $hex = ''; $w = 0;
         foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) as $ch) {
-            $cp = mb_ord($ch, 'UTF-8'); $g = $this->gid($cp);
-            if (!$g) { $sub = ['✔' => '●', '✓' => '●', '⚡' => '!', "\t" => ' '][$ch] ?? '?'; $cp = mb_ord($sub, 'UTF-8'); $g = $this->gid($cp); }
+            [$cp, $g] = $this->glyph($ch);
             $this->used[$g] = true; $this->uni[$g] = $cp;
             $hex .= sprintf('%04X', $g); $w += $this->adv($g) * 1000 / $this->upem;
         }
         return [$hex, $w];
     }
-    function width($s) { $w = 0; foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) as $ch) { $g = $this->gid(mb_ord($ch, 'UTF-8')) ?: $this->gid(63); $w += $this->adv($g); } return $w * 1000 / $this->upem; }
+    /* 글꼴에 없는 글자는 비슷한 글자로 바꿉니다 (폭 계산과 실제 출력이 같은 규칙을 씁니다) */
+    function glyph($ch) {
+        $cp = mb_ord($ch, 'UTF-8'); $g = $this->gid($cp);
+        if (!$g) { $sub = ['✔' => '●', '✓' => '●', '⚡' => '!', "\t" => ' '][$ch] ?? '?'; $cp = mb_ord($sub, 'UTF-8'); $g = $this->gid($cp) ?: $this->gid(63); }
+        return [$cp, $g];
+    }
+    function width($s) { $w = 0; foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) as $ch) { $w += $this->adv($this->glyph($ch)[1]); } return $w * 1000 / $this->upem; }
     /* 쓴 글리프만 남긴 TTF (글리프 번호는 그대로, 안 쓰는 글리프는 비움) */
     function subset() {
         $d = $this->d; $h = $this->t['head'][0]; $long = $this->u16($h + 50) === 1;
@@ -91,6 +96,14 @@ class Pdf {
         $this->o(($fill ? self::rgb($fill) . ' rg ' : '') . ($stroke ? self::rgb($stroke) . ' RG ' . sprintf('%.2F w ', $lw) : '') . sprintf('%.2F %.2F %.2F %.2F re %s', $x, $this->Y($y + $h), $w, $h, $op));
     }
     function line($x1, $y1, $x2, $y2, $color = 'DEE5EC', $lw = 0.5) { $this->o(self::rgb($color) . ' RG ' . sprintf('%.2F w %.2F %.2F m %.2F %.2F l S', $lw, $x1, $this->Y($y1), $x2, $this->Y($y2))); }
+    /* 폭 $w 안에 들어가도록: 글자 크기를 $min 까지 줄이고, 그래도 넘치면 끝을 … 로 자릅니다. [글자열, 크기] */
+    function fit($s, $w, $size, $bold = false, $min = null) {
+        $min = $min ?: $size;
+        for ($z = $size; $z >= $min; $z -= 0.5) if ($this->width($s, $z, $bold) <= $w) return [$s, $z];
+        $chars = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY);
+        while ($chars && $this->width(implode('', $chars) . '…', $min, $bold) > $w) array_pop($chars);
+        return [rtrim(implode('', $chars)) . '…', $min];
+    }
     function width($s, $size, $bold = false) { return $this->fonts[$bold ? 'B' : 'R']->width($s) * $size / 1000; }
     /* 글자 한 줄. $y 는 글자 윗선 기준 */
     function text($x, $y, $s, $size = 9, $bold = false, $color = '333B45', $align = 'l', $w = 0) {
@@ -126,19 +139,20 @@ class Pdf {
         $catalog = $add(''); $pagesId = $add('');
         $fontIds = [];
         foreach ($this->fonts as $k => $f) {
+            $tag = 'MRSAA' . $k; // 서브셋 글꼴 이름 규칙: 대문자 6자 + '+'
             $sub = $f->subset(); $z = gzcompress($sub, 6);
             $ff = $add("<< /Length " . strlen($z) . " /Length1 " . strlen($sub) . " /Filter /FlateDecode >>\nstream\n$z\nendstream");
             $sc = 1000 / $f->upem; $bb = array_map(function ($v) use ($sc) { return (int)round($v * $sc); }, $f->bbox);
-            $fd = $add("<< /Type /FontDescriptor /FontName /MRS$k+{$f->name} /Flags 4 /FontBBox [" . implode(' ', $bb) . "] /ItalicAngle 0 /Ascent " . (int)($f->asc * $sc) . " /Descent " . (int)($f->desc * $sc) . " /CapHeight " . (int)($f->cap * $sc) . " /StemV 80 /FontFile2 $ff 0 R >>");
+            $fd = $add("<< /Type /FontDescriptor /FontName /{$tag}+{$f->name} /Flags 4 /FontBBox [" . implode(' ', $bb) . "] /ItalicAngle 0 /Ascent " . (int)($f->asc * $sc) . " /Descent " . (int)($f->desc * $sc) . " /CapHeight " . (int)($f->cap * $sc) . " /StemV 80 /FontFile2 $ff 0 R >>");
             $g = array_keys($f->used); sort($g); $w = '';
             foreach ($g as $id) $w .= "$id [" . (int)round($f->adv($id) * $sc) . '] ';
-            $cid = $add("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MRS$k+{$f->name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor $fd 0 R /DW 1000 /W [$w] /CIDToGIDMap /Identity >>");
+            $cid = $add("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{$tag}+{$f->name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor $fd 0 R /DW 1000 /W [$w] /CIDToGIDMap /Identity >>");
             $cm = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
             $pairs = []; foreach ($f->uni as $gid => $cp) $pairs[] = sprintf('<%04X> <%s>', $gid, strtoupper(bin2hex(mb_convert_encoding(mb_chr($cp, 'UTF-8'), 'UTF-16BE', 'UTF-8'))));
             foreach (array_chunk($pairs, 100) as $ch) $cm .= count($ch) . " beginbfchar\n" . implode("\n", $ch) . "\nendbfchar\n";
             $cm .= "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend"; $cz = gzcompress($cm);
             $tu = $add("<< /Length " . strlen($cz) . " /Filter /FlateDecode >>\nstream\n$cz\nendstream");
-            $fontIds[$k] = $add("<< /Type /Font /Subtype /Type0 /BaseFont /MRS$k+{$f->name} /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $tu 0 R >>");
+            $fontIds[$k] = $add("<< /Type /Font /Subtype /Type0 /BaseFont /{$tag}+{$f->name} /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $tu 0 R >>");
         }
         $res = "<< /Font << /FR {$fontIds['R']} 0 R /FB {$fontIds['B']} 0 R >> >>"; $kids = [];
         foreach ($this->pages as $c) {

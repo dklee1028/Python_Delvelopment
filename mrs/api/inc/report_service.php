@@ -128,11 +128,11 @@ function generate_files($r, $final) {
     $date = str_replace('-', '', $ctx['report']['date']);
     $wp = $r['report_type'] === 'workplan';
     $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'] . '_' . $ctx['report']['variant_label'])) . ($final ? '' : '_검토본');
-    $made = [];
+    $made = []; $warn = [];
     build_pptx($ctx, "$dir/$stem.pptx"); $made[] = ['pptx', 'standard', "$stem.pptx"];
     build_xlsx($ctx, "$dir/$stem.xlsx"); $made[] = ['xlsx', 'standard', "$stem.xlsx"];
     try { build_pdf($ctx, "$dir/$stem.pdf"); $made[] = ['pdf', 'standard', "$stem.pdf"]; } // PDF 는 실패해도 PPT·엑셀은 그대로
-    catch (Throwable $e) { error_log('MRS PDF: ' . $e->getMessage()); }
+    catch (Throwable $e) { error_log('MRS PDF: ' . $e->getMessage()); @unlink("$dir/$stem.pdf"); $warn[] = 'PDF 파일을 만들지 못했습니다. PPT·엑셀은 정상입니다. (관리자: 서버 오류 로그 확인)'; }
     if ($r['template_id']) {
         $t = one("SELECT * FROM mrs_report_template WHERE id=?", [$r['template_id']]);
         if ($t && is_file(data_dir() . '/' . $t['stored_path'])) {
@@ -144,6 +144,7 @@ function generate_files($r, $final) {
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,
         'stored_path' => "$rel/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);
+    return $warn; // 화면에 알릴 경고 (없으면 빈 배열)
 }
 function missing_for_completion($r) {
     $miss = [];
