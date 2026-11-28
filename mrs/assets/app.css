@@ -351,3 +351,39 @@ table.t tbody tr:hover { background: #f8f9fb; }
 .file-ico { width: 34px; height: 34px; border-radius: 3px; font-size: 9.5px; font-weight: 700; }
 .file-ico.pptx { background: #c8553d; } .file-ico.xlsx { background: #2f7d4f; } .file-ico.pdf { background: #b3261e; }
 .opt:not(:has(.em)) { padding-left: 12px; }
+/* 대분류(최상위) 메뉴: 묶음 제목과 같은 줄 모양, 누르면 바로 이동 */
+.nav a.ng-top { display: flex; align-items: center; gap: 9px; padding: 9px 6px; margin: 0 0 6px; border-radius: 3px; color: #fff; font-size: 13.5px; font-weight: 500; transform: none; background: none; }
+.nav a.ng-top svg { width: 16px; height: 16px; stroke-width: 1.6; opacity: .85; flex: none; }
+.nav a.ng-top::before, .nav a.ng-top::after { display: none; }
+.nav a.ng-top:hover { background: rgba(255,255,255,.06); }
+.nav a.ng-top.on { background: rgba(255,255,255,.12); font-weight: 600; }
+/* ══ 휴대폰 화면 (720px 이하) ══ */
+.m-only { display: none; }
+@media (max-width: 720px) {
+  .content { padding: 12px 10px 40px; }
+  .top { gap: 6px; } .top h2 { font-size: 16px; } #install-btn, #theme-btn { display: none !important; }
+  .card { padding: 12px; overflow-x: auto; }
+  .grid { gap: 8px; }
+  /* 대시보드 */
+  .dash-head { gap: 6px 10px; } .dash-head > b { flex: 1 1 100%; }
+  .dash-head .tabs { margin-left: 0 !important; flex: 1; } .dash-head .tabs button { white-space: nowrap; padding: 6px 10px; }
+  .grid.g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi .v { font-size: 20px; } .kpi .l { font-size: 11px; line-height: 1.3; } .kpi .go { display: none; }
+  .dash-grp th:nth-child(2), .dash-grp td:nth-child(2) { display: none; }
+  .dash-grp td, .dash-grp th { white-space: nowrap; padding: 7px 8px; }
+  .dash-risk { max-height: 65vh !important; }
+  table.mlist td[data-l] > * { white-space: nowrap; }
+  .legend { flex-wrap: wrap; }
+  /* 표 → 카드 목록 */
+  table.mlist { border-top: 0; }
+  table.mlist thead { display: none; }
+  table.mlist, table.mlist tbody, table.mlist tr, table.mlist td { display: block; width: 100%; }
+  table.mlist tr { border: 1px solid var(--line); border-radius: 3px; padding: 8px 10px; margin-bottom: 8px; background: var(--card); }
+  table.mlist td { border: 0 !important; padding: 2px 0; font-size: 12.5px; }
+  table.mlist td[data-l] { display: flex; gap: 10px; align-items: baseline; }
+  table.mlist td[data-l]::before { content: attr(data-l); flex: 0 0 64px; color: var(--muted); font-size: 11.5px; }
+  table.mlist td:empty { display: none; }
+  table.mlist .m-hide { display: none; } table.mlist .m-only { display: inline; margin-left: 6px; }
+  table.t:not(.mlist):not(.dash-grp) th, table.t:not(.mlist):not(.dash-grp) td { white-space: nowrap; }
+}
+@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } } /* 좁은 화면: 메뉴는 ☰ 로 열고 본문은 전체 폭 */

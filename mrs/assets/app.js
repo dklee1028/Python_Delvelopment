@@ -167,7 +167,8 @@ const ROUTES = [
 ];
 // 왼쪽 메뉴: 묶음 제목 + 가는 선으로 이어진 하위 메뉴 (트리 모양)
 const NAV_GROUPS = [
-  ["보고서", I.doc, ["dashboard", "new", "reports"]],
+  [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
+  ["보고서", I.doc, ["new", "reports"]],
   ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
   ["관리", I.gear, ["users", "settings"]],
 ];
@@ -176,6 +177,7 @@ function navHtml() {
   return NAV_GROUPS.map(([t, ico, ids]) => {
     const items = ok.filter((r) => ids.includes(r[0]));
     if (!items.length) return "";
+    if (!t) return items.map((r) => `<a class="ng-top" href="#/${r[0]}" data-r="${r[0]}">${ico}<span>${r[1]}</span></a>`).join("");
     return `<div class="ng"><div class="ng-h">${ico}<span>${t}</span></div><div class="ng-c">${items.map((r) => `<a href="#/${r[0]}" data-r="${r[0]}"><span>${r[1]}</span></a>`).join("")}</div></div>`;
   }).join("");
 }
@@ -304,7 +306,7 @@ async function pageDashboard(v) {
   const groups = (by) => { const g = {}; E.forEach((x) => { const k = by === "dept" ? (x.dept || "부서 없음") : (x.engineer || "정 담당 없음"); (g[k] = g[k] || []).push(x); }); return Object.entries(g).sort((a, b) => cnt(b[1]).c - cnt(a[1]).c || cnt(b[1]).w - cnt(a[1]).w || b[1].length - a[1].length); };
   const ST = { critical: ["위험", "var(--red)"], warning: ["요주의", "var(--amber)"], normal: ["정상", "var(--green)"], nolog: ["로그 없음", "#b8c2ce"] };
   v.innerHTML = `
-  <div class="row"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
+  <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
     <div class="tabs right" style="margin:0;border:0" id="dsc">${[["all", "전체"], ...(d.can_team ? [["team", "우리 부서"]] : []), ["mine", "내 담당"]].map(([k, l]) => `<button data-ds="${k}" class="${S.dashScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 새 보고서</a>' : ""}</div>
   <div class="grid g4" style="margin-top:10px">
@@ -316,11 +318,11 @@ async function pageDashboard(v) {
       <div class="tabs right" style="margin:0;border:0">${[["eng", "담당자별"], ["dept", "부서별"]].map(([k, l]) => `<button data-by="${k}" class="${S.dashBy === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
       <div class="row" style="gap:18px;margin-bottom:10px">${Object.entries(ST).map(([k, [l, c]]) => `<div><div class="small muted">${l}</div><b style="font-size:20px;color:${c}">${all_[{ critical: "c", warning: "w", normal: "n", nolog: "x" }[k]]}</b></div>`).join("")}<div class="grow">${stack(all_)}</div></div>
       <div class="legend" style="margin-bottom:6px">${Object.values(ST).map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>
-      <table class="t"><thead><tr><th>${S.dashBy === "dept" ? "부서" : "정 담당자"}</th><th style="width:45%">판정 분포</th><th style="text-align:center">위험</th><th style="text-align:center">요주의</th><th style="text-align:center">정상</th><th style="text-align:center">계</th></tr></thead><tbody>
+      <table class="t dash-grp"><thead><tr><th>${S.dashBy === "dept" ? "부서" : "정 담당자"}</th><th style="width:45%">판정 분포</th><th style="text-align:center">위험</th><th style="text-align:center">요주의</th><th style="text-align:center">정상</th><th style="text-align:center">계</th></tr></thead><tbody>
       ${groups(S.dashBy).map(([k, rows]) => { const c = cnt(rows); return `<tr class="click" data-grp="${esc(k)}"><td><b>${esc(k)}</b></td><td>${stack(c)}</td><td style="text-align:center;color:var(--red);font-weight:700">${c.c || ""}</td><td style="text-align:center;color:#b9790f;font-weight:700">${c.w || ""}</td><td style="text-align:center">${c.n || ""}</td><td style="text-align:center">${rows.length}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted small">장비가 없습니다.</td></tr>'}</tbody></table></div>
     <div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">위험 · 요주의 장비</h3><span class="small muted right">줄을 누르면 장비 · 로그 보관함</span></div>
-      <div style="overflow:auto;max-height:420px"><table class="t"><thead><tr><th>판정</th><th>고객</th><th>장비</th><th>정 담당</th><th>진단</th><th>최근 로그</th></tr></thead><tbody>
-      ${E.filter((x) => x.status === "critical" || x.status === "warning").sort((a, b) => (a.status === "critical" ? 0 : 1) - (b.status === "critical" ? 0 : 1) || b.crit - a.crit).map((x) => `<tr class="click" data-eqc="${x.customer_id}"><td>${chip(x.status)}</td><td>${esc(x.customer)}</td><td><b>${esc(x.name)}</b> <span class="small muted">${esc(x.model)}</span></td><td class="small">${esc(x.engineer || "-")}${x.dept ? `<div class="muted">${esc(x.dept)}</div>` : ""}</td><td class="small">${x.crit ? `<span style="color:var(--red)">위험 ${x.crit}</span> ` : ""}${x.warn ? `요주의 ${x.warn}` : ""}</td><td class="small muted">${esc(x.at)}</td></tr>`).join("") || '<tr><td colspan="6"><div class="ok-box">위험·요주의 장비가 없습니다.</div></td></tr>'}</tbody></table></div></div>
+      <div class="dash-risk" style="overflow:auto;max-height:420px"><table class="t mlist"><thead><tr><th>판정</th><th>고객</th><th>장비</th><th>정 담당</th><th>진단</th><th>최근 로그</th></tr></thead><tbody>
+      ${E.filter((x) => x.status === "critical" || x.status === "warning").sort((a, b) => (a.status === "critical" ? 0 : 1) - (b.status === "critical" ? 0 : 1) || b.crit - a.crit).map((x) => `<tr class="click" data-eqc="${x.customer_id}"><td>${chip(x.status)} <b class="m-only">${esc(x.customer)} · ${esc(x.name)}</b></td><td class="m-hide">${esc(x.customer)}</td><td class="m-hide"><b>${esc(x.name)}</b> <span class="small muted">${esc(x.model)}</span></td><td class="small" data-l="정 담당">${esc(x.engineer || "-")}${x.dept ? `<div class="muted">${esc(x.dept)}</div>` : ""}</td><td class="small" data-l="진단">${x.crit ? `<span style="color:var(--red)">위험 ${x.crit}</span> ` : ""}${x.warn ? `요주의 ${x.warn}` : ""}</td><td class="small muted" data-l="최근 로그">${esc(x.at)}</td></tr>`).join("") || '<tr><td colspan="6"><div class="ok-box">위험·요주의 장비가 없습니다.</div></td></tr>'}</tbody></table></div></div>
   </div>
   <div class="card" style="margin-top:12px"><h3>최근 보고서</h3>${reportTable(d.recent, true)}</div>
   ${d.attention.length ? `<div class="card" style="margin-top:12px"><h3>위험 판정 보고서</h3>${reportTable(d.attention, true)}</div>` : ""}
@@ -366,12 +368,12 @@ async function logListModal() {
 }
 function reportTable(rows, compact = false) {
   if (!rows.length) return `<div class="empty"><div class="big">🗂️</div>아직 보고서가 없습니다.</div>`;
-  return `<table class="t"><thead><tr><th>보고서</th><th>고객</th><th>담당</th><th>유형</th>${compact ? "" : "<th>장비</th>"}<th>판정</th><th>상태</th><th>수정일</th>${compact ? "" : "<th></th>"}</tr></thead><tbody>
-  ${rows.map((r) => `<tr class="click" data-open="${r.id}"><td><b>${esc(r.title)}</b><div class="small muted mono">${esc(r.report_no)}</div></td><td>${esc(r.customer_name)}</td>
-    <td class="small">${esc(r.engineer_name || "-")}${r.created_by_name && r.created_by_name !== r.engineer_name ? `<div class="muted">작성 ${esc(r.created_by_name)}</div>` : ""}</td>
-    <td>${esc(r.report_type_label)}${r.work_subtype_label ? `<div class="small muted">${esc(r.work_subtype_label)}</div>` : ""}</td>
-    ${compact ? "" : `<td>${r.equipment_count}대 <span class="small muted">(${esc(r.variant_label)})</span></td>`}
-    <td>${chip(r.overall_status || "normal")}</td><td>${chip(r.status, r.status_label)}</td><td class="small muted">${esc(r.updated_at)}</td>
+  return `<table class="t mlist"><thead><tr><th>보고서</th><th>고객</th><th>담당</th><th>유형</th>${compact ? "" : "<th>장비</th>"}<th>판정</th><th>상태</th><th>수정일</th>${compact ? "" : "<th></th>"}</tr></thead><tbody>
+  ${rows.map((r) => `<tr class="click" data-open="${r.id}"><td><b>${esc(r.title)}</b><div class="small muted mono">${esc(r.report_no)}</div></td><td data-l="고객">${esc(r.customer_name)}</td>
+    <td class="small" data-l="담당">${esc(r.engineer_name || "-")}${r.created_by_name && r.created_by_name !== r.engineer_name ? `<div class="muted">작성 ${esc(r.created_by_name)}</div>` : ""}</td>
+    <td data-l="유형">${esc(r.report_type_label)}${r.work_subtype_label ? `<div class="small muted">${esc(r.work_subtype_label)}</div>` : ""}</td>
+    ${compact ? "" : `<td data-l="장비">${r.equipment_count}대 <span class="small muted">(${esc(r.variant_label)})</span></td>`}
+    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}</td><td class="small muted" data-l="수정일">${esc(r.updated_at)}</td>
     ${compact ? "" : `<td style="white-space:nowrap">${can("report.delete") ? `<button class="btn sm danger" data-del="${r.id}">삭제</button>` : ""}</td>`}</tr>`).join("")}
   </tbody></table>`;
 }
