@@ -387,3 +387,6 @@ table.t tbody tr:hover { background: #f8f9fb; }
   table.t:not(.mlist):not(.dash-grp) th, table.t:not(.mlist):not(.dash-grp) td { white-space: nowrap; }
 }
 @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } } /* 좁은 화면: 메뉴는 ☰ 로 열고 본문은 전체 폭 */
+/* 사이드바 아래 회사 로고: 흰 상자 없이 배경 위에 흰 글자로, 크기 작게 */
+.side .foot .dx { background: none; box-shadow: none; padding: 6px 8px 4px; margin-bottom: 4px; }
+.side .foot .dx img { max-width: 104px; filter: brightness(0) invert(1); opacity: .82; }
