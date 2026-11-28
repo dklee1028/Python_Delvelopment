@@ -91,11 +91,11 @@ function user_out($u) {
 }
 route('POST', 'auth/login', function () use ($in) {
     $u = one("SELECT * FROM mrs_user WHERE username=?", [s($in['username'] ?? '', 64)]);
-    if ($u && $u['locked_until'] && $u['locked_until'] > now()) fail('로그인 5회 실패로 10분간 잠겼습니다. 잠시 후 다시 시도하세요.', 429);
     $okpw = password_verify((string)($in['password'] ?? ''), $u ? $u['password_hash'] : '$2y$10$abcdefghijklmnopqrstuuJ8m4mCkG7F1nA8V8l9m6S5x0zZQyY1C'); // 없는 아이디도 같은 시간이 걸리게 (아이디 추측 방지)
+    if ($u && $u['locked_until'] && $u['locked_until'] > now()) fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401); // 잠김도 같은 응답 (아이디 추측 방지)
     if (!$u || !(int)$u['is_active'] || !$okpw) {
         if ($u) { $fc = (int)$u['fail_count'] + 1; upd('mrs_user', ['fail_count' => $fc >= 5 ? 0 : $fc, 'locked_until' => $fc >= 5 ? date('Y-m-d H:i:s', time() + 600) : null], $u['id']); }
-        fail('아이디 또는 비밀번호가 올바르지 않습니다.', 401);
+        fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401);
     }
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$u['id']; $_SESSION['seen'] = time();
@@ -156,6 +156,7 @@ function user_save($id, $in) {
 /* ----- 부서 ----- */
 function dept_list() { return array_map(function ($d) { return ['id' => (int)$d['id'], 'name' => $d['name'], 'sort_no' => (int)$d['sort_no'], 'users' => (int)val("SELECT COUNT(*) FROM mrs_user WHERE dept_id=? AND is_active=1", [$d['id']])]; }, all("SELECT * FROM mrs_dept ORDER BY sort_no, name")); }
 route('GET', 'depts', function () { need_login(); out(dept_list()); });
+// 부서 한 칸만 바꾸는 API (화면은 [수정] 창의 PUT users/{id} 를 쓰지만, 일괄 처리·자동화용으로 남겨 둡니다)
 route('POST', 'users/(\d+)/dept', function ($id) use ($in) {
     need('user.manage'); if (!one("SELECT id FROM mrs_user WHERE id=?", [$id])) fail('사용자를 찾을 수 없습니다.', 404);
     $dp = (int)($in['dept_id'] ?? 0) ?: null; if ($dp && !one("SELECT id FROM mrs_dept WHERE id=?", [$dp])) fail('부서를 찾을 수 없습니다.');

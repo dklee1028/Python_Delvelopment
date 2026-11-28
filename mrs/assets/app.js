@@ -219,16 +219,17 @@ async function boot() {
 function render() {
   if (!S.me) return renderLogin();
   $("#app").innerHTML = `
+  <a class="skip" href="#" id="skip">본문으로 건너뛰기</a>
   <div class="shell">
     <aside class="side" id="side">
       <div class="brand"><img src="assets/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Management Report System</span></div></div>
-      <nav class="nav">${navHtml()}</nav>
+      <nav class="nav" aria-label="주 메뉴">${navHtml()}</nav>
       <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span>MRS v1.0 · ${esc(S.me.role_label)}</span></div>
     </aside>
     <div class="main">
       <header class="top">
         <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
-        <h2 id="page-title">MRS</h2>
+        <h1 id="page-title" class="ptitle">MRS</h1>
         <div class="right row">
           ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
           <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
@@ -236,12 +237,13 @@ function render() {
           ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm" id="pw-btn">비밀번호</button><button class="btn sm" id="logout-btn">로그아웃</button>'}
         </div>
       </header>
-      <section class="content" id="view"></section>
+      <main class="content" id="view" tabindex="-1"></main>
     </div>
   </div>`;
   $("#burger").onclick = () => $("#side").classList.toggle("open");
   $("#logout-btn") && ($("#logout-btn").onclick = async () => { await api("auth/logout", { method: "POST" }); S.me = null; try { localStorage.removeItem("mrs-off-me"); } catch (_) {} render(); });
   $("#theme-btn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("mrs-theme", t); } catch (_) {} };
+  $("#skip").onclick = (e) => { e.preventDefault(); $("#view").focus(); }; // 메뉴를 건너뛰고 본문으로 (주소 # 경로는 건드리지 않음)
   $("#install-btn") && ($("#install-btn").onclick = async () => { if (!deferredInstall) return toast("브라우저 메뉴 › '앱 설치'를 이용하세요."); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $("#install-btn").hidden = true; });
   $("#pw-btn") && ($("#pw-btn").onclick = changePassword);
   route();
@@ -274,15 +276,15 @@ async function route() {
 // ───────────────────────── 로그인 ─────────────────────────
 function renderLogin() {
   $("#app").innerHTML = `
-  <div class="login"><div class="orb a"></div><div class="orb b"></div>
+  <main class="login"><div class="orb a"></div><div class="orb b"></div>
     <form class="login-card" id="login-form">
       <div class="row"><img class="mrs" src="assets/icons/mrs-192.png" alt="MRS"><img class="logo right" src="assets/img/logo_color.png" alt="DATANEX"></div>
       <h1>Management Report System</h1>
       <p class="muted" style="margin:4px 0 18px">로그만 넣으면, 컨설턴트 수준의 보고서가 완성됩니다.</p>
-      <label class="f">아이디</label><input type="text" name="username" autocomplete="username" required autofocus>
-      <label class="f">비밀번호</label><input type="password" name="password" autocomplete="current-password" required>
+      <label class="f" for="lg-u">아이디</label><input type="text" id="lg-u" name="username" autocomplete="username" required autofocus>
+      <label class="f" for="lg-p">비밀번호</label><input type="password" id="lg-p" name="password" autocomplete="current-password" required>
       <button class="btn primary" style="width:100%;margin-top:20px;padding:12px">로그인</button>
-    </form></div>`;
+    </form></main>`;
   $("#login-form").onsubmit = async (e) => {
     e.preventDefault(); const f = new FormData(e.target);
     try {
@@ -349,7 +351,7 @@ async function pageDashboard(v) {
   $$("[data-by]", v).forEach((b) => b.onclick = () => { S.dashBy = b.dataset.by; route(); });
   $$("[data-eqc]", v).forEach((r) => r.onclick = () => { location.hash = "#/logs/" + r.dataset.eqc; });
   $$("[data-grp]", v).forEach((r) => r.onclick = () => eqListModal(`${r.dataset.grp} 장비`, groups(S.dashBy).find(([k]) => k === r.dataset.grp)[1]));
-  $$("[data-kp]", v).forEach((c) => c.onkeydown = (e) => { if (e.key === "Enter") c.click(); });
+  $$("[data-kp]", v).forEach((c) => c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } });
   $$("[data-kp]", v).forEach((c) => c.onclick = () => {
     const k = c.dataset.kp;
     if (k === "customers") { S.custScope = "all"; location.hash = "#/customers"; }
@@ -394,7 +396,7 @@ function reportTable(rows, compact = false) {
     ${compact ? "" : `<td style="white-space:nowrap" class="m-hide"><a class="btn sm" href="#/report/${r.id}">열기</a></td>`}</tr>`).join("")}
   </tbody></table>`;
 }
-function bindReportRows(v, reload) {
+function bindReportRows(v) {
   // 줄 어디를 눌러도 열림 (삭제는 보고서 상세 화면에서만 — 목록에서 잘못 누르는 일을 막습니다)
   $$("[data-open]", v).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("button, a")) location.hash = "#/report/" + tr.dataset.open; });
 }
@@ -600,17 +602,17 @@ async function pageReport(v, id) {
 
     <div class="card" style="margin-top:22px"><h3>⑤ 육안 점검 최종 선택 · 엔지니어 최종 Comment <span class="chip critical">필수</span></h3>
       ${R.status === "draft" ? '<div class="muted">보고서(검토본)를 먼저 생성하면 최종 확정 단계가 열립니다.</div>' : `
-      ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0) ? `<div class="missing" style="margin-bottom:10px">⚡ 로그에서 이상이 보인 항목 ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0)}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
+      ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0) ? `<div class="hint-box" style="margin-bottom:10px">${I.info} 로그에서 이상이 보인 항목 ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0)}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
       <div style="overflow:auto"><table class="vis"><thead><tr><th>점검 항목</th>${R.equipments.map((e) => `<th>#${e.seq} ${esc(e.name)}${editable ? `<div><button class="btn sm ghost" data-allok="${e.id}">전체 정상</button></div>` : ""}</th>`).join("")}</tr></thead>
-      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<div class="small" style="color:var(--red-t);margin-top:3px;max-width:240px" title="${esc(auto[e.id][k])}">⚡ 로그 자동 · ${esc(String(auto[e.id][k]).slice(0, 48))}</div>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<div class="small auto-note" title="${esc(auto[e.id][k])}">로그 자동 · ${esc(String(auto[e.id][k]).slice(0, 48))}</div>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <label class="f">엔지니어 최종 Comment <span class="req">*</span></label><textarea id="final" placeholder="점검/작업 결과를 정리하는 최종 의견을 입력하세요.">${esc(R.final_comment)}</textarea>
       ${R.missing.length ? `<div class="missing" style="margin-top:10px">완료 전 필요한 항목: ${R.missing.map(esc).join(" · ")}</div>` : '<div class="ok-box" style="margin-top:10px">모든 필수 항목이 입력되었습니다.</div>'}
-      ${editable ? '<div class="row" style="margin-top:12px"><button class="btn primary right" id="fin-btn">🏁 최종 확정 · 최종본 생성</button></div>' : ""}`}
+      ${editable ? `<div class="row" style="margin-top:12px"><button class="btn primary right" id="fin-btn">${I.ok} 최종 확정 · 최종본 생성</button></div>` : ""}`}
     </div>
 
     <div class="grid g2" style="margin-top:22px">
-      <div class="card"><h3>생성된 문서</h3>${R.files.length ? `<div class="grid">${R.files.map((f) => `<a class="file-card" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}"><div class="file-ico ${f.format}">${f.format.toUpperCase()}</div>
-        <div class="grow"><b>${esc(f.filename)}</b><div class="small muted">${f.kind === "custom" ? "고객 양식 · " : ""}${fmtBytes(f.size)} · ${dt(f.created_at)}</div></div>${f.format === "pdf" ? `<span class="btn sm" role="button" title="새 탭에서 PDF 보기" data-pdfview="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1">보기</span>` : ""}<span class="small muted">⬇</span></a>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}</div>
+      <div class="card"><h3>생성된 문서</h3>${R.files.length ? `<div class="grid">${R.files.map((f) => `<div class="file-row"><a class="file-card" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="내려받기"><div class="file-ico ${f.format}" aria-hidden="true">${f.format.toUpperCase()}</div>
+        <div class="grow"><b>${esc(f.filename)}</b><div class="small muted">${f.kind === "custom" ? "고객 양식 · " : ""}${fmtBytes(f.size)} · ${dt(f.created_at)}</div></div><span class="dl-ico" aria-hidden="true">${I.down}</span></a>${f.format === "pdf" ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="PDF 새 탭에서 보기">보기</a>` : ""}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}</div>
       <div class="card"><h3>⑥ 고객 담당자 메일 발송</h3>
         ${["completed", "sent"].includes(R.status) && can("report.send") ? `<button class="btn primary" id="send-btn">✉️ 메일로 보내기</button>` : '<div class="muted">최종 확정된 보고서만 발송할 수 있습니다.</div>'}
         ${R.mails.length ? `<div class="timeline" style="margin-top:14px">${R.mails.map((m) => `<div class="tl"><b>${m.status === "sent" ? "발송 완료" : "발송 실패"}</b> <span class="small muted">${dt(m.at)}</span><div class="small">${esc(m.to.join(", "))}</div>${m.error ? `<div class="small" style="color:var(--red-t)">${esc(m.error)}</div>` : ""}</div>`).join("")}</div>` : ""}
@@ -620,7 +622,7 @@ async function pageReport(v, id) {
   };
   const reload = async (msg) => { R = await api("reports/" + id); Object.assign(vis, R.visual_inspection || {}); fillAuto(); draw(); animate(v); if (msg) toast(msg, "ok"); };
   const bind = () => {
-    $("#del-r") && ($("#del-r").onclick = async () => { if (await confirmBox("보고서를 삭제할까요?")) { await api("reports/" + id, { method: "DELETE" }); toast("삭제되었습니다.", "ok"); location.hash = "#/reports"; } });
+    $("#del-r") && ($("#del-r").onclick = async () => { if (await confirmBox("보고서와 생성된 파일을 삭제할까요?")) { try { await api("reports/" + id, { method: "DELETE" }); toast("삭제되었습니다.", "ok"); location.hash = "#/reports"; } catch (e) { toast(e.message, "err"); } } });
     $("#edit-meta") && ($("#edit-meta").onclick = () => editReportMeta(R, reload));
     $("#ai-btn") && ($("#ai-btn").onclick = (e) => busy(e.target, async () => {
       const r = await api(`reports/${id}/ai-advice`, { method: "POST", body: { notes: $("#ai-notes").value, replace_diagnosis: true } });
@@ -649,7 +651,6 @@ async function pageReport(v, id) {
       await reload("최종본이 완성되었습니다!"); confetti(); (f.warnings || []).forEach((w) => toast(w, "err"));
     }));
     $("#send-btn") && ($("#send-btn").onclick = () => sendMail(R, reload));
-    $$("[data-pdfview]", v).forEach((b) => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.open(b.dataset.pdfview, "_blank", "noopener"); }); // PDF 는 내려받지 않고 새 탭에서 보기
     $$("[data-pv]", v).forEach((a) => a.onclick = (ev) => { ev.preventDefault(); perfDetail(+a.dataset.pv); });
     bindIgnore(v, R, reload);
   };
@@ -707,7 +708,7 @@ function svcCard(R, editable) {
     ${editable ? '<div class="row" style="margin-top:10px"><button class="btn right" id="svc-save">작업 내역 저장</button></div>' : ""}</div>`;
 }
 // 장비 카드 아래 한 줄 정보: cDOT 점검 항목 결과, 제외한 볼륨, 자동 선택한 로그, 성능 아카이브
-const CK_LABEL = { normal: ["정상", "normal"], warning: ["주의", "warning"], critical: ["위험", "critical"], info: ["참고", "gray"], missing: ["로그 없음", "gray"] };
+const CK_LABEL = { normal: ["정상", "normal"], warning: ["요주의", "warning"], critical: ["위험", "critical"], info: ["참고", "gray"], missing: ["로그 없음", "gray"] };
 function eqInfo(e) {
   const out = [];
   const cs = e.cmd_summary || {};
@@ -788,7 +789,7 @@ function periodQs(id, qs = new URLSearchParams()) {
 }
 async function pageReports(v) {
   const C = S.catalog;
-  v.innerHTML = `<div class="card"><div class="row"><input type="search" id="q" placeholder="제목·번호·고객 검색" style="max-width:280px">
+  v.innerHTML = `<div class="card"><div class="row filters"><input type="search" id="q" placeholder="제목·번호·고객 검색" style="max-width:280px">
     <select id="fs" style="max-width:150px"><option value="">전체 상태</option>${Object.entries(C.status).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
     <select id="ft" style="max-width:170px"><option value="">전체 종류</option>${Object.entries(C.report_types).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
     <select id="fsc" style="max-width:140px"><option value="all">전체 보고서</option>${["admin", "manager"].includes(S.me.role) || can("user.manage") ? '<option value="team">우리 부서</option>' : ""}<option value="mine">내 보고서</option></select>
@@ -798,7 +799,7 @@ async function pageReports(v) {
     <div class="small muted" style="margin-top:6px">기본은 최근 3개월(점검일 기준) 보고서와 아직 끝나지 않은 보고서만 보입니다. 이전 보고서는 기간을 바꿔 조회하세요.</div><div id="rl" style="margin-top:10px"></div></div>`;
   const load = async () => {
     const qs = periodQs("rep", new URLSearchParams({ q: $("#q").value, status: $("#fs").value, report_type: $("#ft").value, scope: $("#fsc").value, engineer_id: $("#fen").value }));
-    const rows = await api("reports?" + qs); $("#rl").innerHTML = reportTable(rows); bindReportRows($("#rl"), load);
+    const rows = await api("reports?" + qs); $("#rl").innerHTML = reportTable(rows); bindReportRows($("#rl"));
   };
   let t; $("#q").oninput = () => { clearTimeout(t); t = setTimeout(load, 250); }; $("#fs").onchange = load; $("#ft").onchange = load; $("#fsc").onchange = load; $("#fen").onchange = () => { S.repEngineer = $("#fen").value; load(); };
   periodBind(v, "rep", load);
@@ -812,7 +813,7 @@ const healthCell = (h) => {
   if (!h) return '<span class="small muted">로그 없음</span>';
   const parts = [];
   if (h.crit) parts.push(`<span class="chip critical">위험 ${h.crit}</span>`);
-  if (h.warn) parts.push(`<span class="chip warning">주의 ${h.warn}</span>`);
+  if (h.warn) parts.push(`<span class="chip warning">요주의 ${h.warn}</span>`);
   if (!parts.length) parts.push('<span class="chip normal">정상</span>');
   return parts.join(" ");
 };
@@ -825,7 +826,7 @@ async function pageCustomers(v, id) {
       <div class="tabs" style="margin:0;border:0" id="sc">${[["main", "정 (내가 정 담당)"], ["sub", "부 (그 외 모든 사이트)"], ...(S.me.role === "manager" ? [["team", "우리 부서 고객"]] : []), ["all", "전체"], ["unassigned", "정 담당 미지정"]].map(([k, l]) => `<button data-sc="${k}" class="${S.custScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
       ${users.length ? `<select id="su" style="max-width:180px"><option value="">담당자별 정 사이트…</option>${users.filter((u) => u.is_active).map((u) => `<option value="user:${u.id}" ${S.custScope === "user:" + u.id ? "selected" : ""}>${esc(u.full_name || u.username)} (정 ${u.assigned.main})</option>`).join("")}</select>` : ""}
       <input type="search" id="cq" placeholder="고객명·주소 검색" style="max-width:240px">
-      <span class="right"></span>${can("customer.edit") ? '<button class="btn sm" id="legacy">${I.link} PMS 고객 불러오기</button><button class="btn sm primary" id="new-c">＋ 신규 고객</button>' : ""}</div>
+      <span class="right"></span>${can("customer.edit") ? `<button class="btn sm" id="legacy">${I.link} PMS 고객 불러오기</button><button class="btn sm primary" id="new-c">＋ 신규 고객</button>` : ""}</div>
     <div id="sum" class="row small muted" style="margin-top:10px;gap:14px"></div>
     <div style="overflow:auto;margin-top:8px"><table class="t cust-t"><thead><tr><th>고객</th><th>정 담당</th><th style="text-align:center">운영 장비</th><th>현재 상태 (최신 로그)</th><th>최근 로그</th><th>최근 보고서</th><th style="text-align:center">내 담당</th></tr></thead><tbody id="cl"></tbody></table></div></div>`;
   let rows = [];
@@ -836,7 +837,7 @@ async function pageCustomers(v, id) {
     const eqs = list.reduce((a, c) => a + c.equipment_count, 0), bad = list.filter((c) => c.health && (c.health.crit || c.health.warn)).length;
     $("#sum").innerHTML = `<span>고객 <b>${list.length}</b>곳</span><span>운영 장비 <b>${eqs}</b>대</span><span>문제 있는 고객 <b style="color:var(--red-t)">${bad}</b>곳</span>`;
     $("#cl").innerHTML = list.map((c) => `<tr data-c="${c.id}" style="cursor:pointer">
-      <td><b>${esc(c.name)}</b> ${c.linked ? '<span class="chip gray" style="font-size:10px">PMS</span>' : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
+      <td><a class="rlink" href="#/customers/${c.id}"><b>${esc(c.name)}</b></a> ${c.linked ? '<span class="chip gray" style="font-size:10px">PMS</span>' : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
       <td class="small">${c.main ? `<b>${esc(c.main.name)}</b>` : '<span class="muted">없음</span>'}</td>
       <td style="text-align:center"><b>${c.equipment_count}</b>대${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
       <td>${c.equipment_count ? healthCell(c.health) : '<span class="small muted">장비 없음</span>'}</td>
@@ -847,7 +848,7 @@ async function pageCustomers(v, id) {
       || `<tr><td colspan="7" class="empty">${$("#cq").value.trim() ? `'${esc($("#cq").value.trim())}' 검색 결과가 없습니다.` : S.custScope === "main" ? `내가 정 담당인 고객이 아직 없습니다.<div style="margin-top:10px"><button class="btn sm primary" data-goscope="unassigned">정 담당 미지정 고객 보기</button> <button class="btn sm" data-goscope="all">전체 고객 보기</button></div>` : S.custScope === "unassigned" ? "모든 고객에 정 담당이 있습니다." : `고객이 없습니다.${can("customer.edit") ? '<div style="margin-top:10px"><button class="btn sm primary" data-gonew>＋ 신규 고객 등록</button></div>' : ""}`}</td></tr>`;
     $$("[data-goscope]", v).forEach((b) => b.onclick = () => $(`[data-sc="${b.dataset.goscope}"]`, v).click());
     $("[data-gonew]", v) && ($("[data-gonew]", v).onclick = () => $("#new-c").click());
-    $$("[data-c]", v).forEach((r) => r.onclick = (e) => { if (!e.target.closest("select,button")) location.hash = "#/customers/" + r.dataset.c; });
+    $$("[data-c]", v).forEach((r) => r.onclick = (e) => { if (!e.target.closest("select,button,a")) location.hash = "#/customers/" + r.dataset.c; });
     $$("[data-as]", v).forEach((b) => b.onclick = (e) => busy(b, async () => {
       e.stopPropagation();
       try { await api(`customers/${b.dataset.as}/assign`, { method: "POST", body: { kind: b.dataset.k } }); toast(b.dataset.k === "none" ? "정 담당을 해제했습니다. 이 고객은 이제 부 사이트입니다." : "정 담당으로 지정했습니다.", "ok"); load(); }
@@ -1274,7 +1275,7 @@ async function pageSettings(v) {
     + `<div class="card" style="margin-bottom:16px"><h3>서버 점검</h3><div class="row">${chk(d.zip, "zip (PPT·엑셀)")}${chk(d.curl, "cURL (Claude)")}${chk(d.openssl, "openssl (암호화·메일)")}<span class="chip gray">PHP ${esc(d.php)}</span><span class="chip gray">업로드 한도 ${esc(d.upload_max)} / ${esc(d.post_max)}</span></div>
       <p class="small muted" style="margin-top:8px">대용량 로그(수십 MB)를 올리려면 호스팅 관리 화면에서 upload_max_filesize·post_max_size 를 늘려 주세요.</p></div>`
     + `<div class="card" style="margin-bottom:16px"><h3>무시 설정 항목</h3><p class="small muted" style="margin:0 0 8px">보고서 화면의 진단 항목에서 [무시]를 누르면 여기에 쌓입니다. 같은 장비의 이후 보고서(그리고 다시 분석하는 과거 보고서)에서 판정·점수에 자동으로 빠집니다.</p><div id="ign-list" class="small muted">불러오는 중…</div></div>`
-    + `<div class="row"><span class="small muted">SMTP 비밀번호, Microsoft 365 클라이언트 암호, API 키는 암호화해 DB(mrs_setting)에 저장합니다.</span><button class="btn primary right" id="st-save">저장</button></div>`;
+    + `<div class="row save-bar"><span class="small muted">SMTP 비밀번호, Microsoft 365 클라이언트 암호, API 키는 암호화해 저장합니다.</span><button class="btn primary right" id="st-save">설정 저장</button></div>`;
   const ignDraw = async () => {
     const rs = await api("ignore-rules"); const box = $("#ign-list", v); if (!box) return;
     box.className = ""; box.innerHTML = rs.length ? `<table class="t"><thead><tr><th>적용 범위</th><th>항목</th><th>사유</th><th>설정</th><th></th></tr></thead><tbody>${rs.map((r) => `<tr><td class="small">${r.equipment_id ? `${esc(r.customer_name)} · <b>${esc(r.equipment_name)}</b>` : '<span class="chip warning">모든 장비</span>'}</td>
@@ -1492,3 +1493,45 @@ async function buildStandalone() {
 }
 
 boot();
+
+// ───────────────────────── 접근성 보조 ─────────────────────────
+// 화면을 그린 뒤, 이름표가 없는 입력칸에 가까운 라벨·placeholder·title 로 이름을 붙입니다 (화면 읽기 프로그램용).
+// 바뀐 부분(새로 들어온 요소)만 살펴서, 큰 표를 다시 그릴 때도 느려지지 않게 합니다.
+let a11yId = 0;
+function a11yName(el) {
+  if (el.type === "radio" || el.type === "checkbox") {
+    const tr = el.closest("tr");
+    if (tr) for (const td of tr.cells) { if (td.contains(el)) continue; const t = td.innerText.trim(); if (t) return t.split("\n")[0]; }
+  }
+  let name = el.placeholder || el.title || "";
+  if (!name && el.tagName === "SELECT" && el.options.length) name = el.options[0].text.replace(/[…]$/, "");
+  const wrapLabel = el.parentElement && el.parentElement.previousElementSibling;
+  if (!name && wrapLabel && wrapLabel.tagName === "LABEL") name = wrapLabel.innerText.trim();
+  if (!name) { const td = el.closest("td"), tb = el.closest("table"); if (td && tb) { const th = tb.querySelectorAll("thead th")[td.cellIndex]; if (th) name = th.innerText.trim(); } }
+  return name;
+}
+function a11yFix(root) {
+  $$("input:not([type=hidden]), select, textarea", root).forEach((el) => {
+    if ((el.labels && el.labels.length) || el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) return;
+    const prev = el.previousElementSibling;
+    if (prev && prev.tagName === "LABEL" && !prev.htmlFor && !prev.querySelector("input,select,textarea")) { if (!el.id) el.id = "a11y-" + (++a11yId); prev.htmlFor = el.id; return; }
+    const name = a11yName(el); if (name) el.setAttribute("aria-label", name);
+  });
+  // 쪽 제목(h1) 바로 아래 카드 제목은 2단계로. 쪽 안에 h2 가 따로 있으면(보고서·고객 상세) 원래 단계를 그대로 둡니다
+  const main = $("#view");
+  if (main && !main.querySelector("h2")) $$("h3:not([aria-level])", main).forEach((h) => h.setAttribute("aria-level", "2"));
+  // 글자도 요소도 없는 머리칸에만 숨은 이름 (아이콘·체크박스가 든 머리칸은 건드리지 않음)
+  $$("th", root).forEach((th) => { if (!th.textContent.trim() && !th.children.length) th.insertAdjacentHTML("beforeend", '<span class="sr-only">작업</span>'); });
+  // 가로나 세로로 스크롤되는 영역은 키보드로도 스크롤할 수 있게
+  $$(".dash-risk, [style*='overflow:auto']", root).forEach((d) => {
+    const over = d.scrollHeight > d.clientHeight + 2 || d.scrollWidth > d.clientWidth + 2;
+    if (over && !d.hasAttribute("tabindex")) { d.tabIndex = 0; d.dataset.a11yScroll = "1"; d.setAttribute("role", "region"); d.setAttribute("aria-label", d.closest(".card")?.querySelector("h3")?.innerText || "목록"); }
+    else if (!over && d.dataset.a11yScroll) { d.removeAttribute("tabindex"); d.removeAttribute("role"); d.removeAttribute("aria-label"); delete d.dataset.a11yScroll; }
+  });
+}
+let a11yT = 0, a11yRoots = new Set();
+new MutationObserver((ms) => {
+  for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) a11yRoots.add(n.closest?.(".card, .modal, main, header, aside") || n);
+  clearTimeout(a11yT);
+  a11yT = setTimeout(() => { const roots = [...a11yRoots].filter((r) => r.isConnected); a11yRoots = new Set(); roots.filter((r) => !roots.some((o) => o !== r && o.contains(r))).forEach(a11yFix); }, 80);
+}).observe(document.body, { childList: true, subtree: true });

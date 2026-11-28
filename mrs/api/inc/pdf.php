@@ -50,7 +50,7 @@ class TtfFont {
     /* 글꼴에 없는 글자는 비슷한 글자로 바꿉니다 (폭 계산과 실제 출력이 같은 규칙을 씁니다) */
     function glyph($ch) {
         $cp = mb_ord($ch, 'UTF-8'); $g = $this->gid($cp);
-        if (!$g) { $sub = ['✔' => '●', '✓' => '●', '⚡' => '!', "\t" => ' '][$ch] ?? '?'; $cp = mb_ord($sub, 'UTF-8'); $g = $this->gid($cp) ?: $this->gid(63); }
+        if (!$g) { $sub = ['✔' => '●', '✓' => '●', '⚡' => '!', "\t" => ' '][$ch] ?? '?'; $cp = mb_ord($sub, 'UTF-8'); $g = $this->gid($cp); if (!$g) { $cp = 63; $g = $this->gid(63); } }
         return [$cp, $g];
     }
     function width($s) { $w = 0; foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) as $ch) { $w += $this->adv($this->glyph($ch)[1]); } return $w * 1000 / $this->upem; }

@@ -85,9 +85,9 @@ class PdfFlow {
         };
         $hc = $head ? $lay($head, true) : null;
         $headLines = $hc ? max(array_map(function ($c) { return count($c[0]); }, $hc)) : 0;
-        $drawHead = function () use ($hc, $headLines, $paint) { if ($hc) $paint($hc, true, false, 0, max(1, $headLines)); };
+        $drawHead = function () use (&$hc, $headLines, $paint) { if ($hc) $paint($hc, true, false, 0, max(1, $headLines)); };
         $room = function () use ($lh, $pad) { return (int)floor(($this->bottom - $this->y - 2 * $pad + 1) / $lh); };
-        $this->need(($head ? 2 : 1) * ($lh + 2 * $pad) + 4);
+        $this->need(($hc ? max(1, $headLines) * $lh + 2 * $pad : 0) + $lh + 2 * $pad + 4);
         $drawHead();
         $fresh = $this->bottom - $this->top - ($hc ? max(1, $headLines) * $lh + 2 * $pad : 0); // 새 페이지에서 쓸 수 있는 높이
         foreach ($rows as $k => $r) {
@@ -96,7 +96,7 @@ class PdfFlow {
             if ($n > $room() && $n * $lh + 2 * $pad <= $fresh) { $this->page(); $drawHead(); } // 다음 장에 통째로 들어가면 넘김
             while ($from < $n) {
                 $cnt = min($n - $from, $room());
-                if ($cnt < 1) { $this->page(); $drawHead(); continue; }
+                if ($cnt < 1) { $this->page(); $drawHead(); if ($room() < 1) { $hc = null; $this->page(); } continue; } // 머리줄만으로 한 장이 차면 머리줄 반복을 멈춤
                 $paint($cells, false, $k % 2 === 1, $from, $cnt); $from += $cnt;
                 if ($from < $n) { $this->page(); $drawHead(); }
             }
