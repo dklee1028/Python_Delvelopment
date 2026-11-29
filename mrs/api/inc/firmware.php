@@ -10,6 +10,8 @@ function fw_parse($txt) {
         if (preg_match('/^\s*([\w.\-]+)(?:::\*?)?>\s*(.*)$/', $l, $m)) { $host = $m[1]; $ctx = ''; $slot = null; $hdr = null; $spType = ''; $model = ''; continue; } // 새 명령어
         $t = trim($l);
         if ($t === '') { if ($ctx === 'disk') $model = ''; continue; }
+        if (preg_match('/^X-Netapp-asup-hostname:\s*(\S+)/i', $t, $m)) { $host = $m[1]; continue; } // AutoSupport 묶음: 장비 이름
+        if (strpos($t, '===== ASUP FILE:') === 0) { $ctx = ''; $slot = null; $hdr = null; $spType = ''; $model = ''; $node = ''; continue; }
         // storage disk show -fields ...firmware-revision... 표
         if (preg_match('/^disk\s+.*firmware-revision/i', $t)) { $hdr = preg_split('/\s+/', strtolower($t)); continue; }
         if ($hdr) {
@@ -28,8 +30,8 @@ function fw_parse($txt) {
         // sysconfig -a 디스크 목록: "0a.00.0 : NETAPP   X306_HJUPI02TSSM NA02 1847.7GB ..."
         if (preg_match('/^\S+\s*:\s*NETAPP\s+(\S+)\s+(\S+)\s+[\d.]+\s*[GTM]B/i', $t, $m)) { fw_disk($fw, $m[1], $m[2]); continue; }
         if ($ctx === 'disk' && preg_match('/^Model:\s*(\S+)/i', $t, $m)) { $model = $m[1]; continue; }
-        if (!preg_match('/^Firmware\s+(?:rev(?:ision)?|version)\s*:?\s*(\S+)/i', $t, $m)) continue;
-        $v = $m[1];
+        if (!preg_match('/^(?:Running\s+)?Firmware\s*(?:rev(?:ision)?|version)?\s*:\s*(\S.*)$/i', $t, $m)) continue;
+        $v = mb_substr(trim($m[1]), 0, 40);
         if ($ctx === 'sp') { $n = $node ?: $host; $fw['sp'][$n] = ['node' => $n, 'type' => $spType ?: 'SP', 'version' => $v]; }
         elseif ($ctx === 'disk' && $model) fw_disk($fw, $model, $v);
         elseif ($ctx === 'fcp') $fw['adapters'][($node ?: $host) . '|fc ' . $fcp] = ['node' => $node ?: $host, 'name' => 'FC ' . $fcp, 'desc' => 'FC adapter ' . $fcp, 'fw' => $v];

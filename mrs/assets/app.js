@@ -501,7 +501,7 @@ async function pageNew(v) {
           <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b></label>
           <div class="small muted">S/N ${esc(e.serial || "-")} · OS ${esc(e.os_version || "-")}${e.exclude_vols ? ` · 보고서 제외: ${esc(e.exclude_vols)}` : ""}</div>
           <div class="small" style="margin-top:6px">${perfLine(e.last_perf)}${W.type !== "special" && e.last_perf ? ' <span class="muted">(성능 아카이브는 특별점검 보고서에만 들어갑니다)</span>' : ""}</div>
-          ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
+          ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · AutoSupport · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
           <div style="max-height:190px;overflow:auto;margin-top:8px">${logs.filter((l) => l.equipment_id === e.id).map(logRow).join("") || '<div class="small muted">이 장비의 로그가 없습니다.</div>'}</div></div>`).join("") || '<div class="card empty">장비가 없습니다. 장비를 추가하세요.</div>'}</div>
       ${unassigned.length ? `<div class="card" style="margin-top:14px"><h3>장비가 지정되지 않은 로그 ${unassigned.length}건</h3><p class="small muted">예전에 장비 없이 올린 로그는 보고서에 쓰지 않습니다. [장비 · 로그 보관함]에서 장비를 지정하면 여기 장비 칸에 나타납니다.</p>
         ${unassigned.slice(0, 10).map((l) => `<div class="file-row"><b class="grow small">${esc(l.original_name)}</b><span class="small muted">${dt(l.collected_at)}</span></div>`).join("")}</div>` : ""}`;
@@ -1102,11 +1102,42 @@ function serialCheck(log, c) {
     $("#sc-upd", d) && ($("#sc-upd", d).onclick = (e) => busy(e.target, async () => { await api(`equipment/${c.equipment_id}/serial`, { method: "POST", body: { serial: c.log_serial } }); d.remove(); toast("장비 시리얼을 갱신했습니다.", "ok"); done(); }));
   });
 }
-// 장비 칸에 넣은 파일: perf_archive.7z 는 성능 분석으로, 나머지는 그 장비의 로그로 보관
+// AutoSupport(body.7z): 브라우저에서 풀어 점검에 쓰는 파일만 텍스트로 묶음 (AutoSupport 가 아니면 isAsup=false)
+function extractAsup(file, onProg) {
+  return new Promise((ok, no) => {
+    let w; try { w = new Worker("assets/asup_worker.js"); } catch (e) { return no(e); }
+    w.onmessage = (ev) => { const d = ev.data || {}; if (d.type === "progress") onProg(d.stage); else if (d.type === "done") { w.terminate(); ok(d); } else if (d.type === "error") { w.terminate(); no(new Error(d.message)); } };
+    w.onerror = (e) => { w.terminate(); no(new Error(e.message || "압축 해제 프로그램을 불러오지 못했습니다.")); };
+    w.postMessage({ file });
+  });
+}
+// AutoSupport 헤더의 생성 시각 "Sun Nov 29 00:26:54 +0900 2026" → 이 PC 시각 "2026-11-29T00:26"
+function asupTime(g) {
+  const m = String(g || "").match(/^\w+\s+(\w+)\s+(\d+)\s+([\d:]+)\s+([+-]\d{4})\s+(\d{4})$/); if (!m) return "";
+  const d = new Date(`${m[1]} ${m[2]} ${m[5]} ${m[3]} GMT${m[4]}`); if (isNaN(d)) return "";
+  return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+}
+// 장비 칸에 넣은 파일: AutoSupport(body.7z)는 로그로, perf_archive.7z 는 성능 분석으로, 나머지는 그 장비의 로그로 보관
 async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
-  const perf = files.filter(isPerfFile), logs = files.filter((f) => !isPerfFile(f));
   const row = (name, msg) => `<div class="file-row">${SPIN}<b class="grow small">${esc(name)}</b><span class="small muted">${esc(msg)}</span></div>`;
+  const z7 = files.filter(isPerfFile), asups = [];
+  for (const f of z7) if (/\.7z$/i.test(f.name) && f.size <= 300 * 1048576) {
+    box.innerHTML = row(f.name, "AutoSupport 파일인지 확인 중…");
+    try { const r = await extractAsup(f, (st) => { box.innerHTML = row(f.name, "AutoSupport 푸는 중 · " + st); }); if (r.isAsup) asups.push({ f, r }); }
+    catch (e) { if (/body|asup/i.test(f.name)) throw new Error(`${f.name}: AutoSupport 파일을 풀지 못했습니다. ${e.message}`); }
+  }
+  const perf = z7.filter((f) => !asups.some((a) => a.f === f)), logs = files.filter((f) => !isPerfFile(f));
   const done = { logs: [], perf: [] };
+  for (const { f, r } of asups) { // 장비·생성 시각별 로그로 보관 (시각은 AutoSupport 헤더 기준)
+    const H = r.header || {}, at = asupTime(H.generated) || collectedAt;
+    const name = `ASUP_${(H.hostname || "node").replace(/[^\w.-]/g, "_")}_${(at || nowLocal()).replace(/[-:T]/g, "").slice(0, 12)}.txt`;
+    box.innerHTML = row(f.name, "AutoSupport 분석 중…");
+    const fd = new FormData(); fd.append("files", new File([r.text], name, { type: "text/plain" })); fd.append("equipment_id", eid); if (at) fd.append("collected_at", at);
+    fd.append("note", [note, `AutoSupport ${f.name}${H.subject ? " · " + H.subject : ""}`].filter(Boolean).join(" · ").slice(0, 480));
+    const up = await api(`customers/${cid}/logs`, { method: "POST", form: fd });
+    for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
+    done.logs.push(...up); toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
+  }
   if (logs.length) {
     box.innerHTML = row(logs.map((f) => f.name).join(", "), "로그 분석 중…");
     const fd = new FormData(); logs.forEach((f) => fd.append("files", f)); fd.append("equipment_id", eid); if (collectedAt) fd.append("collected_at", collectedAt); if (note) fd.append("note", note);
@@ -1179,7 +1210,7 @@ async function pageLogs(v, cid) {
       <div class="small" style="margin-top:6px">${e.last_log ? `최근 로그 ${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</div>
       <div class="small" style="margin-top:4px">${perfLine(e.last_perf)}</div>
       <div class="row small" style="margin-top:4px;gap:6px;flex-wrap:wrap"><span class="muted">관리 IP</span><b class="mono">${esc(e.mgmt_host || (e.access || {}).cluster_mgmt || "-")}</b>${up && !e.disposed ? `<a class="btn sm right" href="#/collect/${cid}.${e.id}">📥 오프라인 수집</a>` : ""}</div>
-      ${up && !e.disposed ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:16px"><b>📥 ${esc(e.name)} 의 로그 · perf_archive.7z 를 여기로</b><div class="small muted">로그(.txt .log .zip .gz)는 로그 보관함에, perf_archive.7z 는 성능 분석으로 들어갑니다 · 아카이브 원본은 90일 뒤 자동 삭제</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}</div>`).join("") || '<div class="card empty">장비가 없습니다. [고객 · 전산담당자]에서 장비를 먼저 등록하세요.</div>'}</div>
+      ${up && !e.disposed ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:16px"><b>📥 ${esc(e.name)} 의 로그 · AutoSupport(body.7z) · perf_archive.7z 를 여기로</b><div class="small muted">로그(.txt .log .zip .gz)와 AutoSupport(body.7z)는 로그 보관함에, perf_archive.7z 는 성능 분석으로 들어갑니다 · 아카이브 원본은 90일 뒤 자동 삭제</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}</div>`).join("") || '<div class="card empty">장비가 없습니다. [고객 · 전산담당자]에서 장비를 먼저 등록하세요.</div>'}</div>
   <div class="card" style="margin-top:16px"><h3>📈 성능 아카이브 (perf_archive)</h3><div id="pl"></div></div>
   <div class="card" style="margin-top:16px"><h3>로그 타임라인</h3><div id="tl"></div></div>`;
   $("#lc").onchange = () => location.hash = "#/logs/" + $("#lc").value;
@@ -1606,7 +1637,7 @@ async function pageCollect(v, arg) {
     <div class="card"><h3>2. 출력 · 파일 넣기</h3>
       <div class="grid g2"><div><label class="f">수집 시점</label><input type="datetime-local" id="col-at" value="${nowLocal()}"></div></div>
       <label class="f">명령어 출력 붙여넣기</label><textarea id="col-tx" placeholder="cluster1::> system node show ... 처럼 프롬프트가 포함된 출력 전체를 붙여 넣으세요" style="min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
-      <div class="drop" id="col-drop" style="margin-top:10px;padding:14px"><b>📎 저장한 로그 파일 · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭 (.txt .log .zip .gz .7z)</div><input type="file" multiple hidden></div>
+      <div class="drop" id="col-drop" style="margin-top:10px;padding:14px"><b>📎 저장한 로그 파일 · AutoSupport(body.7z) · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭 (.txt .log .zip .gz .7z)</div><input type="file" multiple hidden></div>
       <div id="col-files" class="small" style="margin-top:6px"></div>
       <div class="foot"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
   </div>

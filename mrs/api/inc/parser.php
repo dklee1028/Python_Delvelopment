@@ -4,7 +4,7 @@
    디스크·HA·포트 상태, 이벤트 로그를 추출합니다. 알 수 없는 형식이라도 오류 키워드 스캔은 항상 수행합니다. */
 
 const P_SIZE = '\d+(?:\.\d+)?\s?[KMGTP]?B';
-const P_DISK = '(?:\d+\.\d+\.\d+|\d[a-z]\.\d+(?:\.\d+)?|[\w-]+:\d[a-z]\.\d+)';
+const P_DISK = '(?:\d+\.\d+\.\d+|\d+[a-z]\.\d+(?:\.\d+)?|[\w-]+:\d+[a-z]\.\d+)';
 
 function to_gb($s) {
     if (!preg_match('/^\s*(\d+(?:\.\d+)?)\s?([KMGTP]?B)\s*$/i', $s, $m)) return 0.0;
@@ -231,7 +231,26 @@ function parse_text($txt) {
     elseif (preg_match('/^\s*[\w.\-]+\*?>\s/m', $txt)) $res['os_mode'] = '7mode';
     $res['hw_hits'] = hw_scan($allLines);
     $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
+    if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
     return $res;
+}
+/* AutoSupport 묶음(브라우저에서 body.7z 를 풀어 만든 텍스트): 헤더의 장비 정보를 우선 사용 */
+function asup_header($txt) {
+    $h = []; if (preg_match_all('/^X-Netapp-asup-([\w-]+):\s*(.*)$/mi', $txt, $m, PREG_SET_ORDER)) foreach ($m as $x) $h[strtolower($x[1])] = trim($x[2]);
+    return $h;
+}
+function asup_apply(&$res, $txt) {
+    $h = asup_header($txt); if (!$h) return;
+    $sys = (array)$res['system'];
+    if (!empty($h['serial-num'])) $sys['serial'] = $h['serial-num']; // HA 상대 시리얼이 섞이지 않게 이 장비 시리얼만
+    if (!empty($h['hostname'])) $sys['hostname'] = $h['hostname'];
+    if (!empty($h['model-name'])) $sys['model'] = $h['model-name'];
+    if (!empty($h['os-version']) && preg_match('/NetApp Release\s+([0-9][\w.]*)(\s+7-Mode)?/i', $h['os-version'], $v)) $sys['os_version'] = $v[1] . (!empty($v[2]) ? ' 7-Mode' : '');
+    $res['system'] = $sys;
+    if (isset($h['clustered'])) $res['os_mode'] = strtolower($h['clustered']) === 'true' ? 'cdot' : '7mode';
+    $res['autosupport'] = true;
+    $res['asup'] = ['hostname' => $h['hostname'] ?? '', 'serial' => $h['serial-num'] ?? '', 'model' => $h['model-name'] ?? '', 'os' => $h['os-version'] ?? '', 'generated' => $h['generated-on'] ?? '',
+        'subject' => $h['subject'] ?? '', 'cluster' => $h['cluster-name'] ?? '', 'partner' => $h['partner-hostname'] ?? '', 'type' => $h['payload-type'] ?? ''];
 }
 /* 육안 점검과 연결되는 하드웨어 이상 문구 찾기 (PSU·팬·배터리·SFP·케이블·캐시·컨트롤러) */
 const HW_PATTERNS = [
@@ -273,6 +292,7 @@ function merge_parsed($list) {
         foreach ((array)($p['hw_hits'] ?? []) as $k => $v) $out['hw_hits'][$k] = array_slice(array_merge($out['hw_hits'][$k] ?? [], $v), 0, 3);
         if (!empty($p['os_mode'])) $out['os_mode'] = $p['os_mode'];
         if (!empty($p['util'])) $out['util'] = util_merge($out['util'] ?? null, $p['util']);
+        if (!empty($p['asup'])) $out['asup'] = $p['asup'];
         if (!empty($p['fw'])) $out['fw'] = fw_merge($out['fw'] ?? null, (array)$p['fw']);
         if (!empty($p['access'])) $out['access'] = array_merge($out['access'] ?? [], array_filter($p['access']));
     }

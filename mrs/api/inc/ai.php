@@ -31,6 +31,7 @@ function ai_payload($type, $sub, $customer, $eqs, $extra) {
         $slim[] = [
             'system' => $e['label'] ?? '', 'model' => $e['model'] ?? '', 'os_version' => $e['os_version'] ?? '',
             'analysis' => ['status' => $a['status'] ?? null, 'score' => $a['score'] ?? null, 'findings' => $a['findings'] ?? [], 'capacity' => $a['capacity'] ?? null],
+            'autosupport_header' => $p['asup'] ?? null, // AutoSupport(body.7z)에서 읽은 경우: 호스트·모델·생성 시각·주제
             'os_version_risk_list' => $a['os_risk'] ?? null, // 내장 OS 버전 위험 목록에서 이 버전에 해당하는 줄 (verified=false 는 근거 확인 필요)
             'aggregates' => array_map(function ($x) { return array_intersect_key($x, array_flip(['node', 'name', 'pct', 'total_gb', 'avail_gb'])); }, array_slice($p['aggregates'] ?? [], 0, 10)),
             'top_volumes' => array_map(function ($x) { return array_intersect_key($x, array_flip(['name', 'pct', 'inode_pct'])); }, array_slice($p['volumes'] ?? [], 0, 10)),
