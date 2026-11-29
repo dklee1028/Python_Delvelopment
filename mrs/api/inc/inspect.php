@@ -24,7 +24,7 @@ function inspect_due_map($ids = null) {
     $rows = all("SELECT c.id, c.name, c.inspect_cycle, c.created_at,
         (SELECT MAX(r.inspection_date) FROM mrs_report r WHERE r.customer_id=c.id AND r.report_type='regular' AND r.status IN ('completed','sent')) last,
         (SELECT r.id FROM mrs_report r WHERE r.customer_id=c.id AND r.report_type='regular' AND r.status NOT IN ('completed','sent') ORDER BY r.id DESC LIMIT 1) prog
-        FROM mrs_customer c WHERE c.inspect_cycle>0$w");
+        FROM mrs_customer c WHERE c.inspect_cycle>0 AND (c.contract_ended_at IS NULL OR c.contract_ended_at='')$w"); // 계약 종료 고객은 빼고
     $today = new DateTime('today'); $ym = $today->format('Y-m'); $out = [];
     foreach ($rows as $r) {
         $cy = inspect_cycle($r['inspect_cycle']); if (!$cy) continue;

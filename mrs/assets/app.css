@@ -451,3 +451,4 @@ main.content:focus { outline: none; }
 .due { font-variant-numeric: tabular-nums; font-weight: 600; } .due-overdue, .t-red { color: var(--red-t); } .due-soon { color: var(--amber-t); }
 .insp-kpi { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-end; } .insp-kpi b { font-size: 22px; margin-right: 2px; }
 .insp-kpi .grow { min-width: 200px; } .insp-bar { height: 8px; background: var(--soft); overflow: hidden; margin-top: 6px; } .insp-bar span { display: block; height: 100%; background: var(--green); }
+.appr-card { border-left: 3px solid var(--amber); }

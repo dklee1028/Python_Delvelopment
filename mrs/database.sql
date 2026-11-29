@@ -1,17 +1,17 @@
--- MRS 테이블 참고용 DDL (MariaDB, 스키마 v6). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
+-- MRS 테이블 참고용 DDL (MariaDB, 스키마 v7). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
 -- 기존 pms_ 테이블은 건드리지 않고 mrs_ 테이블만 추가합니다.
 -- v1 에서 올릴 때 자동으로 추가되는 열: mrs_equipment(disposed_at, dispose_note), mrs_log_file(status, n_crit, n_warn)
 -- v2 에서 올릴 때 자동으로 추가: mrs_user(leader_id), mrs_equipment(exclude_vols), mrs_report(include_perf), mrs_perf_archive 테이블
 -- v3 에서 올릴 때 자동으로 추가: mrs_equipment(mgmt_host, access_info)
 -- v4 에서 올릴 때 자동으로 추가: mrs_user(dept_id, pw_due_at), mrs_dept · mrs_ignore_rule 테이블
--- v5 에서 올릴 때 자동으로 추가: mrs_report(revision, revision_note), mrs_customer(ai_off, inspect_cycle), mrs_report_revision 테이블
+-- v5 에서 올릴 때 자동으로 추가: mrs_report(revision, revision_note, approved_by, approved_at, approval_reminded_at), mrs_customer(ai_off, inspect_cycle, contract_ended_at, contract_end_note, raw_purged_at), mrs_report_revision 테이블
 
 CREATE TABLE IF NOT EXISTS mrs_user (id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE, full_name VARCHAR(100), email VARCHAR(200), phone VARCHAR(50),
         title VARCHAR(50), password_hash VARCHAR(255) NOT NULL, role VARCHAR(20) NOT NULL DEFAULT 'engineer', permissions TEXT, is_active INT NOT NULL DEFAULT 1,
         leader_id INT, dept_id INT, pw_due_at VARCHAR(19), must_change_pw INT NOT NULL DEFAULT 0, fail_count INT NOT NULL DEFAULT 0, locked_until VARCHAR(19), last_login_at VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_customer (id INT AUTO_INCREMENT PRIMARY KEY, legacy_customer_id VARCHAR(64), name VARCHAR(200) NOT NULL, address VARCHAR(500), site VARCHAR(200),
-        memo TEXT, created_at VARCHAR(19), updated_at VARCHAR(19), ai_off INT NOT NULL DEFAULT 0, inspect_cycle INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        memo TEXT, created_at VARCHAR(19), updated_at VARCHAR(19), ai_off INT NOT NULL DEFAULT 0, inspect_cycle INT NOT NULL DEFAULT 0, contract_ended_at VARCHAR(19), contract_end_note VARCHAR(500), raw_purged_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_customer_contact (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, department VARCHAR(100), position VARCHAR(100),
         email VARCHAR(200), phone VARCHAR(50), receive_reports INT NOT NULL DEFAULT 1, is_primary INT NOT NULL DEFAULT 0, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_template (id INT AUTO_INCREMENT PRIMARY KE
 CREATE TABLE IF NOT EXISTS mrs_report (id INT AUTO_INCREMENT PRIMARY KEY, report_no VARCHAR(40) NOT NULL UNIQUE, customer_id INT NOT NULL, report_type VARCHAR(30), work_subtype VARCHAR(30),
         template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), service_codes TEXT,
         analysis MEDIUMTEXT, plan MEDIUMTEXT, ai_advice TEXT, ai_model VARCHAR(60), ai_generated_at VARCHAR(19), diagnosis TEXT, diagnosis_reviewed INT NOT NULL DEFAULT 0,
-        visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
+        visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
         created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_equipment (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util', 'backup', 'inspect'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util', 'backup', 'inspect', 'approval', 'retention'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -51,11 +51,13 @@ $in = json_decode($raw, true) ?: [];
 $path = trim((string)($_GET['p'] ?? ''), '/');
 if ($path !== 'health') perf_cleanup(); // 보관 기한 지난 성능 아카이브 원본 자동 삭제 (6시간에 한 번)
 // 매달 5일 이후 첫 요청: 응답을 먼저 보낸 뒤 월간 백업을 만들어 관리자 메일로 보냅니다 (cron 없이)
-// 하루 첫 요청: 정기점검 예정 7일 전·기한 초과 알림 메일
-if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due())) register_shutdown_function(function () {
+// 하루 첫 요청: 정기점검 예정 7일 전·기한 초과 알림, 하루 넘은 승인 대기 알림 메일
+if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due() || approval_remind_due() || retention_remind_due())) register_shutdown_function(function () {
     while (ob_get_level()) @ob_end_flush(); @flush(); if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
     @ignore_user_abort(true); @set_time_limit(600);
     try { inspect_remind_run(); } catch (Throwable $e) { error_log('MRS 점검 알림 실패: ' . $e->getMessage()); }
+    try { approval_remind_run(); } catch (Throwable $e) { error_log('MRS 승인 알림 실패: ' . $e->getMessage()); }
+    try { retention_remind_run(); } catch (Throwable $e) { error_log('MRS 자료 정리 알림 실패: ' . $e->getMessage()); }
     backup_monthly_run();
 });
 
@@ -106,11 +108,50 @@ route('POST', 'auth/login', function () use ($in) {
         if ($u) { $fc = (int)$u['fail_count'] + 1; upd('mrs_user', ['fail_count' => $fc >= 5 ? 0 : $fc, 'locked_until' => $fc >= 5 ? date('Y-m-d H:i:s', time() + 600) : null], $u['id']); }
         fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401);
     }
-    session_regenerate_id(true);
+    upd('mrs_user', ['fail_count' => 0, 'locked_until' => null], $u['id']);
+    // 2단계 인증: 메일 발송이 설정되어 있고 이메일이 있는 계정은 로그인할 때마다 메일로 6자리 코드를 확인합니다.
+    // 메일 설정이 없거나 이메일이 없는 계정은 잠기지 않도록 비밀번호만으로 들어오고 화면에 경고를 띄웁니다.
+    $otpOff = !mail_ready() ? 'mail' : (!filter_var($u['email'], FILTER_VALIDATE_EMAIL) ? 'email' : '');
+    if (!$otpOff) {
+        try { otp_send($u); session_regenerate_id(true); out(['otp_required' => true, 'email' => otp_mask_email($u['email'])]); }
+        catch (Throwable $e) { error_log('MRS 로그인 코드 메일 실패: ' . $e->getMessage()); $otpOff = 'send'; audit('login.otp_mail_failed', $u['username']); }
+    }
+    login_finish($u, $otpOff);
+});
+function otp_mask_email($e) { [$a, $d] = explode('@', $e, 2) + ['', '']; return mb_substr($a, 0, 2) . str_repeat('*', max(1, mb_strlen($a) - 2)) . '@' . $d; }
+function otp_send($u) {
+    $code = (string)random_int(100000, 999999);
+    $_SESSION['otp'] = ['uid' => (int)$u['id'], 'hash' => hash('sha256', $code . session_id_salt()), 'exp' => time() + 300, 'tries' => 0, 'sent' => time()];
+    $company = conf('company_name') ?: 'MRS';
+    $text = "MRS 로그인 인증 코드: $code\n\n5분 안에 로그인 화면에 입력하세요. 직접 로그인하지 않았다면 비밀번호가 새었을 수 있으니 바로 비밀번호를 바꾸고 관리자에게 알려 주세요.";
+    mail_send([$u['email']], [], "[$company] MRS 로그인 인증 코드 $code", $text, nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')), []);
+}
+function session_id_salt() { if (empty($_SESSION['otp_salt'])) $_SESSION['otp_salt'] = bin2hex(random_bytes(16)); return $_SESSION['otp_salt']; }
+function login_finish($u, $otpOff = '') {
+    unset($_SESSION['otp']); session_regenerate_id(true);
     $_SESSION['uid'] = (int)$u['id']; $_SESSION['seen'] = time();
     upd('mrs_user', ['last_login_at' => now(), 'fail_count' => 0, 'locked_until' => null], $u['id']);
-    audit('login');
-    out(user_out(one("SELECT * FROM mrs_user WHERE id=?", [$u['id']])));
+    audit('login', '', $otpOff ? '2단계 인증 없음 (' . $otpOff . ')' : '메일 인증 코드 확인');
+    out(user_out(one("SELECT * FROM mrs_user WHERE id=?", [$u['id']])) + ['otp_off' => $otpOff]);
+}
+route('POST', 'auth/otp', function () use ($in) {
+    $o = $_SESSION['otp'] ?? null; if (!$o) fail('로그인을 처음부터 다시 해 주세요.', 401);
+    if (time() > $o['exp']) { unset($_SESSION['otp']); fail('인증 코드가 만료되었습니다. 다시 로그인하세요.', 401); }
+    $code = preg_replace('/\D/', '', (string)($in['code'] ?? ''));
+    if (!hash_equals($o['hash'], hash('sha256', $code . session_id_salt()))) {
+        $_SESSION['otp']['tries']++;
+        if ($_SESSION['otp']['tries'] >= 5) { unset($_SESSION['otp']); audit('login.otp_fail', (string)$o['uid']); fail('인증 코드를 5번 틀렸습니다. 다시 로그인하세요.', 401); }
+        fail('인증 코드가 맞지 않습니다. (' . (5 - $_SESSION['otp']['tries']) . '번 남음)', 400);
+    }
+    $u = one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [$o['uid']]); if (!$u) fail('로그인을 처음부터 다시 해 주세요.', 401);
+    login_finish($u);
+});
+route('POST', 'auth/otp-resend', function () {
+    $o = $_SESSION['otp'] ?? null; if (!$o) fail('로그인을 처음부터 다시 해 주세요.', 401);
+    if (time() - $o['sent'] < 60) fail('1분 뒤에 다시 보낼 수 있습니다.', 429);
+    $u = one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [$o['uid']]); if (!$u) fail('로그인을 처음부터 다시 해 주세요.', 401);
+    try { otp_send($u); } catch (Throwable $e) { fail('인증 코드 메일을 보내지 못했습니다. 잠시 뒤 다시 로그인하세요.', 503); }
+    out(['ok' => true]);
 });
 route('POST', 'auth/logout', function () { $_SESSION = []; session_destroy(); out(['ok' => true]); });
 const PW_DAYS = 90; // 비밀번호 변경 주기 (3개월)
@@ -386,7 +427,7 @@ function log_stat_fill($where = '1=1', $p = []) {
 function customer_out($cid, $detail = false) {
     $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     [$main, $subs] = cust_assign($cid); $uid = (int)(me()['id'] ?? 0);
-    $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null,
+    $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null, 'ended' => retention_info($c),
         'main' => $main, 'subs' => $subs, 'my_role' => $main && $main['id'] === $uid ? 'main' : 'sub', // 정이 아니면 모두 부
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
@@ -408,6 +449,7 @@ route('GET', 'customers', function () {
     elseif ($scope === 'team') { $ids = visible_user_ids($u); if ($ids !== null) { $w[] = "c.id IN (SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id IN (" . implode(',', $ids) . "))"; } }
     elseif ($scope === 'unassigned') $w[] = "c.id NOT IN (SELECT customer_id FROM mrs_customer_assign WHERE kind='main')"; // 정 담당이 아무도 없는 사이트 (관리자·팀장이 지정용으로 봅니다)
     elseif (preg_match('/^user:(\d+)$/', $scope, $m)) { $w[] = "c.id IN (SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?)"; $p[] = (int)$m[1]; }
+    $w[] = $scope === 'ended' ? "c.contract_ended_at IS NOT NULL AND c.contract_ended_at<>''" : "(c.contract_ended_at IS NULL OR c.contract_ended_at='')"; // 계약 종료 고객은 [계약 종료] 탭에서만
     $rows = all("SELECT c.* FROM mrs_customer c" . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . " ORDER BY c.name", $p);
     log_stat_fill();
     $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
@@ -432,7 +474,7 @@ route('GET', 'customers', function () {
             'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
             'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
-            'inspect' => $due[(int)$c['id']] ?? null];
+            'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c)];
     }, $rows));
 });
 route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
@@ -457,6 +499,21 @@ route('POST', 'customers', function () use ($in) {
     audit('customer.create', $d['name']); out(customer_out($id, true));
 });
 route('PUT', 'customers/(\d+)', function ($id) use ($in) { need('customer.edit'); customer_out($id); $d = cust_data($in); upd('mrs_customer', $d + ['updated_at' => now()], $id); audit('customer.update', $d['name']); out(customer_out($id, true)); });
+/* 계약 종료 표시 / 되돌리기 */
+route('POST', 'customers/(\d+)/contract', function ($id) use ($in) {
+    need('customer.edit'); $c = customer_out($id); $end = b($in['ended'] ?? false);
+    upd('mrs_customer', $end ? ['contract_ended_at' => (s($in['date'] ?? '', 10) ?: today()) . ' 00:00:00', 'contract_end_note' => s($in['note'] ?? '', 500), 'updated_at' => now()]
+        : ['contract_ended_at' => null, 'contract_end_note' => null, 'updated_at' => now()], $id);
+    audit($end ? 'customer.contract_end' : 'customer.contract_resume', $c['name'], $end ? s($in['note'] ?? '', 500) : ''); out(customer_out($id));
+});
+/* 종료 3년 지난 고객의 로그·성능 원본 정리 (관리자, 보고서는 남김) */
+route('POST', 'customers/(\d+)/purge-raw', function ($id) {
+    $me = need('customer.edit'); if (!is_admin_u($me)) fail('원본 정리는 관리자만 할 수 있습니다.', 403);
+    $c = one("SELECT * FROM mrs_customer WHERE id=?", [$id]); $info = $c ? retention_info($c) : null;
+    if (!$info) fail('계약 종료로 표시된 고객만 정리할 수 있습니다.');
+    if (!$info['purge_due']) fail("계약 종료 후 " . RETAIN_YEARS . "년이 지난 {$info['purge_from']}부터 정리할 수 있습니다." . ($info['purged_at'] ? ' (이미 정리됨)' : ''));
+    $r = retention_purge((int)$id); audit('customer.purge_raw', $c['name'], "{$r['files']}개 · {$r['mb']}MB"); out($r + ['customer' => customer_out($id)]);
+});
 route('DELETE', 'customers/(\d+)', function ($id) {
     need('customer.edit'); $c = customer_out($id);
     if ($c['report_count']) fail('보고서가 있는 고객은 삭제할 수 없습니다. 보고서를 먼저 삭제하세요.');
@@ -539,7 +596,7 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     if (!$eqRow) fail('해당 고객의 장비가 아닙니다.');
     if ($eqRow['disposed_at']) fail('파기된 장비에는 로그를 올릴 수 없습니다.');
     $ts = strtotime((string)($_POST['collected_at'] ?? '')) ?: time(); $when = date('Y-m-d H:i:s', $ts);
-    $note = s($_POST['note'] ?? '', 500); $eqs = all("SELECT id, name, serial FROM mrs_equipment WHERE customer_id=?", [$cid]); $ids = []; $warn = [];
+    $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = [];
     protect_dir(data_dir() . '/logs');
     foreach ($files as $f) {
         if ($f['error'] !== UPLOAD_ERR_OK) fail($f['name'] . ': ' . upload_err($f['error']));
@@ -547,11 +604,9 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
         $data = (string)file_get_contents($f['tmp_name']);
         $parsed = parse_file($f['name'], $data); $sys = (array)$parsed['system'];
         $target = $eid;
-        // 로그의 시리얼이 다른 장비와 맞으면 경고 (잘못 넣은 경우 알려 주기)
-        $ser = explode(' / ', $sys['serial'] ?? '')[0];
-        if ($ser && $eqRow['serial'] && strpos((string)$eqRow['serial'], $ser) === false) {
-            foreach ($eqs as $c) if ((int)$c['id'] !== $eid && $c['serial'] && strpos((string)$c['serial'], $ser) !== false) { $warn[] = "{$f['name']}: 로그 시리얼($ser)이 '{$c['name']}' 장비와 일치합니다. 장비를 다시 확인하세요."; break; }
-        }
+        // 로그 시리얼이 고른 장비와 다르면: 같은 시리얼을 가진 다른 장비(다른 고객 포함)를 찾아 옮기기를 권하고, 없으면 시리얼 갱신을 권합니다
+        $ser = explode(' / ', $sys['serial'] ?? '')[0]; $sc = serial_check($ser, $eqRow);
+        if (!$eqRow['serial'] && $ser) { upd('mrs_equipment', ['serial' => mb_substr($sys['serial'], 0, 200), 'updated_at' => now()], $eid); $eqRow['serial'] = $sys['serial']; } // 비어 있으면 로그 값으로 채움
         $rel = "logs/c$cid/" . ($target ? "e$target" : 'unassigned') . '/' . date('Ymd_His', $ts);
         $dir = data_dir() . '/' . $rel; if (!is_dir($dir)) mkdir($dir, 0755, true);
         $name = safe_name($f['name']); $k = 1; $base = $name;
@@ -560,14 +615,22 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
         $ids[] = ins('mrs_log_file', ['customer_id' => (int)$cid, 'equipment_id' => $target, 'collected_at' => $when, 'original_name' => mb_substr($f['name'], 0, 300), 'stored_path' => "$rel/$name",
             'size_bytes' => strlen($data), 'sha256' => hash('sha256', $data), 'parsed' => je($parsed), 'note' => $note, 'uploaded_by' => me()['id'], 'created_at' => now(), 'updated_at' => now()]);
         log_stat_fill('id=?', [end($ids)]);
+        if ($sc) { $chk[end($ids)] = $sc + ['file' => $f['name']]; $warn[] = "{$f['name']}: 로그 시리얼($ser)이 고른 장비 '{$eqRow['name']}'의 시리얼과 다릅니다."; }
         if (!empty($parsed['access'])) eq_access_fill($target, $parsed['access']);
     }
     audit('log.upload', $cust['name'], implode(', ', array_column($files, 'name')));
     $names = eq_names($cid);
-    $res = array_map(function ($id) use ($names) { return log_out(one("SELECT * FROM mrs_log_file WHERE id=?", [$id]), $names); }, $ids);
+    $res = array_map(function ($id) use ($names, $chk) { return log_out(one("SELECT * FROM mrs_log_file WHERE id=?", [$id]), $names) + (isset($chk[$id]) ? ['serial_check' => $chk[$id]] : []); }, $ids);
     if ($warn && $res) $res[0]['warnings'] = $warn;
     out($res);
 });
+function serial_check($ser, $eq) {
+    if (!$ser || !$eq['serial'] || strpos((string)$eq['serial'], $ser) !== false) return null;
+    $like = '%' . str_replace(['%', '_', '\\'], '', $ser) . '%'; // 시리얼은 영문·숫자라 LIKE 특수문자는 뺍니다
+    $m = one("SELECT e.id, e.name, e.serial, e.customer_id, c.name cname FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id WHERE e.id<>? AND e.disposed_at IS NULL AND e.serial LIKE ? ORDER BY e.customer_id=? DESC LIMIT 1", [$eq['id'], $like, $eq['customer_id']]);
+    return ['log_serial' => $ser, 'equipment_id' => (int)$eq['id'], 'equipment' => $eq['name'], 'equipment_serial' => $eq['serial'],
+        'match' => $m ? ['equipment_id' => (int)$m['id'], 'equipment' => $m['name'], 'serial' => $m['serial'], 'customer_id' => (int)$m['customer_id'], 'customer' => $m['cname'], 'other_customer' => (int)$m['customer_id'] !== (int)$eq['customer_id']] : null];
+}
 route('GET', 'customers/(\d+)/logs', function ($cid) {
     need('customer.view'); $sql = "SELECT * FROM mrs_log_file WHERE customer_id=?"; $p = [$cid];
     if (!g('disposed')) $sql .= " AND (equipment_id IS NULL OR equipment_id NOT IN (SELECT id FROM mrs_equipment WHERE disposed_at IS NOT NULL))";
@@ -607,7 +670,22 @@ route('PATCH', 'logs/(\d+)', function ($id) {
     if ($eid && !one("SELECT id FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $l['customer_id']])) fail('해당 고객의 장비가 아닙니다.');
     upd('mrs_log_file', ['equipment_id' => $eid, 'updated_at' => now()], $id); out(log_out(log_get($id), eq_names($l['customer_id'])));
 });
-route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });
+/* 시리얼이 다른 장비의 로그를 맞는 장비로 옮깁니다 (다른 고객의 장비여도 됨) */
+route('POST', 'logs/(\d+)/move', function ($id) use ($in) {
+    need('log.upload'); $l = log_get($id); $e = one("SELECT * FROM mrs_equipment WHERE id=? AND disposed_at IS NULL", [(int)($in['equipment_id'] ?? 0)]);
+    if (!$e) fail('옮길 장비를 찾을 수 없습니다.', 404);
+    upd('mrs_log_file', ['customer_id' => (int)$e['customer_id'], 'equipment_id' => (int)$e['id'], 'updated_at' => now()], $id);
+    audit('log.move', $l['original_name'], (string)val("SELECT name FROM mrs_customer WHERE id=?", [$e['customer_id']]) . ' · ' . $e['name']);
+    out(log_out(log_get($id), eq_names($e['customer_id'])));
+});
+/* 컨트롤러 교체 등으로 바뀐 시리얼을 로그 값으로 갱신 */
+route('POST', 'equipment/(\d+)/serial', function ($id) use ($in) {
+    need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    $ser = trim(s($in['serial'] ?? '', 200)); if ($ser === '') fail('시리얼을 입력하세요.');
+    upd('mrs_equipment', ['serial' => $ser, 'updated_at' => now()], $id); audit('equipment.serial', $e['name'], ($e['serial'] ?: '(없음)') . ' → ' . $ser);
+    out(['ok' => true, 'serial' => $ser]);
+});
+route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); if ($l['stored_path'] === '') fail('계약 종료 후 원본 파일을 정리한 로그입니다. 분석 결과만 남아 있습니다.', 410); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });
 route('DELETE', 'logs/(\d+)', function ($id) {
     need('log.delete'); $l = log_get($id); @unlink(data_dir() . '/' . $l['stored_path']);
     q("DELETE FROM mrs_report_log WHERE log_id=?", [$id]); q("DELETE FROM mrs_log_file WHERE id=?", [$id]); audit('log.delete', $l['original_name']); out(['ok' => true]);
@@ -741,7 +819,7 @@ route('GET', 'catalog', function () {
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 function report_brief($r) {
     $cn = val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
-    return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'revision' => (int)($r['revision'] ?? 0), 'revision_note' => $r['revision_note'] ?? '', 'title' => $r['title'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => $cn ?: '',
+    return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'revision' => (int)($r['revision'] ?? 0), 'revision_note' => $r['revision_note'] ?? '', 'approval_pending' => approval_needed($r), 'title' => $r['title'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => $cn ?: '',
         'report_type' => $r['report_type'], 'report_type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'work_subtype' => $r['work_subtype'] ?: '',
         'work_subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '',
         'status' => $r['status'], 'status_label' => STATUS_KO[$r['status']] ?? $r['status'], 'overall_status' => $r['overall_status'] ?: '', 'overall_label' => STATUS_LONG[$r['overall_status'] ?: 'normal'] ?? '',
@@ -778,7 +856,7 @@ function report_detail($rid) {
         'missing' => missing_for_completion($r),
         'recipients' => array_map(function ($c) { return ['name' => $c['name'], 'email' => $c['email'], 'default' => (bool)(int)$c['receive_reports']]; },
             all("SELECT * FROM mrs_customer_contact WHERE customer_id=? AND email<>'' ORDER BY is_primary DESC, id", [$r['customer_id']]))];
-    $d['revisions'] = report_revisions($rid);
+    $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me());
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
     return $d;
@@ -815,7 +893,7 @@ function eq_status_rows($me, $scope) {
     $rows = all("SELECT e.id, e.name, e.model, e.serial, e.customer_id, c.name cname, a.user_id, u.full_name, u.username, u.dept_id, d.name dname
         FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id
         LEFT JOIN mrs_customer_assign a ON a.customer_id=e.customer_id AND a.kind='main' LEFT JOIN mrs_user u ON u.id=a.user_id LEFT JOIN mrs_dept d ON d.id=u.dept_id
-        WHERE e.is_active=1 AND e.disposed_at IS NULL" . ($ids !== null ? ' AND a.user_id IN (' . (implode(',', array_map('intval', $ids)) ?: '0') . ')' : '') . " ORDER BY c.name, e.name");
+        WHERE e.is_active=1 AND e.disposed_at IS NULL AND (c.contract_ended_at IS NULL OR c.contract_ended_at='')" . ($ids !== null ? ' AND a.user_id IN (' . (implode(',', array_map('intval', $ids)) ?: '0') . ')' : '') . " ORDER BY c.name, e.name");
     $last = []; foreach (all("SELECT l.equipment_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) $last[(int)$l['equipment_id']] = $l;
     return array_map(function ($r) use ($last) {
         $l = $last[(int)$r['id']] ?? null;
@@ -829,12 +907,12 @@ route('GET', 'dashboard', function () {
     $sc = report_scope_sql($me, $scope) . " AND (inspection_date>='$kf' OR status NOT IN ('completed','sent'))"; // 최근 3개월 + 진행 중
     $bs = []; foreach (all("SELECT status, COUNT(*) n FROM mrs_report WHERE 1=1$sc GROUP BY status") as $x) $bs[$x['status']] = (int)$x['n'];
     $bt = []; foreach (all("SELECT report_type, COUNT(*) n FROM mrs_report WHERE 1=1$sc GROUP BY report_type") as $x) $bt[$x['report_type']] = (int)$x['n'];
-    out(['customers' => (int)val("SELECT COUNT(*) FROM mrs_customer"), 'equipment' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE is_active=1 AND disposed_at IS NULL"), 'logs' => (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE collected_at>=?", [$kf]), 'keep_months' => KEEP_MONTHS, 'keep_from' => $kf,
+    out(['customers' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE contract_ended_at IS NULL OR contract_ended_at=''"), 'equipment' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE is_active=1 AND disposed_at IS NULL"), 'logs' => (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE collected_at>=?", [$kf]), 'keep_months' => KEEP_MONTHS, 'keep_from' => $kf,
         'reports' => array_sum($bs), 'this_month' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE inspection_date LIKE ?$sc", [date('Y-m') . '%']), 'by_status' => (object)$bs, 'by_type' => (object)$bt,
         'recent' => array_map('report_brief', all("SELECT * FROM mrs_report WHERE 1=1$sc ORDER BY updated_at DESC, id DESC LIMIT 8")),
         'attention' => array_map('report_brief', all("SELECT * FROM mrs_report WHERE overall_status='critical'$sc ORDER BY updated_at DESC LIMIT 8")),
         'scope' => $scope, 'can_team' => is_admin_u($me) || is_leader_u($me),
-        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
+        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => array_map('report_brief', approval_pending_for($me)), 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
 });
 route('GET', 'reports', function () {
     $me = need('report.view'); $sql = "SELECT r.* FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE 1=1" . report_scope_sql($me, g('scope', 'all'), 'r.'); $p = [];
@@ -931,6 +1009,13 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
+route('POST', 'reports/(\d+)/approve', function ($id) {
+    $me = need('report.view'); $r = report_get($id);
+    if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정된 보고서만 승인할 수 있습니다.');
+    if (!can_approve($me, $r)) fail('승인은 관리자 또는 담당 엔지니어의 팀장만 할 수 있습니다.', 403);
+    if (!approval_needed($r)) fail('승인이 필요 없거나 이미 승인된 보고서입니다.');
+    approval_set($r, $me); out(report_detail($id));
+});
 /* 정정본: 최종 확정·발송된 보고서를 관리자 또는 담당 엔지니어의 팀장이 다시 엽니다.
    지금 파일은 revisions/R{n} 폴더로 옮겨 보관하고, 번호에 -R{n} 을 붙이며, 사유를 남깁니다. */
 route('POST', 'reports/(\d+)/reopen', function ($id) use ($in) {
@@ -948,7 +1033,7 @@ route('POST', 'reports/(\d+)/reopen', function ($id) use ($in) {
     }
     q("DELETE FROM mrs_report_file WHERE report_id=?", [$id]);
     ins('mrs_report_revision', ['report_id' => (int)$id, 'revision' => $rev - 1, 'reason' => $why, 'files' => je($kept), 'created_by' => $me['id'], 'created_at' => now()]);
-    upd('mrs_report', ['revision' => $rev, 'revision_note' => $why, 'status' => 'review', 'completed_at' => null, 'updated_at' => now()], $id);
+    upd('mrs_report', ['revision' => $rev, 'revision_note' => $why, 'status' => 'review', 'completed_at' => null, 'approved_by' => null, 'approved_at' => null, 'approval_reminded_at' => null, 'updated_at' => now()], $id); // 정정본은 승인을 다시 받습니다
     audit('report.reopen', $r['report_no'] . '-R' . $rev, $why);
     out(report_detail($id));
 });
@@ -965,6 +1050,10 @@ route('GET', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
 route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
     $me = need('report.send'); $r = report_get($id);
     if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 완료된 보고서만 발송할 수 있습니다.');
+    if (approval_needed($r)) { // 위험 판정: 팀장·관리자 승인 뒤에만. 승인할 수 있는 사람이 보내면 그 자리에서 승인으로 기록
+        if (!can_approve($me, $r)) fail('위험 판정 보고서는 팀장 승인 뒤에 보낼 수 있습니다. 팀장에게 승인을 요청하세요.', 409);
+        approval_set($r, $me);
+    }
     $to = array_values(array_filter(array_map('trim', (array)($in['to'] ?? [])))); $cc = array_values(array_filter(array_map('trim', (array)($in['cc'] ?? []))));
     if (!$to) fail('받는 사람을 입력하세요.');
     $fids = array_map('intval', (array)($in['file_ids'] ?? []));
