@@ -139,7 +139,7 @@ function p_cmd_checks($s, $ctx, $y, $sw, $from = 0, $lim = 99) {
 function p_sign($s, $ctx, $y, $sw) {
     $eng = $ctx['engineer'];
     $rows = [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
-        ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '고객확인', '(서명)']];
+        ['점검자', sign_cell($eng['name'] . ' ' . $eng['title']), '고객확인', sign_cell(customer_signer($ctx))]];
     return k_table($s, M_(), $y, $sw - 2 * M_(), $rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.65)]);
 }
 function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의견 (Engineer's Opinion)") {
@@ -532,7 +532,7 @@ function build_workplan($ctx, $path) {
     $ch = max(cm(1.6), $bottom - $ly - cm(2.3));
     k_rect($s, $L, $ly, $hw, $ch, C_PALE, C_LINE);
     k_text($s, $L + cm(0.25), $ly + cm(0.1), $hw - cm(0.5), $ch - cm(0.2), fit_lines($ctx['final_comment'], (int)(($ch - cm(0.2)) / cm(0.45)), (int)($hw / cm(0.3))), 9);
-    k_table($s, $L, $ly + $ch + cm(0.25), $hw, [['작성자', trim($eng['name'] . ' ' . $eng['title']), '연락처', $eng['phone']], ['이메일', $eng['email'], '고객 승인', '(서명)']],
+    k_table($s, $L, $ly + $ch + cm(0.25), $hw, [['작성자', trim($eng['name'] . ' ' . $eng['title']), '연락처', $eng['phone']], ['이메일', $eng['email'], '고객 승인', sign_cell(customer_signer($ctx))]],
         ['col_w' => [0.9, 2.1, 0.9, 2.1], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.62), 'align' => ['c', 'l', 'c', 'l']]);
     $rx = $L + $hw + $gap; $ry = wide_sub($s, $rx, $y, $hw, '사전 점검 (육안) 결과');
     $eqs = $ctx['equipments'];

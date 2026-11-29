@@ -130,6 +130,9 @@ function run_xml($t, $size, $bold, $color) {
     return '<a:r><a:rPr lang="ko-KR" altLang="en-US" sz="' . $sz . '" b="' . ($bold ? 1 : 0) . '" dirty="0"><a:solidFill><a:srgbClr val="' . $color . '"/></a:solidFill>'
         . '<a:latin typeface="' . xe(FONT) . '"/><a:ea typeface="' . xe(FONT) . '"/><a:cs typeface="' . xe(FONT) . '"/></a:rPr><a:t>' . xe($t) . '</a:t></a:r>';
 }
+/* 서명 칸: 이름이 있든 없든 "(서명)"이 칸 오른쪽 끝에 오도록 오른쪽 정렬 (PPT·엑셀·PDF 공통) */
+function sign_cell($name) { $name = trim((string)$name); return ['v' => $name === '' ? '(서명)' : "$name   (서명)", 'align' => 'r']; }
+function customer_signer($ctx) { return trim(($ctx['customer']['contact_name'] ?? '') . ' ' . ($ctx['customer']['contact_position'] ?? '')); }
 function para_xml($t, $size, $bold, $color, $align = 'l', $ls = 1.15) {
     $al = ['l' => 'l', 'c' => 'ctr', 'r' => 'r'][$align] ?? 'l';
     $p = '<a:p><a:pPr algn="' . $al . '"><a:lnSpc><a:spcPct val="' . (int)round($ls * 100000) . '"/></a:lnSpc></a:pPr>';
@@ -232,7 +235,7 @@ function k_table($s, $x, $y, $w, $rows, $o = []) {
             if (!$head && $o['status_col'] !== null && $c === $o['status_col'] && ($t = status_tint($v))) { $color = $t; $bold = true; }
             if (!$head && $o['tint'] && ($t = ($o['tint'])($ri, $c, $v))) { $color = $t; $bold = true; }
             if (is_array($cell)) { if (isset($cell['color'])) $color = $cell['color']; if (isset($cell['bold'])) $bold = $cell['bold']; if (isset($cell['fill'])) $fill = $cell['fill']; }
-            $al = $o['align'][$c] ?? 'c';
+            $al = is_array($cell) && isset($cell['align']) ? $cell['align'] : ($o['align'][$c] ?? 'c');
             $ps = ''; foreach (explode("\n", $v) as $ln) $ps .= para_xml($ln === '' ? ' ' : $ln, $size, $bold, $color, $al, 1.0);
             $bd = ''; foreach (['lnL', 'lnR', 'lnT', 'lnB'] as $e) $bd .= '<a:' . $e . ' w="6350" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="' . C_LINE . '"/></a:solidFill></a:' . $e . '>';
             $tcs .= '<a:tc' . ($sp > 1 ? ' gridSpan="' . $sp . '"' : '') . '><a:txBody><a:bodyPr/><a:lstStyle/>' . $ps . '</a:txBody><a:tcPr marL="43200" marR="43200" marT="10800" marB="10800" anchor="ctr">'

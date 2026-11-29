@@ -110,7 +110,7 @@ function build_context($r) {
             'service' => service_rows(jd($r['service_codes'], []), (array)(jd($r['plan'], [])['service'] ?? []))],
         // 연락처는 회사 대표번호가 아니라 보고서 담당 엔지니어(사용자 등록 정보)의 연락처를 사용합니다.
         'company' => ['name' => conf('company_name'), 'address' => conf('company_address'), 'tel' => $eng['phone'], 'email' => $eng['email']],
-        'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: '', 'contact_name' => $contact['name'] ?? '',
+        'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: '', 'contact_name' => $contact['name'] ?? '', 'contact_position' => $contact['position'] ?? '',
             'contact_phone' => $contact['phone'] ?? '', 'contact_email' => $contact['email'] ?? ''],
         'engineer' => $eng, 'equipments' => $eqs,
         'scope' => INSPECTION_SCOPE[$r['report_type']] ?? INSPECTION_SCOPE['regular'],

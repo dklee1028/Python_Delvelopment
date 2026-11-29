@@ -135,6 +135,7 @@ function x_table($x, $ws, $r, $rows, $o = []) {
     $o += ['header' => true, 'label_cols' => [], 'status_col' => null, 'tint' => null];
     foreach ($rows as $i => $row) {
         foreach (array_values($row) as $j => $v) {
+            $h = null; if (is_array($v)) { $h = ['l' => 'left', 'c' => 'center', 'r' => 'right'][$v['align'] ?? ''] ?? null; $v = $v['v'] ?? ''; } // 칸별 정렬 (서명 칸 등)
             $head = $o['header'] && $i === 0;
             $long = is_string($v) && mb_strlen($v) >= 25;
             $st = ['size' => 9.5, 'border' => true, 'wrap' => true, 'h' => ($head || !$long) ? 'center' : null];
@@ -142,6 +143,7 @@ function x_table($x, $ws, $r, $rows, $o = []) {
             elseif (in_array($j, $o['label_cols'], true)) $st += ['fill' => C_LIGHT, 'bold' => true, 'color' => C_NAVY];
             if (!$head && $o['status_col'] === $j && ($t = status_tint($v))) { $st['color'] = $t; $st['bold'] = true; }
             if (!$head && $o['tint'] && ($t = ($o['tint'])($j, $v))) { $st['color'] = $t; $st['bold'] = true; }
+            if ($h) $st['h'] = $h;
             $ws->set($r + $i, $j + 1, $v, $x->st->get($st));
         }
     }
@@ -184,8 +186,8 @@ function x_summary($x, $ctx) {
     $r = x_note($x, $ws, $r, $ctx['final_comment'], C_LIGHT);
     $eng = $ctx['engineer'];
     x_table($x, $ws, $r, [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
-        ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '이메일', $eng['email'] ?: ($ctx['company']['email'] ?? '')],
-        ['회사 주소', $ctx['company']['address'], '고객확인', '(서명)']], ['header' => false, 'label_cols' => [0, 2]]);
+        ['점검자', sign_cell($eng['name'] . ' ' . $eng['title']), '이메일', $eng['email'] ?: ($ctx['company']['email'] ?? '')],
+        ['회사 주소', $ctx['company']['address'], '고객확인', sign_cell(customer_signer($ctx))]], ['header' => false, 'label_cols' => [0, 2]]);
 }
 function x_system($x, $ctx, $e) {
     $ws = $x->sheet("System {$e['seq']}");

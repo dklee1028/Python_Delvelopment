@@ -60,22 +60,22 @@ class PdfFlow {
             $nc = count($r); if ($nc < count($ws)) { $ws = array_slice($ws, 0, $nc - 1) + [$nc - 1 => array_sum(array_slice($ws, $nc - 1))]; } // 칸이 모자라면 마지막 칸을 끝까지 합칩니다
             $cells = [];
             foreach ($ws as $i => $w) {
-                $v = $r[$i] ?? ''; $v = is_array($v) ? ($v['v'] ?? '') : $v;
+                $v = $r[$i] ?? ''; $al = is_array($v) ? ($v['align'] ?? null) : null; $v = is_array($v) ? ($v['v'] ?? '') : $v;
                 $bold = $isHead || in_array($i, $o['label_cols'], true);
-                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w];
+                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al];
             }
             return $cells;
         };
         /* 한 행의 [$from, $from+$cnt) 줄만 그립니다 — 한 페이지보다 긴 행은 나눠서 이어 그립니다 */
         $paint = function ($cells, $isHead, $zebra, $from, $cnt) use ($p, $sz, $lh, $pad, $o) {
             $h = $cnt * $lh + 2 * $pad - 1; $x = $this->m;
-            foreach ($cells as $i => [$ls, $bold, $raw, $w]) {
+            foreach ($cells as $i => [$ls, $bold, $raw, $w, $cal]) {
                 $fill = $isHead ? C_HEAD : (in_array($i, $o['label_cols'], true) ? C_LIGHT : ($zebra ? C_ZEBRA : null));
                 $p->rect($x, $this->y, $w, $h, $fill, C_LINE, 0.5);
                 $color = C_INK;
                 if (!$isHead && $o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
                 if (!$isHead && $o['tint']) { $t = call_user_func($o['tint'], 0, $i, $raw); if ($t) { $color = $t; $bold = true; } }
-                $al = $isHead ? 'c' : ($o['align'][$i] ?? 'l');
+                $al = $isHead ? 'c' : ($cal ?: ($o['align'][$i] ?? 'l'));
                 foreach (array_slice($ls, $from, $cnt) as $k => $ln) $p->text($x + $pad, $this->y + $pad + $k * $lh + ($lh - $sz) / 2, $ln, $sz, $bold, $isHead ? C_NAVY : $color, $al, $w - 2 * $pad);
                 $x += $w;
             }
@@ -114,7 +114,7 @@ class PdfFlow {
     function sign() {
         $c = $this->ctx; $e = $c['engineer'];
         $this->table([['회사명', $c['company']['name'], '연락처', trim(($e['phone'] ?: ($c['company']['tel'] ?? '')) . ($e['email'] ? '  ' . $e['email'] : ''))],
-            ['점검자', trim($e['name'] . ' ' . ($e['title'] ?? '')) . '  (서명)', '고객 확인', '(서명)']], ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
+            ['점검자', sign_cell($e['name'] . ' ' . ($e['title'] ?? '')), '고객 확인', sign_cell(customer_signer($c))]], ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
     }
     function footers() {
         $p = $this->pdf; $n = count($p->pages);
