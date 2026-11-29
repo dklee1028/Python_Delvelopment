@@ -459,3 +459,6 @@ main.content:focus { outline: none; }
 .pair .side-badge { color: var(--muted); }
 @media (max-width: 720px) { .pair .ai-box, .pair #diag { height: 240px; min-height: 240px; } }
 .fwm input:not([type=checkbox]), .fwm select, .fwm textarea { width: 100%; box-sizing: border-box; }
+/* 수집 2번 카드: 붙여넣기 칸이 남는 높이를 채워, 파일 넣기 칸 아래가 왼쪽 명령어 칸 아래와 같은 선 */
+.pair #col-tx { flex: 1 1 auto; min-height: 170px; }
+.pair #col-files:empty { display: none; }
