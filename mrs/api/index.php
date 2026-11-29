@@ -225,7 +225,16 @@ function ignore_out($r) {
 function ignore_changed($eid, $rid) {
     // 장비 현황(대시보드) 판정을 다시 계산하고, 보고서에서 눌렀으면 그 보고서를 다시 분석
     q("UPDATE mrs_log_file SET status=NULL" . ($eid ? " WHERE equipment_id=?" : ''), $eid ? [$eid] : []);
-    if ($rid && ($r = one("SELECT * FROM mrs_report WHERE id=?", [$rid]))) run_analysis($r);
+    if (!$rid || !($r = one("SELECT * FROM mrs_report WHERE id=?", [$rid]))) return;
+    // 무시 설정으로 사라진 육안 점검 제안은 '비정상' → '정상', 해제로 다시 생긴 제안은 '정상' → '비정상'
+    $hints = function ($r) { $o = []; foreach ((array)jd($r['analysis'] ?? '', []) as $e => $a) $o[$e] = (array)($a['analysis']['visual_hints'] ?? []); return $o; };
+    $before = $hints($r); run_analysis($r); $r = one("SELECT * FROM mrs_report WHERE id=?", [$rid]); $after = $hints($r);
+    $vis = (array)jd($r['visual_inspection'], []); $n = 0;
+    foreach ($before + $after as $e => $_) {
+        foreach (array_diff_key($before[$e] ?? [], $after[$e] ?? []) as $k => $_) if (($vis[$e][$k] ?? '') === '비정상') { $vis[$e][$k] = '정상'; $n++; }
+        foreach (array_diff_key($after[$e] ?? [], $before[$e] ?? []) as $k => $_) if (($vis[$e][$k] ?? '') === '정상') { $vis[$e][$k] = '비정상'; $n++; }
+    }
+    if ($n) upd('mrs_report', ['visual_inspection' => je((object)$vis)], $rid);
 }
 route('GET', 'ignore-rules', function () {
     need('report.view'); $eid = (int)g('equipment_id', 0);

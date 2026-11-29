@@ -452,3 +452,9 @@ main.content:focus { outline: none; }
 .insp-kpi { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-end; } .insp-kpi b { font-size: 22px; margin-right: 2px; }
 .insp-kpi .grow { min-width: 200px; } .insp-bar { height: 8px; background: var(--soft); overflow: hidden; margin-top: 6px; } .insp-bar span { display: block; height: 100%; background: var(--green); }
 .appr-card { border-left: 3px solid var(--amber); }
+/* 나란한 두 카드: 같은 높이, 맨 아래 버튼 줄(.foot)을 같은 선에 (보고서 ②③, 수집 1·2) */
+.pair > .card { display: flex; flex-direction: column; }
+.pair .foot { margin-top: auto; padding-top: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pair .ai-box, .pair #diag { height: 320px; min-height: 320px; max-height: none; margin-top: 8px; }
+.pair .side-badge { color: var(--muted); }
+@media (max-width: 720px) { .pair .ai-box, .pair #diag { height: 240px; min-height: 240px; } }

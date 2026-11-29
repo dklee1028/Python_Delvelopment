@@ -82,42 +82,53 @@ function analyze($eq, $p, $extra = []) {
 }
 /* 로그에서 찾은 이상 중 육안으로도 보이는 것 → 육안 점검 항목 자동 '비정상' 제안 (엔지니어가 최종 확인) */
 function visual_hints($p, $an, $perf = null) {
-    $h = []; $add = function ($k, $why) use (&$h) { if (!isset($h[$k])) $h[$k] = mb_substr($why, 0, 120); };
+    // 제안마다 근거가 된 진단 항목(키)을 붙이고, 근거가 모두 '무시' 설정이면 그 육안 점검 제안은 빼고 정상으로 둡니다
+    $h = []; $ig = array_column((array)($an['ignored'] ?? []), 'key');
+    $all = array_merge((array)($an['findings'] ?? []), (array)($an['ignored'] ?? []));
+    $have = array_column($all, 'key');
+    $add = function ($k, $why, $src = []) use (&$h, $ig, $have) { $src = array_intersect($src, $have); if ($src && !array_diff($src, $ig)) return; if (!isset($h[$k])) $h[$k] = mb_substr($why, 0, 120); };
+    $fk = function ($cat, $title) { return finding_key(['category' => $cat, 'title' => $title]); };
+    $keys = function ($test) use ($all) { $o = []; foreach ($all as $x) if (!empty($x['key']) && $test($x)) $o[] = $x['key']; return $o; };
+    $kFail = $fk('디스크', 'Failed/Broken 디스크 1EA'); $kHa = $fk('HA', 'Takeover 불가 상태'); $kHot = $fk('용량', '고사용률 볼륨 1개 (90% 이상)');
+    $kSys = $keys(function ($x) { return $x['category'] === '시스템 로그'; });
+    $ck = (array)($p['cdot'] ?? []); $byId = array_column(CDOT_CHECKS, null, 'id');
+    $csrc = function ($id) use ($ck, $fk, $keys, $byId, $kFail, $kHa, $kHot, $kSys) { // 점검 명령어 결과 → 그것으로 만든 진단 항목 키
+        if ($id === 'broken') return [$kFail]; if ($id === 'failover') return [$kHa]; if ($id === 'df') return [$kHot]; if ($id === 'event') return $kSys;
+        if ($id === 'aggr') return $keys(function ($x) { return $x['category'] === '용량' && strpos($x['title'], 'Aggregate ') === 0; });
+        $c = $byId[$id] ?? null; return $c && isset($ck[$id]) ? [$fk($c['group'], $c['point'] . ' – ' . mb_substr($ck[$id]['summary'], 0, 60))] : [];
+    };
     $f = $p['disks']['failed'] ?? [];
-    if ($f) $add('hdd', 'Failed/Broken 디스크 ' . count($f) . 'EA (' . implode(', ', array_slice(array_column($f, 'disk'), 0, 3)) . ')');
-    $ck = (array)($p['cdot'] ?? []);
+    if ($f) $add('hdd', 'Failed/Broken 디스크 ' . count($f) . 'EA (' . implode(', ', array_slice(array_column($f, 'disk'), 0, 3)) . ')', [$kFail]);
     $bad = function ($id) use ($ck) { return isset($ck[$id]) && in_array($ck[$id]['status'], ['warning', 'critical'], true) ? $ck[$id]['summary'] : null; };
     foreach (CDOT_CHECKS as $c) if (!empty($c['visual']) && ($w = $bad($c['id']))) {
-        if ($c['id'] === 'spare' || $c['id'] === 'unassigned') { $add('hdd', $w); continue; }
-        if (in_array($c['id'], ['volstate', 'df'], true)) { $add('volume', $w); continue; }
+        $s = $csrc($c['id']);
+        if ($c['id'] === 'spare' || $c['id'] === 'unassigned') { $add('hdd', $w, $s); continue; }
+        if (in_array($c['id'], ['volstate', 'df'], true)) { $add('volume', $w, $s); continue; }
         if ($c['id'] === 'lif' || $c['id'] === 'port') continue; // Down 포트는 미사용 포트일 수 있어 자동 체크하지 않음
-        $add($c['visual'], $w);
+        $add($c['visual'], $w, $s);
     }
-    foreach ((array)($p['hw_hits'] ?? []) as $k => $lines) $add($k, '로그: ' . $lines[0]);
+    $hw = array_merge($csrc('alert'), $csrc('sensor'), $csrc('health')); // 로그의 부품 고장 문구 ↔ 헬스 알림·센서 진단
+    foreach ((array)($p['hw_hits'] ?? []) as $k => $lines) $add($k, '로그: ' . $lines[0], $hw);
     // 센서·알림 문구로 세부 부품 구분
     foreach (['alert', 'sensor', 'health'] as $id) if (($w = $bad($id)) && isset($ck[$id])) {
-        $t = implode(' ', $ck[$id]['excerpt']);
-        if (preg_match('/psu|power supply/i', $t)) $add('psu', $w);
-        if (preg_match('/fan/i', $t)) $add('fan', $w);
-        if (preg_match('/battery|bbu/i', $t)) $add('battery', $w);
-        if (preg_match('/temp/i', $t) && preg_match('/(crit|warn)-(hi|lo)|failed/i', $t)) $add('fan', $w);
+        $t = implode(' ', $ck[$id]['excerpt']); $s = $csrc($id);
+        if (preg_match('/psu|power supply/i', $t)) $add('psu', $w, $s);
+        if (preg_match('/\bfan\b/i', $t)) $add('fan', $w, $s);
+        if (preg_match('/battery|bbu/i', $t)) $add('battery', $w, $s);
+        if (preg_match('/temp/i', $t) && preg_match('/(crit|warn)-(hi|lo)|failed/i', $t)) $add('fan', $w, $s);
     }
     $ev = $p['events'] ?? [];
-    if (!empty($ev['panic']) || !empty($ev['emergency']) || !empty($ev['alert'])) $add('syslog', 'EMERGENCY/ALERT/Panic 이벤트');
-    elseif (!empty($ev['error'])) $add('syslog', "ERROR 이벤트 {$ev['error']}건");
+    if (!empty($ev['panic']) || !empty($ev['emergency']) || !empty($ev['alert'])) $add('syslog', 'EMERGENCY/ALERT/Panic 이벤트', $kSys);
+    elseif (!empty($ev['error'])) $add('syslog', "ERROR 이벤트 {$ev['error']}건", $kSys);
     foreach ($ev['top'] ?? [] as $e) {
         $n = strtolower($e['event']);
-        if (preg_match('/psu|power/', $n)) $add('psu', "이벤트 {$e['event']}");
-        if (preg_match('/fan|temp|cooling/', $n)) $add('fan', "이벤트 {$e['event']}");
-        if (preg_match('/batt|nvram/', $n)) $add('battery', "이벤트 {$e['event']}");
-        if (preg_match('/sfp|transceiver/', $n)) $add('sfp', "이벤트 {$e['event']}");
-        if (preg_match('/shelf|sas|cable|path/', $n)) $add('cable', "이벤트 {$e['event']}");
-        if (preg_match('/disk|raid/', $n)) $add('hdd', "이벤트 {$e['event']}");
+        foreach (['psu' => '/psu|power/', 'fan' => '/fan|temp|cooling/', 'battery' => '/batt|nvram/', 'sfp' => '/sfp|transceiver/', 'cable' => '/shelf|sas|cable|path/', 'hdd' => '/disk|raid/'] as $k => $re)
+            if (preg_match($re, $n)) $add($k, "이벤트 {$e['event']}", $kSys);
     }
     $ha = (array)($p['ha'] ?? []);
-    if (array_key_exists('takeover_possible', $ha) && $ha['takeover_possible'] === false) $add('controller', 'HA Takeover 불가');
-    foreach ($p['volumes'] ?? [] as $v) if ($v['pct'] >= 95 || ($v['state'] ?? 'online') !== 'online') { $add('volume', "볼륨 {$v['name']} " . (($v['state'] ?? 'online') !== 'online' ? $v['state'] : "{$v['pct']}%")); break; }
-    foreach ($perf['findings'] ?? [] as $x) if (preg_match('/Spare|디스크/u', $x['title'])) $add('hdd', '성능 아카이브: ' . $x['title']);
+    if (array_key_exists('takeover_possible', $ha) && $ha['takeover_possible'] === false) $add('controller', 'HA Takeover 불가', [$kHa]);
+    foreach ($p['volumes'] ?? [] as $v) if ($v['pct'] >= 95 || ($v['state'] ?? 'online') !== 'online') { $off = ($v['state'] ?? 'online') !== 'online'; $add('volume', "볼륨 {$v['name']} " . ($off ? $v['state'] : "{$v['pct']}%"), $off ? $csrc('volstate') : [$kHot]); break; }
+    foreach ($perf['findings'] ?? [] as $x) if (preg_match('/Spare|디스크/u', $x['title'])) $add('hdd', '성능 아카이브: ' . $x['title'], [finding_key($x)]);
     return $h;
 }
 function overall_status($per) {

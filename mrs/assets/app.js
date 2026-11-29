@@ -621,18 +621,19 @@ async function pageReport(v, id) {
     <div class="grid ${R.equipments.length === 1 ? "" : R.equipments.length <= 3 ? "g3" : "g4"}">${R.equipments.map((e) => eqCard(e, R.equipments.length === 1)).join("")}</div>
     ${R.report_type !== "workplan" ? svcCard(R, editable) : ""}
 
-    <div class="grid g2" style="margin-top:22px">
+    <div class="grid g2 pair" style="margin-top:22px">
       <div class="card"><h3>② Claude AI 진단 조언 <span class="chip critical">필수</span></h3>
-        ${R.ai_advice ? `<div class="ai-badge"><span class="sparkle">✦</span> ${esc(R.ai_model)} · ${esc(R.ai_generated_at)}</div><div class="ai-box" style="margin-top:8px">${esc(R.ai_advice)}</div>`
+        ${R.ai_advice ? `<div class="ai-badge"><span class="sparkle">✦</span> ${esc(R.ai_model)} · ${esc(R.ai_generated_at)}</div><div class="ai-box">${esc(R.ai_advice)}</div>`
           : `<div class="empty"><div class="big">✨</div>로그 분석 결과를 바탕으로 전문 컨설턴트 관점의 장애·진단 조언을 받습니다.</div>`}
         ${editable ? `<label class="f">추가로 AI에게 알려줄 현장 메모 (선택)</label><textarea id="ai-notes" style="min-height:60px" placeholder="예) 고객이 최근 성능 저하를 호소, 증설 예산 검토 중"></textarea>
-        <button class="btn primary" id="ai-btn" style="margin-top:10px">✨ ${R.ai_advice ? "AI 조언 다시 받기" : "AI 진단 조언 받기"}</button>
-        ${C.ai_enabled ? "" : '<div class="small muted" style="margin-top:6px">※ ANTHROPIC_API_KEY 미설정 – 규칙 기반 초안이 생성됩니다.</div>'}` : ""}
+        <div class="foot"><button class="btn primary" id="ai-btn">✨ ${R.ai_advice ? "AI 조언 다시 받기" : "AI 진단 조언 받기"}</button>
+        ${C.ai_enabled ? "" : '<span class="small muted">※ API 키 미설정 – 규칙 기반 초안</span>'}</div>` : ""}
       </div>
       <div class="card"><h3>③ 엔지니어 검토 · 진단 의견 확정 <span class="chip critical">필수</span></h3>
-        <textarea id="diag" style="min-height:300px" ${editable ? "" : "readonly"} placeholder="AI 조언을 받으면 여기에 초안이 채워집니다. 검토 후 수정하세요.">${esc(R.diagnosis)}</textarea>
+        ${R.ai_advice ? '<div class="ai-badge side-badge">✎ 엔지니어가 검토·수정한 최종 진단 의견</div>' : ""}
+        <textarea id="diag" ${editable ? "" : "readonly"} placeholder="AI 조언을 받으면 여기에 초안이 채워집니다. 검토 후 수정하세요.">${esc(R.diagnosis)}</textarea>
         ${editable ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="diag-ok" ${R.diagnosis_reviewed ? "checked" : ""}> <b>AI 조언을 검토했으며, 위 내용으로 진단 의견을 확정합니다.</b></label>
-        <div class="row" style="margin-top:10px"><button class="btn" id="diag-save">저장</button><button class="btn primary right" id="gen-btn" ${R.ai_advice ? "" : "disabled"}>📄 ④ 보고서 생성 (PPT + 엑셀)</button></div>` : ""}
+        <div class="foot"><button class="btn" id="diag-save">저장</button><button class="btn primary right" id="gen-btn" ${R.ai_advice ? "" : "disabled"}>📄 ④ 보고서 생성 (PPT + 엑셀)</button></div>` : ""}
       </div>
     </div>
 
@@ -663,7 +664,13 @@ async function pageReport(v, id) {
     </div>`;
     bind();
   };
-  const reload = async (msg) => { R = await api("reports/" + id); Object.assign(vis, R.visual_inspection || {}); fillAuto(); draw(); animate(v); if (msg) toast(msg, "ok"); };
+  const reload = async (msg, ign) => {
+    const before = JSON.parse(JSON.stringify(auto)); R = await api("reports/" + id); Object.assign(vis, R.visual_inspection || {}); fillAuto();
+    if (ign) { let n = 0; R.equipments.forEach((e) => { const b = before[e.id] || {}, a = auto[e.id] || {}, x = vis[e.id] = vis[e.id] || {}; // 무시 설정에 따라 관련 육안 점검도 바꿈
+      Object.keys(b).forEach((k) => { if (!a[k] && x[k] === "비정상") { x[k] = "정상"; n++; } }); Object.keys(a).forEach((k) => { if (!b[k] && x[k] === "정상") { x[k] = "비정상"; n++; } }); });
+      if (n) msg += ` 관련 육안 점검 ${n}개 항목도 바꿨습니다.`; }
+    draw(); animate(v); if (msg) toast(msg, "ok");
+  };
   const bind = () => {
     $("#reopen-r") && ($("#reopen-r").onclick = () => {
       const m = modal(`<h3>정정본 만들기</h3><p class="small">최종 확정된 보고서를 다시 엽니다. 지금 파일은 "이전 판"으로 보관되고, 번호에 <b>-R${(R.revision || 0) + 1}</b>이 붙습니다. 고친 뒤 다시 최종 확정하고 메일을 보내면 제목에 "정정본"이 표시됩니다.</p>
@@ -735,10 +742,10 @@ function bindIgnore(v, R, reload) {
     $("#igo", m).onclick = (ev) => busy(ev.target, async () => {
       const all = ($("[name=isc]:checked", m) || {}).value === "all";
       await api("ignore-rules", { method: "POST", body: { equipment_id: all ? null : eid, key: f.key, category: f.category, title: f.title, reason: $("#irs", m).value, report_id: R.id } });
-      m.remove(); reload("무시 설정을 반영해 다시 분석했습니다. 보고서를 다시 생성하면 반영됩니다.");
+      m.remove(); reload("무시 설정을 반영해 다시 분석했습니다. 보고서를 다시 생성하면 반영됩니다.", true);
     });
   });
-  $$("[data-unign]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("무시 설정을 해제할까요? 다시 판정에 포함됩니다.")) { await api(`ignore-rules/${b.dataset.unign}?report_id=${R.id}`, { method: "DELETE" }); reload("무시 설정을 해제했습니다."); } });
+  $$("[data-unign]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("무시 설정을 해제할까요? 다시 판정에 포함됩니다.")) { await api(`ignore-rules/${b.dataset.unign}?report_id=${R.id}`, { method: "DELETE" }); reload("무시 설정을 해제했습니다.", true); } });
 }
 
 // 서비스 코드별 보고서 구성 안내 · 작업 내역 입력 카드
@@ -1495,7 +1502,7 @@ async function pageCollect(v, arg) {
       <span class="small muted">장비 목록 기준 ${esc(cat.at || "-")}${S.offline ? " · 수집만 가능, 올리기는 인터넷 연결 후" : ""}</span>
       ${online ? `<label class="small row right" style="gap:6px"><input type="checkbox" id="col-all" ${S.colScope === "all" ? "checked" : ""}> 부 사이트도 보기</label><button class="btn sm" id="col-sa" title="인터넷이 없는 PC에서도 열리는 수집 전용 파일(HTML 1개)">💻 오프라인 수집기 파일 받기</button>` : ""}</div>
     <p class="small muted" style="margin:8px 0 0">① 고객·장비와 <b>정기점검/특별점검</b>을 고르면 그 장비의 관리 IP와 명령어가 나옵니다. ② PuTTY 등으로 접속해 명령어를 실행하고 ③ 출력 전체를 붙여 넣거나 저장한 파일·perf_archive.7z 를 넣어 [수집함에 담기]. 수집한 내용은 <b>이 PC 브라우저에만</b> 보관되며, 인터넷이 되는 곳에서 [올리기] 하면 장비별 로그·성능 아카이브로 들어갑니다.</p></div>
-  <div class="grid g2" style="margin-top:14px;align-items:start">
+  <div class="grid g2 pair" style="margin-top:14px">
     <div class="card"><h3>1. 장비 · 점검 종류</h3>
       <div class="grid g2"><div><label class="f">고객</label><select id="col-c">${cat.customers.map((c) => `<option value="${c.id}" ${c.id === cust.id ? "selected" : ""}>${c.my_role === "main" ? "[정] " : "[부] "}${esc(c.name)}</option>`).join("")}</select></div>
       <div><label class="f">장비</label><select id="col-e">${cust.equipment.map((e) => `<option value="${e.id}" ${e.id === st.eid ? "selected" : ""}>${esc(e.name)} (${esc(e.model || "-")})</option>`).join("") || "<option value=''>장비 없음</option>"}</select></div></div>
@@ -1503,13 +1510,13 @@ async function pageCollect(v, arg) {
       ${eq ? `<div style="margin-bottom:10px"><div class="small muted" style="margin-bottom:4px">🗄️ ${esc(eq.name)} · S/N ${esc(eq.serial || "-")} · OS ${esc(eq.os_version || "-")}</div>${accessHtml(eq)}</div>` : ""}
       <label class="f">${TYPE_KO[st.type]} 명령어 <span class="small muted">(CPU·디스크·네트워크 사용률 명령어 포함)</span></label>
       <textarea id="col-sc" readonly style="min-height:260px;font-family:ui-monospace,Consolas,monospace;font-size:12px">${esc(script)}</textarea>
-      <div class="actions"><button class="btn" id="col-cp">📋 명령어 복사</button></div></div>
+      <div class="foot"><button class="btn" id="col-cp">📋 명령어 복사</button></div></div>
     <div class="card"><h3>2. 출력 · 파일 넣기</h3>
-      <label class="f">수집 시점</label><input type="datetime-local" id="col-at" value="${nowLocal()}" style="max-width:240px">
+      <div class="grid g2"><div><label class="f">수집 시점</label><input type="datetime-local" id="col-at" value="${nowLocal()}"></div></div>
       <label class="f">명령어 출력 붙여넣기</label><textarea id="col-tx" placeholder="cluster1::> system node show ... 처럼 프롬프트가 포함된 출력 전체를 붙여 넣으세요" style="min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
       <div class="drop" id="col-drop" style="margin-top:10px;padding:14px"><b>📎 저장한 로그 파일 · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭 (.txt .log .zip .gz .7z)</div><input type="file" multiple hidden></div>
       <div id="col-files" class="small" style="margin-top:6px"></div>
-      <div class="actions"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
+      <div class="foot"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">수집함 (이 PC에 보관 중)</h3><span class="right"></span><button class="btn sm" id="col-ex">💾 파일로 내보내기</button><button class="btn sm" id="col-im">📂 파일 가져오기</button><input type="file" id="col-imf" accept=".mrsbox" multiple hidden>${online ? '<button class="btn primary sm" id="col-upall">⬆ 모두 올리기</button>' : ""}</div><div id="col-list" style="margin-top:10px"></div></div>`;
   let picked = [];
