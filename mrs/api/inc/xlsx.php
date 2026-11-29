@@ -186,7 +186,7 @@ function x_summary($x, $ctx) {
     $r = x_note($x, $ws, $r, $ctx['final_comment'], C_LIGHT);
     $eng = $ctx['engineer'];
     x_table($x, $ws, $r, [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
-        ['점검자', sign_cell($eng['name'] . ' ' . $eng['title']), '이메일', $eng['email'] ?: ($ctx['company']['email'] ?? '')],
+        ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '이메일', $eng['email'] ?: ($ctx['company']['email'] ?? '')],
         ['회사 주소', $ctx['company']['address'], '고객확인', sign_cell(customer_signer($ctx))]], ['header' => false, 'label_cols' => [0, 2]]);
 }
 function x_system($x, $ctx, $e) {

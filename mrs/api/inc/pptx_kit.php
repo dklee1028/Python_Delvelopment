@@ -130,7 +130,7 @@ function run_xml($t, $size, $bold, $color) {
     return '<a:r><a:rPr lang="ko-KR" altLang="en-US" sz="' . $sz . '" b="' . ($bold ? 1 : 0) . '" dirty="0"><a:solidFill><a:srgbClr val="' . $color . '"/></a:solidFill>'
         . '<a:latin typeface="' . xe(FONT) . '"/><a:ea typeface="' . xe(FONT) . '"/><a:cs typeface="' . xe(FONT) . '"/></a:rPr><a:t>' . xe($t) . '</a:t></a:r>';
 }
-/* 서명 칸: 이름이 있든 없든 "(서명)"이 칸 오른쪽 끝에 오도록 오른쪽 정렬 (PPT·엑셀·PDF 공통) */
+/* 고객 서명 칸: 고객 담당자 이름이 있든 없든 "(서명)"이 칸 오른쪽 끝에 오도록 오른쪽 정렬 (PPT·엑셀·PDF 공통). 점검자 칸은 쓰지 않음 */
 function sign_cell($name) { $name = trim((string)$name); return ['v' => $name === '' ? '(서명)' : "$name   (서명)", 'align' => 'r']; }
 function customer_signer($ctx) { return trim(($ctx['customer']['contact_name'] ?? '') . ' ' . ($ctx['customer']['contact_position'] ?? '')); }
 function para_xml($t, $size, $bold, $color, $align = 'l', $ls = 1.15) {

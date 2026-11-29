@@ -139,7 +139,7 @@ function p_cmd_checks($s, $ctx, $y, $sw, $from = 0, $lim = 99) {
 function p_sign($s, $ctx, $y, $sw) {
     $eng = $ctx['engineer'];
     $rows = [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
-        ['점검자', sign_cell($eng['name'] . ' ' . $eng['title']), '고객확인', sign_cell(customer_signer($ctx))]];
+        ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '고객확인', sign_cell(customer_signer($ctx))]];
     return k_table($s, M_(), $y, $sw - 2 * M_(), $rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.65)]);
 }
 function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의견 (Engineer's Opinion)") {

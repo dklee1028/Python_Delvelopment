@@ -114,7 +114,7 @@ class PdfFlow {
     function sign() {
         $c = $this->ctx; $e = $c['engineer'];
         $this->table([['회사명', $c['company']['name'], '연락처', trim(($e['phone'] ?: ($c['company']['tel'] ?? '')) . ($e['email'] ? '  ' . $e['email'] : ''))],
-            ['점검자', sign_cell($e['name'] . ' ' . ($e['title'] ?? '')), '고객 확인', sign_cell(customer_signer($c))]], ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
+            ['점검자', trim($e['name'] . ' ' . ($e['title'] ?? '')) . '  (서명)', '고객 확인', sign_cell(customer_signer($c))]], ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
     }
     function footers() {
         $p = $this->pdf; $n = count($p->pages);
