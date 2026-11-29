@@ -15,6 +15,13 @@ const AI_SYSTEM_PROMPT = "당신은 엔터프라이즈 스토리지(NetApp ONTAP
   [주요 진단] 장비별 핵심 문제를 우선순위(위험→요주의) 순으로 번호 목록
   [권고 사항] 즉시 조치 / 단기(1개월) / 중장기 로 나눈 실행 가능한 조치
 - 작업계획서인 경우: [작업 리스크]와 [사전 확인 사항], [롤백 고려사항]을 추가합니다.
+- OS 버전 검증: 각 장비의 os_version 을 os_version_risk_list(회사가 관리하는 내장 버전 위험 목록, list_updated 는 목록 갱신일)와 대조해
+  [주요 진단]에 지원 단계(정식 지원·제한 지원·셀프 서비스 종료 여부)와 해당 위험을 적고, 필요하면 업그레이드를 권고합니다.
+  verified=false 인 줄은 \"(근거 확인 필요)\"를 붙이고 단정하지 않습니다. 목록에 없는 버전별 버그·취약점은 추측해 단정하지 말고,
+  알고 있는 내용이 있으면 \"NetApp 공식 자료로 확인 필요\"라고 밝혀 적습니다. 7-Mode 는 ONTAP(cDOT) 와 별도 계열입니다.
+- 펌웨어 검증: os_version_risk_list.firmware_inventory(로그에서 읽은 SP/BMC 버전, 디스크 모델별 펌웨어와 수량, 어댑터 펌웨어)를
+  firmware_rules(회사 기준: 권장 최소 버전·알려진 위험 범위, matched 에 해당 장치)와 대조해 OS·SP·디스크 펌웨어·인터페이스 펌웨어를 모두 점검 결과에 적습니다.
+  기준이 없는 항목은 \"기준 목록 없음 – NetApp 공식 자료(DQP·펌웨어 다운로드 페이지)로 확인 필요\"로 표시하고 구버전이라고 단정하지 않습니다.
 - 전체 분량은 A4 반 페이지 이내로 유지합니다.";
 
 function ai_payload($type, $sub, $customer, $eqs, $extra) {
@@ -24,6 +31,7 @@ function ai_payload($type, $sub, $customer, $eqs, $extra) {
         $slim[] = [
             'system' => $e['label'] ?? '', 'model' => $e['model'] ?? '', 'os_version' => $e['os_version'] ?? '',
             'analysis' => ['status' => $a['status'] ?? null, 'score' => $a['score'] ?? null, 'findings' => $a['findings'] ?? [], 'capacity' => $a['capacity'] ?? null],
+            'os_version_risk_list' => $a['os_risk'] ?? null, // 내장 OS 버전 위험 목록에서 이 버전에 해당하는 줄 (verified=false 는 근거 확인 필요)
             'aggregates' => array_map(function ($x) { return array_intersect_key($x, array_flip(['node', 'name', 'pct', 'total_gb', 'avail_gb'])); }, array_slice($p['aggregates'] ?? [], 0, 10)),
             'top_volumes' => array_map(function ($x) { return array_intersect_key($x, array_flip(['name', 'pct', 'inode_pct'])); }, array_slice($p['volumes'] ?? [], 0, 10)),
             'failed_disks' => array_slice($p['disks']['failed'] ?? [], 0, 10), 'ha' => $p['ha'] ?? null, 'ports_down' => $p['ports_down'] ?? [], 'events' => $p['events'] ?? null,

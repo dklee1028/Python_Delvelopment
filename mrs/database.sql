@@ -1,4 +1,5 @@
--- MRS 테이블 참고용 DDL (MariaDB, 스키마 v8). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
+-- MRS 테이블 참고용 DDL (MariaDB, 스키마 v9). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
+-- v8 에서 올릴 때 자동으로 추가: mrs_os_risk 테이블 (OS 버전 위험 목록, 기본 목록은 첫 접속 때 채움)
 -- 기존 pms_ 테이블은 건드리지 않고 mrs_ 테이블만 추가합니다.
 -- v1 에서 올릴 때 자동으로 추가되는 열: mrs_equipment(disposed_at, dispose_note), mrs_log_file(status, n_crit, n_warn)
 -- v2 에서 올릴 때 자동으로 추가: mrs_user(leader_id), mrs_equipment(exclude_vols), mrs_report(include_perf), mrs_perf_archive 테이블
@@ -57,6 +58,9 @@ CREATE TABLE IF NOT EXISTS mrs_dept (id INT AUTO_INCREMENT PRIMARY KEY, name VAR
 CREATE TABLE IF NOT EXISTS mrs_report_revision (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, revision INT NOT NULL, reason TEXT, files TEXT,
         created_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS mrs_os_risk (id INT AUTO_INCREMENT PRIMARY KEY, seed_key VARCHAR(60), component VARCHAR(10) NOT NULL DEFAULT 'os', match_pat VARCHAR(200), kind VARCHAR(10) NOT NULL, family VARCHAR(10) NOT NULL, ver_from VARCHAR(30), ver_to VARCHAR(30),
+        full_end VARCHAR(10), limited_end VARCHAR(10), self_end VARCHAR(10), severity VARCHAR(10), title VARCHAR(300), detail TEXT, recommendation TEXT, source VARCHAR(500),
+        verified INT NOT NULL DEFAULT 0, is_active INT NOT NULL DEFAULT 1, edited INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS mrs_ignore_rule (id INT AUTO_INCREMENT PRIMARY KEY, equipment_id INT, rule_key VARCHAR(300) NOT NULL, category VARCHAR(50), title VARCHAR(300), reason VARCHAR(500),
         created_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

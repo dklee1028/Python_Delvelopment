@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '8';
+const SCHEMA_V = '9';
 
 function cfg() {
     static $c = false;
@@ -114,6 +114,9 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_dept (id $pk, name VARCHAR(100) NOT NULL, sort_no INT NOT NULL DEFAULT 0, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_ignore_rule (id $pk, equipment_id INT, rule_key VARCHAR(300) NOT NULL, category VARCHAR(50), title VARCHAR(300), reason VARCHAR(500),
         created_by INT, created_at VARCHAR(19))$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_os_risk (id $pk, seed_key VARCHAR(60), component VARCHAR(10) NOT NULL DEFAULT 'os', match_pat VARCHAR(200), kind VARCHAR(10) NOT NULL, family VARCHAR(10) NOT NULL, ver_from VARCHAR(30), ver_to VARCHAR(30),
+        full_end VARCHAR(10), limited_end VARCHAR(10), self_end VARCHAR(10), severity VARCHAR(10), title VARCHAR(300), detail TEXT, recommendation TEXT, source VARCHAR(500),
+        verified INT NOT NULL DEFAULT 0, is_active INT NOT NULL DEFAULT 1, edited INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end"; // OS 버전 위험 목록
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_revision (id $pk, report_id INT NOT NULL, revision INT NOT NULL, reason TEXT, files TEXT, created_by INT, created_at VARCHAR(19))$end"; // 정정 전 판(파일) 기록
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
@@ -132,6 +135,7 @@ function install_schema($pdo, $driver) {
     // v4 → v5: 부서(dept_id), 비밀번호 변경 주기(pw_due_at), 부서·무시 규칙 테이블
     // v3 → v4: 장비 접속 정보 (관리 IP — 첫 로그에서 자동 수집, 직접 수정 가능)
     // v5 → v6: 정정본 (mrs_report.revision, revision_note, mrs_report_revision 테이블), 고객별 AI 끄기 (mrs_customer.ai_off)
+    // v8 → v9: OS 버전 위험 목록 (mrs_os_risk) + NetApp 공식 지원 종료일 기본 목록
     // v7 → v8: 목록·대시보드 속도용 인덱스 (mrs_report overall_status·engineer_id·updated_at)
     // v6 → v7: 정기점검 주기 (mrs_customer.inspect_cycle), 위험 보고서 승인 (mrs_report.approved_by, approved_at, approval_reminded_at),
     //          계약 종료 (mrs_customer.contract_ended_at, contract_end_note, raw_purged_at)
@@ -148,6 +152,7 @@ function install_schema($pdo, $driver) {
             if (stripos($sql, 'CREATE TABLE') === 0) throw $e;
         }
     }
+    if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록
     set_setting('schema_v', SCHEMA_V);
 }
 function ensure_schema() {

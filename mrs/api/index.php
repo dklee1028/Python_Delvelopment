@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util', 'backup', 'inspect', 'approval', 'retention'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -236,6 +236,62 @@ function ignore_changed($eid, $rid) {
     }
     if ($n) upd('mrs_report', ['visual_inspection' => je((object)$vis)], $rid);
 }
+/* ----- 버전·펌웨어 기준 목록 (OS·SP·디스크·인터페이스). 모두 조회 가능, 바꾸기·업데이트는 관리자만 (자동으로 돌지 않음) ----- */
+function fw_rules_changed($me, $what) {
+    set_setting('os_risk_updated', now()); set_setting('os_risk_updated_by', $me['full_name'] ?: $me['username']);
+    q("UPDATE mrs_log_file SET status=NULL"); audit('fwrule.' . $what, $what); // 대시보드 장비 판정 다시 계산
+}
+route('GET', 'fw-rules', function () {
+    $me = need('report.view'); $at = get_setting('os_risk_updated', '');
+    out(['rows' => array_map('os_risk_out', all("SELECT * FROM mrs_os_risk ORDER BY component, kind DESC, family, id")), 'updated_at' => $at, 'updated_by' => get_setting('os_risk_updated_by', ''),
+        'stale' => !$at || $at < date('Y-m-d H:i:s', time() - 180 * 86400), 'can_edit' => is_admin_u($me), 'components' => FW_COMPONENTS, 'families' => OS_RISK_FAMILIES, 'seed_count' => count(os_risk_seed())]);
+});
+route('POST', 'fw-rules', function () use ($in) {
+    $me = need_login(); if (!is_admin_u($me)) fail('관리자만 바꿀 수 있습니다.', 403);
+    $id = ins('mrs_os_risk', os_risk_clean($in) + ['is_active' => 1, 'edited' => 1, 'updated_at' => now(), 'updated_by' => $me['id']]);
+    fw_rules_changed($me, 'create'); out(os_risk_out(one("SELECT * FROM mrs_os_risk WHERE id=?", [$id])));
+});
+route('PUT', 'fw-rules/(\d+)', function ($id) use ($in) {
+    $me = need_login(); if (!is_admin_u($me)) fail('관리자만 바꿀 수 있습니다.', 403);
+    if (!one("SELECT id FROM mrs_os_risk WHERE id=?", [$id])) fail('항목을 찾을 수 없습니다.', 404);
+    upd('mrs_os_risk', os_risk_clean($in) + ['is_active' => empty($in['inactive']) ? 1 : 0, 'edited' => 1, 'updated_at' => now(), 'updated_by' => $me['id']], (int)$id);
+    fw_rules_changed($me, 'update'); out(os_risk_out(one("SELECT * FROM mrs_os_risk WHERE id=?", [$id])));
+});
+route('DELETE', 'fw-rules/(\d+)', function ($id) {
+    $me = need_login(); if (!is_admin_u($me)) fail('관리자만 바꿀 수 있습니다.', 403);
+    q("DELETE FROM mrs_os_risk WHERE id=?", [$id]); fw_rules_changed($me, 'delete'); out(['ok' => true]);
+});
+/* [기준 목록 업데이트] ① 프로그램에 든 기본 목록 적용 ② 파일(JSON) 가져오기 — 같은 줄(구성요소·계열·대상·버전·제목)은 고치고 없는 줄은 추가 */
+route('POST', 'fw-rules/update', function () use ($in) {
+    $me = need_login(); if (!is_admin_u($me)) fail('관리자만 업데이트할 수 있습니다.', 403);
+    if (($in['mode'] ?? '') === 'seed') { $n = os_risk_seed_sync(); fw_rules_changed($me, 'seed'); out(['added' => $n, 'updated' => count(os_risk_seed()) - $n]); }
+    $rows = $in['rows'] ?? null; if (!is_array($rows) || !$rows) fail('가져올 항목이 없습니다. MRS 에서 내보낸 JSON 파일인지 확인하세요.');
+    if (count($rows) > 2000) fail('한 번에 2000줄까지 가져올 수 있습니다.');
+    $clean = array_map(function ($r) { return os_risk_clean((array)$r); }, array_values($rows)); // 한 줄이라도 틀리면 아무것도 바꾸지 않음
+    $add = 0; $chg = 0;
+    if (!empty($in['replace'])) q("DELETE FROM mrs_os_risk");
+    foreach ($clean as $c) {
+        $ex = one("SELECT id FROM mrs_os_risk WHERE component=? AND kind=? AND family=? AND COALESCE(match_pat,'')=? AND COALESCE(ver_from,'')=? AND COALESCE(ver_to,'')=? AND COALESCE(title,'')=?",
+            [$c['component'], $c['kind'], $c['family'], $c['match_pat'], $c['ver_from'], $c['ver_to'], $c['title']]);
+        if ($ex) { upd('mrs_os_risk', $c + ['edited' => 1, 'updated_at' => now(), 'updated_by' => $me['id']], (int)$ex['id']); $chg++; }
+        else { ins('mrs_os_risk', $c + ['is_active' => 1, 'edited' => 1, 'updated_at' => now(), 'updated_by' => $me['id']]); $add++; }
+    }
+    fw_rules_changed($me, 'import'); out(['added' => $add, 'updated' => $chg]);
+});
+/* 장비들의 최신 로그에서 읽은 버전 현황 (기준을 정할 때 참고, 관리자) */
+route('GET', 'fw-rules/inventory', function () {
+    $me = need_login(); if (!is_admin_u($me)) fail('관리자만 볼 수 있습니다.', 403);
+    $os = []; $sp = []; $dk = []; $ad = [];
+    foreach (all("SELECT l.parsed FROM mrs_log_file l JOIN (SELECT MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) {
+        $p = jd($l['parsed'], []); $v = (string)($p['system']['os_version'] ?? ''); if ($v !== '') $os[$v] = ($os[$v] ?? 0) + 1;
+        $fw = (array)($p['fw'] ?? []);
+        foreach ((array)($fw['sp'] ?? []) as $x) { $k = $x['type'] . ' ' . $x['version']; $sp[$k] = ($sp[$k] ?? 0) + 1; }
+        foreach ((array)($fw['disks'] ?? []) as $m => $vs) foreach ($vs as $fv => $n) $dk["$m $fv"] = ($dk["$m $fv"] ?? 0) + $n;
+        foreach ((array)($fw['adapters'] ?? []) as $x) { $k = $x['desc'] . ' | ' . $x['fw']; $ad[$k] = ($ad[$k] ?? 0) + 1; }
+    }
+    foreach ([&$os, &$sp, &$dk, &$ad] as &$a) arsort($a);
+    out(['os' => $os, 'sp' => $sp, 'disks' => $dk, 'adapters' => array_slice($ad, 0, 100, true)]);
+});
 route('GET', 'ignore-rules', function () {
     need('report.view'); $eid = (int)g('equipment_id', 0);
     out(array_map('ignore_out', all("SELECT * FROM mrs_ignore_rule" . ($eid ? " WHERE equipment_id=? OR equipment_id IS NULL" : '') . " ORDER BY id DESC", $eid ? [$eid] : [])));

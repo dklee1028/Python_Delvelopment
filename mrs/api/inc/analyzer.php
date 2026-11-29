@@ -59,7 +59,11 @@ function analyze($eq, $p, $extra = []) {
     if (!empty($ev['error'])) $add('warning', '시스템 로그', "ERROR 이벤트 {$ev['error']}건", $names(['error']), '반복 발생 이벤트를 중심으로 원인을 확인하십시오.');
     $sys = (array)($p['system'] ?? []);
     $ver = ($sys['os_version'] ?? '') ?: ($eq['os_version'] ?? '');
-    if (old_ontap($ver)) $add('warning', '펌웨어/OS', "OS 버전 $ver", '제조사 지원 종료(EOS) 또는 노후 버전으로 보안·호환성 패치 수급이 제한될 수 있습니다.',
+    // OS 버전 위험 목록(지원 종료일·알려진 위험)과 대조. 목록에 없는 버전이면 예전 기준(9.8 미만·7-Mode)으로만 봄
+    $os = os_risk_match($ver, (string)($p['os_mode'] ?? ''));
+    foreach ($os['findings'] as $x) $f[] = $x;
+    $fwr = fw_risk_match($p['fw'] ?? []); foreach ($fwr['findings'] as $x) $f[] = $x; // SP·디스크·인터페이스 펌웨어
+    if (!$os['known'] && old_ontap($ver)) $add('warning', '펌웨어/OS', "OS 버전 $ver", '제조사 지원 종료(EOS) 또는 노후 버전으로 보안·호환성 패치 수급이 제한될 수 있습니다.',
         '권장 버전으로의 업그레이드(또는 장비 교체) 계획 수립을 권장합니다.');
     if (array_key_exists('autosupport', $p) && $p['autosupport'] === false) $add('warning', '시스템', 'AutoSupport 비활성화',
         '장애 발생 시 벤더 사전 감지 및 부품 자동 발송이 불가합니다.', 'AutoSupport 활성화를 권장합니다.');
@@ -77,7 +81,7 @@ function analyze($eq, $p, $extra = []) {
     $status = $cnt['critical'] ? 'critical' : ($cnt['warning'] ? 'warning' : 'normal');
     $total = 0; $used = 0;
     foreach ($p['aggregates'] ?? [] as $a) if (!is_root_aggr($a['name'])) { $total += $a['total_gb']; $used += $a['used_gb']; }
-    return ['findings' => $f, 'ignored' => $ign, 'score' => $score, 'status' => $status, 'status_label' => STATUS_LONG[$status],
+    return ['os_risk' => ['version' => $os['version'] ?? $ver, 'family' => $os['family'] ?? '', 'facts' => $os['facts'], 'firmware_rules' => $fwr['facts'], 'firmware_inventory' => $fwr['inventory'], 'list_updated' => substr(get_setting('os_risk_updated', ''), 0, 10)], 'findings' => $f, 'ignored' => $ign, 'score' => $score, 'status' => $status, 'status_label' => STATUS_LONG[$status],
         'capacity' => ['total_gb' => $total, 'used_gb' => $used, 'pct' => $total ? (int)round($used / $total * 100) : 0], 'counts' => $cnt];
 }
 /* 로그에서 찾은 이상 중 육안으로도 보이는 것 → 육안 점검 항목 자동 '비정상' 제안 (엔지니어가 최종 확인) */

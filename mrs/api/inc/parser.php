@@ -230,6 +230,7 @@ function parse_text($txt) {
     if (preg_match('/^\s*[\w.\-]+::\*?>/m', $txt)) { $res['cdot'] = cdot_eval($txt); $res['os_mode'] = 'cdot'; $res['util'] = util_parse($txt); $res['access'] = access_parse($txt); }
     elseif (preg_match('/^\s*[\w.\-]+\*?>\s/m', $txt)) $res['os_mode'] = '7mode';
     $res['hw_hits'] = hw_scan($allLines);
+    $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
     return $res;
 }
 /* 육안 점검과 연결되는 하드웨어 이상 문구 찾기 (PSU·팬·배터리·SFP·케이블·캐시·컨트롤러) */
@@ -272,6 +273,7 @@ function merge_parsed($list) {
         foreach ((array)($p['hw_hits'] ?? []) as $k => $v) $out['hw_hits'][$k] = array_slice(array_merge($out['hw_hits'][$k] ?? [], $v), 0, 3);
         if (!empty($p['os_mode'])) $out['os_mode'] = $p['os_mode'];
         if (!empty($p['util'])) $out['util'] = util_merge($out['util'] ?? null, $p['util']);
+        if (!empty($p['fw'])) $out['fw'] = fw_merge($out['fw'] ?? null, (array)$p['fw']);
         if (!empty($p['access'])) $out['access'] = array_merge($out['access'] ?? [], array_filter($p['access']));
     }
     $aggr = array_values($aggr); usort($aggr, function ($a, $b) { return [$b['pct'], $a['name']] <=> [$a['pct'], $b['name']]; });

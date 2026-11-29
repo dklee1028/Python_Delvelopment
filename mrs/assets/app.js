@@ -180,6 +180,7 @@ const ROUTES = [
   ["logs", "장비 · 로그 보관함", I.server, "customer.view"],
   ["collect", "오프라인 수집함", I.box, "log.upload"],
   ["templates", "고객 양식", I.tpl, "report.view"],
+  ["fwrules", "버전·펌웨어 기준", I.doc, "report.view"],
   ["users", "사용자 · 권한", I.shield, "report.view"],
   ["settings", "시스템 설정", I.gear, "settings.manage"],
 ];
@@ -188,7 +189,7 @@ const NAV_GROUPS = [
   [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
   ["보고서", I.doc, ["new", "reports"]],
   ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
-  ["관리", I.gear, ["users", "settings"]],
+  ["관리", I.gear, ["fwrules", "users", "settings"]],
 ];
 function navHtml() {
   const ok = ROUTES.filter((r) => can(r[3]) && (!S.offline || r[0] === "collect"));
@@ -268,7 +269,7 @@ async function route() {
   view.innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:70%"></div>';
   view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings };
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules };
   const title = { report: "보고서 상세" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); animate(view); a11yHeadings(view); } catch (e) { view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
@@ -1351,6 +1352,97 @@ async function pageUsers(v) {
 }
 
 // ───────────────────────── 시스템 설정 ─────────────────────────
+// ───────────────────────── 버전·펌웨어 기준 목록 (OS·SP·디스크·인터페이스) ─────────────────────────
+// 모두 조회 가능. 추가·수정·삭제와 [기준 목록 업데이트](기본 목록 적용 / 파일 가져오기)는 관리자만, 자동으로 돌지 않습니다.
+async function pageFwRules(v) {
+  let D = await api("fw-rules"); let tab = "os";
+  const SEV = { critical: "위험", warning: "요주의", info: "참고" };
+  const KIND = { life: "지원 기간", issue: "알려진 위험", min: "권장 최소 버전" };
+  const draw = () => {
+    const rows = D.rows.filter((r) => r.component === tab);
+    const vn = (x) => String(x).split(/[^0-9]+/).filter(Boolean).map(Number), vcmp = (x, y) => { const a = vn(x), b = vn(y); for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d; } return 0; };
+    const ord = (x, y) => (x.family === "7mode") - (y.family === "7mode") || vcmp(y.ver_to, x.ver_to); // ONTAP 먼저, 최신 릴리스부터
+    const life = rows.filter((r) => r.kind === "life").sort(ord), other = rows.filter((r) => r.kind !== "life").sort(ord);
+    const today = new Date().toISOString().slice(0, 10);
+    const stage = (r) => today > r.self_end ? '<span class="chip critical">모든 지원 종료</span>' : today > r.limited_end ? '<span class="chip warning">셀프 서비스만</span>' : today > r.full_end ? '<span class="chip warning">제한 지원</span>' : '<span class="chip normal">정식 지원</span>';
+    const ver = (r) => r.component === "os" ? (r.ver_from === "0" ? `${esc(r.ver_to)} 이하` : r.ver_from === r.ver_to ? esc(r.ver_from) : `${esc(r.ver_from)} ~ ${esc(r.ver_to)}`) : r.kind === "min" ? `${esc(r.ver_to)} 미만이면 해당` : `${esc(r.ver_from || "처음")} ~ ${esc(r.ver_to)}`;
+    const vchip = (r) => r.verified ? '<span class="chip normal" title="공식 자료로 확인한 내용">확인됨</span>' : '<span class="chip warning" title="보고서·AI 조언에 (근거 확인 필요)로 표시됩니다">근거 확인 필요</span>';
+    const act = (r) => D.can_edit ? `<td style="white-space:nowrap"><button class="btn sm" data-ed="${r.id}">수정</button> <button class="btn sm danger" data-del="${r.id}">삭제</button></td>` : "";
+    v.innerHTML = `<div class="card" style="margin-bottom:14px"><div class="row" style="flex-wrap:wrap;gap:8px"><b>버전·펌웨어 기준 목록</b>
+        <span class="small muted">마지막 갱신 ${D.updated_at ? dt(D.updated_at) : "없음"}${D.updated_by ? " · " + esc(D.updated_by) : ""}</span>
+        ${D.stale ? '<span class="chip warning">6개월 넘게 갱신 안 됨</span>' : ""}
+        ${D.can_edit ? `<span class="right"></span><button class="btn sm" id="fw-inv">장비 버전 현황</button><button class="btn sm" id="fw-ex">${I.down} 내보내기</button><button class="btn sm" id="fw-add">${I.plus} 항목 추가</button><button class="btn sm primary" id="fw-up">기준 목록 업데이트</button>` : ""}</div>
+      <p class="small muted" style="margin:8px 0 0">장비 로그의 OS 버전·SP 버전·디스크 펌웨어·인터페이스 펌웨어를 이 목록과 비교해 진단 항목을 자동으로 만들고, [AI 조언]에서 함께 검증합니다. '근거 확인 필요' 항목은 보고서에 단정하지 않고 확인 필요로 표시합니다.
+      ${D.can_edit ? "목록은 자동으로 바뀌지 않습니다. 관리자가 [기준 목록 업데이트]를 눌러 적용하세요." : "목록 변경은 관리자만 할 수 있습니다."}</p></div>
+      <div class="tabs">${Object.entries(D.components).map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${esc(l)} <span class="small muted">${D.rows.filter((r) => r.component === k).length}</span></button>`).join("")}</div>
+      ${tab === "os" ? `<div class="card" style="margin-bottom:14px"><h3>릴리스별 지원 기간</h3><div style="overflow:auto"><table class="t"><thead><tr><th>계열</th><th>릴리스</th><th>정식 지원(패치) 종료</th><th>제한 지원 종료</th><th>셀프 서비스 종료</th><th>오늘 기준</th><th>근거</th>${D.can_edit ? "<th></th>" : ""}</tr></thead><tbody>
+        ${life.map((r) => `<tr><td>${esc(D.families[r.family] || r.family)}</td><td><b>${ver(r)}</b></td><td>${esc(r.full_end)}</td><td>${esc(r.limited_end)}</td><td>${esc(r.self_end)}</td><td>${stage(r)}</td><td>${vchip(r)}</td>${act(r)}</tr>`).join("") || '<tr><td colspan="8" class="muted">없음</td></tr>'}</tbody></table></div>
+        <p class="small muted" style="margin:6px 0 0">정식 지원이 끝나면 '요주의', 셀프 서비스까지 모두 끝나면 '위험'으로 판정합니다. 종료 180일 전부터 '참고'로 알립니다.</p></div>` : ""}
+      <div class="card"><h3>${tab === "os" ? "알려진 위험" : "권장 버전 · 알려진 위험"}</h3><div style="overflow:auto"><table class="t"><thead><tr>${tab === "os" ? "<th>계열</th>" : "<th>대상</th>"}<th>종류</th><th>버전</th><th>판정</th><th>내용</th><th>근거</th>${D.can_edit ? "<th></th>" : ""}</tr></thead><tbody>
+        ${other.map((r) => `<tr><td>${tab === "os" ? esc(D.families[r.family] || r.family) : `<code>${esc(r.match_pat || "전체")}</code>`}</td><td>${KIND[r.kind]}</td><td>${ver(r)}</td><td>${chip(r.severity, SEV[r.severity] || r.severity)}</td>
+          <td><b>${esc(r.title)}</b>${r.detail ? `<div class="small muted">${esc(r.detail)}</div>` : ""}${r.source ? `<div class="small muted">출처: ${esc(r.source)}</div>` : ""}</td><td>${vchip(r)}</td>${act(r)}</tr>`).join("") || `<tr><td colspan="7" class="muted">${tab === "os" ? "없음" : "아직 기준이 없습니다. 같은 모델 디스크 펌웨어 혼재·노드 간 SP 버전 차이는 기준 없이도 자동으로 알립니다."}</td></tr>`}</tbody></table></div></div>`;
+    $$("[data-tab]", v).forEach((b) => b.onclick = () => { tab = b.dataset.tab; draw(); });
+    if (!D.can_edit) return;
+    $$("[data-ed]", v).forEach((b) => b.onclick = () => edit(D.rows.find((r) => r.id === +b.dataset.ed)));
+    $$("[data-del]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("이 항목을 삭제할까요?")) { await api("fw-rules/" + b.dataset.del, { method: "DELETE" }); await refresh("삭제했습니다."); } });
+    $("#fw-add").onclick = () => edit({ component: tab, kind: tab === "os" ? "issue" : "min", family: "cdot", severity: "warning", verified: false });
+    $("#fw-ex").onclick = () => saveBlob(new Blob([JSON.stringify({ mrs_fw_rules: 1, exported_at: nowLocal(), rows: D.rows.map(({ id, seed, edited, updated_at, ...r }) => r) }, null, 1)], { type: "application/json" }), `MRS_fw_rules_${nowLocal().slice(0, 10).replace(/-/g, "")}.json`);
+    $("#fw-up").onclick = update; $("#fw-inv").onclick = inventory;
+  };
+  const refresh = async (msg) => { D = await api("fw-rules"); draw(); if (msg) toast(msg, "ok"); };
+  const edit = (r) => {
+    const os = r.component === "os";
+    const m = modal(`<h3>${r.id ? "기준 수정" : "기준 추가"} · ${esc(D.components[r.component])}</h3>
+      <div class="grid g2">${os ? `<div><label class="f">계열</label><select id="e-fam">${Object.entries(D.families).map(([k, l]) => `<option value="${k}" ${r.family === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+        <div><label class="f">종류</label><select id="e-kind"><option value="life" ${r.kind === "life" ? "selected" : ""}>지원 기간</option><option value="issue" ${r.kind === "issue" ? "selected" : ""}>알려진 위험</option></select></div>`
+      : `<div><label class="f">대상 (모델·이름에 들어가는 글자, /정규식/ 가능, 비우면 전체)</label><input id="e-pat" value="${esc(r.match_pat || "")}" placeholder="예: X357_S16433T8ATE, QLogic 2532, BMC"></div>
+        <div><label class="f">종류</label><select id="e-kind"><option value="min" ${r.kind === "min" ? "selected" : ""}>권장 최소 버전 (미만이면 해당)</option><option value="issue" ${r.kind === "issue" ? "selected" : ""}>알려진 위험 버전 범위</option></select></div>`}
+        <div class="vr"><label class="f">버전 시작</label><input id="e-from" value="${esc(r.ver_from || "")}" placeholder="${os ? "예: 9.8 (처음부터면 0)" : "비우면 처음부터"}"></div>
+        <div><label class="f" id="e-tol">버전 끝</label><input id="e-to" value="${esc(r.ver_to || "")}" placeholder="${os ? "예: 9.8 또는 9.9.1P10" : "예: NA51, 5.10"}"></div>
+        <div class="lf"><label class="f">정식 지원(패치) 종료</label><input type="date" id="e-full" value="${esc(r.full_end || "")}"></div>
+        <div class="lf"><label class="f">제한 지원 종료</label><input type="date" id="e-lim" value="${esc(r.limited_end || "")}"></div>
+        <div class="lf"><label class="f">셀프 서비스 종료</label><input type="date" id="e-self" value="${esc(r.self_end || "")}"></div>
+        <div class="nf"><label class="f">판정</label><select id="e-sev">${Object.entries(SEV).map(([k, l]) => `<option value="${k}" ${r.severity === k ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+      <div class="nf"><label class="f">제목</label><input id="e-title" value="${esc(r.title || "")}" placeholder="예: 특정 펌웨어에서 디스크 오류 증가"></div>
+      <div class="nf"><label class="f">설명</label><textarea id="e-detail" style="min-height:60px">${esc(r.detail || "")}</textarea></div>
+      <div class="nf"><label class="f">권고 조치</label><input id="e-rec" value="${esc(r.recommendation || "")}"></div>
+      <label class="f">출처 (문서 이름·번호·주소)</label><input id="e-src" value="${esc(r.source || "")}" placeholder="예: NetApp KB 1234567, Bug ID, 펌웨어 릴리스 노트">
+      <label class="row small" style="margin-top:10px;gap:6px"><input type="checkbox" id="e-ver" ${r.verified ? "checked" : ""}> 공식 자료로 확인한 내용입니다 (체크하지 않으면 '근거 확인 필요'로 표시)</label>
+      <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="e-save">저장</button></div>`, "fwm");
+    const sync = () => { const k = $("#e-kind", m).value; $$(".lf", m).forEach((x) => x.style.display = k === "life" ? "" : "none"); $$(".nf", m).forEach((x) => x.style.display = k === "life" ? "none" : ""); $(".vr", m).style.display = k === "min" ? "none" : ""; $("#e-tol", m).textContent = k === "min" ? "권장 최소 버전" : "버전 끝"; };
+    $("#e-kind", m).onchange = sync; sync();
+    $("#e-save", m).onclick = (ev) => busy(ev.target, async () => {
+      const body = { component: r.component, family: os ? $("#e-fam", m).value : "", kind: $("#e-kind", m).value, match_pat: os ? "" : $("#e-pat", m).value, ver_from: $("#e-from", m).value, ver_to: $("#e-to", m).value,
+        full_end: $("#e-full", m).value, limited_end: $("#e-lim", m).value, self_end: $("#e-self", m).value, severity: $("#e-sev", m).value, title: $("#e-title", m).value, detail: $("#e-detail", m).value,
+        recommendation: $("#e-rec", m).value, source: $("#e-src", m).value, verified: $("#e-ver", m).checked };
+      await api(r.id ? "fw-rules/" + r.id : "fw-rules", { method: r.id ? "PUT" : "POST", body }); m.remove(); await refresh("저장했습니다. 다음 분석부터 반영됩니다.");
+    });
+  };
+  const update = () => {
+    const m = modal(`<h3>기준 목록 업데이트</h3>
+      <div class="card" style="margin-bottom:10px"><b>① 프로그램에 들어 있는 기본 목록 적용</b><p class="small muted" style="margin:4px 0 8px">MRS 새 버전에 담긴 NetApp 공식 지원 종료일(기본 ${D.seed_count}줄)을 넣습니다. 관리자가 고친 줄과 직접 추가한 줄은 그대로 둡니다.</p><button class="btn" id="u-seed">기본 목록 적용</button></div>
+      <div class="card"><b>② 파일에서 가져오기 (JSON)</b><p class="small muted" style="margin:4px 0 8px">다른 MRS 에서 [내보내기] 한 파일이나 회사에서 정리한 기준 파일을 넣습니다. 같은 항목은 고치고 없는 항목은 추가합니다.</p>
+        <label class="row small" style="gap:6px"><input type="checkbox" id="u-rep"> 지금 목록을 모두 지우고 파일 내용으로 바꾸기</label>
+        <div class="row" style="margin-top:8px"><input type="file" id="u-file" accept=".json,application/json"><button class="btn primary" id="u-imp">가져오기</button></div></div>
+      <div class="actions"><button class="btn" data-close>닫기</button></div>`);
+    $("#u-seed", m).onclick = (ev) => busy(ev.target, async () => { const r = await api("fw-rules/update", { method: "POST", body: { mode: "seed" } }); m.remove(); await refresh(`기본 목록을 적용했습니다. 추가 ${r.added}줄, 갱신 확인 ${r.updated}줄`); });
+    $("#u-imp", m).onclick = (ev) => busy(ev.target, async () => {
+      const f = $("#u-file", m).files[0]; if (!f) throw new Error("파일을 고르세요.");
+      let j; try { j = JSON.parse(await f.text()); } catch (_) { throw new Error("JSON 파일을 읽지 못했습니다."); }
+      const rows = Array.isArray(j) ? j : j.rows;
+      if ($("#u-rep", m).checked && !(await confirmBox(`지금 목록 ${D.rows.length}줄을 모두 지우고 파일의 ${(rows || []).length}줄로 바꿀까요?`))) return;
+      const r = await api("fw-rules/update", { method: "POST", body: { rows, replace: $("#u-rep", m).checked } }); m.remove(); await refresh(`가져왔습니다. 추가 ${r.added}줄, 갱신 ${r.updated}줄`);
+    });
+  };
+  const inventory = async () => {
+    const d = await api("fw-rules/inventory");
+    const tbl = (t, o) => `<h4 style="margin:12px 0 4px">${t}</h4>${Object.keys(o).length ? `<table class="t"><tbody>${Object.entries(o).map(([k, n]) => `<tr><td>${esc(k)}</td><td style="text-align:right">${n}</td></tr>`).join("")}</tbody></table>` : '<div class="small muted">로그에서 읽은 값이 없습니다.</div>'}`;
+    modal(`<h3>장비 버전 현황 (장비별 최신 로그)</h3><p class="small muted">기준을 정할 때 참고하세요. 숫자는 장비 수(디스크는 디스크 수)입니다.</p><div style="max-height:60vh;overflow:auto">
+      ${tbl("OS 버전", d.os)}${tbl("SP/BMC 버전", d.sp)}${tbl("디스크 모델 · 펌웨어", d.disks)}${tbl("어댑터 · 펌웨어", d.adapters)}</div><div class="actions"><button class="btn" data-close>닫기</button></div>`, "wide");
+  };
+  draw();
+}
+
 async function pageSettings(v) {
   const d = await api("settings");
   const groups = [
