@@ -443,3 +443,11 @@ main.content:focus { outline: none; }
 .file-row { display: flex; align-items: center; gap: 6px; } .file-row .file-card { flex: 1; min-width: 0; }
 .file-row .view-btn { flex: none; } .file-card .dl-ico svg { width: 15px; height: 15px; color: var(--muted); display: block; }
 .ti-i svg { width: 14px; height: 14px; vertical-align: -2px; color: var(--blue); }
+/* 정정본·대시보드 경고 */
+.revs { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; } .revs summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.revs .rev { padding: 8px 0; border-bottom: 1px dashed var(--line); } .revs .rev a { color: var(--blue); }
+.dash-warn { margin-top: 10px; text-decoration: none; } .dash-warn u { color: var(--blue); }
+/* 정기점검 예정일 */
+.due { font-variant-numeric: tabular-nums; font-weight: 600; } .due-overdue, .t-red { color: var(--red-t); } .due-soon { color: var(--amber-t); }
+.insp-kpi { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-end; } .insp-kpi b { font-size: 22px; margin-right: 2px; }
+.insp-kpi .grow { min-width: 200px; } .insp-bar { height: 8px; background: var(--soft); overflow: hidden; margin-top: 6px; } .insp-bar span { display: block; height: 100%; background: var(--green); }

@@ -103,7 +103,7 @@ function build_context($r) {
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
     if (!empty($plan['steps'])) $plan['steps'] = number_steps($plan['steps']);
     return [
-        'report' => ['id' => (int)$r['id'], 'no' => $r['report_no'], 'type' => $r['report_type'], 'type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'],
+        'report' => ['id' => (int)$r['id'], 'no' => report_no_disp($r), 'type' => $r['report_type'], 'type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'],
             'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['inspection_date'] ?: today(),
             'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '', 'overall_status' => $st, 'overall_label' => STATUS_LONG[$st] ?? '',
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
@@ -120,6 +120,9 @@ function build_context($r) {
 }
 function safe_stem($s) { return mb_substr(trim(preg_replace('#[\\\\/:*?"<>|\s]+#u', '_', $s), '_'), 0, 60); }
 function report_dir($no) { $d = data_dir() . '/reports/' . preg_replace('/[^A-Za-z0-9\-]/', '', $no); if (!is_dir($d)) mkdir($d, 0755, true); protect_dir(data_dir() . '/reports'); return $d; }
+/* 화면·문서에 쓰는 보고서 번호: 정정본이면 MRS-20261128-001-R1 */
+function report_no_disp($r) { $v = (int)($r['revision'] ?? 0); return $r['report_no'] . ($v ? '-R' . $v : ''); }
+
 function generate_files($r, $final) {
     $ctx = build_context($r);
     $dir = report_dir($r['report_no']);
@@ -127,7 +130,8 @@ function generate_files($r, $final) {
     q("DELETE FROM mrs_report_file WHERE report_id=?", [$r['id']]);
     $date = str_replace('-', '', $ctx['report']['date']);
     $wp = $r['report_type'] === 'workplan';
-    $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'] . '_' . $ctx['report']['variant_label'])) . ($final ? '' : '_검토본');
+    $rev = (int)($r['revision'] ?? 0);
+    $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'] . '_' . $ctx['report']['variant_label'])) . ($rev ? "_정정{$rev}" : '') . ($final ? '' : '_검토본');
     $made = []; $warn = [];
     build_pptx($ctx, "$dir/$stem.pptx"); $made[] = ['pptx', 'standard', "$stem.pptx"];
     build_xlsx($ctx, "$dir/$stem.xlsx"); $made[] = ['xlsx', 'standard', "$stem.xlsx"];

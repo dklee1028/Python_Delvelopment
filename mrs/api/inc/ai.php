@@ -78,11 +78,51 @@ function claude_call($system, $user, $maxTokens = 16000) {
     return [$text, $res['model'] ?? $body['model']];
 }
 
+/* ── AI 로 보내기 전에 고객 식별 정보를 가립니다 ──
+   고객사 이름, 장비 이름·시리얼·관리 IP, 노드·SVM·애그리게이트·볼륨 이름, 모든 IPv4 주소를 CUST_A, HOST_1, IP_1 같은 이름표로 바꿔 보내고,
+   돌아온 글에서는 원래 이름으로 되돌립니다. 이름표의 짝(map)은 서버 메모리에만 있고 저장·전송하지 않습니다. */
+function ai_mask_names($customer, $eqs) {
+    $n = ['CUST' => [], 'HOST' => [], 'SN' => [], 'VOL' => [], 'AGGR' => [], 'SVM' => []];
+    if (trim((string)$customer) !== '') $n['CUST'][] = $customer;
+    foreach ($eqs as $e) {
+        foreach (['label', 'name', 'hostname'] as $k) if (!empty($e[$k])) $n['HOST'][] = $e[$k];
+        if (!empty($e['serial'])) foreach (preg_split('/[\s,\/]+/', $e['serial']) as $sn) if (strlen($sn) >= 4) $n['SN'][] = $sn;
+        $p = $e['parsed'] ?? [];
+        foreach ($p['aggregates'] ?? [] as $x) { if (!empty($x['name'])) $n['AGGR'][] = $x['name']; if (!empty($x['node'])) $n['HOST'][] = $x['node']; }
+        foreach ($p['volumes'] ?? [] as $x) { if (!empty($x['name'])) $n['VOL'][] = $x['name']; if (!empty($x['svm'])) $n['SVM'][] = $x['svm']; }
+        foreach (array_keys($p['nodes'] ?? []) as $nd) if (is_string($nd)) $n['HOST'][] = $nd;
+    }
+    return $n;
+}
+function ai_mask($text, $names) {
+    $map = []; $seen = [];
+    foreach ($names as $kind => $list) {
+        $i = 0;
+        foreach (array_unique(array_filter(array_map('strval', $list), function ($v) { return mb_strlen(trim($v)) >= 2; })) as $v) {
+            if (isset($seen[$v])) continue;
+            $tag = $kind === 'CUST' ? 'CUST_' . chr(65 + $i) : $kind . '_' . ($i + 1); $i++;
+            $seen[$v] = $tag; $map[$tag] = $v;
+        }
+    }
+    uksort($seen, function ($a, $b) { return mb_strlen($b) - mb_strlen($a); }); // 긴 이름부터 바꿔야 겹친 이름이 안 깨짐
+    foreach ($seen as $v => $tag) $text = str_replace([$v, trim(json_encode($v), '"')], $tag, $text);
+    $ip = 0; $ips = [];
+    $text = preg_replace_callback('/\b(?:\d{1,3}\.){3}\d{1,3}\b/', function ($m) use (&$ip, &$ips, &$map) {
+        if (!isset($ips[$m[0]])) { $ips[$m[0]] = 'IP_' . (++$ip); $map[$ips[$m[0]]] = $m[0]; } return $ips[$m[0]];
+    }, $text);
+    return [$text, $map];
+}
+function ai_unmask($text, $map) {
+    uksort($map, function ($a, $b) { return strlen($b) - strlen($a); }); // IP_10 을 IP_1 보다 먼저
+    return strtr($text, $map);
+}
+
 function ai_generate($type, $sub, $customer, $eqs, $extra = '') {
     if (!conf('anthropic_key')) return ['text' => ai_rule_based($eqs, $type), 'model' => 'rule-based', 'fallback' => true, 'note' => 'Anthropic API 키가 설정되지 않아 규칙 기반 초안을 만들었습니다.'];
     try {
-        [$text, $model] = claude_call(AI_SYSTEM_PROMPT, "다음 분석 데이터를 바탕으로 보고서용 장애 및 진단 의견을 작성해 주세요.\n\n" . ai_payload($type, $sub, $customer, $eqs, $extra));
-        return ['text' => $text, 'model' => $model, 'fallback' => false, 'note' => ''];
+        [$masked, $map] = ai_mask(ai_payload($type, $sub, $customer, $eqs, $extra), ai_mask_names($customer, $eqs));
+        [$text, $model] = claude_call(AI_SYSTEM_PROMPT, "다음 분석 데이터를 바탕으로 보고서용 장애 및 진단 의견을 작성해 주세요. 고객·장비·볼륨 이름과 IP 는 CUST_A, HOST_1, VOL_1, IP_1 같은 이름표로 가려져 있으니 이름표를 그대로 써 주세요.\n\n" . $masked);
+        return ['text' => ai_unmask($text, $map), 'model' => $model, 'fallback' => false, 'note' => '', 'masked' => count($map)];
     } catch (Throwable $e) {
         error_log('MRS Claude 호출 실패: ' . $e->getMessage());
         return ['text' => ai_rule_based($eqs, $type), 'model' => 'rule-based', 'fallback' => true, 'note' => 'Claude 호출에 실패해 규칙 기반 초안을 만들었습니다: ' . $e->getMessage()];

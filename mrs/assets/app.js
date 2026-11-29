@@ -330,6 +330,7 @@ async function pageDashboard(v) {
   <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
     <div class="tabs right" style="margin:0;border:0" id="dsc">${[["all", "전체"], ...(d.can_team ? [["team", "우리 부서"]] : []), ["mine", "내 담당"]].map(([k, l]) => `<button data-ds="${k}" class="${S.dashScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 새 보고서</a>' : ""}</div>
+  ${d.unassigned ? `<a class="hint-box dash-warn" href="#/customers" data-unas>${I.warn}<span>정 담당이 정해지지 않은 고객이 <b>${d.unassigned}곳</b> 있습니다. 점검이 빠지지 않도록 담당을 정해 주세요. <u>고객 보기</u></span></a>` : ""}
   <div class="grid g5 dash-kpi" style="margin-top:10px">
     ${[["위험 · 요주의 장비", risky.length, "risk"], ["고객", d.customers, "customers"], ["관리 장비", d.equipment, "eq"], ["보관 로그 · 최근 3개월", d.logs, "logs"], ["보고서 · 3개월+진행 중", d.reports, "reports"]].map(([l, n, k]) =>
       `<div class="card kpi click${k === "risk" ? " kpi-risk" + (n ? " on" : "") : ""}" data-kp="${k}" tabindex="0" role="button"><div class="row"><div class="l">${l}</div><span class="go right">${k === "risk" ? "보기 →" : "목록 →"}</span></div><div class="v" data-count="${n}">0</div></div>`).join("")}
@@ -345,6 +346,7 @@ async function pageDashboard(v) {
       <table class="t dash-grp"><thead><tr><th>${S.dashBy === "dept" ? "부서" : "정 담당자"}</th><th style="width:34%">판정 분포</th><th style="text-align:center">위험</th><th style="text-align:center">요주의</th><th style="text-align:center">정상</th><th style="text-align:center">계</th></tr></thead><tbody>
       ${grouped.map(([k, rows, c]) => { return `<tr class="click" data-grp="${esc(k)}"><td><b>${esc(k)}</b></td><td>${stack(c)}</td><td style="text-align:center;color:var(--red-t);font-weight:700">${c.c || ""}</td><td style="text-align:center;color:var(--amber-t);font-weight:700">${c.w || ""}</td><td style="text-align:center">${c.n || ""}</td><td style="text-align:center">${rows.length}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted small">장비가 없습니다.</td></tr>'}</tbody></table></div>
   </div>
+  ${inspectCard(d.inspect)}
   <div class="card" style="margin-top:12px"><h3>최근 보고서</h3>${reportTable(d.recent, true)}</div>
   ${d.attention.length ? `<div class="card" style="margin-top:12px"><h3>위험 판정 보고서</h3>${reportTable(d.attention, true)}</div>` : ""}
   ${(d.team || []).length ? `<div class="card" style="margin-top:12px"><h3>${S.me.role === "admin" || can("user.manage") ? "전체 담당자 현황" : "우리 부서 현황"}</h3><div style="overflow:auto"><table class="t"><thead><tr><th>담당자</th><th>부서</th><th style="text-align:center">정 담당 고객</th><th style="text-align:center">진행 중</th><th style="text-align:center">이번 달 완료</th><th style="text-align:center">위험 보고서</th><th style="text-align:center">위험 고객</th><th>최근 로그인</th></tr></thead><tbody>
@@ -352,7 +354,9 @@ async function pageDashboard(v) {
       <td style="text-align:center">${t.main}</td><td style="text-align:center">${t.in_progress}</td><td style="text-align:center">${t.done_month}</td>
       <td style="text-align:center">${t.critical ? `<span class="chip critical">${t.critical}</span>` : "0"}</td><td style="text-align:center">${t.crit_customers ? `<span class="chip critical">${t.crit_customers}</span>` : "0"}</td><td class="small muted">${dt(t.last_login)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
   $$("[data-by]", v).forEach((b) => b.onclick = () => { S.dashBy = b.dataset.by; route(); });
+  $("[data-unas]", v) && ($("[data-unas]", v).onclick = () => { S.custScope = "unassigned"; });
   $$("[data-eqc]", v).forEach((r) => r.onclick = () => { location.hash = "#/logs/" + r.dataset.eqc; });
+  $$("[data-insp]", v).forEach((r) => r.onclick = (e) => { if (!e.target.closest("a")) location.hash = "#/customers/" + r.dataset.insp; });
   $$("[data-grp]", v).forEach((r) => r.onclick = () => eqListModal(`${r.dataset.grp} 장비`, grouped.find(([k]) => k === r.dataset.grp)[1]));
   $$("[data-kp]", v).forEach((c) => c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } });
   $$("[data-kp]", v).forEach((c) => c.onclick = () => {
@@ -366,6 +370,20 @@ async function pageDashboard(v) {
   bindReportRows(v);
   $$("[data-ds]", v).forEach((b) => b.onclick = () => { S.dashScope = b.dataset.ds; route(); });
   $$("[data-eng]", v).forEach((r) => r.onclick = () => { S.repEngineer = r.dataset.eng; location.hash = "#/reports"; });
+}
+// 대시보드 '정기점검 진행' 카드: 이번 달 할 일 대비 끝난 곳, 기한 지난 곳, 작성 중인 곳
+function inspectCard(k) {
+  if (!k || !k.total) return `<div class="card" style="margin-top:12px"><h3>정기점검 진행</h3><div class="small muted">정기점검 주기가 정해진 고객이 없습니다. 고객 [수정]에서 주기(매월·분기·반기·연 1회)를 정하면 예정일과 진행 상황이 여기에 나옵니다.</div></div>`;
+  const goal = k.done_month + k.month + k.overdue, pct = goal ? Math.round(k.done_month / goal * 100) : 100;
+  const st = (x) => x.state === "overdue" ? `<span class="chip critical">${-x.days}일 지남</span>` : x.done_month && x.state === "ok" ? '<span class="chip normal">이번 달 완료</span>'
+    : x.state === "soon" ? `<span class="chip warning">${x.days ? x.days + "일 남음" : "오늘"}</span>` : '<span class="chip gray">이번 달 예정</span>';
+  return `<div class="card insp-card" style="margin-top:12px"><div class="row" style="margin-bottom:10px"><h3 style="margin:0">정기점검 진행</h3><span class="small muted">주기가 정해진 고객 ${k.total}곳 · 이번 달 기준</span><a class="small right" href="#/customers">고객 목록 →</a></div>
+    <div class="insp-kpi">${[["기한 지남", k.overdue, "var(--red-t)"], ["이번 달 남음", k.month, "var(--amber-t)"], ["작성 중", k.progress, "var(--blue)"], ["이번 달 완료", k.done_month, "var(--green-t)"]].map(([l, n, c]) => `<div><div class="small muted">${l}</div><b style="color:${n ? c : "var(--muted)"}">${n}</b><span class="small muted">곳</span></div>`).join("")}
+      <div class="grow"><div class="small muted">이번 달 진행률 ${pct}%</div><div class="insp-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="이번 달 정기점검 진행률"><span style="width:${pct}%"></span></div></div></div>
+    ${k.items.length ? `<div style="overflow:auto;margin-top:10px"><table class="t mlist"><thead><tr><th>상태</th><th>고객</th><th>주기</th><th>예정일</th><th>마지막 점검</th><th>정 담당</th><th>진행</th></tr></thead><tbody>
+      ${k.items.map((x) => `<tr class="click" data-insp="${x.customer_id}"><td>${st(x)} <b class="m-only">${esc(x.name)}</b></td><td class="m-hide"><b>${esc(x.name)}</b></td><td class="small" data-l="주기">${esc(x.label)}</td><td class="small mono" data-l="예정일">${esc(x.due)}</td><td class="small muted" data-l="마지막 점검">${esc(x.last || "없음")}</td><td class="small" data-l="정 담당">${esc(x.engineer || "없음")}</td>
+        <td class="small" data-l="진행">${x.progress ? `<a href="#/reports/${x.progress.id}">${chip(x.progress.status)} ${esc(x.progress.no)}</a>` : x.done_month && x.state === "ok" ? '<span class="muted">완료</span>' : can("report.create") ? '<a class="btn sm" href="#/new">보고서 만들기</a>' : "-"}</td></tr>`).join("")}</tbody></table></div>`
+      : '<div class="ok-box" style="margin-top:10px">이번 달 남은 정기점검이 없습니다.</div>'}</div>`;
 }
 // 대시보드 목록 창: 장비 / 로그
 function eqListModal(title, rows) {
@@ -577,10 +595,11 @@ async function pageReport(v, id) {
     const flow = ["로그 분석", "AI 진단 조언", "엔지니어 검토", "보고서 생성", "육안점검·최종의견", "메일 발송"];
     const editable = can("report.edit");
     v.innerHTML = `
-    <div class="card"><div class="row"><div class="grow"><div class="small muted mono">${esc(R.report_no)}</div><h2 style="font-size:20px">${esc(R.title)}</h2>
+    <div class="card"><div class="row"><div class="grow"><div class="small muted mono">${esc(R.report_no)}${R.revision ? ` <span class="chip warning">정정본 R${R.revision}</span>` : ""}</div><h2 style="font-size:20px">${esc(R.title)}</h2>
+      ${R.revision ? `<div class="hint-box" style="margin-top:8px">${I.info}<span><b>정정 사유</b> · ${esc(R.revision_note || "-")}</span></div>` : ""}
       <div class="row small" style="margin-top:6px">${chip(R.status, R.status_label)} ${chip(R.overall_status || "normal", R.overall_label)} <span class="chip">${esc(R.report_type_label)}${R.work_subtype_label ? " · " + esc(R.work_subtype_label) : ""}</span>
       <span class="chip">📐 ${R.equipment_count}대 · ${esc(R.variant_label)}</span><span class="muted">${esc(R.customer_name)} · ${esc(R.inspection_date)}</span></div></div>
-      ${editable ? '<button class="btn" id="edit-meta">✏️ 정보 수정</button>' : ""}${can("report.delete") ? '<button class="btn danger" id="del-r">삭제</button>' : ""}</div>
+      ${editable ? '<button class="btn" id="edit-meta">✏️ 정보 수정</button>' : ""}${R.can_reopen ? '<button class="btn" id="reopen-r">정정본 만들기</button>' : ""}${can("report.delete") ? '<button class="btn danger" id="del-r">삭제</button>' : ""}</div>
       <div class="flow" style="margin-top:18px">${flow.map((f, i) => `<div class="n ${i < stage ? "done" : i === stage ? "cur" : ""}"><i>${i < stage ? "✓" : i + 1}</i>${f}</div>`).join("")}</div></div>
 
     <h3 style="margin:22px 0 10px">① 로그 분석 결과</h3>
@@ -616,7 +635,9 @@ async function pageReport(v, id) {
 
     <div class="grid g2" style="margin-top:22px">
       <div class="card"><h3>생성된 문서</h3>${R.files.length ? `<div class="grid">${R.files.map((f) => `<div class="file-row"><a class="file-card" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="내려받기"><div class="file-ico ${f.format}" aria-hidden="true">${f.format.toUpperCase()}</div>
-        <div class="grow"><b>${esc(f.filename)}</b><div class="small muted">${f.kind === "custom" ? "고객 양식 · " : ""}${fmtBytes(f.size)} · ${dt(f.created_at)}</div></div><span class="dl-ico" aria-hidden="true">${I.down}</span></a>${f.format === "pdf" ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="PDF 새 탭에서 보기">보기</a>` : ""}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}</div>
+        <div class="grow"><b>${esc(f.filename)}</b><div class="small muted">${f.kind === "custom" ? "고객 양식 · " : ""}${fmtBytes(f.size)} · ${dt(f.created_at)}</div></div><span class="dl-ico" aria-hidden="true">${I.down}</span></a>${f.format === "pdf" ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="PDF 새 탭에서 보기">보기</a>` : ""}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
+        ${(R.revisions || []).length ? `<details class="revs"><summary>이전 판 ${R.revisions.length}개 (정정 전 파일)</summary>${R.revisions.map((x) => `<div class="rev"><div class="small"><b>R${x.revision === 0 ? "0 (처음 판)" : x.revision}</b> · ${dt(x.at)} · ${esc(x.by)}<div class="muted">정정 사유: ${esc(x.reason)}</div></div>
+          ${x.files.map((f) => `<a class="small" href="${apiUrl(`reports/${R.id}/revisions/${x.id}/${f.idx}`)}">${esc(f.filename)}</a>`).join("<br>")}</div>`).join("")}</details>` : ""}</div>
       <div class="card"><h3>⑥ 고객 담당자 메일 발송</h3>
         ${["completed", "sent"].includes(R.status) && can("report.send") ? `<button class="btn primary" id="send-btn">✉️ 메일로 보내기</button>` : '<div class="muted">최종 확정된 보고서만 발송할 수 있습니다.</div>'}
         ${R.mails.length ? `<div class="timeline" style="margin-top:14px">${R.mails.map((m) => `<div class="tl"><b>${m.status === "sent" ? "발송 완료" : "발송 실패"}</b> <span class="small muted">${dt(m.at)}</span><div class="small">${esc(m.to.join(", "))}</div>${m.error ? `<div class="small" style="color:var(--red-t)">${esc(m.error)}</div>` : ""}</div>`).join("")}</div>` : ""}
@@ -626,6 +647,13 @@ async function pageReport(v, id) {
   };
   const reload = async (msg) => { R = await api("reports/" + id); Object.assign(vis, R.visual_inspection || {}); fillAuto(); draw(); animate(v); if (msg) toast(msg, "ok"); };
   const bind = () => {
+    $("#reopen-r") && ($("#reopen-r").onclick = () => {
+      const m = modal(`<h3>정정본 만들기</h3><p class="small">최종 확정된 보고서를 다시 엽니다. 지금 파일은 "이전 판"으로 보관되고, 번호에 <b>-R${(R.revision || 0) + 1}</b>이 붙습니다. 고친 뒤 다시 최종 확정하고 메일을 보내면 제목에 "정정본"이 표시됩니다.</p>
+        <label class="f" for="rv-why">정정 사유 <span class="req">*</span></label><textarea id="rv-why" rows="3" placeholder="예: 2번 장비 디스크 용량 수치 오기 수정"></textarea>
+        <p class="small muted">사유는 고객 메일에도 함께 나갑니다.</p>
+        <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="rv-go">정정본 만들기</button></div>`);
+      $("#rv-go", m).onclick = (e) => busy(e.target, async () => { await api(`reports/${id}/reopen`, { method: "POST", body: { reason: $("#rv-why", m).value } }); m.remove(); await reload("정정본으로 다시 열었습니다. 고친 뒤 최종 확정하세요."); });
+    });
     $("#del-r") && ($("#del-r").onclick = async () => { if (await confirmBox("보고서와 생성된 파일을 삭제할까요?")) { try { await api("reports/" + id, { method: "DELETE" }); toast("삭제되었습니다.", "ok"); location.hash = "#/reports"; } catch (e) { toast(e.message, "err"); } } });
     $("#edit-meta") && ($("#edit-meta").onclick = () => editReportMeta(R, reload));
     $("#ai-btn") && ($("#ai-btn").onclick = (e) => busy(e.target, async () => {
@@ -832,14 +860,14 @@ async function pageCustomers(v, id) {
       <input type="search" id="cq" placeholder="고객명·주소 검색" style="max-width:240px">
       <span class="right"></span>${can("customer.edit") ? `<button class="btn sm" id="legacy">${I.link} PMS 고객 불러오기</button><button class="btn sm primary" id="new-c">＋ 신규 고객</button>` : ""}</div>
     <div id="sum" class="row small muted" style="margin-top:10px;gap:14px"></div>
-    <div style="overflow:auto;margin-top:8px"><table class="t cust-t"><thead><tr><th>고객</th><th>정 담당</th><th style="text-align:center">운영 장비</th><th>현재 상태 (최신 로그)</th><th>최근 로그</th><th>최근 보고서</th><th style="text-align:center">내 담당</th></tr></thead><tbody id="cl"></tbody></table></div></div>`;
+    <div style="overflow:auto;margin-top:8px"><table class="t cust-t"><thead><tr><th>고객</th><th>정 담당</th><th style="text-align:center">운영 장비</th><th>현재 상태 (최신 로그)</th><th>최근 로그</th><th>최근 보고서</th><th>다음 정기점검</th><th style="text-align:center">내 담당</th></tr></thead><tbody id="cl"></tbody></table></div></div>`;
   let rows = [];
-  const load = async () => { $("#cl").innerHTML = '<tr><td colspan="7" class="muted">불러오는 중…</td></tr>'; rows = await api("customers?scope=" + encodeURIComponent(S.custScope)); draw(); };
+  const load = async () => { $("#cl").innerHTML = '<tr><td colspan="8" class="muted">불러오는 중…</td></tr>'; rows = await api("customers?scope=" + encodeURIComponent(S.custScope)); draw(); };
   const draw = () => {
     const q = $("#cq").value.trim();
     const list = rows.filter((c) => !q || c.name.includes(q) || (c.address || "").includes(q) || (c.site || "").includes(q));
     const eqs = list.reduce((a, c) => a + c.equipment_count, 0), bad = list.filter((c) => c.health && (c.health.crit || c.health.warn)).length;
-    $("#sum").innerHTML = `<span>고객 <b>${list.length}</b>곳</span><span>운영 장비 <b>${eqs}</b>대</span><span>문제 있는 고객 <b style="color:var(--red-t)">${bad}</b>곳</span>`;
+    $("#sum").innerHTML = `<span>고객 <b>${list.length}</b>곳</span><span>운영 장비 <b>${eqs}</b>대</span><span>문제 있는 고객 <b style="color:var(--red-t)">${bad}</b>곳</span><span>정기점검 기한 지남 <b style="color:var(--red-t)">${list.filter((c) => c.inspect?.state === "overdue").length}</b>곳</span>`;
     $("#cl").innerHTML = list.map((c) => `<tr data-c="${c.id}" style="cursor:pointer">
       <td><a class="rlink" href="#/customers/${c.id}"><b>${esc(c.name)}</b></a> ${c.linked ? '<span class="chip gray" style="font-size:10px">PMS</span>' : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
       <td class="small">${c.main ? `<b>${esc(c.main.name)}</b>` : '<span class="muted">없음</span>'}</td>
@@ -847,9 +875,10 @@ async function pageCustomers(v, id) {
       <td>${c.equipment_count ? healthCell(c.health) : '<span class="small muted">장비 없음</span>'}</td>
       <td class="small">${c.health?.last_log ? esc(c.health.last_log) : "-"}</td>
       <td class="small">${c.last_report ? `${esc(c.last_report.date || "")} ${esc(c.last_report.type)}<div>${chip(c.last_report.status, (S.catalog?.status || {})[c.last_report.status])}</div>` : '<span class="muted">-</span>'}</td>
+      <td class="small">${dueCell(c.inspect)}</td>
       <td style="text-align:center;white-space:nowrap">${c.my_role ? roleChip(c.my_role) : ""}
         ${c.my_role === "main" ? `<button class="btn sm" data-as="${c.id}" data-k="none">정 해제</button>` : can("customer.edit") && (!c.main || mgrU) ? `<button class="btn sm" data-as="${c.id}" data-k="main">${c.main ? "정 가져오기" : "정 담당하기"}</button>` : ""}</td></tr>`).join("")
-      || `<tr><td colspan="7" class="empty">${$("#cq").value.trim() ? `'${esc($("#cq").value.trim())}' 검색 결과가 없습니다.` : S.custScope === "main" ? `내가 정 담당인 고객이 아직 없습니다.<div style="margin-top:10px"><button class="btn sm primary" data-goscope="unassigned">정 담당 미지정 고객 보기</button> <button class="btn sm" data-goscope="all">전체 고객 보기</button></div>` : S.custScope === "unassigned" ? "모든 고객에 정 담당이 있습니다." : `고객이 없습니다.${can("customer.edit") ? '<div style="margin-top:10px"><button class="btn sm primary" data-gonew>＋ 신규 고객 등록</button></div>' : ""}`}</td></tr>`;
+      || `<tr><td colspan="8" class="empty">${$("#cq").value.trim() ? `'${esc($("#cq").value.trim())}' 검색 결과가 없습니다.` : S.custScope === "main" ? `내가 정 담당인 고객이 아직 없습니다.<div style="margin-top:10px"><button class="btn sm primary" data-goscope="unassigned">정 담당 미지정 고객 보기</button> <button class="btn sm" data-goscope="all">전체 고객 보기</button></div>` : S.custScope === "unassigned" ? "모든 고객에 정 담당이 있습니다." : `고객이 없습니다.${can("customer.edit") ? '<div style="margin-top:10px"><button class="btn sm primary" data-gonew>＋ 신규 고객 등록</button></div>' : ""}`}</td></tr>`;
     $$("[data-goscope]", v).forEach((b) => b.onclick = () => $(`[data-sc="${b.dataset.goscope}"]`, v).click());
     $("[data-gonew]", v) && ($("[data-gonew]", v).onclick = () => $("#new-c").click());
     $$("[data-c]", v).forEach((r) => r.onclick = (e) => { if (!e.target.closest("select,button,a")) location.hash = "#/customers/" + r.dataset.c; });
@@ -879,6 +908,7 @@ async function customerDetail(box, id) {
       ${ed ? '<button class="btn" id="ed-c">수정</button><button class="btn danger" id="rm-c">삭제</button>' : ""}</div>${c.memo ? `<p class="small muted">${esc(c.memo)}</p>` : ""}
       <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap"><span class="small"><b>정 담당</b> ${c.main ? esc(c.main.name) : '<span class="muted">미지정</span>'}</span>
         <span class="small muted">정 담당이 아닌 사람에게는 모두 '부' 사이트입니다.</span>
+        <span class="small"><b>다음 정기점검</b> ${c.inspect ? `<span class="due due-${c.inspect.state}">${esc(c.inspect.due)}</span> <span class="muted">(${esc(c.inspect.label)} · 마지막 ${esc(c.inspect.last || "없음")})</span>` : '<span class="muted">주기 없음 ([수정]에서 정하기)</span>'}</span>${c.ai_off ? '<span class="chip gray">AI 사용 안 함</span>' : ""}
         <span class="right"></span>
         ${c.my_role === "main" ? '<button class="btn sm" id="my-as" data-k="none">정 해제</button>' : can("customer.edit") && (!c.main || mgr) ? `<button class="btn sm" id="my-as" data-k="main">${c.main ? "내가 정 가져오기" : "내가 정 담당하기"}</button>` : ""}
         ${mgr && users.length ? `<select id="ot-u" style="width:auto"><option value="">다른 사람을 정 담당으로…</option>${users.filter((u) => u.is_active).map((u) => `<option value="${u.id}">${esc(u.full_name || u.username)}${u.dept_name ? " · " + esc(u.dept_name) : ""}</option>`).join("")}</select>
@@ -921,6 +951,7 @@ async function customerDetail(box, id) {
 function formModal(title, fields, data, onSave) {
   const m = modal(`<h3>${title}</h3><div class="grid g2">${fields.map(([k, l, type, req, full]) => `<div ${full ? 'style="grid-column:span 2"' : ""}>
     ${type === "check" ? `<label class="row" style="margin-top:28px"><input type="checkbox" data-k="${k}" ${data[k] ? "checked" : ""}> ${l}</label>`
+      : Array.isArray(type) ? `<label class="f">${l}</label><select data-k="${k}">${type.map(([v, t]) => `<option value="${v}" ${String(data[k] ?? type[0][0]) === String(v) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`
       : `<label class="f">${l}${req ? '<span class="req">*</span>' : ""}</label>${type === "textarea" ? `<textarea data-k="${k}">${esc(data[k] || "")}</textarea>` : `<input type="${type || "text"}" data-k="${k}" value="${esc(data[k] ?? "")}">`}`}</div>`).join("")}</div>
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="fm-save">저장</button></div>`);
   $("#fm-save", m).onclick = (e) => busy(e.target, async () => {
@@ -929,7 +960,11 @@ function formModal(title, fields, data, onSave) {
     const r = await onSave(out); m.remove(); toast("저장되었습니다.", "ok"); return r;
   });
 }
-const customerForm = (c, done) => formModal(c ? "고객 수정" : "고객 신규 등록", [["name", "고객명", "text", true], ["site", "설치 위치 (전산실/IDC)"], ["address", "주소", "text", false, true], ["memo", "메모", "textarea", false, true]], c || {},
+const INSPECT_CYCLES = [[0, "정기점검 없음"], [1, "매월"], [3, "분기 (3개월)"], [6, "반기 (6개월)"], [12, "연 1회"]];
+// 다음 점검 예정일 칸: 기한 지남은 빨강, 7일 안은 주황
+const dueCell = (d) => !d ? '<span class="small muted">주기 없음</span>'
+  : `<span class="due due-${d.state}">${esc(d.due)}</span><div class="small muted">${esc(d.label)} · ${d.days < 0 ? `<b class="t-red">${-d.days}일 지남</b>` : d.days === 0 ? "<b>오늘</b>" : d.days + "일 남음"}</div>`;
+const customerForm = (c, done) => formModal(c ? "고객 수정" : "고객 신규 등록", [["name", "고객명", "text", true], ["site", "설치 위치 (전산실/IDC)"], ["address", "주소", "text", false, true], ["memo", "메모", "textarea", false, true], ["inspect_cycle", "정기점검 주기 (마지막 정기점검 보고서 점검일 + 주기 = 다음 예정일)", INSPECT_CYCLES, false, true], ["ai_off", "AI 사용 안 함 (계약상 고객 자료를 외부 AI로 보내면 안 되는 고객)", "check", false, true]], c || {},
   async (d) => { const r = await api(c ? "customers/" + c.id : "customers", { method: c ? "PUT" : "POST", body: { ...d, legacy_customer_id: c?.legacy_customer_id || null } }); done(r); });
 const contactForm = (cid, ct, done) => formModal(ct ? "담당자 수정" : "전산 담당자 등록", [["name", "이름", "text", true], ["department", "부서"], ["position", "직책"], ["phone", "연락처"], ["email", "이메일", "email", false, true], ["receive_reports", "보고서 메일 수신", "check"], ["is_primary", "대표 담당자", "check"]], ct || { receive_reports: true },
   async (d) => { await api(ct ? "contacts/" + ct.id : `customers/${cid}/contacts`, { method: ct ? "PUT" : "POST", body: d }); done(); });
@@ -1213,7 +1248,20 @@ async function pageUsers(v) {
       <div><label class="row" style="margin-top:28px"><input type="checkbox" id="ua" ${u?.is_active !== false ? "checked" : ""}> 활성</label></div></div>
       <label class="f">세부 권한 (역할 기본값에서 개별 조정)</label><div class="perm-grid" id="pg"></div>
       <div class="actions">${u && u.id !== S.me.id ? '<button class="btn danger" id="udel" style="margin-right:auto">사용자 삭제</button>' : ""}<button class="btn" data-close>취소</button><button class="btn primary" id="us">저장</button></div>`, "wide");
-    $("#udel", m) && ($("#udel", m).onclick = async () => { if (await confirmBox(`'${u.full_name || u.username}' 사용자를 삭제할까요? 정 담당 고객은 '정 담당 미지정'이 됩니다.`)) { try { await api("users/" + u.id, { method: "DELETE" }); m.remove(); toast("삭제되었습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); } } });
+    // 정 고객이 있으면 받을 사람을 꼭 고르게 합니다 (삭제·비활성 모두)
+    const pickHeir = (title, note) => new Promise((done) => {
+      if (!u.assigned.main) return confirmBox(note).then((ok) => done(ok ? { to_user_id: 0 } : null));
+      const others = users.filter((x) => x.is_active && x.id !== u.id);
+      const d = modal(`<h3>${title}</h3><p class="small">${esc(u.full_name || u.username)}님은 정 담당 고객이 <b>${u.assigned.main}곳</b> 있습니다. 이 고객과 진행 중인 보고서를 넘겨받을 사람을 고르세요.</p>
+        <label class="f" for="heir">넘겨받을 사용자</label><select id="heir"><option value="">선택하세요</option>${others.map((x) => `<option value="${x.id}">${esc(x.full_name || x.username)}${x.dept_name ? " · " + esc(x.dept_name) : ""}</option>`).join("")}</select>
+        <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="heir-go">넘기고 진행</button></div>`);
+      $("[data-close]", d).addEventListener("click", () => done(null));
+      $("#heir-go", d).onclick = () => { const v = +$("#heir", d).value; if (!v) return toast("넘겨받을 사용자를 고르세요.", "err"); d.remove(); done({ to_user_id: v }); };
+    });
+    $("#udel", m) && ($("#udel", m).onclick = async () => {
+      const h = await pickHeir("사용자 삭제", `'${u.full_name || u.username}' 사용자를 삭제할까요?`); if (!h) return;
+      try { await api("users/" + u.id, { method: "DELETE", body: h }); m.remove(); toast("삭제했습니다. 정 고객은 넘겨받은 사람에게 옮겼습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); }
+    });
     const drawPerm = () => {
       const base = new Set(cat.role_defaults[$("#ur", m).value]);
       $("#pg", m).innerHTML = Object.entries(cat.permissions).map(([k, l]) => { const on = k in ov ? ov[k] : base.has(k); return `<label><input type="checkbox" data-pm="${k}" ${on ? "checked" : ""}> ${esc(l)} ${k in ov ? '<span class="chip warning" style="font-size:10px">개별</span>' : ""}</label>`; }).join("");
@@ -1221,7 +1269,9 @@ async function pageUsers(v) {
     };
     $("#ur", m).onchange = () => { for (const k in ov) delete ov[k]; drawPerm(); }; drawPerm();
     $("#us", m).onclick = (e) => busy(e.target, async () => {
-      const body = { username: $("#un", m).value.trim(), password: $("#up", m).value || null, full_name: $("#uf", m).value, title: $("#ut", m).value, email: $("#ue", m).value, phone: $("#uph", m).value, role: $("#ur", m).value, dept_id: $("#ud", m).value ? +$("#ud", m).value : null, is_active: $("#ua", m).checked, overrides: ov };
+      let heir = {};
+      if (u && u.is_active && !$("#ua", m).checked) { heir = await pickHeir("사용자 비활성", `'${u.full_name || u.username}' 사용자를 비활성으로 바꿀까요?`); if (!heir) return; }
+      const body = { ...heir, username: $("#un", m).value.trim(), password: $("#up", m).value || null, full_name: $("#uf", m).value, title: $("#ut", m).value, email: $("#ue", m).value, phone: $("#uph", m).value, role: $("#ur", m).value, dept_id: $("#ud", m).value ? +$("#ud", m).value : null, is_active: $("#ua", m).checked, overrides: ov };
       await api(u ? "users/" + u.id : "users", { method: u ? "PUT" : "POST", body }); m.remove(); toast("저장되었습니다.", "ok"); route();
     });
   };
@@ -1276,6 +1326,9 @@ async function pageSettings(v) {
   v.innerHTML = groups.map(([t, ks]) => `<div class="card" data-grp="${esc(t)}" style="margin-bottom:16px"><h3>${t}</h3><div class="grid g2">${ks.map((k) => field(by[k])).join("")}</div>
     <p class="small muted" style="margin-top:10px">${note[t]}</p>
     ${t === "메일 발송" ? `<label class="f" for="tm-to">테스트 메일 받을 주소</label><div class="row" style="margin-top:0"><input type="email" id="tm-to" placeholder="예: me@company.com" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button></div>` : ""}</div>`).join("")
+    + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">백업</h3><a class="btn sm primary right" href="${apiUrl("backup")}">${I.down} 백업 내려받기 (DB + 파일)</a></div>
+      <p class="small" style="margin:8px 0 0">매달 5일에 관리자 메일로 백업을 자동으로 보냅니다. 전체가 15MB 를 넘으면 DB 만 첨부하니, 파일까지 받으려면 위 버튼을 쓰세요. 받은 파일은 회사 NAS 처럼 서버 밖에 보관하세요.</p>
+      <div class="small muted" style="margin-top:6px">마지막 백업: ${d.backup.last_at ? dt(d.backup.last_at) : "아직 없음"} · 메일: ${esc(d.backup.mail || "아직 보낸 적 없음")} · 다음 자동 발송: ${esc(d.backup.next)}</div></div>`
     + `<div class="card" style="margin-bottom:16px"><h3>서버 점검</h3><div class="row">${chk(d.zip, "zip (PPT·엑셀)")}${chk(d.curl, "cURL (Claude)")}${chk(d.openssl, "openssl (암호화·메일)")}<span class="chip gray">PHP ${esc(d.php)}</span><span class="chip gray">업로드 한도 ${esc(d.upload_max)} / ${esc(d.post_max)}</span></div>
       <p class="small muted" style="margin-top:8px">대용량 로그(수십 MB)를 올리려면 호스팅 관리 화면에서 upload_max_filesize·post_max_size 를 늘려 주세요.</p></div>`
     + `<div class="card" style="margin-bottom:16px"><h3>무시 설정 항목</h3><p class="small muted" style="margin:0 0 8px">보고서 화면의 진단 항목에서 [무시]를 누르면 여기에 쌓입니다. 같은 장비의 이후 보고서(그리고 다시 분석하는 과거 보고서)에서 판정·점수에 자동으로 빠집니다.</p><div id="ign-list" class="small muted">불러오는 중…</div></div>`

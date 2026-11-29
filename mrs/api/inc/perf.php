@@ -168,12 +168,18 @@ function perf_analyze($id, $useAi = true) {
     }
     $an = perf_rules($sum); $text = ''; $model = 'rule-based'; $note = '';
     if (!($sum['metrics'] ?? [])) $note = '이 파일에는 성능 카운터 값이 없어(프리셋 정의·시스템 정보만 포함) 시스템 상태 위주로 분석했습니다.';
-    if ($useAi && conf('anthropic_key')) {
+    $aiOff = (int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    if ($useAi && $aiOff) $note = trim($note . ' 이 고객은 AI 사용 안 함으로 설정되어 규칙 기반 분석을 넣었습니다.');
+    elseif ($useAi && conf('anthropic_key')) {
         try {
-            $eq = one("SELECT name, model, os_version FROM mrs_equipment WHERE id=?", [$r['equipment_id']]);
+            $eq = one("SELECT name, serial, model, os_version FROM mrs_equipment WHERE id=?", [$r['equipment_id']]);
+            $cname = (string)val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
             $payload = je(['equipment' => $eq, 'period' => $sum['period'], 'nodes' => $sum['nodes'], 'asup_package' => $sum['asup'] ?? null, 'counter_values_present' => (bool)($sum['metrics'] ?? []), 'rule_findings' => $an['findings'],
                 'metrics' => array_slice($sum['metrics'], 0, 100), 'unparsed_samples' => mb_substr($sum['samples'] ?? '', 0, 8000)]);
-            [$text, $model] = claude_call(PERF_SYSTEM_PROMPT, "다음 성능 아카이브 요약으로 세부 성능 분석을 작성해 주세요.\n\n" . $payload, 8000);
+            unset($eq['serial']); $payload = je(array_merge(json_decode($payload, true), ['equipment' => $eq]));
+            [$payload, $map] = ai_mask($payload, ['CUST' => [$cname], 'HOST' => array_merge([$eq['name'] ?? ''], array_keys($sum['nodes'] ?? [])), 'SN' => [(string)val("SELECT serial FROM mrs_equipment WHERE id=?", [$r['equipment_id']])]]);
+            [$text, $model] = claude_call(PERF_SYSTEM_PROMPT, "다음 성능 아카이브 요약으로 세부 성능 분석을 작성해 주세요. 장비·노드 이름과 IP 는 HOST_1, IP_1 같은 이름표로 가려져 있습니다.\n\n" . $payload, 8000);
+            $text = ai_unmask($text, $map); audit('perf.ai', '#' . $id, 'Claude 전송 (가린 이름 ' . count($map) . '개)');
         } catch (Throwable $e) { $note = trim($note . ' Claude 호출 실패로 규칙 기반 분석을 넣었습니다: ' . $e->getMessage()); }
     } elseif ($useAi) $note = trim($note . ' Anthropic API 키가 없어 규칙 기반 분석을 넣었습니다.');
     if ($text === '') $text = perf_rule_text($sum, $an);

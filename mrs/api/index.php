@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util', 'backup', 'inspect'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -50,6 +50,14 @@ if (strncmp($raw, 'b64:', 4) === 0) $raw = (string)base64_decode(substr($raw, 4)
 $in = json_decode($raw, true) ?: [];
 $path = trim((string)($_GET['p'] ?? ''), '/');
 if ($path !== 'health') perf_cleanup(); // 보관 기한 지난 성능 아카이브 원본 자동 삭제 (6시간에 한 번)
+// 매달 5일 이후 첫 요청: 응답을 먼저 보낸 뒤 월간 백업을 만들어 관리자 메일로 보냅니다 (cron 없이)
+// 하루 첫 요청: 정기점검 예정 7일 전·기한 초과 알림 메일
+if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due())) register_shutdown_function(function () {
+    while (ob_get_level()) @ob_end_flush(); @flush(); if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    @ignore_user_abort(true); @set_time_limit(600);
+    try { inspect_remind_run(); } catch (Throwable $e) { error_log('MRS 점검 알림 실패: ' . $e->getMessage()); }
+    backup_monthly_run();
+});
 
 function me() {
     static $u = false;
@@ -148,6 +156,7 @@ function user_save($id, $in) {
     } else {
         $u = one("SELECT * FROM mrs_user WHERE id=?", [$id]); if (!$u) fail('사용자를 찾을 수 없습니다.', 404);
         if ((int)$u['id'] === (int)$me['id'] && ($role !== 'admin' || !$d['is_active'])) fail('본인의 관리자 권한/활성 상태는 변경할 수 없습니다.');
+        if ((int)$u['is_active'] && !$d['is_active']) handover_main($u, (int)($in['to_user_id'] ?? 0)); // 비활성으로 바꿀 때도 정 고객을 넘김
         if ($pw !== '') { if ($e = pw_check($pw)) fail($e); $d['password_hash'] = password_hash($pw, PASSWORD_DEFAULT); $d['must_change_pw'] = 1; }
         upd('mrs_user', $d, $id);
         audit('user.update', $u['username']);
@@ -223,32 +232,44 @@ function can_manage_user($me, $tid) {
 function visible_user_ids($me) { if (is_admin_u($me)) return null; return is_leader_u($me) ? array_merge([(int)$me['id']], team_ids($me['id'])) : [(int)$me['id']]; }
 route('POST', 'users', function () use ($in) { user_save(null, $in); });
 route('PUT', 'users/(\d+)', function ($id) use ($in) { user_save((int)$id, $in); });
-route('DELETE', 'users/(\d+)', function ($id) {
+route('DELETE', 'users/(\d+)', function ($id) use ($in) {
     $me = need('user.manage');
     $u = one("SELECT * FROM mrs_user WHERE id=?", [$id]); if (!$u) fail('사용자를 찾을 수 없습니다.', 404);
     if ((int)$u['id'] === (int)$me['id']) fail('본인 계정은 삭제할 수 없습니다.');
     if ($u['role'] === 'admin' && !val("SELECT COUNT(*) FROM mrs_user WHERE role='admin' AND is_active=1 AND id<>?", [$id])) fail('마지막 관리자는 삭제할 수 없습니다.');
-    // 보고서에 남은 담당 엔지니어 기록은 비우고 계정만 삭제
+    handover_main($u, (int)($in['to_user_id'] ?? 0));
+    // 진행 중이 아닌 보고서의 담당 엔지니어 기록은 비우고 계정만 삭제
     q("UPDATE mrs_report SET engineer_id=NULL WHERE engineer_id=?", [$id]);
     q("DELETE FROM mrs_customer_assign WHERE user_id=?", [$id]);
     q("DELETE FROM mrs_user WHERE id=?", [$id]);
     audit('user.delete', $u['username']);
     out(['ok' => true]);
 });
+function transfer_main($from, $to, $only = [], $reports = false) {
+    $n = 0;
+    foreach (all("SELECT * FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$from['id']]) as $a) {
+        if ($only && !in_array((int)$a['customer_id'], $only, true)) continue;
+        assign_set((int)$a['customer_id'], (int)$to['id']); $n++;
+    }
+    if ($reports) q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status NOT IN ('completed','sent')", [$to['id'], $from['id']]);
+    audit('assign.transfer', $from['username'] . ' → ' . $to['username'], "{$n}개 고객");
+    return $n;
+}
+/* 퇴사·비활성: 정 고객이 있으면 받을 사람을 꼭 정해야 합니다 (빠뜨려 방치되는 고객이 없게) */
+function handover_main($u, $toId) {
+    $cnt = (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]);
+    if (!$cnt) return 0;
+    $to = $toId ? one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [(int)$toId]) : null;
+    if (!$to || (int)$to['id'] === (int)$u['id']) fail("이 사용자는 정 담당 고객이 {$cnt}곳 있습니다. 고객을 넘겨받을 사용자를 고르세요.", 409);
+    return transfer_main($u, $to, [], true);
+}
 /* 담당 고객 이관: 한 사용자의 정/부 배정을 다른 사용자에게 옮깁니다. 보고서·로그·장비는 고객에 붙어 있어 그대로 유지됩니다. */
 route('POST', 'users/(\d+)/transfer', function ($id) use ($in) {
     $me = need_login(); $from = one("SELECT * FROM mrs_user WHERE id=?", [$id]); $to = one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [(int)($in['to_user_id'] ?? 0)]);
     if (!$from || !$to) fail('사용자를 찾을 수 없습니다.', 404);
     if (!can_manage_user($me, $from['id']) || !can_manage_user($me, $to['id'])) fail('담당 이관은 관리자, 또는 같은 부서 안에서 팀장만 할 수 있습니다.', 403);
     if ((int)$from['id'] === (int)$to['id']) fail('같은 사용자입니다.');
-    $only = array_map('intval', (array)($in['customer_ids'] ?? [])); $n = 0;
-    foreach (all("SELECT * FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$from['id']]) as $a) {
-        if ($only && !in_array((int)$a['customer_id'], $only, true)) continue;
-        assign_set((int)$a['customer_id'], (int)$to['id']); $n++;
-    }
-    if (b($in['reports'] ?? false)) q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status<>'completed'", [$to['id'], $from['id']]);
-    audit('assign.transfer', $from['username'] . ' → ' . $to['username'], "{$n}개 고객");
-    out(['moved' => $n]);
+    out(['moved' => transfer_main($from, $to, array_map('intval', (array)($in['customer_ids'] ?? [])), b($in['reports'] ?? false))]);
 });
 route('GET', 'audit', function () {
     need('user.manage');
@@ -365,7 +386,7 @@ function log_stat_fill($where = '1=1', $p = []) {
 function customer_out($cid, $detail = false) {
     $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     [$main, $subs] = cust_assign($cid); $uid = (int)(me()['id'] ?? 0);
-    $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '',
+    $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null,
         'main' => $main, 'subs' => $subs, 'my_role' => $main && $main['id'] === $uid ? 'main' : 'sub', // 정이 아니면 모두 부
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
@@ -401,7 +422,8 @@ route('GET', 'customers', function () {
     $rp = []; foreach (all("SELECT r.customer_id, r.report_no, r.inspection_date, r.status, r.report_type FROM mrs_report r JOIN (SELECT customer_id, MAX(id) m FROM mrs_report GROUP BY customer_id) x ON x.m=r.id") as $r) $rp[$r['customer_id']] = $r;
     $rc = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_report GROUP BY customer_id") as $r) $rc[$r['customer_id']] = (int)$r['n'];
     $cc = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_customer_contact GROUP BY customer_id") as $r) $cc[$r['customer_id']] = (int)$r['n'];
-    out(array_map(function ($c) use ($as, $eq, $st, $rp, $rc, $cc, $uid) {
+    $due = inspect_due_map(array_map('intval', array_column($rows, 'id')));
+    out(array_map(function ($c) use ($as, $eq, $st, $rp, $rc, $cc, $uid, $due) {
         $main = null; $subs = []; $my = null;
         foreach ($as[$c['id']] ?? [] as $a) { if ($a['kind'] !== 'main') continue; $main = ['id' => (int)$a['user_id'], 'name' => $a['full_name'] ?: $a['username']]; if ((int)$a['user_id'] === $uid) $my = 'main'; }
         $s = $st[$c['id']] ?? null; $r = $rp[$c['id']] ?? null;
@@ -409,7 +431,8 @@ route('GET', 'customers', function () {
             'main' => $main, 'subs' => $subs, 'my_role' => $my === 'main' ? 'main' : 'sub', 'my_assigned' => $my, // 내가 정이 아니면 모두 '부'
             'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
-            'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null];
+            'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
+            'inspect' => $due[(int)$c['id']] ?? null];
     }, $rows));
 });
 route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
@@ -426,7 +449,7 @@ route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
     out(customer_out($cid));
 });
 route('GET', 'customers/(\d+)', function ($id) { need('customer.view'); out(customer_out($id, true)); });
-function cust_data($in) { $d = ['name' => s($in['name'] ?? '', 200), 'address' => s($in['address'] ?? '', 500), 'site' => s($in['site'] ?? '', 200), 'memo' => s($in['memo'] ?? '', 5000)]; if ($d['name'] === '') fail('고객명을 입력하세요.'); return $d; }
+function cust_data($in) { $d = ['name' => s($in['name'] ?? '', 200), 'address' => s($in['address'] ?? '', 500), 'site' => s($in['site'] ?? '', 200), 'memo' => s($in['memo'] ?? '', 5000), 'ai_off' => b($in['ai_off'] ?? false) ? 1 : 0, 'inspect_cycle' => inspect_cycle($in['inspect_cycle'] ?? 0)]; if ($d['name'] === '') fail('고객명을 입력하세요.'); return $d; }
 route('POST', 'customers', function () use ($in) {
     need('customer.edit'); $d = cust_data($in); $lid = s($in['legacy_customer_id'] ?? '', 64) ?: null;
     if ($lid && ($src = legacy_get($lid))) { $d['name'] = $src['name']; $d['address'] = $src['address']; }
@@ -718,13 +741,18 @@ route('GET', 'catalog', function () {
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 function report_brief($r) {
     $cn = val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
-    return ['id' => (int)$r['id'], 'report_no' => $r['report_no'], 'title' => $r['title'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => $cn ?: '',
+    return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'revision' => (int)($r['revision'] ?? 0), 'revision_note' => $r['revision_note'] ?? '', 'title' => $r['title'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => $cn ?: '',
         'report_type' => $r['report_type'], 'report_type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'work_subtype' => $r['work_subtype'] ?: '',
         'work_subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '',
         'status' => $r['status'], 'status_label' => STATUS_KO[$r['status']] ?? $r['status'], 'overall_status' => $r['overall_status'] ?: '', 'overall_label' => STATUS_LONG[$r['overall_status'] ?: 'normal'] ?? '',
         'inspection_date' => $r['inspection_date'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']]),
         'engineer_id' => $r['engineer_id'] ? (int)$r['engineer_id'] : null, 'engineer_name' => user_name($r['engineer_id']), 'created_by_name' => user_name($r['created_by']),
         'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null];
+}
+function report_revisions($rid) {
+    return array_map(function ($v) { return ['id' => (int)$v['id'], 'revision' => (int)$v['revision'], 'reason' => $v['reason'], 'by' => user_name($v['created_by']), 'at' => substr($v['created_at'], 0, 16),
+        'files' => array_map(function ($f, $i) { return ['idx' => $i, 'format' => $f['format'], 'filename' => $f['filename'], 'size' => $f['size']]; }, $fs = jd($v['files'], []), array_keys($fs))]; },
+        all("SELECT * FROM mrs_report_revision WHERE report_id=? ORDER BY revision DESC", [$rid]));
 }
 function report_detail($rid) {
     $r = report_get($rid); $d = report_brief($r); $an = jd($r['analysis'], []); $eqs = [];
@@ -750,6 +778,9 @@ function report_detail($rid) {
         'missing' => missing_for_completion($r),
         'recipients' => array_map(function ($c) { return ['name' => $c['name'], 'email' => $c['email'], 'default' => (bool)(int)$c['receive_reports']]; },
             all("SELECT * FROM mrs_customer_contact WHERE customer_id=? AND email<>'' ORDER BY is_primary DESC, id", [$r['customer_id']]))];
+    $d['revisions'] = report_revisions($rid);
+    $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
+        && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
     return $d;
 }
 /* 보고서 범위: 담당 엔지니어 기준 mine(내 것) / team(팀) / all(전체, 기본) */
@@ -802,7 +833,8 @@ route('GET', 'dashboard', function () {
         'reports' => array_sum($bs), 'this_month' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE inspection_date LIKE ?$sc", [date('Y-m') . '%']), 'by_status' => (object)$bs, 'by_type' => (object)$bt,
         'recent' => array_map('report_brief', all("SELECT * FROM mrs_report WHERE 1=1$sc ORDER BY updated_at DESC, id DESC LIMIT 8")),
         'attention' => array_map('report_brief', all("SELECT * FROM mrs_report WHERE overall_status='critical'$sc ORDER BY updated_at DESC LIMIT 8")),
-        'scope' => $scope, 'can_team' => is_admin_u($me) || is_leader_u($me), 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
+        'scope' => $scope, 'can_team' => is_admin_u($me) || is_leader_u($me),
+        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
 });
 route('GET', 'reports', function () {
     $me = need('report.view'); $sql = "SELECT r.* FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE 1=1" . report_scope_sql($me, g('scope', 'all'), 'r.'); $p = [];
@@ -863,10 +895,12 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $svc = [];
     foreach ($ctx['report']['service_codes'] ?: ['PM'] as $c) if (isset(SERVICE_PROFILE[$c])) $svc[] = "[$c · " . SERVICE_PROFILE[$c]['label'] . '] 중점: ' . SERVICE_PROFILE[$c]['focus'];
     foreach ($ctx['report']['service'] as $sv) foreach ($sv['rows'] as [$k, $v]) if ($v !== '(미입력)') $svc[] = "{$sv['code']} {$k}: $v";
-    $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)));
+    if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) // 고객 계약상 외부 AI 사용 금지
+        $res = ['text' => ai_rule_based($ctx['equipments'], $r['report_type']), 'model' => 'rule-based', 'fallback' => true, 'note' => '이 고객은 "AI 사용 안 함"으로 설정되어 있어 외부로 보내지 않고 규칙 기반 초안을 만들었습니다.'];
+    else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)));
     $d = ['ai_advice' => $res['text'], 'ai_model' => mb_substr($res['model'], 0, 60), 'ai_generated_at' => now(), 'diagnosis_reviewed' => 0, 'updated_at' => now()];
     if (b($in['replace_diagnosis'] ?? true) || !$r['diagnosis']) $d['diagnosis'] = $res['text'];
-    upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], $res['model']);
+    upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], $res['fallback'] ? $res['model'] . ' (외부 전송 없음)' : $res['model'] . ' · Claude 전송 (가린 이름 ' . ($res['masked'] ?? 0) . '개)');
     $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; out($o);
 });
 route('PUT', 'reports/(\d+)/diagnosis', function ($id) use ($in) {
@@ -897,6 +931,33 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
+/* 정정본: 최종 확정·발송된 보고서를 관리자 또는 담당 엔지니어의 팀장이 다시 엽니다.
+   지금 파일은 revisions/R{n} 폴더로 옮겨 보관하고, 번호에 -R{n} 을 붙이며, 사유를 남깁니다. */
+route('POST', 'reports/(\d+)/reopen', function ($id) use ($in) {
+    $me = need('report.edit'); $r = report_get($id);
+    if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정된 보고서만 정정본으로 다시 열 수 있습니다.');
+    if (!is_admin_u($me) && !(is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id']))) fail('정정본은 관리자 또는 담당 엔지니어의 팀장만 만들 수 있습니다.', 403);
+    $why = trim(s($in['reason'] ?? '', 1000)); if (mb_strlen($why) < 5) fail('정정 사유를 5자 이상 적어 주세요. 고객 메일에도 함께 표시됩니다.');
+    $rev = (int)$r['revision'] + 1;
+    $dir = report_dir($r['report_no']); $keep = "$dir/revisions/R" . ($rev - 1); if (!is_dir($keep)) @mkdir($keep, 0775, true);
+    $kept = [];
+    foreach (all("SELECT * FROM mrs_report_file WHERE report_id=?", [$id]) as $f) {
+        $src = data_dir() . '/' . $f['stored_path']; if (!is_file($src)) continue;
+        $dst = "$keep/" . basename($f['stored_path']);
+        if (@rename($src, $dst) || (@copy($src, $dst) && @unlink($src))) $kept[] = ['format' => $f['file_format'], 'filename' => $f['filename'], 'path' => substr($dst, strlen(data_dir()) + 1), 'size' => (int)$f['size_bytes']];
+    }
+    q("DELETE FROM mrs_report_file WHERE report_id=?", [$id]);
+    ins('mrs_report_revision', ['report_id' => (int)$id, 'revision' => $rev - 1, 'reason' => $why, 'files' => je($kept), 'created_by' => $me['id'], 'created_at' => now()]);
+    upd('mrs_report', ['revision' => $rev, 'revision_note' => $why, 'status' => 'review', 'completed_at' => null, 'updated_at' => now()], $id);
+    audit('report.reopen', $r['report_no'] . '-R' . $rev, $why);
+    out(report_detail($id));
+});
+route('GET', 'reports/(\d+)/revisions/(\d+)/(\d+)', function ($rid, $rowId, $idx) {
+    need('report.view'); report_get($rid);
+    $v = one("SELECT * FROM mrs_report_revision WHERE id=? AND report_id=?", [$rowId, $rid]); if (!$v) fail('이전 판을 찾을 수 없습니다.', 404);
+    $f = jd($v['files'], [])[(int)$idx] ?? null; if (!$f) fail('파일이 없습니다.', 404);
+    send_file(data_dir() . '/' . $f['path'], $f['filename'], ['pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'pdf' => 'application/pdf'][$f['format']] ?? 'application/octet-stream');
+});
 route('GET', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
     need('report.view'); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);
     send_file(data_dir() . '/' . $f['stored_path'], $f['filename'], ['pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'pdf' => 'application/pdf'][$f['file_format']] ?? 'application/octet-stream', $f['file_format'] === 'pdf' && g('view'));
@@ -909,8 +970,11 @@ route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
     $fids = array_map('intval', (array)($in['file_ids'] ?? []));
     $files = array_values(array_filter(all("SELECT * FROM mrs_report_file WHERE report_id=?", [$id]), function ($f) use ($fids) { return !$fids || in_array((int)$f['id'], $fids, true); }));
     $company = conf('company_name');
-    $subject = s($in['subject'] ?? '', 300) ?: "[$company] {$r['title']} ({$r['inspection_date']})";
+    $rev = (int)($r['revision'] ?? 0); $tag = $rev ? "[정정본 R{$rev}] " : '';
+    $subject = s($in['subject'] ?? '', 300) ?: "[$company] {$tag}{$r['title']} ({$r['inspection_date']})";
+    if ($rev && mb_strpos($subject, '정정') === false) $subject = $tag . $subject; // 제목을 직접 써도 정정본 표시는 꼭 붙입니다
     $msg = trim((string)($in['message'] ?? '')) ?: "안녕하세요, {$company}입니다.\n\n{$r['title']}를 첨부와 같이 송부드립니다.\n검토 부탁드립니다.\n\n감사합니다.";
+    if ($rev) $msg = "※ 이 보고서는 앞서 보내 드린 보고서의 정정본(R{$rev})입니다. 이전 보고서 대신 이 보고서를 사용해 주세요.\n정정 사유: " . ($r['revision_note'] ?: '-') . "\n\n" . $msg;
     $eng = engineer_of($r);
     $sig = implode(' | ', array_filter([trim($eng['name'] . ' ' . $eng['title']), $eng['phone'], $eng['email']]));
     $h = function ($s) { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); };
@@ -937,6 +1001,12 @@ route('DELETE', 'reports/(\d+)', function ($id) {
 
 /* ===== 시스템 설정 ===== */
 function mask($v, $tail = true) { return $v === '' ? '' : ($tail && mb_strlen($v) > 12 ? str_repeat('•', 8) . mb_substr($v, -4) : str_repeat('•', 8)); }
+/* 백업 내려받기 (관리자): DB + 파일 전체 zip */
+route('GET', 'backup', function () {
+    need('settings.manage'); @set_time_limit(600);
+    $p = backup_build(true); audit('backup.download', basename($p));
+    send_file($p, basename($p), 'application/zip');
+});
 route('GET', 'settings', function () {
     need('settings.manage'); $items = [];
     foreach (SETTING_FIELDS as $k => [$label, $kind, $secret, $def]) {
@@ -944,7 +1014,8 @@ route('GET', 'settings', function () {
         $items[] = ['key' => $k, 'label' => $label, 'kind' => $kind, 'secret' => $secret, 'value' => $secret ? '' : $v, 'masked' => $secret ? mask($v, $k === 'anthropic_key') : '', 'is_set' => $secret ? $v !== '' : null, 'options' => SETTING_OPTIONS[$k] ?? null,
             'source' => ($raw && $raw['v'] !== '') ? 'db' : 'default'];
     }
-    out(['items' => $items, 'legacy_ok' => (bool)legacy_table(), 'zip' => class_exists('ZipArchive'), 'curl' => function_exists('curl_init'), 'openssl' => function_exists('openssl_encrypt'),
+    out(['items' => $items, 'backup' => ['last_at' => get_setting('backup_last_at', ''), 'mail' => get_setting('backup_mail_status', ''), 'next' => backup_monthly_due() ? '다음 접속 때' : date('Y-m-05', strtotime('first day of next month'))],
+        'legacy_ok' => (bool)legacy_table(), 'zip' => class_exists('ZipArchive'), 'curl' => function_exists('curl_init'), 'openssl' => function_exists('openssl_encrypt'),
         'upload_max' => ini_get('upload_max_filesize'), 'post_max' => ini_get('post_max_size'), 'php' => PHP_VERSION]);
 });
 route('PUT', 'settings', function () use ($in) {
