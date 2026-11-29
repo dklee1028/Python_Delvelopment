@@ -441,18 +441,21 @@ route('GET', 'customers', function () {
     $w[] = $scope === 'ended' ? "c.contract_ended_at IS NOT NULL AND c.contract_ended_at<>''" : "(c.contract_ended_at IS NULL OR c.contract_ended_at='')"; // 계약 종료 고객은 [계약 종료] 탭에서만
     $rows = all("SELECT c.* FROM mrs_customer c" . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . " ORDER BY c.name", $p);
     log_stat_fill();
-    $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
-    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp FROM mrs_equipment GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
+    // 고객이 적게 보일 때(정·부·담당자별 등)는 그 고객만 집계하고, 많을 때는 한 번에 모두 집계하는 편이 빠릅니다
+    $in = count($rows) > 150 ? '' : (implode(',', array_map('intval', array_column($rows, 'id'))) ?: '0');
+    $cf = function ($col) use ($in) { return $in === '' ? '1=1' : "$col IN ($in)"; };
+    $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE {$cf('a.customer_id')} ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
+    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
     $st = []; // 사용 중 장비별 최신 로그 기준 현재 상태
     foreach (all("SELECT l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
-        JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND x.m=l.collected_at") as $l) {
+        JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND x.m=l.collected_at") as $l) {
         $s = &$st[$l['customer_id']]; $s = $s ?? ['crit' => 0, 'warn' => 0, 'worst' => 'normal', 'last' => '', 'checked' => 0];
         $s['crit'] += (int)$l['n_crit']; $s['warn'] += (int)$l['n_warn']; $s['checked']++; if ($l['collected_at'] > $s['last']) $s['last'] = $l['collected_at'];
         if (($l['status'] === 'critical') || ($l['status'] === 'warning' && $s['worst'] === 'normal')) $s['worst'] = $l['status']; unset($s);
     }
-    $rp = []; foreach (all("SELECT r.customer_id, r.report_no, r.inspection_date, r.status, r.report_type FROM mrs_report r JOIN (SELECT customer_id, MAX(id) m FROM mrs_report GROUP BY customer_id) x ON x.m=r.id") as $r) $rp[$r['customer_id']] = $r;
-    $rc = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_report GROUP BY customer_id") as $r) $rc[$r['customer_id']] = (int)$r['n'];
-    $cc = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_customer_contact GROUP BY customer_id") as $r) $cc[$r['customer_id']] = (int)$r['n'];
+    $rp = []; foreach (all("SELECT r.customer_id, r.report_no, r.inspection_date, r.status, r.report_type FROM mrs_report r JOIN (SELECT customer_id, MAX(id) m FROM mrs_report WHERE {$cf('customer_id')} GROUP BY customer_id) x ON x.m=r.id") as $r) $rp[$r['customer_id']] = $r;
+    $rc = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_report WHERE {$cf('customer_id')} GROUP BY customer_id") as $r) $rc[$r['customer_id']] = (int)$r['n'];
+    $cc = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_customer_contact WHERE {$cf('customer_id')} GROUP BY customer_id") as $r) $cc[$r['customer_id']] = (int)$r['n'];
     $due = inspect_due_map(array_map('intval', array_column($rows, 'id')));
     out(array_map(function ($c) use ($as, $eq, $st, $rp, $rc, $cc, $uid, $due) {
         $main = null; $subs = []; $my = null;
@@ -806,13 +809,17 @@ route('GET', 'catalog', function () {
         'engineers' => array_map(function ($u) { return ['id' => (int)$u['id'], 'name' => trim(($u['full_name'] ?: $u['username']) . ' ' . $u['title'])]; }, all("SELECT id, username, full_name, title FROM mrs_user WHERE is_active=1 ORDER BY full_name"))]);
 });
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
+/* 목록용 열: 큰 열(analysis·plan 등)은 빼고, 고객명과 장비 수는 같은 쿼리에서 함께 가져옵니다 */
+const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date,
+    r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count";
+function report_list($where, $p = [], $tail = '') { return array_map('report_brief', all("SELECT " . REPORT_LIST_COLS . " FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE $where $tail", $p)); }
 function report_brief($r) {
-    $cn = val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    $cn = array_key_exists('customer_name', $r) ? $r['customer_name'] : val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'revision' => (int)($r['revision'] ?? 0), 'revision_note' => $r['revision_note'] ?? '', 'approval_pending' => approval_needed($r), 'title' => $r['title'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => $cn ?: '',
         'report_type' => $r['report_type'], 'report_type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'work_subtype' => $r['work_subtype'] ?: '',
         'work_subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '',
         'status' => $r['status'], 'status_label' => STATUS_KO[$r['status']] ?? $r['status'], 'overall_status' => $r['overall_status'] ?: '', 'overall_label' => STATUS_LONG[$r['overall_status'] ?: 'normal'] ?? '',
-        'inspection_date' => $r['inspection_date'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']]),
+        'inspection_date' => $r['inspection_date'], 'equipment_count' => (int)(array_key_exists('eq_count', $r) ? $r['eq_count'] : val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']])),
         'engineer_id' => $r['engineer_id'] ? (int)$r['engineer_id'] : null, 'engineer_name' => user_name($r['engineer_id']), 'created_by_name' => user_name($r['created_by']),
         'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null];
 }
@@ -861,20 +868,31 @@ function report_scope_sql($me, $scope, $alias = '') {
 function team_status($me) {
     $ids = visible_user_ids($me); if ($ids !== null && count($ids) <= 1 && !is_leader_u($me)) return [];
     $users = all("SELECT * FROM mrs_user WHERE is_active=1" . ($ids === null ? '' : ' AND id IN (' . implode(',', $ids) . ')') . " ORDER BY role='admin' DESC, role='manager' DESC, full_name");
-    $m = date('Y-m') . '%';
-    return array_map(function ($u) use ($m) {
-        $id = (int)$u['id'];
-        return ['id' => $id, 'name' => $u['full_name'] ?: $u['username'], 'title' => $u['title'] ?: '', 'role_label' => ROLE_LABELS[$u['role']] ?? $u['role'], 'dept' => (string)val("SELECT name FROM mrs_dept WHERE id=?", [(int)($u['dept_id'] ?? 0)]),
-            'main' => (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$id]), 'sub' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE id NOT IN (SELECT customer_id FROM mrs_customer_assign WHERE user_id=? AND kind='main')", [$id]),
-            'in_progress' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE engineer_id=? AND status IN ('draft','review')", [$id]),
-            'done_month' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE engineer_id=? AND status IN ('completed','sent') AND inspection_date LIKE ?", [$id, $m]),
-            'critical' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE engineer_id=? AND overall_status='critical' AND status<>'sent'", [$id]),
-            'crit_customers' => (int)val("SELECT COUNT(DISTINCT l.customer_id) FROM mrs_log_file l JOIN mrs_customer_assign a ON a.customer_id=l.customer_id AND a.user_id=? AND a.kind='main' WHERE l.status='critical'
-                AND l.id IN (SELECT MAX(id) FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id)", [$id]),
+    // 사람마다 따로 세지 않고, 표마다 한 번씩 묶어서 셉니다 (사용자·로그가 많아도 빠르게)
+    $depts = array_column(all("SELECT id, name FROM mrs_dept"), 'name', 'id');
+    $main = array_column(all("SELECT user_id, COUNT(*) n FROM mrs_customer_assign WHERE kind='main' GROUP BY user_id"), 'n', 'user_id');
+    $total = (int)val("SELECT COUNT(*) FROM mrs_customer");
+    $rep = []; foreach (all("SELECT engineer_id, SUM(CASE WHEN status IN ('draft','review') THEN 1 ELSE 0 END) prog,
+            SUM(CASE WHEN status IN ('completed','sent') AND inspection_date LIKE ? THEN 1 ELSE 0 END) done, SUM(CASE WHEN overall_status='critical' AND status<>'sent' THEN 1 ELSE 0 END) crit
+            FROM mrs_report WHERE engineer_id IS NOT NULL GROUP BY engineer_id", [date('Y-m') . '%']) as $x) $rep[$x['engineer_id']] = $x;
+    $owner = array_column(all("SELECT customer_id, user_id FROM mrs_customer_assign WHERE kind='main'"), 'user_id', 'customer_id'); $cc = [];
+    foreach (latest_logs() as $l) if ($l['status'] === 'critical' && isset($owner[$l['customer_id']])) $cc[$owner[$l['customer_id']]][$l['customer_id']] = 1; // 위험 고객 수 (중복 없이)
+    $cc = array_map('count', $cc);
+    return array_map(function ($u) use ($depts, $main, $total, $rep, $cc) {
+        $id = (int)$u['id']; $r = $rep[$id] ?? [];
+        return ['id' => $id, 'name' => $u['full_name'] ?: $u['username'], 'title' => $u['title'] ?: '', 'role_label' => ROLE_LABELS[$u['role']] ?? $u['role'], 'dept' => (string)($depts[(int)($u['dept_id'] ?? 0)] ?? ''),
+            'main' => (int)($main[$id] ?? 0), 'sub' => $total - (int)($main[$id] ?? 0),
+            'in_progress' => (int)($r['prog'] ?? 0), 'done_month' => (int)($r['done'] ?? 0), 'critical' => (int)($r['crit'] ?? 0), 'crit_customers' => (int)($cc[$id] ?? 0),
             'last_login' => $u['last_login_at'] ? substr($u['last_login_at'], 0, 16) : ''];
     }, $users);
 }
 /* 대시보드 장비 현황: 사용 중 장비마다 최신 로그 판정 + 고객 정 담당자(부서) */
+/* 장비별 최신 로그 한 줄 (요청 안에서 한 번만 읽음 — 대시보드의 장비 현황·담당자 현황이 같이 씀) */
+function latest_logs() {
+    static $last = null;
+    if ($last === null) { $last = []; foreach (all("SELECT l.equipment_id, l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) $last[(int)$l['equipment_id']] = $l; }
+    return $last;
+}
 function eq_status_rows($me, $scope) {
     log_stat_fill();
     $ids = null;
@@ -883,7 +901,7 @@ function eq_status_rows($me, $scope) {
         FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id
         LEFT JOIN mrs_customer_assign a ON a.customer_id=e.customer_id AND a.kind='main' LEFT JOIN mrs_user u ON u.id=a.user_id LEFT JOIN mrs_dept d ON d.id=u.dept_id
         WHERE e.is_active=1 AND e.disposed_at IS NULL AND (c.contract_ended_at IS NULL OR c.contract_ended_at='')" . ($ids !== null ? ' AND a.user_id IN (' . (implode(',', array_map('intval', $ids)) ?: '0') . ')' : '') . " ORDER BY c.name, e.name");
-    $last = []; foreach (all("SELECT l.equipment_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) $last[(int)$l['equipment_id']] = $l;
+    $last = latest_logs();
     return array_map(function ($r) use ($last) {
         $l = $last[(int)$r['id']] ?? null;
         return ['id' => (int)$r['id'], 'name' => $r['name'], 'model' => $r['model'] ?: '', 'serial' => $r['serial'] ?: '', 'customer_id' => (int)$r['customer_id'], 'customer' => $r['cname'],
@@ -894,17 +912,18 @@ function eq_status_rows($me, $scope) {
 route('GET', 'dashboard', function () {
     $me = need('report.view'); $scope = g('scope', 'all'); $kf = keep_from();
     $sc = report_scope_sql($me, $scope) . " AND (inspection_date>='$kf' OR status NOT IN ('completed','sent'))"; // 최근 3개월 + 진행 중
+    $rsc = report_scope_sql($me, $scope, 'r.') . " AND (r.inspection_date>='$kf' OR r.status NOT IN ('completed','sent'))";
     $bs = []; foreach (all("SELECT status, COUNT(*) n FROM mrs_report WHERE 1=1$sc GROUP BY status") as $x) $bs[$x['status']] = (int)$x['n'];
     $bt = []; foreach (all("SELECT report_type, COUNT(*) n FROM mrs_report WHERE 1=1$sc GROUP BY report_type") as $x) $bt[$x['report_type']] = (int)$x['n'];
     out(['customers' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE contract_ended_at IS NULL OR contract_ended_at=''"), 'equipment' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE is_active=1 AND disposed_at IS NULL"), 'logs' => (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE collected_at>=?", [$kf]), 'keep_months' => KEEP_MONTHS, 'keep_from' => $kf,
         'reports' => array_sum($bs), 'this_month' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE inspection_date LIKE ?$sc", [date('Y-m') . '%']), 'by_status' => (object)$bs, 'by_type' => (object)$bt,
-        'recent' => array_map('report_brief', all("SELECT * FROM mrs_report WHERE 1=1$sc ORDER BY updated_at DESC, id DESC LIMIT 8")),
-        'attention' => array_map('report_brief', all("SELECT * FROM mrs_report WHERE overall_status='critical'$sc ORDER BY updated_at DESC LIMIT 8")),
+        'recent' => report_list("1=1$rsc", [], "ORDER BY r.updated_at DESC, r.id DESC LIMIT 8"),
+        'attention' => report_list("r.overall_status='critical'$rsc", [], "ORDER BY r.updated_at DESC LIMIT 8"),
         'scope' => $scope, 'can_team' => is_admin_u($me) || is_leader_u($me),
-        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => array_map('report_brief', approval_pending_for($me)), 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
+        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => ($ap = approval_pending_for($me)) ? report_list('r.id IN (' . implode(',', array_map('intval', array_column(array_slice($ap, 0, 20), 'id'))) . ')', [], 'ORDER BY r.completed_at') : [], 'approvals_total' => count($ap), /* 화면에는 오래된 20건만 */ 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
 });
 route('GET', 'reports', function () {
-    $me = need('report.view'); $sql = "SELECT r.* FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE 1=1" . report_scope_sql($me, g('scope', 'all'), 'r.'); $p = [];
+    $me = need('report.view'); $sql = "1=1" . report_scope_sql($me, g('scope', 'all'), 'r.'); $p = [];
     if ($v = (int)g('engineer_id', 0)) { $sql .= " AND r.engineer_id=?"; $p[] = $v; }
     if (($kw = trim((string)g('q'))) !== '') { $sql .= " AND (r.title LIKE ? OR r.report_no LIKE ? OR c.name LIKE ?)"; array_push($p, "%$kw%", "%$kw%", "%$kw%"); }
     if ($v = g('status')) { $sql .= " AND r.status=?"; $p[] = $v; }
@@ -913,7 +932,7 @@ route('GET', 'reports', function () {
     // 기본은 최근 3개월(점검일 기준) + 아직 끝나지 않은 보고서. 그 이전은 기간을 정해 조회
     $pp = []; $w = period_where('r.inspection_date', $pp);
     if ($w) { $w = substr($w, 5); $sql .= period_is_default() ? " AND (($w) OR r.status NOT IN ('completed','sent'))" : " AND $w"; $p = array_merge($p, $pp); }
-    out(array_map('report_brief', all("$sql ORDER BY r.updated_at DESC, r.id DESC LIMIT 500", $p)));
+    out(report_list($sql, $p, "ORDER BY r.updated_at DESC, r.id DESC LIMIT 500"));
 });
 function report_apply($rid, $in, $isNew) {
     $type = $in['report_type'] ?? ''; if (!isset(REPORT_TYPES[$type])) fail('알 수 없는 보고서 종류입니다.');

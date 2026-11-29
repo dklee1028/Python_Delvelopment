@@ -22,8 +22,8 @@ function approval_set($r, $me) {
 /* 내가 승인할 보고서 (대시보드) */
 function approval_pending_for($me) {
     if (!is_admin_u($me) && !is_leader_u($me)) return [];
-    $rows = all("SELECT * FROM mrs_report WHERE overall_status='critical' AND status IN ('completed','sent') AND (approved_at IS NULL OR approved_at='') ORDER BY completed_at");
-    return array_values(array_filter($rows, function ($r) use ($me) { return can_approve($me, $r); }));
+    $w = is_admin_u($me) ? '' : ' AND engineer_id IN (' . implode(',', array_merge([(int)$me['id']], team_ids($me['id']))) . ')'; // 팀장: 우리 부서 엔지니어 보고서만
+    return all("SELECT r.id FROM mrs_report r WHERE r.overall_status='critical' AND r.status IN ('completed','sent') AND (r.approved_at IS NULL OR r.approved_at='')" . str_replace('engineer_id', 'r.engineer_id', $w) . " ORDER BY r.completed_at");
 }
 /* 승인할 사람: 담당 엔지니어와 같은 부서 팀장, 없으면 관리자 */
 function approval_approvers($r) {

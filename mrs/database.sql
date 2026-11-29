@@ -1,4 +1,4 @@
--- MRS 테이블 참고용 DDL (MariaDB, 스키마 v7). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
+-- MRS 테이블 참고용 DDL (MariaDB, 스키마 v8). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
 -- 기존 pms_ 테이블은 건드리지 않고 mrs_ 테이블만 추가합니다.
 -- v1 에서 올릴 때 자동으로 추가되는 열: mrs_equipment(disposed_at, dispose_note), mrs_log_file(status, n_crit, n_warn)
 -- v2 에서 올릴 때 자동으로 추가: mrs_user(leader_id), mrs_equipment(exclude_vols), mrs_report(include_perf), mrs_perf_archive 테이블
@@ -79,6 +79,9 @@ CREATE INDEX ix_mrs_log_at ON mrs_log_file (collected_at);
 CREATE INDEX ix_mrs_rep_c ON mrs_report (customer_id);
 
 CREATE INDEX ix_mrs_rep_st ON mrs_report (status);
+CREATE INDEX ix_mrs_rep_ov ON mrs_report (overall_status);
+CREATE INDEX ix_mrs_rep_eng ON mrs_report (engineer_id);
+CREATE INDEX ix_mrs_rep_up ON mrs_report (updated_at);
 
 CREATE UNIQUE INDEX ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id);
 
