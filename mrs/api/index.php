@@ -96,7 +96,7 @@ function user_out($u) {
         'role' => $u['role'], 'role_label' => ROLE_LABELS[$u['role']] ?? $u['role'], 'permissions' => effective_perms($u), 'overrides' => (object)jd($u['permissions'], []),
         'is_active' => (bool)(int)$u['is_active'], 'must_change_pw' => (bool)(int)$u['must_change_pw'], 'last_login_at' => $u['last_login_at'],
         'dept_id' => empty($u['dept_id']) ? null : (int)$u['dept_id'], 'dept_name' => empty($u['dept_id']) ? '' : (string)val("SELECT name FROM mrs_dept WHERE id=?", [$u['dept_id']]),
-        'pw_due_at' => $u['pw_due_at'] ?? null, 'pw_expired' => !empty($u['pw_due_at']) && $u['pw_due_at'] <= now(),
+
         'assigned' => ['main' => (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]),
             'sub_all' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE id NOT IN (SELECT customer_id FROM mrs_customer_assign WHERE user_id=? AND kind='main')", [$u['id']])]]; // 정이 아닌 사이트는 모두 부
 }
@@ -154,24 +154,13 @@ route('POST', 'auth/otp-resend', function () {
     out(['ok' => true]);
 });
 route('POST', 'auth/logout', function () { $_SESSION = []; session_destroy(); out(['ok' => true]); });
-const PW_DAYS = 90; // 비밀번호 변경 주기 (3개월)
-function pw_next_due() { return date('Y-m-d H:i:s', time() + PW_DAYS * 86400); }
-route('GET', 'auth/me', function () {
-    $u = need_login();
-    if (empty($u['pw_due_at'])) { upd('mrs_user', ['pw_due_at' => pw_next_due()], $u['id']); $u = one("SELECT * FROM mrs_user WHERE id=?", [$u['id']]); }
-    out(user_out($u));
-});
-// 3개월 변경 요청을 원치 않으면 3개월 뒤로 미룸
-route('POST', 'auth/password-postpone', function () {
-    $u = need_login(); if ((int)$u['must_change_pw']) fail('임시 비밀번호는 미룰 수 없습니다. 비밀번호를 바꿔 주세요.');
-    upd('mrs_user', ['pw_due_at' => pw_next_due()], $u['id']); audit('password.postpone', $u['username']);
-    out(user_out(one("SELECT * FROM mrs_user WHERE id=?", [$u['id']])));
-});
+// 정기 비밀번호 변경(3개월)은 없앴습니다. 로그인마다 메일 인증 코드로 확인합니다. (mrs_user.pw_due_at 열은 쓰지 않고 남겨 둠)
+route('GET', 'auth/me', function () { out(user_out(need_login())); });
 route('POST', 'auth/password', function () use ($in) {
     $u = need_login();
     if (!password_verify((string)($in['current'] ?? ''), $u['password_hash'])) fail('현재 비밀번호가 올바르지 않습니다.');
     if ($e = pw_check((string)($in['new'] ?? ''))) fail($e);
-    upd('mrs_user', ['password_hash' => password_hash($in['new'], PASSWORD_DEFAULT), 'must_change_pw' => 0, 'pw_due_at' => pw_next_due(), 'updated_at' => now()], $u['id']);
+    upd('mrs_user', ['password_hash' => password_hash($in['new'], PASSWORD_DEFAULT), 'must_change_pw' => 0, 'updated_at' => now()], $u['id']);
     audit('password.change', $u['username']);
     out(['ok' => true]);
 });

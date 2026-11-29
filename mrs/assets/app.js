@@ -252,7 +252,6 @@ function render() {
   if (S.offline) return;
   OFF.prep();
   if (S.me.must_change_pw) setTimeout(() => { toast("임시 비밀번호로 로그인했습니다. 비밀번호를 바꿔 주세요."); changePassword(); }, 400);
-  else if (S.me.pw_expired) setTimeout(pwExpired, 400);
   if (!localStorage.getItem("mrs-install-hint") && !matchMedia("(display-mode: standalone)").matches) {
     setTimeout(() => { toast("처음 오셨군요! 상단 '내 PC에 MRS 설치'로 바탕화면에 MRS 아이콘을 만들 수 있습니다."); }, 1200);
     try { localStorage.setItem("mrs-install-hint", "1"); } catch (_) {}
@@ -318,18 +317,10 @@ function otpStep(email) {
     };
   });
 }
-// 비밀번호 변경 주기(3개월)가 지났을 때: 지금 바꾸거나 3개월 뒤로 미루기
-function pwExpired() {
-  const m = modal(`<h3>🔐 비밀번호 변경 안내</h3><p>비밀번호를 바꾼 지 <b>3개월</b>이 지났습니다. 보안을 위해 새 비밀번호로 바꿔 주세요.</p>
-    <p class="small muted">지금 바꾸지 않으려면 [3개월 뒤에 다시 알림]을 누르세요. 3개월 뒤 다시 안내합니다.</p>
-    <div class="actions"><button class="btn" id="pw-later">3개월 뒤에 다시 알림</button><button class="btn primary" id="pw-now">지금 변경</button></div>`);
-  $("#pw-now", m).onclick = () => { m.remove(); changePassword(); };
-  $("#pw-later", m).onclick = (e) => busy(e.target, async () => { S.me = await api("auth/password-postpone", { method: "POST" }); m.remove(); toast(`다음 안내: ${String(S.me.pw_due_at || "").slice(0, 10)}`, "ok"); });
-}
 function changePassword() {
   const m = modal(`<h3>비밀번호 변경</h3><label class="f">현재 비밀번호</label><input type="password" id="pw-c"><label class="f">새 비밀번호 (8자 이상, 영문+숫자)</label><input type="password" id="pw-n">
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="pw-save">변경</button></div>`);
-  $("#pw-save", m).onclick = (e) => busy(e.target, async () => { await api("auth/password", { method: "POST", body: { current: $("#pw-c", m).value, new: $("#pw-n", m).value } }); m.remove(); S.me.must_change_pw = false; S.me.pw_expired = false; toast("변경되었습니다.", "ok"); });
+  $("#pw-save", m).onclick = (e) => busy(e.target, async () => { await api("auth/password", { method: "POST", body: { current: $("#pw-c", m).value, new: $("#pw-n", m).value } }); m.remove(); S.me.must_change_pw = false; toast("변경되었습니다.", "ok"); });
 }
 
 // ───────────────────────── 대시보드 ─────────────────────────
