@@ -25,8 +25,9 @@ function send_file($path, $name, $type = 'application/octet-stream', $inline = f
 }
 
 if (!cfg()) fail('설치가 필요합니다. install.php 를 먼저 실행하세요.', 503);
-set_exception_handler(function ($e) { error_log('MRS: ' . $e); fail('서버 오류: ' . $e->getMessage(), 500); });
-try { ensure_schema(); } catch (Throwable $e) { fail('DB 접속 실패: ' . $e->getMessage(), 500); }
+// 오류의 자세한 내용(SQL·경로 등)은 서버 오류 로그에만 남기고, 화면에는 짧은 안내와 기록 시각만 보냅니다
+set_exception_handler(function ($e) { error_log('MRS: ' . $e); fail('서버 오류가 났습니다. 관리자는 서버 오류 로그(' . date('Y-m-d H:i:s') . ')를 확인하세요.', 500); });
+try { ensure_schema(); } catch (Throwable $e) { error_log('MRS DB: ' . $e->getMessage()); fail('DB에 접속하지 못했습니다. config.php 의 DB 정보와 DB 서버 상태를 확인하세요.', 500); }
 
 /* ---------- 세션 (PMS 와 같은 방식: 설치 경로에만 쿠키, 전용 세션 폴더) ---------- */
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
@@ -412,7 +413,8 @@ route('GET', 'customers', function () {
     }, $rows));
 });
 route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
-    $u = need('customer.view'); customer_out($cid); $kind = $in['kind'] ?? ''; $target = (int)($in['user_id'] ?? 0) ?: (int)$u['id'];
+    // 조회자(읽기 전용)는 담당을 바꿀 수 없습니다
+    $u = need('customer.edit'); customer_out($cid); $kind = $in['kind'] ?? ''; $target = (int)($in['user_id'] ?? 0) ?: (int)$u['id'];
     if ($target !== (int)$u['id']) { if (!can_manage_user($u, $target)) fail('다른 사람을 정 담당으로 지정하는 일은 관리자, 또는 같은 부서 팀장만 할 수 있습니다.', 403);
         $cur = (int)val("SELECT user_id FROM mrs_customer_assign WHERE customer_id=? AND kind='main'", [$cid]);
         if ($kind === 'main' && $cur && $cur !== $target && !can_manage_user($u, $cur)) fail('다른 부서 사람이 정 담당인 고객입니다. 관리자에게 요청하세요.', 403); if (!one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [$target])) fail('사용자를 찾을 수 없습니다.', 404); }

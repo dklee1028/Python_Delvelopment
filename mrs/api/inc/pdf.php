@@ -98,11 +98,12 @@ class Pdf {
     function line($x1, $y1, $x2, $y2, $color = 'DEE5EC', $lw = 0.5) { $this->o(self::rgb($color) . ' RG ' . sprintf('%.2F w %.2F %.2F m %.2F %.2F l S', $lw, $x1, $this->Y($y1), $x2, $this->Y($y2))); }
     /* 폭 $w 안에 들어가도록: 글자 크기를 $min 까지 줄이고, 그래도 넘치면 끝을 … 로 자릅니다. [글자열, 크기] */
     function fit($s, $w, $size, $bold = false, $min = null) {
-        $min = $min ?: $size;
-        for ($z = $size; $z >= $min; $z -= 0.5) if ($this->width($s, $z, $bold) <= $w) return [$s, $z];
-        $chars = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY);
-        while ($chars && $this->width(implode('', $chars) . '…', $min, $bold) > $w) array_pop($chars);
-        return [rtrim(implode('', $chars)) . '…', $min];
+        $min = $min ?: $size; $base = $this->width($s, $size, $bold);
+        if ($base <= $w) return [$s, $size];
+        $z = floor(2 * $size * $w / $base) / 2; // 폭은 글자 크기에 비례
+        if ($z >= $min) return [$s, $z];
+        $first = $this->wrap($s, $w - $this->width('…', $min, $bold), $min, $bold)[0] ?? '';
+        return [rtrim($first) . '…', $min];
     }
     function width($s, $size, $bold = false) { return $this->fonts[$bold ? 'B' : 'R']->width($s) * $size / 1000; }
     /* 글자 한 줄. $y 는 글자 윗선 기준 */

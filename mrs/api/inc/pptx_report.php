@@ -95,7 +95,7 @@ function p_visual_single($s, $ctx, $e, $y, $sw) {
     return k_table($s, M_(), $y, $sw - 2 * M_(), $rows, ['col_w' => [2.2, 2.0, 2.2, 2.0], 'header' => false, 'label_cols' => [0, 2], 'size' => 8, 'row_h' => cm(0.55), 'tint' => $tint]) + cm(0.35);
 }
 function vis_mark($v) { return ['정상' => '● 정상', '비정상' => '▲ 비정상', 'N/A' => 'N/A'][$v] ?? '-'; }
-function vis_tint($r, $c, $v) { return mb_strpos($v, '▲') !== false ? C_RED : (mb_strpos($v, '●') !== false ? C_GREEN : null); }
+function vis_tint($r, $c, $v, $red = C_RED, $green = C_GREEN) { return mb_strpos($v, '▲') !== false ? $red : (mb_strpos($v, '●') !== false ? $green : null); }
 function p_check_matrix($s, $ctx, $y, $sw) {
     $y = k_section($s, M_(), $y, $sw - 2 * M_(), '로그 기반 자동 점검 매트릭스 (Automated Check Matrix)');
     $eqs = $ctx['equipments']; $n = count($eqs);

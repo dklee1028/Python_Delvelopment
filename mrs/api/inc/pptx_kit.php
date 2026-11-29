@@ -9,6 +9,9 @@ const C_LINE = 'DEE5EC'; const C_LIGHT = 'F2F6F9'; const C_WHITE = 'FFFFFF'; con
 const C_GREEN = '5A9A7B'; const C_SKY = 'CBDCEA'; const C_ZEBRA = 'FAFBFC'; const C_TRACK = 'ECF0F4'; const C_HEAD = 'E6EDF4'; const C_PALE = 'F7F9FB';
 const SOFT_OF = [C_RED => 'F6E4E1', C_AMBER => 'F6EEDC', C_GREEN => 'E2F0E8', C_BLUE => 'E3ECF5', C_NAVY => 'E6EDF4'];
 const STATUS_COLOR = ['critical' => C_RED, 'warning' => C_AMBER, 'normal' => C_GREEN, 'info' => C_BLUE];
+/* 흰 종이 위 글자용 진한 상태색 (명암비 4.5:1 이상) — PDF 에서 씁니다 */
+const C_RED_T = 'A8382E'; const C_AMBER_T = '8A5A00'; const C_GREEN_T = '1E7A4F'; const C_GREY_T = '5F6772';
+const STATUS_TEXT_COLOR = ['critical' => C_RED_T, 'warning' => C_AMBER_T, 'normal' => C_GREEN_T, 'info' => C_BLUE];
 const STATUS_TEXT = ['critical' => 'Critical', 'warning' => 'Warning', 'normal' => 'Normal', 'info' => 'Info'];
 
 function cm($v) { return (int)round($v * 360000); }

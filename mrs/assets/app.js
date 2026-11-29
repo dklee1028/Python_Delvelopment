@@ -8,6 +8,7 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const S = { me: null, catalog: null, customers: [] };
 const STATUS = { critical: "위험", warning: "요주의", normal: "정상" };
 const COLOR = { critical: "var(--red)", warning: "var(--amber)", normal: "var(--green)" };
+const TCOLOR = { critical: "var(--red-t)", warning: "var(--amber-t)", normal: "var(--green-t)" }; // 글자용 (흰 바탕 명암비 4.5:1 이상)
 
 // PHP 웹호스팅용: 모든 요청을 api/index.php?p=경로 로 보내고, PUT/DELETE/PATCH 는 POST + 헤더로 바꿉니다.
 const apiUrl = (path) => { const [p, q] = path.split("?"); return "api/index.php?p=" + p.split("/").map(encodeURIComponent).join("/") + (q ? "&" + q : ""); };
@@ -27,6 +28,7 @@ async function api(path, opt = {}) {
 }
 const can = (p) => S.me && S.me.permissions.includes(p);
 
+const toastWarnings = (r) => ((r && r.warnings) || []).forEach((w) => toast(w, "err"));
 function toast(msg, kind = "") {
   const t = document.createElement("div");
   t.className = "toast " + kind;
@@ -229,7 +231,7 @@ function render() {
     <div class="main">
       <header class="top">
         <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
-        <h1 id="page-title" class="ptitle">MRS</h1>
+        <h1 id="page-title">MRS</h1>
         <div class="right row">
           ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
           <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
@@ -270,7 +272,7 @@ async function route() {
   const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings };
   const title = { report: "보고서 상세" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
-  try { await (pages[r] || pageDashboard)(view, arg); animate(view); } catch (e) { view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
+  try { await (pages[r] || pageDashboard)(view, arg); animate(view); a11yHeadings(view); } catch (e) { view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
 }
 
 // ───────────────────────── 로그인 ─────────────────────────
@@ -320,8 +322,9 @@ async function pageDashboard(v) {
   const all_ = cnt(E);
   const stack = (k) => { const t = k.c + k.w + k.n + k.x || 1; return `<div class="stack">${[["c", k.c], ["w", k.w], ["n", k.n], ["x", k.x]].map(([c, n]) => n ? `<span class="${c}" style="width:${n / t * 100}%" title="${n}"></span>` : "").join("")}</div>`; };
   S.dashBy = S.dashBy || "eng";
-  const groups = (by) => { const g = {}; E.forEach((x) => { const k = by === "dept" ? (x.dept || "부서 없음") : (x.engineer || "정 담당 없음"); (g[k] = g[k] || []).push(x); }); return Object.entries(g).sort((a, b) => cnt(b[1]).c - cnt(a[1]).c || cnt(b[1]).w - cnt(a[1]).w || b[1].length - a[1].length); };
-  const ST = { critical: ["위험", "var(--red)", "var(--red-t)"], warning: ["요주의", "var(--amber)", "var(--amber-t)"], normal: ["정상", "var(--green)", "var(--green-t)"], nolog: ["로그 없음", "#b8c2ce", "var(--muted)"] };
+  const grouped = (() => { const g = {}; E.forEach((x) => { const k = S.dashBy === "dept" ? (x.dept || "부서 없음") : (x.engineer || "정 담당 없음"); (g[k] = g[k] || []).push(x); });
+    return Object.entries(g).map(([k, rows]) => [k, rows, cnt(rows)]).sort((a, b) => b[2].c - a[2].c || b[2].w - a[2].w || b[1].length - a[1].length); })();
+  const ST = { ...Object.fromEntries(Object.keys(STATUS).map((k) => [k, [STATUS[k], COLOR[k], TCOLOR[k]]])), nolog: ["로그 없음", "#b8c2ce", "var(--muted)"] };
   const risky = E.filter((x) => x.status === "critical" || x.status === "warning");
   v.innerHTML = `
   <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
@@ -333,14 +336,14 @@ async function pageDashboard(v) {
   </div>
   <div class="grid dash-main" style="margin-top:12px">
 <div class="card" id="risk-card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">위험 · 요주의 장비</h3><span class="small muted right">줄을 누르면 장비 · 로그 보관함</span></div>
-      <div class="dash-risk" style="overflow:auto;max-height:420px"><table class="t mlist"><thead><tr><th>판정</th><th>고객</th><th>장비</th><th>정 담당</th><th>진단 건수</th><th>최근 로그</th></tr></thead><tbody>
-      ${risky.slice().sort((a, b) => (a.status === "critical" ? 0 : 1) - (b.status === "critical" ? 0 : 1) || b.crit - a.crit).map((x) => `<tr class="click" data-eqc="${x.customer_id}"><td>${chip(x.status)} <b class="m-only">${esc(x.customer)} · ${esc(x.name)}</b></td><td class="m-hide">${esc(x.customer)}</td><td class="m-hide"><b>${esc(x.name)}</b> <span class="small muted">${esc(x.model)}</span>${x.serial ? `<div class="small muted mono">S/N ${esc(x.serial)}</div>` : ""}</td><td class="small" data-l="정 담당">${esc(x.engineer || "-")}${x.dept ? `<div class="muted">${esc(x.dept)}</div>` : ""}</td><td class="small" data-l="진단">${x.crit ? `<b style="color:var(--red-t)">위험 ${x.crit}</b>` : ""}${x.crit && x.warn ? " · " : ""}${x.warn ? `<span style="color:var(--amber-t)">요주의 ${x.warn}</span>` : ""}</td><td class="small muted" data-l="최근 로그">${dt(x.at)}</td></tr>`).join("") || '<tr><td colspan="6"><div class="ok-box">위험·요주의 장비가 없습니다.</div></td></tr>'}</tbody></table></div></div>
+      <div class="dash-risk" style="overflow:auto;max-height:420px" tabindex="0" role="region" aria-label="위험 · 요주의 장비 목록"><table class="t mlist"><thead><tr><th>판정</th><th>고객</th><th>장비</th><th>정 담당</th><th>진단 건수</th><th>최근 로그</th></tr></thead><tbody>
+      ${risky.sort((a, b) => (a.status === "critical" ? 0 : 1) - (b.status === "critical" ? 0 : 1) || b.crit - a.crit).map((x) => `<tr class="click" data-eqc="${x.customer_id}"><td>${chip(x.status)} <b class="m-only">${esc(x.customer)} · ${esc(x.name)}</b></td><td class="m-hide">${esc(x.customer)}</td><td class="m-hide"><b>${esc(x.name)}</b> <span class="small muted">${esc(x.model)}</span>${x.serial ? `<div class="small muted mono">S/N ${esc(x.serial)}</div>` : ""}</td><td class="small" data-l="정 담당">${esc(x.engineer || "-")}${x.dept ? `<div class="muted">${esc(x.dept)}</div>` : ""}</td><td class="small" data-l="진단">${x.crit ? `<b style="color:var(--red-t)">위험 ${x.crit}</b>` : ""}${x.crit && x.warn ? " · " : ""}${x.warn ? `<span style="color:var(--amber-t)">요주의 ${x.warn}</span>` : ""}</td><td class="small muted" data-l="최근 로그">${dt(x.at)}</td></tr>`).join("") || '<tr><td colspan="6"><div class="ok-box">위험·요주의 장비가 없습니다.</div></td></tr>'}</tbody></table></div></div>
     <div class="card"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">장비 판정 현황</h3><span class="small muted">장비별 최신 로그 기준 · 총 ${E.length}대</span>
       <div class="tabs right" style="margin:0;border:0">${[["eng", "담당자별"], ["dept", "부서별"]].map(([k, l]) => `<button data-by="${k}" class="${S.dashBy === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <div class="row" style="gap:18px;margin-bottom:10px">${Object.entries(ST).map(([k, [l, c]]) => `<div><div class="small muted">${l}</div><b style="font-size:20px;color:${ST[k][2]}">${all_[{ critical: "c", warning: "w", normal: "n", nolog: "x" }[k]]}</b></div>`).join("")}<div class="grow">${stack(all_)}</div></div>
+      <div class="row" style="gap:18px;margin-bottom:10px">${Object.entries(ST).map(([k, [l, , t]]) => `<div><div class="small muted">${l}</div><b style="font-size:20px;color:${t}">${all_[{ critical: "c", warning: "w", normal: "n", nolog: "x" }[k]]}</b></div>`).join("")}<div class="grow">${stack(all_)}</div></div>
       <div class="legend" style="margin-bottom:6px">${Object.values(ST).map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>
       <table class="t dash-grp"><thead><tr><th>${S.dashBy === "dept" ? "부서" : "정 담당자"}</th><th style="width:34%">판정 분포</th><th style="text-align:center">위험</th><th style="text-align:center">요주의</th><th style="text-align:center">정상</th><th style="text-align:center">계</th></tr></thead><tbody>
-      ${groups(S.dashBy).map(([k, rows]) => { const c = cnt(rows); return `<tr class="click" data-grp="${esc(k)}"><td><b>${esc(k)}</b></td><td>${stack(c)}</td><td style="text-align:center;color:var(--red-t);font-weight:700">${c.c || ""}</td><td style="text-align:center;color:var(--amber-t);font-weight:700">${c.w || ""}</td><td style="text-align:center">${c.n || ""}</td><td style="text-align:center">${rows.length}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted small">장비가 없습니다.</td></tr>'}</tbody></table></div>
+      ${grouped.map(([k, rows, c]) => { return `<tr class="click" data-grp="${esc(k)}"><td><b>${esc(k)}</b></td><td>${stack(c)}</td><td style="text-align:center;color:var(--red-t);font-weight:700">${c.c || ""}</td><td style="text-align:center;color:var(--amber-t);font-weight:700">${c.w || ""}</td><td style="text-align:center">${c.n || ""}</td><td style="text-align:center">${rows.length}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted small">장비가 없습니다.</td></tr>'}</tbody></table></div>
   </div>
   <div class="card" style="margin-top:12px"><h3>최근 보고서</h3>${reportTable(d.recent, true)}</div>
   ${d.attention.length ? `<div class="card" style="margin-top:12px"><h3>위험 판정 보고서</h3>${reportTable(d.attention, true)}</div>` : ""}
@@ -350,7 +353,7 @@ async function pageDashboard(v) {
       <td style="text-align:center">${t.critical ? `<span class="chip critical">${t.critical}</span>` : "0"}</td><td style="text-align:center">${t.crit_customers ? `<span class="chip critical">${t.crit_customers}</span>` : "0"}</td><td class="small muted">${dt(t.last_login)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
   $$("[data-by]", v).forEach((b) => b.onclick = () => { S.dashBy = b.dataset.by; route(); });
   $$("[data-eqc]", v).forEach((r) => r.onclick = () => { location.hash = "#/logs/" + r.dataset.eqc; });
-  $$("[data-grp]", v).forEach((r) => r.onclick = () => eqListModal(`${r.dataset.grp} 장비`, groups(S.dashBy).find(([k]) => k === r.dataset.grp)[1]));
+  $$("[data-grp]", v).forEach((r) => r.onclick = () => eqListModal(`${r.dataset.grp} 장비`, grouped.find(([k]) => k === r.dataset.grp)[1]));
   $$("[data-kp]", v).forEach((c) => c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } });
   $$("[data-kp]", v).forEach((c) => c.onclick = () => {
     const k = c.dataset.kp;
@@ -566,6 +569,7 @@ async function pageReport(v, id) {
   const vis = JSON.parse(JSON.stringify(R.visual_inspection || {}));
   // 로그에서 이상이 보인 항목은 육안점검을 '비정상'으로 미리 채웁니다 (엔지니어가 확인 후 바꿀 수 있음)
   let auto = {};
+  const nAuto = () => Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0); // 로그로 미리 표시한 항목 수
   const fillAuto = () => { auto = {}; R.equipments.forEach((e) => Object.entries(e.visual_hints || {}).forEach(([k, why]) => { (auto[e.id] = auto[e.id] || {})[k] = why; vis[e.id] = vis[e.id] || {}; if (!vis[e.id][k]) vis[e.id][k] = "비정상"; })); };
   fillAuto();
   const draw = () => {
@@ -602,7 +606,7 @@ async function pageReport(v, id) {
 
     <div class="card" style="margin-top:22px"><h3>⑤ 육안 점검 최종 선택 · 엔지니어 최종 Comment <span class="chip critical">필수</span></h3>
       ${R.status === "draft" ? '<div class="muted">보고서(검토본)를 먼저 생성하면 최종 확정 단계가 열립니다.</div>' : `
-      ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0) ? `<div class="hint-box" style="margin-bottom:10px">${I.info} 로그에서 이상이 보인 항목 ${Object.values(auto).reduce((a, x) => a + Object.keys(x).length, 0)}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
+      ${nAuto() ? `<div class="hint-box" style="margin-bottom:10px">${I.info} 로그에서 이상이 보인 항목 ${nAuto()}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
       <div style="overflow:auto"><table class="vis"><thead><tr><th>점검 항목</th>${R.equipments.map((e) => `<th>#${e.seq} ${esc(e.name)}${editable ? `<div><button class="btn sm ghost" data-allok="${e.id}">전체 정상</button></div>` : ""}</th>`).join("")}</tr></thead>
       <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<div class="small auto-note" title="${esc(auto[e.id][k])}">로그 자동 · ${esc(String(auto[e.id][k]).slice(0, 48))}</div>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <label class="f">엔지니어 최종 Comment <span class="req">*</span></label><textarea id="final" placeholder="점검/작업 결과를 정리하는 최종 의견을 입력하세요.">${esc(R.final_comment)}</textarea>
@@ -632,7 +636,7 @@ async function pageReport(v, id) {
     $("#diag-save") && ($("#diag-save").onclick = (e) => busy(e.target, async () => { await saveDiag(); await reload("저장되었습니다."); }));
     $("#gen-btn") && ($("#gen-btn").onclick = (e) => busy(e.target, async () => {
       if (!$("#diag-ok").checked) throw new Error("진단 의견 검토 확인란을 체크하세요.");
-      await saveDiag(); const g = await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안점검과 최종 Comment로 마무리하세요."); (g.warnings || []).forEach((w) => toast(w, "err"));
+      await saveDiag(); const g = await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안점검과 최종 Comment로 마무리하세요."); toastWarnings(g);
     }));
     $("#svc-save") && ($("#svc-save").onclick = (e) => busy(e.target, async () => {
       const svc = {}; $$("[data-svc]", v).forEach((t) => { const [c, k] = t.dataset.svc.split("."); (svc[c] = svc[c] || {})[k] = t.value.trim(); });
@@ -648,7 +652,7 @@ async function pageReport(v, id) {
       $$(`.seg button[data-eq="${e}"]`, v).forEach((x) => x.classList.toggle("on", vis[e][x.dataset.k] === x.dataset.v)); });
     $("#fin-btn") && ($("#fin-btn").onclick = (e) => busy(e.target, async () => {
       const f = await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
-      await reload("최종본이 완성되었습니다!"); confetti(); (f.warnings || []).forEach((w) => toast(w, "err"));
+      await reload("최종본이 완성되었습니다!"); confetti(); toastWarnings(f);
     }));
     $("#send-btn") && ($("#send-btn").onclick = () => sendMail(R, reload));
     $$("[data-pv]", v).forEach((a) => a.onclick = (ev) => { ev.preventDefault(); perfDetail(+a.dataset.pv); });
@@ -844,7 +848,7 @@ async function pageCustomers(v, id) {
       <td class="small">${c.health?.last_log ? esc(c.health.last_log) : "-"}</td>
       <td class="small">${c.last_report ? `${esc(c.last_report.date || "")} ${esc(c.last_report.type)}<div>${chip(c.last_report.status, (S.catalog?.status || {})[c.last_report.status])}</div>` : '<span class="muted">-</span>'}</td>
       <td style="text-align:center;white-space:nowrap">${c.my_role ? roleChip(c.my_role) : ""}
-        ${c.my_role === "main" ? `<button class="btn sm" data-as="${c.id}" data-k="none">정 해제</button>` : !c.main || mgrU ? `<button class="btn sm" data-as="${c.id}" data-k="main">${c.main ? "정 가져오기" : "정 담당하기"}</button>` : ""}</td></tr>`).join("")
+        ${c.my_role === "main" ? `<button class="btn sm" data-as="${c.id}" data-k="none">정 해제</button>` : can("customer.edit") && (!c.main || mgrU) ? `<button class="btn sm" data-as="${c.id}" data-k="main">${c.main ? "정 가져오기" : "정 담당하기"}</button>` : ""}</td></tr>`).join("")
       || `<tr><td colspan="7" class="empty">${$("#cq").value.trim() ? `'${esc($("#cq").value.trim())}' 검색 결과가 없습니다.` : S.custScope === "main" ? `내가 정 담당인 고객이 아직 없습니다.<div style="margin-top:10px"><button class="btn sm primary" data-goscope="unassigned">정 담당 미지정 고객 보기</button> <button class="btn sm" data-goscope="all">전체 고객 보기</button></div>` : S.custScope === "unassigned" ? "모든 고객에 정 담당이 있습니다." : `고객이 없습니다.${can("customer.edit") ? '<div style="margin-top:10px"><button class="btn sm primary" data-gonew>＋ 신규 고객 등록</button></div>' : ""}`}</td></tr>`;
     $$("[data-goscope]", v).forEach((b) => b.onclick = () => $(`[data-sc="${b.dataset.goscope}"]`, v).click());
     $("[data-gonew]", v) && ($("[data-gonew]", v).onclick = () => $("#new-c").click());
@@ -876,7 +880,7 @@ async function customerDetail(box, id) {
       <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap"><span class="small"><b>정 담당</b> ${c.main ? esc(c.main.name) : '<span class="muted">미지정</span>'}</span>
         <span class="small muted">정 담당이 아닌 사람에게는 모두 '부' 사이트입니다.</span>
         <span class="right"></span>
-        ${c.my_role === "main" ? '<button class="btn sm" id="my-as" data-k="none">정 해제</button>' : !c.main || mgr ? `<button class="btn sm" id="my-as" data-k="main">${c.main ? "내가 정 가져오기" : "내가 정 담당하기"}</button>` : ""}
+        ${c.my_role === "main" ? '<button class="btn sm" id="my-as" data-k="none">정 해제</button>' : can("customer.edit") && (!c.main || mgr) ? `<button class="btn sm" id="my-as" data-k="main">${c.main ? "내가 정 가져오기" : "내가 정 담당하기"}</button>` : ""}
         ${mgr && users.length ? `<select id="ot-u" style="width:auto"><option value="">다른 사람을 정 담당으로…</option>${users.filter((u) => u.is_active).map((u) => `<option value="${u.id}">${esc(u.full_name || u.username)}${u.dept_name ? " · " + esc(u.dept_name) : ""}</option>`).join("")}</select>
           <button class="btn sm" id="ot-go">지정</button>` : ""}</div>
       <p class="small muted" style="margin:8px 0 0">정 담당을 바꾸거나 다른 사람에게 옮겨도 이 고객의 장비·로그·보고서는 그대로 유지됩니다.</p></div>
@@ -1017,7 +1021,7 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
     box.innerHTML = row(logs.map((f) => f.name).join(", "), "로그 분석 중…");
     const fd = new FormData(); logs.forEach((f) => fd.append("files", f)); fd.append("equipment_id", eid); if (collectedAt) fd.append("collected_at", collectedAt); if (note) fd.append("note", note);
     done.logs = await api(`customers/${cid}/logs`, { method: "POST", form: fd });
-    (done.logs[0]?.warnings || []).forEach((w) => toast(w, "err"));
+    toastWarnings(done.logs[0]);
     toast(`${done.logs.length}개 로그를 이 장비에 보관했습니다.`, "ok");
   }
   for (const f of perf) {
@@ -1143,7 +1147,7 @@ async function pageTemplates(v) {
   v.innerHTML = `<div class="grid" style="grid-template-columns:1fr minmax(280px,380px);align-items:start" id="tg">
     <div class="card"><div class="row"><h3 style="margin:0">등록된 고객 양식</h3>${ed ? '<button class="btn primary sm right" id="new-t">＋ 양식 등록</button>' : ""}</div>
       <table class="t" style="margin-top:12px"><thead><tr><th>양식</th><th>고객</th><th>종류</th><th>치환자</th><th></th></tr></thead><tbody>
-      ${tpls.map((t) => `<tr><td><b>${t.file_format === "pptx" ? "📽️" : "📗"} ${esc(t.name)}</b><div class="small muted">${esc(t.original_name)} · ${dt(t.updated_at)}</div></td><td>${esc(cname[t.customer_id] || "공용")}</td>
+      ${tpls.map((t) => `<tr><td><b><span class="ti-i">${t.file_format === "pptx" ? I.slide : I.sheet}</span> ${esc(t.name)}</b><div class="small muted">${esc(t.original_name)} · ${dt(t.updated_at)}</div></td><td>${esc(cname[t.customer_id] || "공용")}</td>
         <td>${esc(S.catalog.report_types[t.report_type] || t.report_type)}</td><td class="small">${t.placeholders.length}개</td>
         <td style="white-space:nowrap"><a class="btn sm" href="${apiUrl(`templates/${t.id}/download`)}">⬇</a>${ed ? `<button class="btn sm" data-et="${t.id}">수정</button><button class="btn sm danger" data-rt="${t.id}">삭제</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">등록된 양식이 없습니다.</td></tr>'}</tbody></table></div>
     <div class="card"><h3>양식 작성 방법</h3><p class="small muted">고객 양식(PPT/엑셀)의 원하는 위치에 <code>{{치환자}}</code>를 입력해 등록하면, 보고서 생성 시 자동으로 값이 채워집니다. 표준 PPT·엑셀도 항상 함께 생성됩니다.</p>
@@ -1496,42 +1500,36 @@ boot();
 
 // ───────────────────────── 접근성 보조 ─────────────────────────
 // 화면을 그린 뒤, 이름표가 없는 입력칸에 가까운 라벨·placeholder·title 로 이름을 붙입니다 (화면 읽기 프로그램용).
-// 바뀐 부분(새로 들어온 요소)만 살펴서, 큰 표를 다시 그릴 때도 느려지지 않게 합니다.
+// 새로 들어온 요소만 살펴서 큰 표를 다시 그릴 때도 느려지지 않게 합니다.
 let a11yId = 0;
+const txt = (el) => (el ? el.textContent.trim().split("\n")[0].trim() : "");
 function a11yName(el) {
-  if (el.type === "radio" || el.type === "checkbox") {
-    const tr = el.closest("tr");
-    if (tr) for (const td of tr.cells) { if (td.contains(el)) continue; const t = td.innerText.trim(); if (t) return t.split("\n")[0]; }
-  }
+  const tr = el.closest("tr");
+  if (tr && (el.type === "radio" || el.type === "checkbox")) for (const td of tr.cells) if (!td.contains(el) && txt(td)) return txt(td);
   let name = el.placeholder || el.title || "";
   if (!name && el.tagName === "SELECT" && el.options.length) name = el.options[0].text.replace(/[…]$/, "");
-  const wrapLabel = el.parentElement && el.parentElement.previousElementSibling;
-  if (!name && wrapLabel && wrapLabel.tagName === "LABEL") name = wrapLabel.innerText.trim();
-  if (!name) { const td = el.closest("td"), tb = el.closest("table"); if (td && tb) { const th = tb.querySelectorAll("thead th")[td.cellIndex]; if (th) name = th.innerText.trim(); } }
+  const wrap = el.parentElement && el.parentElement.previousElementSibling;
+  if (!name && wrap && wrap.tagName === "LABEL") name = txt(wrap);
+  if (!name) { const td = el.closest("td"), tb = el.closest("table"); if (td && tb) name = txt(tb.tHead?.rows[0]?.cells[td.cellIndex]); }
   return name;
 }
 function a11yFix(root) {
   $$("input:not([type=hidden]), select, textarea", root).forEach((el) => {
-    if ((el.labels && el.labels.length) || el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) return;
+    if ((el.labels && el.labels.length) || el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby")) return;
     const prev = el.previousElementSibling;
     if (prev && prev.tagName === "LABEL" && !prev.htmlFor && !prev.querySelector("input,select,textarea")) { if (!el.id) el.id = "a11y-" + (++a11yId); prev.htmlFor = el.id; return; }
     const name = a11yName(el); if (name) el.setAttribute("aria-label", name);
   });
-  // 쪽 제목(h1) 바로 아래 카드 제목은 2단계로. 쪽 안에 h2 가 따로 있으면(보고서·고객 상세) 원래 단계를 그대로 둡니다
-  const main = $("#view");
-  if (main && !main.querySelector("h2")) $$("h3:not([aria-level])", main).forEach((h) => h.setAttribute("aria-level", "2"));
-  // 글자도 요소도 없는 머리칸에만 숨은 이름 (아이콘·체크박스가 든 머리칸은 건드리지 않음)
-  $$("th", root).forEach((th) => { if (!th.textContent.trim() && !th.children.length) th.insertAdjacentHTML("beforeend", '<span class="sr-only">작업</span>'); });
-  // 가로나 세로로 스크롤되는 영역은 키보드로도 스크롤할 수 있게
-  $$(".dash-risk, [style*='overflow:auto']", root).forEach((d) => {
-    const over = d.scrollHeight > d.clientHeight + 2 || d.scrollWidth > d.clientWidth + 2;
-    if (over && !d.hasAttribute("tabindex")) { d.tabIndex = 0; d.dataset.a11yScroll = "1"; d.setAttribute("role", "region"); d.setAttribute("aria-label", d.closest(".card")?.querySelector("h3")?.innerText || "목록"); }
-    else if (!over && d.dataset.a11yScroll) { d.removeAttribute("tabindex"); d.removeAttribute("role"); d.removeAttribute("aria-label"); delete d.dataset.a11yScroll; }
-  });
+  $$("th", root).forEach((th) => { if (!th.children.length && !th.textContent.trim() && !th.hasAttribute("aria-label")) th.setAttribute("aria-label", "작업"); });
 }
+// 쪽 제목(h1) 바로 아래 카드 제목은 2단계로 — 쪽마다 한 번 (route 에서 호출)
+function a11yHeadings(view) { if (!view.querySelector("h2")) $$("h3:not([aria-level])", view).forEach((h) => h.setAttribute("aria-level", "2")); }
 let a11yT = 0, a11yRoots = new Set();
-new MutationObserver((ms) => {
-  for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) a11yRoots.add(n.closest?.(".card, .modal, main, header, aside") || n);
+const a11yObs = new MutationObserver((ms) => {
+  for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) a11yRoots.add(n);
+  if (!a11yRoots.size) return;
   clearTimeout(a11yT);
   a11yT = setTimeout(() => { const roots = [...a11yRoots].filter((r) => r.isConnected); a11yRoots = new Set(); roots.filter((r) => !roots.some((o) => o !== r && o.contains(r))).forEach(a11yFix); }, 80);
-}).observe(document.body, { childList: true, subtree: true });
+});
+a11yObs.observe($("#app"), { childList: true, subtree: true });
+a11yObs.observe($("#modal-root"), { childList: true, subtree: true });
