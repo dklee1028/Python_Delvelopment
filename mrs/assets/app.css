@@ -509,3 +509,21 @@ main.content:focus { outline: none; }
 .fth .fsign { font-style: italic; color: #1f3a5a; }
 .sign-pv { width: 180px; height: 64px; border: 1px dashed var(--line); background: #fff; display: flex; align-items: center; justify-content: center; border-radius: 4px; overflow: hidden; }
 .sign-pv img { max-width: 100%; max-height: 100%; }
+
+/* 육안 점검: 근거 문구를 버튼 옆 같은 줄에, 전체 정상 버튼 */
+.vis-cell { display: flex; align-items: center; gap: 10px; justify-content: flex-start; }
+.vis th:not(:first-child) { text-align: left; }
+.vis-cell .auto-note { flex: 0 1 auto; max-width: 360px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; margin: 0; }
+.vis td { padding-top: 5px; padding-bottom: 5px; }
+.btn.allok { border-color: var(--green); color: var(--green-t, #1d6f42); font-weight: 600; }
+.btn.allok:hover { background: var(--green); color: #fff; }
+/* 생성된 문서: 문서마다 한 줄, 형식 아이콘 나란히 */
+.doc-list { display: flex; flex-direction: column; gap: 6px; }
+.doc-line { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 3px; }
+.doc-name { min-width: 0; display: flex; gap: 10px; align-items: baseline; }
+.doc-name b { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.doc-name .small { white-space: nowrap; flex: none; }
+.doc-fmt { display: inline-flex; border-radius: 3px; }
+.doc-fmt .file-ico { width: 34px; height: 26px; }
+.doc-fmt:hover .file-ico, .doc-fmt:focus-visible .file-ico { filter: brightness(1.15); outline: 2px solid var(--blue); outline-offset: 1px; }
+@media (max-width: 640px) { .doc-name { flex-direction: column; gap: 0; } .vis-cell { flex-direction: column; gap: 3px; } .vis-cell .auto-note { max-width: 160px; } }
