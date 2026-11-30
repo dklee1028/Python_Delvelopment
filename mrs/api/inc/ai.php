@@ -152,12 +152,13 @@ function ai_generate($type, $sub, $customer, $eqs, $extra = '') {
 }
 
 /* 진단 의견 대화: 분석 데이터 + 처음 조언 + 지금 진단 의견 + 이전 대화 + 이번 질문을 함께 보내, 질문에는 답하고 고쳐 달라면 전체 수정안을 돌려줍니다 */
-function ai_chat_turn($r, $ctx, $extra, $question, $chat) {
+function ai_chat_turn($r, $ctx, $extra, $question, $chat, $tables = []) {
     $customer = $ctx['customer']['name']; $eqs = $ctx['equipments'];
     $hist = ''; foreach (array_slice($chat, -8) as $t) $hist .= "엔지니어: {$t['q']}\nAI: {$t['reply']}" . (!empty($t['diagnosis']) ? "\n(이때 AI 가 낸 수정안)\n{$t['diagnosis']}" : '') . "\n\n";
     $body = "<분석 데이터>\n" . ai_payload($r['report_type'], $r['work_subtype'], $customer, $eqs, $extra) . "\n</분석 데이터>\n\n"
         . "<AI 가 처음 쓴 진단 조언>\n" . ($r['ai_advice'] ?: '(없음)') . "\n</AI 가 처음 쓴 진단 조언>\n\n"
         . "<지금 진단 의견 (엔지니어가 고친 최신본)>\n" . ($r['diagnosis'] ?: '(없음)') . "\n</지금 진단 의견>\n\n"
+        . ($tables ? "<고객 점검양식의 표 (이 보고서에만 줄을 더할 수 있음)>\n" . implode("\n", array_map(function ($t) { return "표 {$t['i']}: " . ($t['title'] ?: '(제목 없음)') . ' / 열: ' . implode(' | ', $t['columns']) . ($t['rows'] ? ' / 이미 넣은 줄: ' . implode(' ; ', array_map(function ($r) { return implode(' | ', $r); }, $t['rows'])) : ''); }, $tables)) . "\n</고객 점검양식의 표>\n\n" : '')
         . ($hist ? "<이전 대화>\n$hist</이전 대화>\n\n" : '') . "<엔지니어 메시지>\n" . mb_substr($question, 0, 3000) . "\n</엔지니어 메시지>";
     [$masked, $map] = ai_mask($body, ai_mask_names($customer, $eqs));
     $sys = AI_SYSTEM_PROMPT . "\n\n지금은 엔지니어와 대화하며 위 보고서의 '장애 및 진단 의견'을 함께 다듬습니다.\n"
@@ -165,9 +166,12 @@ function ai_chat_turn($r, $ctx, $extra, $question, $chat) {
         . "- 질문이면 분석 데이터에 근거해 답하고, 데이터에 없는 것은 없다고 말합니다. 추측은 추측이라고 밝힙니다.\n"
         . "- 의견을 고쳐 달라는 요청이면 '지금 진단 의견'을 바탕으로 요청한 부분만 고친 전체 진단 의견을 diagnosis 에 넣고, reply 에는 무엇을 바꿨는지 짧게 적습니다. 질문만 했으면 diagnosis 는 빈 문자열입니다.\n"
         . "- 이름표(CUST_A, HOST_1, IP_1 등)는 그대로 씁니다.\n"
-        . "출력은 JSON 하나만: {\"reply\":\"엔지니어에게 하는 답\",\"diagnosis\":\"수정한 전체 진단 의견 또는 빈 문자열\"}";
+        . ($tables ? "- 고객 점검양식의 표(점검 이력 등)에 기록해 달라는 요청이면, 알맞은 표 번호와 그 표의 열 순서에 맞춘 값으로 form_rows 에 넣습니다 (예: 날짜는 YYYY-MM-DD). 모르는 칸은 빈 문자열로 두고 reply 에 무엇을 넣었는지 적습니다. 요청이 없으면 form_rows 는 빈 배열입니다.\n" : '')
+        . "출력은 JSON 하나만: {\"reply\":\"엔지니어에게 하는 답\",\"diagnosis\":\"수정한 전체 진단 의견 또는 빈 문자열\"" . ($tables ? ",\"form_rows\":[{\"table\":표 번호,\"row\":[\"칸1\",\"칸2\"]}]" : '') . "}";
     [$text, $model] = claude_call($sys, $masked, 16000, 'high');
     $a = strpos($text, '{'); $b = strrpos($text, '}'); $j = ($a !== false && $b !== false) ? json_decode(substr($text, $a, $b - $a + 1), true) : null;
     $reply = is_array($j) ? (string)($j['reply'] ?? '') : $text; $diag = is_array($j) ? trim((string)($j['diagnosis'] ?? '')) : '';
-    return ['reply' => ai_unmask($reply, $map), 'diagnosis' => $diag === '' ? '' : ai_unmask($diag, $map), 'model' => $model, 'masked' => count($map)];
+    $fr = []; $ok = array_column($tables, null, 'i');
+    if (is_array($j)) foreach (array_slice((array)($j['form_rows'] ?? []), 0, 20) as $x) { $i = (int)($x['table'] ?? -1); if (!isset($ok[$i])) continue; $fr[] = ['table' => $i, 'title' => $ok[$i]['title'], 'row' => array_pad(array_map(function ($c) use ($map) { return mb_substr(ai_unmask((string)$c, $map), 0, 500); }, array_slice(array_values((array)($x['row'] ?? [])), 0, count($ok[$i]['columns']))), count($ok[$i]['columns']), '')]; }
+    return ['reply' => ai_unmask($reply, $map), 'diagnosis' => $diag === '' ? '' : ai_unmask($diag, $map), 'form_rows' => $fr, 'model' => $model, 'masked' => count($map)];
 }

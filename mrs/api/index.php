@@ -454,6 +454,8 @@ function eq_out($e) {
     $pa = one("SELECT id, status, created_at FROM mrs_perf_archive WHERE equipment_id=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$e['id']]);
     $d['last_perf'] = $pa ? ['id' => (int)$pa['id'], 'at' => substr($pa['created_at'], 0, 10), 'status' => $pa['status']] : null;
     $d['last_log'] = $st ? ['at' => substr($st['collected_at'], 0, 10), 'status' => $st['status'] ?: 'normal', 'crit' => (int)$st['n_crit'], 'warn' => (int)$st['n_warn']] : null;
+    $d['cycle_from'] = !empty($e['cycle_from']) ? substr($e['cycle_from'], 0, 16) : null; $d['can_undo_cycle'] = !empty($e['cycle_from']);
+    if ($d['cycle_from']) { $cl = one("SELECT collected_at, n_crit, n_warn FROM mrs_log_file WHERE equipment_id=? AND created_at>=? ORDER BY collected_at DESC, id DESC LIMIT 1", [$e['id'], $e['cycle_from']]); $d['cycle_log'] = $cl ? ['at' => substr($cl['collected_at'], 0, 10), 'crit' => (int)$cl['n_crit'], 'warn' => (int)$cl['n_warn']] : null; }
     $d['mgmt_host'] = $e['mgmt_host'] ?? ''; $d['access'] = jd($e['access_info'] ?? '', null) ?: null;
     return $d;
 }
@@ -652,6 +654,7 @@ function log_out($lg, $names = []) {
     $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p) : null; $sys = (array)($p['system'] ?? []);
     return ['id' => (int)$lg['id'], 'customer_id' => (int)$lg['customer_id'], 'equipment_id' => $lg['equipment_id'] === null ? null : (int)$lg['equipment_id'],
         'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'uploaded_at' => substr($lg['created_at'], 0, 16),
+        'past' => isset($lg['cycle_from']) && $lg['cycle_from'] && $lg['created_at'] < $lg['cycle_from'],
         'original_name' => $lg['original_name'], 'size_bytes' => (int)$lg['size_bytes'], 'note' => $lg['note'] ?: '',
         'summary' => ['model' => $sys['model'] ?? null, 'os_version' => $sys['os_version'] ?? null, 'aggregates' => count($p['aggregates'] ?? []), 'volumes' => count($p['volumes'] ?? []),
             'failed_disks' => count($p['disks']['failed'] ?? []), 'events' => ['emergency' => $p['events']['emergency'] ?? 0, 'alert' => $p['events']['alert'] ?? 0, 'error' => $p['events']['error'] ?? 0],
@@ -711,7 +714,7 @@ function serial_check($ser, $eq) {
         'match' => $m ? ['equipment_id' => (int)$m['id'], 'equipment' => $m['name'], 'serial' => $m['serial'], 'customer_id' => (int)$m['customer_id'], 'customer' => $m['cname'], 'other_customer' => (int)$m['customer_id'] !== (int)$eq['customer_id']] : null];
 }
 route('GET', 'customers/(\d+)/logs', function ($cid) {
-    need('customer.view'); $sql = "SELECT * FROM mrs_log_file WHERE customer_id=?"; $p = [$cid];
+    need('customer.view'); $sql = "SELECT l.*, (SELECT cycle_from FROM mrs_equipment WHERE id=l.equipment_id) cycle_from FROM mrs_log_file l WHERE customer_id=?"; $p = [$cid];
     if (!g('disposed')) $sql .= " AND (equipment_id IS NULL OR equipment_id NOT IN (SELECT id FROM mrs_equipment WHERE disposed_at IS NOT NULL))";
     if ($e = (int)g('equipment_id', 0)) { $sql .= " AND equipment_id=?"; $p[] = $e; }
     $sql .= period_where('collected_at', $p);
@@ -719,6 +722,17 @@ route('GET', 'customers/(\d+)/logs', function ($cid) {
     out(array_map(function ($l) use ($names) { return log_out($l, $names); }, all("$sql ORDER BY collected_at DESC LIMIT 500", $p)));
 });
 /* 전체 고객의 최근 로그 (대시보드 '보관 로그' 카드) */
+/* 다음 점검 준비 (초기화): 보고서를 만든 뒤 다음 달 점검을 새로 시작합니다. 로그·성능 파일은 지우지 않고 보관함에 '지난 점검'으로 남기며,
+   이 뒤에 만드는 보고서는 이 뒤에 올린 로그만 자동으로 씁니다. undo=1 이면 바로 전 초기화를 되돌립니다 */
+route('POST', 'customers/(\d+)/new-cycle', function ($cid) use ($in) {
+    need('log.upload'); $c = one("SELECT id, name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $ids = array_values(array_filter(array_map('intval', (array)($in['equipment_ids'] ?? []))));
+    $eqs = all("SELECT id, cycle_from, cycle_prev FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL" . ($ids ? ' AND id IN (' . implode(',', $ids) . ')' : ''), [$cid]);
+    if (!$eqs) fail('초기화할 장비가 없습니다.');
+    foreach ($eqs as $e) upd('mrs_equipment', b($in['undo'] ?? false) ? ['cycle_from' => $e['cycle_prev'] ?: null, 'cycle_prev' => null, 'updated_at' => now()] : ['cycle_from' => now(), 'cycle_prev' => $e['cycle_from'], 'updated_at' => now()], $e['id']);
+    audit(b($in['undo'] ?? false) ? 'customer.cycle_undo' : 'customer.new_cycle', $c['name'], count($eqs) . '대');
+    out(['equipment' => count($eqs), 'undo' => b($in['undo'] ?? false)]);
+});
 route('GET', 'logs-recent', function () {
     need('customer.view'); log_stat_fill();
     $lim = max(1, min(1000, (int)g('limit', 300))); $p = []; $w = period_where('l.collected_at', $p);
@@ -765,6 +779,18 @@ route('POST', 'equipment/(\d+)/serial', function ($id) use ($in) {
     out(['ok' => true, 'serial' => $ser]);
 });
 route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); if ($l['stored_path'] === '') fail('계약 종료 후 원본 파일을 정리한 로그입니다. 분석 결과만 남아 있습니다.', 410); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });
+/* 고객 로그 한꺼번에 삭제: ids(고른 로그) 또는 scope=past(지난 점검 로그 전부)·all(이 고객 로그 전부). 이미 만든 보고서 파일은 그대로 남습니다 */
+route('POST', 'customers/(\d+)/logs/delete', function ($cid) use ($in) {
+    need('log.delete'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $scope = (string)($in['scope'] ?? ''); $p = [$cid];
+    if ($scope === 'all') $w = '';
+    elseif ($scope === 'past') $w = " AND EXISTS (SELECT 1 FROM mrs_equipment e WHERE e.id=l.equipment_id AND e.cycle_from IS NOT NULL AND l.created_at<e.cycle_from)";
+    else { $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (!$ids) fail('삭제할 로그를 고르세요.'); $w = ' AND l.id IN (' . implode(',', array_slice($ids, 0, 1000)) . ')'; }
+    $rows = all("SELECT l.id, l.stored_path FROM mrs_log_file l WHERE l.customer_id=?$w", $p);
+    foreach ($rows as $l) { if ($l['stored_path'] !== '') @unlink(data_dir() . '/' . $l['stored_path']); q("DELETE FROM mrs_report_log WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_log_file WHERE id=?", [$l['id']]); }
+    audit('log.delete_bulk', $c['name'], ($scope ?: 'selected') . ' ' . count($rows) . '건');
+    out(['deleted' => count($rows)]);
+});
 route('DELETE', 'logs/(\d+)', function ($id) {
     need('log.delete'); $l = log_get($id); @unlink(data_dir() . '/' . $l['stored_path']);
     q("DELETE FROM mrs_report_log WHERE log_id=?", [$id]); q("DELETE FROM mrs_log_file WHERE id=?", [$id]); audit('log.delete', $l['original_name']); out(['ok' => true]);
@@ -1098,6 +1124,8 @@ function report_detail($rid) {
             all("SELECT * FROM mrs_customer_contact WHERE customer_id=? AND email<>'' ORDER BY is_primary DESC, id", [$r['customer_id']]))];
     $fm = !empty($r['form_id']) ? one("SELECT id, name, status FROM mrs_form WHERE id=?", [$r['form_id']]) : null;
     $d['form'] = $fm ? ['id' => (int)$fm['id'], 'name' => $fm['name'], 'deleted' => $fm['status'] === 'deleted'] : null;
+    $d['form_tables'] = $fm ? fb_extra_tables(report_form_spec($r), jd($r['form_extra'] ?? '', [])) : [];
+    $d['cycle_ready'] = (bool)val("SELECT COUNT(*) FROM mrs_report_equipment re JOIN mrs_equipment e ON e.id=re.equipment_id WHERE re.report_id=? AND (e.cycle_from IS NULL OR e.cycle_from<?)", [$r['id'], $r['created_at']]);
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me());
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
@@ -1229,12 +1257,20 @@ route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 AI 와 대화할 수 없습니다.');
     $ctx = build_context($r); $svc = [];
     foreach ($ctx['report']['service_codes'] ?: ['PM'] as $c) if (isset(SERVICE_PROFILE[$c])) $svc[] = "[$c · " . SERVICE_PROFILE[$c]['label'] . '] 중점: ' . SERVICE_PROFILE[$c]['focus'];
-    $chat = jd($r['ai_chat'] ?? '', []);
-    try { $t = ai_chat_turn($r, $ctx, "서비스 코드\n" . implode("\n", $svc), $q, $chat); } catch (Throwable $e) { fail('AI 대화 실패: ' . $e->getMessage()); }
-    $chat[] = ['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?: $u['username'], 'q' => $q, 'reply' => $t['reply'], 'diagnosis' => $t['diagnosis'], 'model' => $t['model']];
+    $chat = jd($r['ai_chat'] ?? '', []); $fsp = report_form_spec($r); $tables = $fsp ? fb_extra_tables($fsp, jd($r['form_extra'] ?? '', [])) : [];
+    try { $t = ai_chat_turn($r, $ctx, "서비스 코드\n" . implode("\n", $svc), $q, $chat, $tables); } catch (Throwable $e) { fail('AI 대화 실패: ' . $e->getMessage()); }
+    $chat[] = ['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?: $u['username'], 'q' => $q, 'reply' => $t['reply'], 'diagnosis' => $t['diagnosis'], 'form_rows' => $t['form_rows'], 'model' => $t['model']];
     upd('mrs_report', ['ai_chat' => je(array_slice($chat, -30))], $id);
     audit('report.ai_chat', $r['report_no'], $t['model'] . ' · Claude 전송 (가린 이름 ' . $t['masked'] . '개)');
     out(['chat' => array_slice($chat, -30)]);
+});
+function report_form_spec($r) { if (empty($r['form_id'])) return null; $f = one("SELECT spec FROM mrs_form WHERE id=?", [$r['form_id']]); return $f ? fb_clean(jd($f['spec'], [])) : null; }
+/* 고객 점검양식 표에 이 보고서만 넣을 줄 (점검 이력: 날짜·담당자 등). 다시 [보고서 생성]하면 파일에 들어갑니다 */
+route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
+    $x = fb_extra_clean((array)($in['extra'] ?? []), $sp); upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
+    audit('report.form_extra', $r['report_no'], array_sum(array_map(function ($v) { return count($v['rows']); }, $x)) . '줄');
+    out(['form_tables' => fb_extra_tables($sp, $x)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); run_analysis($r); $ctx = build_context($r);

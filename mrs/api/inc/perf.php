@@ -189,8 +189,8 @@ function perf_analyze($id, $useAi = true) {
 }
 
 /* 보고서에 넣을 장비별 최신 성능 분석 (점검일 기준 120일 이내) */
-function perf_for_equipment($eid, $date) {
-    $to = date('Y-m-d 23:59:59', strtotime($date ?: today()) ?: time()); $from = date('Y-m-d H:i:s', strtotime($to) - 120 * 86400);
+function perf_for_equipment($eid, $date, $since = null) {
+    $to = date('Y-m-d 23:59:59', strtotime($date ?: today()) ?: time()); $from = date('Y-m-d H:i:s', strtotime($to) - 120 * 86400); if ($since && $since > $from) $from = $since;
     $r = one("SELECT * FROM mrs_perf_archive WHERE equipment_id=? AND status IN ('done','unreadable') AND created_at BETWEEN ? AND ? ORDER BY created_at DESC LIMIT 1", [(int)$eid, $from, $to]);
     if (!$r) return null;
     $sum = jd($r['summary'], []); $an = jd($r['analysis'], []);

@@ -92,6 +92,28 @@ function fb_ctx($spec, $ctx) {
     }
     return $ctx;
 }
+/* 보고서별로 양식 표에 더한 줄: form_extra = {"섹션번호": {"title": 표 제목, "rows": [[..],..]}} (양식이 바뀌어 번호가 어긋나면 제목으로 찾음) */
+function fb_extra_rows($X, $si, $s) {
+    $e = $X[(string)$si] ?? null; $t = (string)($s['title'] ?? '');
+    if (!$e || (($e['title'] ?? '') !== '' && $t !== '' && $e['title'] !== $t)) { $e = null; foreach ($X as $v) if ($t !== '' && ($v['title'] ?? '') === $t) { $e = $v; break; } }
+    return $e ? array_map(function ($r) { return array_map(function ($c) { return mb_substr((string)$c, 0, 500); }, (array)$r); }, array_slice((array)($e['rows'] ?? []), 0, 100)) : [];
+}
+function fb_extra_clean($in, $spec) {
+    $o = [];
+    foreach ((array)$in as $k => $v) {
+        $i = (int)$k; $s = $spec['sections'][$i] ?? null; if (!$s || $s['type'] !== 'table') continue;
+        $n = max(1, count($s['columns'])); $rows = [];
+        foreach (array_slice((array)($v['rows'] ?? []), 0, 100) as $r) { $r = array_map(function ($c) { return mb_substr(trim((string)$c), 0, 500); }, array_slice(array_values((array)$r), 0, $n)); if (implode('', $r) !== '') $rows[] = array_pad($r, $n, ''); }
+        if ($rows) $o[(string)$i] = ['title' => (string)($s['title'] ?? ''), 'rows' => $rows];
+    }
+    return $o;
+}
+/* 화면·AI 에 보여 줄 양식의 표 목록 (보고서별 줄을 더할 수 있는 표) */
+function fb_extra_tables($spec, $X) {
+    $o = [];
+    foreach ($spec['sections'] as $i => $s) if ($s['type'] === 'table' && $s['columns']) $o[] = ['i' => $i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $i, $s)];
+    return $o;
+}
 function fb_values($ctx) {
     $v = tpl_values($ctx);
     $v['today'] = today(); $v['findings_count'] = (string)array_sum(array_map(function ($e) { return count($e['analysis']['findings'] ?? []); }, $ctx['equipments']));
@@ -117,8 +139,8 @@ function fb_status_cols($head) { $o = []; foreach ($head as $i => $h) if (preg_m
 
 /* 설계 + 보고서 내용 → 그리기 블록 (세 형식이 같은 블록을 씁니다) */
 function fb_blocks($spec, $ctx) {
-    $V = fb_values($ctx); $eqs = $ctx['equipments']; $out = [];
-    foreach ($spec['sections'] as $s) {
+    $V = fb_values($ctx); $eqs = $ctx['equipments']; $out = []; $X = (array)($ctx['form_extra'] ?? []);
+    foreach ($spec['sections'] as $si => $s) {
         $t = $s['type']; $title = isset($s['title']) ? fb_sub($s['title'], $V) : '';
         if ($t === 'page_break') { $out[] = ['t' => 'break']; continue; }
         if ($t === 'spacer') { $out[] = ['t' => 'space', 'cm' => $s['size'] ?? 1.0]; continue; }
@@ -134,6 +156,7 @@ function fb_blocks($spec, $ctx) {
             $head = array_map(function ($c) use ($V) { return fb_sub($c, $V); }, $s['columns']); $rows = $head ? [$head] : [];
             foreach ($s['rows'] as $r) $rows[] = array_map(function ($c) use ($V) { return fb_sub($c, $V); }, $r);
             if (($s['repeat'] ?? '') === 'equipment') foreach ($eqs as $e) { $EV = fb_eq_values($e) + $V; $rows[] = array_map(function ($c) use ($EV) { return fb_sub($c, $EV); }, $s['row']); }
+            foreach (fb_extra_rows($X, $si, $s) as $xr) $rows[] = $xr; // 이 보고서에만 넣은 줄 (점검 이력 등)
             if (!$rows) continue;
             $n = max(array_map('count', $rows)); foreach ($rows as &$r) $r = array_pad($r, $n, ''); unset($r);
             $w = $s['widths'] ?? null; if (!$w || count($w) !== $n) $w = fb_auto_widths($rows);

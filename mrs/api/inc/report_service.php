@@ -14,6 +14,8 @@ function report_eq_links($rid) {
 }
 function report_log_ids($rid) { return array_map('intval', array_column(all("SELECT log_id FROM mrs_report_log WHERE report_id=?", [$rid]), 'log_id')); }
 
+/* [다음 점검 준비]로 초기화한 시점: 그 뒤에 만든 보고서는 그 뒤에 올린 로그·성능 파일만 자동으로 씁니다 (이전 로그는 보관함에 그대로) */
+function cycle_since($eq, $r) { $cf = (string)($eq['cycle_from'] ?? ''); return ($cf !== '' && (string)($r['created_at'] ?? now()) >= $cf) ? $cf : null; }
 /* 연결된 로그를 장비별로 병합·분석하여 analysis 에 저장 */
 function run_analysis($r, $keepAuto = true) {
     $links = report_eq_links($r['id']); $lids = report_log_ids($r['id']);
@@ -29,15 +31,16 @@ function run_analysis($r, $keepAuto = true) {
                 [$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59']);
             if ($mine) $auto = true;
         }
-        if (!$mine) { // 이 장비 로그를 고르지 않았으면 점검일 기준 가장 최근 로그를 자동으로 씁니다
-            $lg = one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at<=? ORDER BY collected_at DESC, id DESC LIMIT 1", [$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59'])
-                ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? ORDER BY collected_at DESC, id DESC LIMIT 1", [$eq['id']]);
+        if (!$mine) { // 이 장비 로그를 고르지 않았으면 점검일 기준 가장 최근 로그를 자동으로 씁니다 ([다음 점검 준비] 뒤에 만든 보고서는 그 뒤에 올린 로그만)
+            $cf = cycle_since($eq, $r); $cw = $cf ? ' AND created_at>=?' : ''; $cp = $cf ? [$cf] : [];
+            $lg = one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at<=?$cw ORDER BY collected_at DESC, id DESC LIMIT 1", array_merge([$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59'], $cp))
+                ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=?$cw ORDER BY collected_at DESC, id DESC LIMIT 1", array_merge([$eq['id']], $cp));
             if ($lg) { $mine = [$lg]; $auto = true; }
         }
         $parsed = merge_parsed(array_map(function ($lg) { return jd($lg['parsed'], []); }, $mine));
         $parsed = filter_volumes($parsed, (string)($eq['exclude_vols'] ?? ''));
         // 성능 아카이브 세부 분석은 특별점검 보고서에만 넣습니다
-        $perf = (int)($r['include_perf'] ?? 1) && $r['report_type'] === 'special' ? perf_for_equipment($eq['id'], $r['inspection_date']) : null;
+        $perf = (int)($r['include_perf'] ?? 1) && $r['report_type'] === 'special' ? perf_for_equipment($eq['id'], $r['inspection_date'], cycle_since($eq, $r)) : null;
         $sys = (array)$parsed['system']; $fill = [];
         foreach (['model' => 'model', 'serial' => 'serial', 'os_version' => 'os_version'] as $col => $k) if (!$eq[$col] && !empty($sys[$k])) { $fill[$col] = mb_substr($sys[$k], 0, 100); $eq[$col] = $sys[$k]; }
         if ($fill) upd('mrs_equipment', $fill + ['updated_at' => now()], $eq['id']);
@@ -169,6 +172,7 @@ function generate_files($r, $final) {
         }
     }
     if (!empty($r['form_id']) && ($fm = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { // 고객이 고른 점검양식으로 PPT·엑셀·PDF
+        $ctx['form_extra'] = jd($r['form_extra'] ?? '', []);
         [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $ctx, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
         foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn);
     }
