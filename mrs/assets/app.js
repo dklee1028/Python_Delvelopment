@@ -642,6 +642,10 @@ async function pageReport(v, id) {
       </div>
     </div>
 
+    ${R.ai_advice && (editable || (R.ai_chat || []).length) ? `<div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">💬 AI 와 대화하며 진단 의견 다듬기</h3><span class="small muted">분석 데이터·처음 조언·지금 진단 의견·이전 대화를 기억합니다</span></div>
+      <div class="ai-chat" id="ac-log" style="margin-top:10px;max-height:360px">${(R.ai_chat || []).map((t, i) => `<div class="me">${esc(t.q)}</div><div class="bot">${esc(t.reply)}${t.diagnosis ? `<details style="margin-top:6px"><summary class="small">수정안 보기</summary><div style="margin-top:4px">${esc(t.diagnosis)}</div></details>${editable ? `<button class="btn sm" data-acu="${i}" style="margin-top:6px">이 수정안을 ③에 넣기</button>` : ""}` : ""}</div>`).join("") || '<p class="small muted">예: "볼륨 사용률 얘기를 더 구체적으로 써 줘", "왜 위험으로 봤어?", "고객이 읽기 쉽게 3줄로 줄여 줘"</p>'}</div>
+      ${editable ? `<div class="row" style="margin-top:8px;gap:8px;align-items:flex-end"><textarea id="ac-in" rows="2" style="flex:1;min-height:52px" placeholder="AI 에게 질문하거나 고칠 점을 말하세요 (Ctrl+Enter 로 보내기)"></textarea><button class="btn primary" id="ac-go">보내기</button></div>` : ""}</div>` : ""}
+
     ${R.report_type === "workplan" && editable ? '<div class="card" style="margin-top:22px" id="planbox"></div><div class="row" style="margin-top:8px"><button class="btn right" id="plan-save">작업 계획 저장</button></div>' : ""}
 
     <div class="card" style="margin-top:22px"><h3>⑤ 육안 점검 최종 선택 · 엔지니어 최종 Comment <span class="chip critical">필수</span></h3>
@@ -690,6 +694,16 @@ async function pageReport(v, id) {
       const r = await api(`reports/${id}/ai-advice`, { method: "POST", body: { notes: $("#ai-notes").value, replace_diagnosis: true } });
       if (r.ai_note) toast(r.ai_note); await reload("AI 조언이 도착했습니다. 검토 후 확정해 주세요.");
     }));
+    $("#ac-go") && ($("#ac-go").onclick = (e) => busy(e.target, async () => {
+      const q = $("#ac-in").value.trim(); if (!q) throw new Error("AI 에게 할 말을 적어 주세요.");
+      if ($("#diag") && $("#diag").value !== (R.diagnosis || "")) await saveDiag(); // 엔지니어가 고친 최신 의견을 AI 가 보도록 먼저 저장
+      e.target.innerHTML = '<span class="spin"></span> 생각 중…';
+      const r = await api(`reports/${id}/ai-chat`, { method: "POST", body: { message: q } }); R.ai_chat = r.chat; $("#ac-in").value = ""; await reload();
+      const l = $("#ac-log"); if (l) l.scrollTop = l.scrollHeight;
+    }));
+    $("#ac-in") && $("#ac-in").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#ac-go").click(); } });
+    { const l = $("#ac-log"); if (l) l.scrollTop = l.scrollHeight; }
+    $$("[data-acu]", v).forEach((b) => b.onclick = () => { const t = R.ai_chat[+b.dataset.acu]; $("#diag").value = t.diagnosis; if ($("#diag-ok")) $("#diag-ok").checked = false; $("#diag").scrollIntoView({ block: "center" }); toast("수정안을 ③에 넣었습니다. 검토하고 [저장]·확인란 체크로 확정하세요.", "ok"); });
     const saveDiag = () => api(`reports/${id}/diagnosis`, { method: "PUT", body: { diagnosis: $("#diag").value, reviewed: $("#diag-ok").checked } });
     $("#diag-save") && ($("#diag-save").onclick = (e) => busy(e.target, async () => { await saveDiag(); await reload("저장되었습니다."); }));
     $("#gen-btn") && ($("#gen-btn").onclick = (e) => busy(e.target, async () => {
@@ -1353,7 +1367,8 @@ function formCreate(custs) {
     fd.append("use_ai", $("#fa", m).checked ? "1" : "0"); fd.append("hint", $("#fh", m).value); if (file) fd.append("file", file);
     e.target.closest(".modal").querySelector("#fs").innerHTML = '<span class="spin"></span> 양식을 읽고 있습니다… (AI 는 1분 정도)';
     const f = await api("forms", { method: "POST", form: fd });
-    m.remove(); toast(f.warning || "양식을 만들었습니다. 미리보기로 확인하고, 다른 곳은 고치거나 AI 명령으로 바꾸세요.", f.warning ? "err" : "ok"); location.hash = "#/templates/" + f.id;
+    m.remove(); toast(f.warning || "양식을 만들었습니다. 미리보기로 확인하고, 다른 곳은 고치거나 AI 와 대화하며 바꾸세요.", f.warning ? "err" : "ok"); location.hash = "#/templates/" + f.id;
+    if (f.ai_notes && (f.ai_notes.changes.length || f.ai_notes.not_done.length)) setTimeout(() => modal(`<h3>AI 가 양식을 만들며 한 일</h3><div class="ai-chat"><div class="bot">${f.ai_notes.changes.map((x) => "✓ " + esc(x)).join("<br>") || "원본 그대로 옮겼습니다."}${f.ai_notes.not_done.length ? `<div class="nd">${f.ai_notes.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div></div><div class="actions"><button class="btn primary" data-close>확인</button></div>`), 900);
   });
 }
 /* 고객에게 양식 지정 (양식마다 썸네일, 누르면 크게) */
@@ -1433,9 +1448,10 @@ async function formEditor(v, id) {
     <div class="grid fe-grid">
       <div class="card fe-left"><button class="fth-btn" id="fe-big" aria-label="크게 보기">${formThumb(spec, 300)}</button>
         <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><span class="small muted">예시 내용으로 미리보기</span><button class="btn sm" data-pv="pdf">PDF</button><button class="btn sm" data-pv="pptx">PPT</button><button class="btn sm" data-pv="xlsx">엑셀</button></div>
-        ${ed ? `<h3 style="margin-top:18px">AI 명령으로 수정</h3>${H.ai ? `<textarea id="fe-ai" rows="3" placeholder="예: 고객 정보 표에 '계약 번호' 칸을 추가하고, 육안 점검을 진단 결과 앞으로 옮겨 줘"></textarea>
+        ${ed ? `<h3 style="margin-top:18px">AI 와 대화하며 수정</h3>${H.ai ? `${(f.chat || []).length ? `<div class="ai-chat" id="fe-chat">${f.chat.map((c) => `<div class="me">${esc(c.cmd)}</div><div class="bot">${(c.changes || []).map((x) => "✓ " + esc(x)).join("<br>") || "변경 없음"}${(c.not_done || []).length ? `<div class="nd">${c.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div>`).join("")}</div>` : '<p class="small muted">이전 대화를 기억합니다. "아까 그 표", "원본처럼" 같은 말도 알아듣습니다. 번호는 오른쪽 구성의 번호입니다.</p>'}
+          <textarea id="fe-ai" rows="3" placeholder="예: 원본 엑셀처럼 3장으로 나눠 줘 / 2번 표에 '계약 번호' 칸 추가 (Ctrl+Enter 로 보내기)"></textarea>
           <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:6px">${["색을 남색으로 바꿔 줘", "서명 칸 이름을 '고객사 확인'으로", "장비 표에 설치 위치 칸 추가", "육안 점검을 다음 장에서 시작"].map((x) => `<button class="btn sm ghost" data-ex="${esc(x)}">${esc(x)}</button>`).join("")}</div>
-          <button class="btn primary" id="fe-ai-go" style="margin-top:8px;width:100%">AI 로 수정하기</button><p class="small muted">수정 결과는 바로 저장되고, 아래 기록에서 언제든 되돌릴 수 있습니다.</p>` : '<p class="small muted">AI 키가 없어 AI 명령을 쓸 수 없습니다. 오른쪽에서 직접 고치세요.</p>'}` : ""}
+          <button class="btn primary" id="fe-ai-go" style="margin-top:8px;width:100%">AI 에게 보내기</button><p class="small muted">AI 가 고친 결과를 전/후 그림으로 먼저 보여 드리고, [적용]을 눌러야 저장됩니다. 적용한 뒤에도 수정 기록에서 되돌릴 수 있습니다.</p>` : '<p class="small muted">AI 키가 없어 AI 명령을 쓸 수 없습니다. 오른쪽에서 직접 고치세요.</p>'}` : ""}
         <h3 style="margin-top:18px">수정 기록</h3>${f.history.length ? `<div class="fe-hist">${f.history.map((h, i) => `<div class="row small"><span class="grow">${esc(h.at)} ${esc(h.by)}<br><span class="muted">${esc(h.note)} 이전</span></span>${ed ? `<button class="btn sm" data-rs="${i}">되돌리기</button>` : ""}</div>`).join("")}</div>` : '<p class="small muted">아직 수정 기록이 없습니다.</p>'}
       </div>
       <div class="card"><div class="grid g2">
@@ -1496,9 +1512,26 @@ async function formEditor(v, id) {
     $("#fe-ai-go") && ($("#fe-ai-go").onclick = (e) => busy(e.target, async () => {
       const cmd = $("#fe-ai").value.trim(); if (!cmd) throw new Error("AI 에게 시킬 수정 내용을 적어 주세요.");
       if (dirty) await save("AI 수정 전 저장");
-      const r = await api(`forms/${id}/ai-edit`, { method: "POST", body: { instruction: cmd } }); Object.assign(f, r); spec = JSON.parse(JSON.stringify(r.spec)); dirty = false;
-      toast("AI 가 양식을 고쳤습니다. 마음에 들지 않으면 수정 기록에서 되돌리세요.", "ok"); draw();
+      e.target.innerHTML = '<span class="spin"></span> AI 가 원본과 현재 양식을 보고 고치는 중… (1분 정도)';
+      const r = await api(`forms/${id}/ai-edit`, { method: "POST", body: { instruction: cmd } });
+      const w = Math.min(300, Math.floor((innerWidth - 120) / 2));
+      const m = modal(`<h3>AI 수정 제안</h3><div class="small muted" style="margin-bottom:8px">요청: ${esc(cmd)}</div>
+        <div class="row" style="gap:16px;justify-content:center;align-items:flex-start;flex-wrap:wrap"><div><div class="small muted" style="text-align:center">지금</div>${formThumb(spec, w)}</div><div><div class="small" style="text-align:center"><b>AI 제안</b></div>${formThumb(r.spec, w)}</div></div>
+        <div class="ai-chat" style="margin-top:12px"><div class="bot">${r.changes.map((x) => "✓ " + esc(x)).join("<br>") || "바꾼 내용이 없습니다."}${r.not_done.length ? `<div class="nd">${r.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div></div>
+        <details style="margin-top:8px"><summary class="small">제안된 구성 (번호)</summary><pre class="small" style="white-space:pre-wrap">${esc(r.outline)}</pre></details>
+        <div class="actions"><button class="btn" data-close>적용 안 함</button><button class="btn" id="ap-pdf">PDF 로 미리보기</button><button class="btn primary" id="ap-ok">적용</button></div>`, "wide");
+      $("#ap-pdf", m).onclick = (ev) => busy(ev.target, async () => {
+        const res = await fetch(apiUrl("forms/preview"), { method: "POST", credentials: "same-origin", headers: { "X-MRS": "1", "Content-Type": "text/plain" }, body: "b64:" + btoa(unescape(encodeURIComponent(JSON.stringify({ spec: r.spec, fmt: "pdf", name: f.name })))) });
+        if (!res.ok) throw new Error("미리보기를 만들지 못했습니다."); window.open(URL.createObjectURL(await res.blob()), "_blank");
+      });
+      $("#ap-ok", m).onclick = (ev) => busy(ev.target, async () => {
+        const x = await api("forms/" + id, { method: "PUT", body: { spec: r.spec, ai: { cmd, changes: r.changes, not_done: r.not_done, model: r.model } } });
+        Object.assign(f, x); spec = JSON.parse(JSON.stringify(x.spec)); dirty = false; m.remove(); toast("AI 제안을 적용했습니다.", "ok"); draw();
+        const c = $("#fe-chat"); if (c) c.scrollTop = c.scrollHeight;
+      });
     }));
+    $("#fe-ai") && $("#fe-ai").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#fe-ai-go").click(); } });
+    { const c = $("#fe-chat"); if (c) c.scrollTop = c.scrollHeight; }
     $$("[data-rs]", v).forEach((b) => b.onclick = (e) => busy(e.target, async () => { if (!(await confirmBox("이 시점의 설계로 되돌릴까요? (지금 설계도 기록에 남습니다)"))) return; const r = await api(`forms/${id}/restore`, { method: "POST", body: { index: +b.dataset.rs } }); Object.assign(f, r); spec = JSON.parse(JSON.stringify(r.spec)); dirty = false; toast("되돌렸습니다.", "ok"); draw(); }));
   };
   draw();

@@ -860,15 +860,18 @@ function form_out($f, $full = false) {
         'source_name' => $f['source_name'] ?: '', 'has_source' => (bool)$f['source_path'], 'ai_model' => $f['ai_model'] ?: '', 'updated_at' => substr((string)$f['updated_at'], 0, 16),
         'updated_by' => (string)val("SELECT full_name FROM mrs_user WHERE id=?", [(int)$f['updated_by']]), 'reports' => $uses,
         'selected_by' => count(array_filter($sel, function ($s) use ($f) { return (int)$s['form_id'] === (int)$f['id']; })), 'spec' => fb_clean(jd($f['spec'], []))];
-    if ($full) $d['history'] = array_map(function ($h) { return ['at' => $h['at'] ?? '', 'by' => $h['by'] ?? '', 'note' => $h['note'] ?? '']; }, array_reverse(jd($f['history'], [])));
+    if ($full) { $d['history'] = array_map(function ($h) { return ['at' => $h['at'] ?? '', 'by' => $h['by'] ?? '', 'note' => $h['note'] ?? '']; }, array_reverse(jd($f['history'], [])));
+        $d['chat'] = form_chat($f); $d['outline'] = fb_outline($d['spec']); }
     return $d;
 }
 /* 설계를 바꿀 때마다 이전 설계를 history 에 쌓아 되돌릴 수 있게 합니다 */
-function form_save_spec($f, $spec, $note, $model = null) {
-    $h = jd($f['history'], []); $h[] = ['at' => substr(now(), 0, 16), 'by' => me()['full_name'] ?? '', 'note' => $note, 'spec' => jd($f['spec'], [])]; $h = array_slice($h, -15);
+function form_save_spec($f, $spec, $note, $model = null, $ai = null) {
+    $h = jd($f['history'], []); $h[] = ['at' => substr(now(), 0, 16), 'by' => me()['full_name'] ?? '', 'note' => $note, 'spec' => jd($f['spec'], [])] + ($ai ? ['ai' => $ai] : []); $h = array_slice($h, -20);
     $d = ['spec' => je(fb_clean($spec)), 'history' => je($h), 'updated_by' => me()['id'], 'updated_at' => now()]; if ($model) $d['ai_model'] = $model;
     upd('mrs_form', $d, $f['id']);
 }
+/* AI 와 나눈 수정 대화 (적용한 것만, 오래된 순) */
+function form_chat($f) { $o = []; foreach (jd($f['history'], []) as $h) if (!empty($h['ai'])) $o[] = $h['ai'] + ['at' => $h['at'] ?? '']; return array_slice($o, -10); }
 function form_ai_allowed($cid) { return conf('anthropic_key') && !($cid && (int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$cid])); }
 route('GET', 'forms', function () { need('report.view'); out(array_map('form_out', all("SELECT * FROM mrs_form WHERE status<>'deleted' ORDER BY updated_at DESC, id DESC"))); });
 route('GET', 'forms/help', function () {
@@ -891,9 +894,9 @@ route('POST', 'forms', function () {
         $src = mb_substr($f['name'], 0, 300);
         try { $text = fb_extract(data_dir() . "/$rel", $ext); } catch (Throwable $e) { @unlink(data_dir() . "/$rel"); fail('양식 파일을 읽을 수 없습니다. 파일이 손상되지 않았는지 확인하세요.'); }
         if ($cid && ($cn = (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid])) !== '') $text = str_replace($cn, '{{customer_name}}', $text); // 고객사 이름은 AI 로 보내지 않고 치환자로
-        $useAi = b($_POST['use_ai'] ?? true) && form_ai_allowed($cid);
+        $useAi = b($_POST['use_ai'] ?? true) && form_ai_allowed($cid); $first = null;
         if ($useAi) {
-            try { [$spec, $model] = fb_ai_from_source($text, data_dir() . "/$rel", $ext, s($_POST['hint'] ?? '', 500)); }
+            try { [$spec, $model, $first] = fb_ai_from_source($text, data_dir() . "/$rel", $ext, s($_POST['hint'] ?? '', 500)); }
             catch (Throwable $e) { $warn = 'AI 로 만들지 못해 규칙으로 만들었습니다: ' . $e->getMessage(); $spec = fb_guess($text); }
         } else {
             if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true)) $warn = 'PDF·사진 양식은 AI 로만 읽을 수 있어 기본 설계로 시작했습니다. 아래에서 고치거나 AI 명령으로 바꾸세요.';
@@ -905,7 +908,8 @@ route('POST', 'forms', function () {
     $spec = fb_clean($spec); if ($name === '') $name = $spec['title'];
     $id = ins('mrs_form', ['name' => $name, 'customer_id' => $cid, 'report_type' => $type, 'source_name' => $src, 'source_path' => $rel, 'source_text' => $text, 'spec' => je($spec), 'history' => '[]',
         'ai_model' => $model, 'status' => 'active', 'created_by' => $u['id'], 'created_at' => now(), 'updated_by' => $u['id'], 'updated_at' => now()]);
-    audit('form.create', $name, $src ? "원본 $src" . ($model ? ' (AI)' : '') : '기본 설계'); out(form_out(form_get($id), true) + ['warning' => $warn]);
+    audit('form.create', $name, $src ? "원본 $src" . ($model ? ' (AI)' : '') : '기본 설계');
+    out(form_out(form_get($id), true) + ['warning' => $warn, 'ai_notes' => $first ? ['changes' => $first['changes'], 'not_done' => $first['not_done']] : null]);
 });
 route('PUT', 'forms/(\d+)', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $d = ['updated_at' => now()];
@@ -913,15 +917,23 @@ route('PUT', 'forms/(\d+)', function ($id) use ($in) {
     if (array_key_exists('customer_id', $in)) $d['customer_id'] = (int)$in['customer_id'] ?: null;
     if (isset($in['report_type'])) $d['report_type'] = isset(REPORT_TYPES[$in['report_type']]) ? $in['report_type'] : '';
     upd('mrs_form', $d, $id);
-    if (isset($in['spec'])) { if (!is_array($in['spec'])) fail('양식 설계 형식이 올바르지 않습니다.'); form_save_spec(form_get($id), $in['spec'], s($in['note'] ?? '', 200) ?: '직접 수정'); }
+    if (isset($in['spec'])) {
+        if (!is_array($in['spec'])) fail('양식 설계 형식이 올바르지 않습니다.');
+        $ai = null; if (!empty($in['ai']['cmd'])) { $L = function ($v) { return array_map(function ($x) { return mb_substr((string)$x, 0, 300); }, array_slice((array)$v, 0, 12)); };
+            $ai = ['cmd' => s($in['ai']['cmd'], 2000), 'changes' => $L($in['ai']['changes'] ?? []), 'not_done' => $L($in['ai']['not_done'] ?? [])]; }
+        form_save_spec(form_get($id), $in['spec'], s($in['note'] ?? '', 200) ?: ($ai ? 'AI: ' . mb_substr($ai['cmd'], 0, 120) : '직접 수정'), $ai ? s($in['ai']['model'] ?? '', 60) : null, $ai);
+    }
     audit('form.update', $d['name'] ?? $f['name']); out(form_out(form_get($id), true));
 });
 route('POST', 'forms/(\d+)/ai-edit', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $cmd = s($in['instruction'] ?? '', 2000); if ($cmd === '') fail('AI 에게 시킬 수정 내용을 적어 주세요.');
     if (!ai_key()) fail('AI 키가 설정되지 않아 AI 명령을 쓸 수 없습니다. 설정 → AI 에서 키를 넣거나, 설계를 직접 고치세요.');
     if (!form_ai_allowed($f['customer_id'])) fail('이 고객은 외부 AI 사용이 꺼져 있습니다.');
-    try { [$spec, $model] = fb_ai_edit(fb_clean(jd($f['spec'], [])), $cmd, (string)$f['source_text'], $f['source_path'] ? data_dir() . '/' . $f['source_path'] : ''); } catch (Throwable $e) { fail('AI 수정 실패: ' . $e->getMessage()); }
-    form_save_spec($f, $spec, 'AI: ' . mb_substr($cmd, 0, 120), $model); audit('form.ai_edit', $f['name'], mb_substr($cmd, 0, 200)); out(form_out(form_get($id), true));
+    // 바로 저장하지 않고 제안만 돌려줍니다. 화면에서 전/후를 비교하고 [적용]하면 PUT 으로 저장 (대화 기록에 남음)
+    $base = is_array($in['spec'] ?? null) ? fb_clean($in['spec']) : fb_clean(jd($f['spec'], []));
+    try { [$r, $model] = fb_ai_edit($base, $cmd, (string)$f['source_text'], $f['source_path'] ? data_dir() . '/' . $f['source_path'] : '', form_chat($f)); } catch (Throwable $e) { fail('AI 수정 실패: ' . $e->getMessage()); }
+    audit('form.ai_edit', $f['name'], mb_substr($cmd, 0, 200));
+    out($r + ['model' => $model, 'outline' => fb_outline($r['spec'])]);
 });
 route('POST', 'forms/(\d+)/restore', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $h = array_reverse(jd($f['history'], [])); $i = (int)($in['index'] ?? -1);
@@ -1042,7 +1054,7 @@ function report_detail($rid) {
     $eng = $r['engineer_id'] ? one("SELECT full_name, username FROM mrs_user WHERE id=?", [$r['engineer_id']]) : null;
     $d += ['template_id' => $r['template_id'] === null ? null : (int)$r['template_id'], 'service_codes' => jd($r['service_codes'], []), 'plan' => (object)jd($r['plan'], []),
         'equipment_ids' => array_map('intval', array_column(report_eq_links($rid), 'id')), 'log_ids' => report_log_ids($rid), 'equipments' => $eqs,
-        'ai_advice' => $r['ai_advice'] ?: '', 'ai_model' => $r['ai_model'] ?: '', 'ai_generated_at' => $r['ai_generated_at'] ? substr($r['ai_generated_at'], 0, 16) : null,
+        'ai_advice' => $r['ai_advice'] ?: '', 'ai_chat' => jd($r['ai_chat'] ?? '', []), 'ai_model' => $r['ai_model'] ?: '', 'ai_generated_at' => $r['ai_generated_at'] ? substr($r['ai_generated_at'], 0, 16) : null,
         'include_perf' => (bool)(int)($r['include_perf'] ?? 1), 'diagnosis' => $r['diagnosis'] ?: '', 'diagnosis_reviewed' => (bool)(int)$r['diagnosis_reviewed'], 'visual_inspection' => (object)jd($r['visual_inspection'], []),
         'final_comment' => $r['final_comment'] ?: '', 'engineer_id' => $r['engineer_id'] === null ? null : (int)$r['engineer_id'], 'engineer_name' => $eng ? ($eng['full_name'] ?: $eng['username']) : '',
         'files' => array_map(function ($f) { return ['id' => (int)$f['id'], 'format' => $f['file_format'], 'kind' => $f['kind'], 'filename' => $f['filename'], 'size' => (int)$f['size_bytes'], 'created_at' => substr($f['created_at'], 0, 16)]; },
@@ -1178,6 +1190,20 @@ route('PUT', 'reports/(\d+)', function ($id) use ($in) {
     if (in_array($r['status'], ['completed', 'sent'], true)) upd('mrs_report', ['status' => 'review'], $id); // 내용이 바뀌었으므로 최종 확정을 다시 받음
     db()->commit(); audit('report.update', $r['report_no']); out(report_detail($id));
 });
+/* 진단 의견을 AI 와 대화로 다듬기 (질문·수정 지시). 수정안은 화면에서 엔지니어가 [③에 넣기]로 골라 넣고 검토·확정합니다 */
+route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
+    $u = need('report.edit'); $r = report_get($id); $q = s($in['message'] ?? '', 3000); if ($q === '') fail('AI 에게 할 말을 적어 주세요.');
+    if (!ai_key()) fail('AI 키가 설정되지 않아 대화를 쓸 수 없습니다. [시스템 설정 › Claude AI]에서 키를 넣어 주세요.');
+    if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 AI 와 대화할 수 없습니다.');
+    $ctx = build_context($r); $svc = [];
+    foreach ($ctx['report']['service_codes'] ?: ['PM'] as $c) if (isset(SERVICE_PROFILE[$c])) $svc[] = "[$c · " . SERVICE_PROFILE[$c]['label'] . '] 중점: ' . SERVICE_PROFILE[$c]['focus'];
+    $chat = jd($r['ai_chat'] ?? '', []);
+    try { $t = ai_chat_turn($r, $ctx, "서비스 코드\n" . implode("\n", $svc), $q, $chat); } catch (Throwable $e) { fail('AI 대화 실패: ' . $e->getMessage()); }
+    $chat[] = ['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?: $u['username'], 'q' => $q, 'reply' => $t['reply'], 'diagnosis' => $t['diagnosis'], 'model' => $t['model']];
+    upd('mrs_report', ['ai_chat' => je(array_slice($chat, -30))], $id);
+    audit('report.ai_chat', $r['report_no'], $t['model'] . ' · Claude 전송 (가린 이름 ' . $t['masked'] . '개)');
+    out(['chat' => array_slice($chat, -30)]);
+});
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); run_analysis($r); $ctx = build_context($r);
     // 서비스 코드별 중점과 엔지니어가 적은 작업 내역을 AI 에 함께 전달
@@ -1187,7 +1213,7 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) // 고객 계약상 외부 AI 사용 금지
         $res = ['text' => ai_rule_based($ctx['equipments'], $r['report_type']), 'model' => 'rule-based', 'fallback' => true, 'note' => '이 고객은 "AI 사용 안 함"으로 설정되어 있어 외부로 보내지 않고 규칙 기반 초안을 만들었습니다.'];
     else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)));
-    $d = ['ai_advice' => $res['text'], 'ai_model' => mb_substr($res['model'], 0, 60), 'ai_generated_at' => now(), 'diagnosis_reviewed' => 0, 'updated_at' => now()];
+    $d = ['ai_advice' => $res['text'], 'ai_model' => mb_substr($res['model'], 0, 60), 'ai_generated_at' => now(), 'diagnosis_reviewed' => 0, 'updated_at' => now(), 'ai_chat' => '[]']; // 새 조언이면 대화도 새로
     if (b($in['replace_diagnosis'] ?? true) || !$r['diagnosis']) $d['diagnosis'] = $res['text'];
     upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], $res['fallback'] ? $res['model'] . ' (외부 전송 없음)' : $res['model'] . ' · Claude 전송 (가린 이름 ' . ($res['masked'] ?? 0) . '개)');
     $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; out($o);

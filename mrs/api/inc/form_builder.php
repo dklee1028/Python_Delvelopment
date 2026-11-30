@@ -385,39 +385,75 @@ function fb_schema_help() {
         . '- {"type":"page_break"}  다음 장에서 시작' . "\n"
         . "보고서 전체 치환자:\n" . implode("\n", $ph) . "\n장비별 치환자 (table 의 repeat:\"equipment\" row 안에서):\n" . implode("\n", $eq);
 }
+/* 양식 구성을 번호 붙은 목록으로 ("3번 표", "육안 점검 위에" 같은 말을 알아듣게) */
+function fb_outline($spec) {
+    $o = ["제목: {$spec['title']}" . ($spec['subtitle'] ? " / 부제: {$spec['subtitle']}" : '') . " / 강조색: {$spec['accent']}"]; $page = 1;
+    foreach ($spec['sections'] as $i => $s) {
+        $n = $i + 1; $t = $s['type'];
+        if ($t === 'page_break') { $page++; $o[] = "$n. [다음 장으로] → 여기부터 {$page}장"; continue; }
+        $d = $t === 'heading' ? "[큰 제목] {$s['text']}" : '[' . ['kv' => '이름-값 표', 'table' => '표', 'visual' => '육안 점검', 'findings' => '진단 결과', 'text' => '글 상자', 'signature' => '확인·서명'][$t] . ']' . (!empty($s['title']) ? " {$s['title']}" : '');
+        if ($t === 'kv') $d .= ' (' . implode(', ', array_column($s['rows'], 0)) . ')' . ($s['cols'] === 2 ? ' 한 줄 두 쌍' : '');
+        if ($t === 'table') $d .= ' 열: ' . implode(' | ', $s['columns']) . (!empty($s['repeat']) ? ' / 장비마다 한 줄' : '') . (count($s['rows']) ? ' / 고정 줄 ' . count($s['rows']) . '개' : '');
+        if ($t === 'visual') $d .= ' 항목 ' . count($s['items'] ?? VISUAL_ITEMS) . '개';
+        if ($t === 'text') $d .= ' 내용: ' . mb_substr($s['text'] ?? '', 0, 40);
+        $o[] = "$n. $d";
+    }
+    $o[] = "(총 {$page}장)";
+    return implode("\n", $o);
+}
+/* AI 응답: {"changes":[...], "not_done":[...], "spec":{...}} (예전처럼 설계만 와도 받음) */
 function fb_ai_json($text) {
     $a = strpos($text, '{'); $b = strrpos($text, '}'); if ($a === false || $b === false) throw new Exception('AI 응답에서 양식 설계를 찾지 못했습니다.');
-    $j = json_decode(substr($text, $a, $b - $a + 1), true); if (!is_array($j) || empty($j['sections'])) throw new Exception('AI 응답 형식이 올바르지 않습니다.');
-    return fb_clean($j);
+    $j = json_decode(substr($text, $a, $b - $a + 1), true); if (!is_array($j)) throw new Exception('AI 응답 형식이 올바르지 않습니다.');
+    $spec = isset($j['spec']) && is_array($j['spec']) ? $j['spec'] : $j; if (empty($spec['sections'])) throw new Exception('AI 응답에 양식 구성이 없습니다.');
+    $list = function ($v) { return array_values(array_filter(array_map(function ($x) { return fb_str($x, 300); }, array_slice((array)$v, 0, 12)))); };
+    return ['spec' => fb_clean($spec), 'changes' => $list($j['changes'] ?? []), 'not_done' => $list($j['not_done'] ?? [])];
 }
-function fb_ai_from_source($text, $path, $ext, $hint) {
-    $sys = "당신은 스토리지 유지보수 회사의 점검 보고서 양식 디자이너입니다. 고객이 쓰던 점검양식을 받아 MRS 양식 설계(JSON)로 똑같이 재현합니다.\n"
-        . "규칙:\n1. 원본의 구조를 그대로 지킵니다: 섹션 순서, 표의 행·열, 항목 이름, 번호 체계, 체크 항목을 빠뜨리거나 새로 지어내지 않습니다.\n"
-        . "2. 빈칸(고객이 채우던 자리)은 알맞은 {{치환자}}로 채웁니다. 맞는 치환자가 없으면 빈 문자열로 둡니다. 장비 목록 표는 repeat:\"equipment\" 로 바꿉니다.\n"
-        . "3. 디자인만 다듬습니다: 오탈자·띄어쓰기·용어 통일, 비슷한 항목 묶기, 이름-값 쌍은 kv 표로, 긴 글은 text 로. 글꼴·색·선은 MRS 가 정하므로 accent 색 하나만 고릅니다(원본 주조색과 가까운 것).\n"
-        . "4. 육안 점검·하드웨어 상태 체크 항목은 visual 섹션(labels 에 원본 이름)으로, 장애·진단 내용 칸은 findings 또는 {{diagnosis}} 로 연결합니다.\n"
-        . "5. 원본에 서명·확인란이 있으면 signature 로 둡니다.\n\n" . fb_schema_help();
-    $intro = "아래 고객 점검양식을 MRS 양식 설계 JSON 으로 재현하세요." . ($hint ? "\n참고: $hint" : '');
-    if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true)) {
-        $data = base64_encode((string)file_get_contents($path));
-        $blk = $ext === 'pdf' ? ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => 'application/pdf', 'data' => $data]]
-            : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $ext === 'png' ? 'image/png' : 'image/jpeg', 'data' => $data]];
-        $user = [$blk, ['type' => 'text', 'text' => $intro]];
-    } else $user = $intro . "\n\n<양식 내용>\n" . $text . "\n</양식 내용>";
-    [$out, $model] = claude_call($sys, $user, 12000);
-    return [fb_ai_json($out), $model];
+function fb_ai_rules() {
+    return "할 수 있는 것과 없는 것:\n- 할 수 있음: 섹션 추가·삭제·순서 바꾸기, 제목·항목 이름·열 바꾸기, 장 나누기(page_break), 강조색(" . implode('/', array_keys(FB_ACCENT)) . "), 표 열 너비 비율(widths), 이름-값 표 한 줄 두 쌍(cols:2), 치환자 연결.\n"
+        . "- 할 수 없음(설계에 없는 기능): 셀 병합, 칸마다 다른 글꼴·글자 크기·색, 그림·로고 넣기, 가로/세로 방향 바꾸기, 쪽 여백. 이런 요청은 가장 가까운 방법으로 하고 not_done 에 무엇을 못 했는지와 대신 한 것을 적습니다.\n"
+        . "- '3장으로'처럼 장 수를 말하면 page_break 로 나눕니다. 슬라이드 한 장에 넘치는 내용은 MRS 가 자동으로 다음 장에 이어 그리므로, 장 수는 page_break 개수 + 1 이 최소입니다.\n"
+        . "- 'N번'은 아래 <현재 구성> 목록의 번호입니다.\n\n"
+        . "출력은 JSON 하나만 (설명·코드블록 없이):\n"
+        . '{"changes":["바꾼 것을 사용자가 알아볼 말로 한 줄씩"],"not_done":["못 한 것과 이유, 대신 한 것"],"spec":{양식 설계 전체}}' . "\n\n";
 }
-function fb_ai_edit($spec, $instruction, $srcText = '', $srcPath = '') {
-    $sys = "당신은 점검 보고서 양식 디자이너입니다. 현재 MRS 양식 설계(JSON)와 사용자의 수정 지시를 받아, 지시한 부분만 바꾼 전체 설계를 돌려줍니다. 지시하지 않은 섹션·문구는 그대로 둡니다.\n"
-        . "고객이 처음 올린 원본 양식이 함께 오면, 사용자가 '원본/첨부한 파일처럼'이라고 할 때 그 원본의 구조(장 나눔·표·항목·순서)를 따릅니다. 장을 나누라는 지시는 page_break 섹션으로 표현합니다.\n\n" . fb_schema_help();
-    $txt = "<현재 설계>\n" . je($spec) . "\n</현재 설계>\n\n<수정 지시>\n" . mb_substr($instruction, 0, 2000) . "\n</수정 지시>";
+function fb_src_blocks($srcText, $srcPath) { // 처음 올린 원본 양식 (PDF·사진은 파일 그대로, 나머지는 읽은 글)
     $ext = strtolower(pathinfo($srcPath, PATHINFO_EXTENSION));
     if ($srcPath && is_file($srcPath) && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true) && filesize($srcPath) <= 15 * 1024 * 1024) {
         $data = base64_encode((string)file_get_contents($srcPath));
-        $user = [$ext === 'pdf' ? ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => 'application/pdf', 'data' => $data]]
-            : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $ext === 'png' ? 'image/png' : 'image/jpeg', 'data' => $data]], ['type' => 'text', 'text' => "위는 고객이 처음 올린 원본 양식입니다.\n\n" . $txt]];
-    } else $user = ($srcText !== '' ? "<원본 양식 내용>\n" . mb_substr($srcText, 0, 40000) . "\n</원본 양식 내용>\n\n" : '') . $txt;
-    [$out, $model] = claude_call($sys, $user, 12000);
+        return [[$ext === 'pdf' ? ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => 'application/pdf', 'data' => $data]]
+            : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $ext === 'png' ? 'image/png' : 'image/jpeg', 'data' => $data]], ['type' => 'text', 'text' => '위는 고객이 처음 올린 원본 양식입니다.']], ''];
+    }
+    return [[], $srcText !== '' ? "<원본 양식 내용 (고객이 처음 올린 파일을 읽은 것. 표는 | 로 칸 구분, 엑셀은 [열] 위치)>\n" . mb_substr($srcText, 0, 40000) . "\n</원본 양식 내용>\n\n" : ''];
+}
+function fb_ai_from_source($text, $path, $ext, $hint) {
+    $sys = "당신은 스토리지 유지보수 회사의 점검 보고서 양식 디자이너입니다. 고객이 쓰던 점검양식을 받아 MRS 양식 설계(JSON)로 똑같이 재현합니다.\n"
+        . "규칙:\n1. 원본의 구조를 그대로 지킵니다: 장(페이지·시트·슬라이드) 나눔, 섹션 순서, 표의 행·열, 항목 이름, 번호 체계, 체크 항목을 빠뜨리거나 새로 지어내지 않습니다. 원본의 장이 바뀌는 곳에는 page_break 를 넣습니다.\n"
+        . "2. 빈칸(고객이 채우던 자리)은 알맞은 {{치환자}}로 채웁니다. 맞는 치환자가 없으면 빈 문자열로 둡니다. 장비 목록 표는 repeat:\"equipment\" 로 바꿉니다.\n"
+        . "3. 디자인만 다듬습니다: 오탈자·띄어쓰기·용어 통일, 이름-값 쌍은 kv 표로, 긴 글은 text 로. 글꼴·색·선은 MRS 가 정하므로 accent 색 하나만 고릅니다(원본 주조색과 가까운 것).\n"
+        . "4. 육안 점검·하드웨어 상태 체크 항목은 visual 섹션(labels 에 원본 이름)으로, 장애·진단 내용 칸은 findings 또는 {{diagnosis}} 로 연결합니다.\n"
+        . "5. 원본에 서명·확인란이 있으면 signature 로 둡니다.\n6. 엑셀의 병합 셀은 같은 내용의 한 칸으로 보고, 실제 데이터(예: 고객 장비 값)가 적혀 있으면 그 자리를 치환자로 바꿉니다.\n\n"
+        . fb_ai_rules() . fb_schema_help();
+    $intro = "아래 고객 점검양식을 MRS 양식 설계로 재현하세요. changes 에는 원본과 달라진 점(다듬은 점)을, not_done 에는 그대로 옮기지 못한 부분을 적습니다." . ($hint ? "\n사용자 요청: $hint" : '');
+    [$blocks, $stext] = fb_src_blocks($text, in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true) ? $path : '');
+    $user = $blocks ? array_merge($blocks, [['type' => 'text', 'text' => $intro]]) : $intro . "\n\n" . $stext;
+    [$out, $model] = claude_call($sys, $user, 16000, 'high');
+    $r = fb_ai_json($out); return [$r['spec'], $model, $r];
+}
+/* 대화형 수정: 원본 양식 + 현재 구성(번호) + 현재 설계 + 이전 지시들 + 이번 지시 */
+function fb_ai_edit($spec, $instruction, $srcText = '', $srcPath = '', $chat = []) {
+    $sys = "당신은 점검 보고서 양식 디자이너입니다. 사용자와 대화하며 MRS 양식 설계(JSON)를 고칩니다.\n"
+        . "- 이번 지시를 정확히 반영한 전체 설계를 돌려줍니다. 지시하지 않은 섹션·문구는 그대로 둡니다.\n"
+        . "- 이전 대화가 함께 오면 그 흐름을 이어서 이해합니다 ('아까 그거', '다시 원래대로' 등).\n"
+        . "- 사용자가 '원본/첨부한 파일처럼'이라고 하면 원본 양식의 장 나눔·표·항목·순서를 따릅니다.\n"
+        . "- 지시가 모호하면 가장 그럴듯하게 해석해 실행하고, 어떻게 해석했는지 changes 에 적습니다.\n\n" . fb_ai_rules() . fb_schema_help();
+    [$blocks, $stext] = fb_src_blocks($srcText, $srcPath);
+    $hist = '';
+    foreach (array_slice($chat, -6) as $c) $hist .= "사용자: {$c['cmd']}\nAI 가 한 것: " . implode(' / ', $c['changes'] ?? []) . (!empty($c['not_done']) ? "\nAI 가 못 한 것: " . implode(' / ', $c['not_done']) : '') . "\n\n";
+    $txt = $stext . "<현재 구성>\n" . fb_outline($spec) . "\n</현재 구성>\n\n<현재 설계>\n" . je($spec) . "\n</현재 설계>\n\n"
+        . ($hist ? "<이전 대화>\n$hist</이전 대화>\n\n" : '') . "<이번 지시>\n" . mb_substr($instruction, 0, 2000) . "\n</이번 지시>";
+    $user = $blocks ? array_merge($blocks, [['type' => 'text', 'text' => $txt]]) : $txt;
+    [$out, $model] = claude_call($sys, $user, 16000, 'high');
     return [fb_ai_json($out), $model];
 }
 

@@ -1,3 +1,4 @@
+-- v10 에서 올릴 때 자동으로 추가: mrs_report.ai_chat (AI 진단 의견 대화 기록)
 -- v9 에서 올릴 때 자동으로 추가: mrs_form, mrs_customer_form 테이블 (고객 점검양식), mrs_report.form_id
 -- MRS 테이블 참고용 DDL (MariaDB, 스키마 v9). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
 -- v8 에서 올릴 때 자동으로 추가: mrs_os_risk 테이블 (OS 버전 위험 목록, 기본 목록은 첫 접속 때 채움)
@@ -39,7 +40,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_template (id INT AUTO_INCREMENT PRIMARY KE
 CREATE TABLE IF NOT EXISTS mrs_report (id INT AUTO_INCREMENT PRIMARY KEY, report_no VARCHAR(40) NOT NULL UNIQUE, customer_id INT NOT NULL, report_type VARCHAR(30), work_subtype VARCHAR(30),
         template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), service_codes TEXT,
         analysis MEDIUMTEXT, plan MEDIUMTEXT, ai_advice TEXT, ai_model VARCHAR(60), ai_generated_at VARCHAR(19), diagnosis TEXT, diagnosis_reviewed INT NOT NULL DEFAULT 0,
-        visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), form_id INT, created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
+        visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), form_id INT, ai_chat TEXT, created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
         created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_equipment (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

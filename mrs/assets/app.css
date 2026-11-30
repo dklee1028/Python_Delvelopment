@@ -498,3 +498,8 @@ main.content:focus { outline: none; }
 .swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
 .swatch.on { box-shadow: 0 0 0 2px var(--ink); }
 @media (max-width: 900px) { .fe-grid { grid-template-columns: 1fr; } .fe-left { position: static; } }
+/* AI 대화 기록 (양식 수정 · 진단 의견) */
+.ai-chat { display: grid; gap: 6px; max-height: 280px; overflow: auto; padding: 2px; }
+.ai-chat .me { justify-self: end; max-width: 88%; background: var(--blue); color: #fff; padding: 6px 10px; border-radius: 10px 10px 2px 10px; font-size: 12.5px; white-space: pre-wrap; }
+.ai-chat .bot { justify-self: start; max-width: 96%; background: var(--soft); border: 1px solid var(--line); padding: 7px 10px; border-radius: 10px 10px 10px 2px; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; }
+.ai-chat .bot .nd { margin-top: 4px; color: var(--amber-t, #8a5a00); }

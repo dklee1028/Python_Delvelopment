@@ -77,13 +77,13 @@ function ai_http_error($code, $res, $raw) {
     if ($code === 529 || $code >= 500) return "AI 서버가 바쁘거나 일시 오류입니다 ($code). 잠시 뒤 다시 시도하세요.";
     return 'API 오류 ' . $code . ': ' . $msg;
 }
-function claude_call($system, $user, $maxTokens = 16000) {
+function claude_call($system, $user, $maxTokens = 16000, $effort = 'medium') {
     $key = ai_key();
     if (!$key) throw new Exception('Anthropic API 키가 설정되지 않았습니다.');
     if (!function_exists('curl_init')) throw new Exception('PHP cURL 확장이 없습니다.');
     $body = [
         'model' => conf('ai_model') ?: 'claude-opus-5-5', 'max_tokens' => $maxTokens, 'system' => $system,
-        'output_config' => ['effort' => 'medium'], 'fallbacks' => 'default',
+        'output_config' => ['effort' => $effort], 'fallbacks' => 'default',
         'messages' => [['role' => 'user', 'content' => $user]],
     ];
     $ch = curl_init('https://api.anthropic.com/v1/messages');
@@ -143,10 +143,31 @@ function ai_generate($type, $sub, $customer, $eqs, $extra = '') {
     if (!conf('anthropic_key')) return ['text' => ai_rule_based($eqs, $type), 'model' => 'rule-based', 'fallback' => true, 'note' => 'Anthropic API 키가 설정되지 않아 규칙 기반 초안을 만들었습니다.'];
     try {
         [$masked, $map] = ai_mask(ai_payload($type, $sub, $customer, $eqs, $extra), ai_mask_names($customer, $eqs));
-        [$text, $model] = claude_call(AI_SYSTEM_PROMPT, "다음 분석 데이터를 바탕으로 보고서용 장애 및 진단 의견을 작성해 주세요. 고객·장비·볼륨 이름과 IP 는 CUST_A, HOST_1, VOL_1, IP_1 같은 이름표로 가려져 있으니 이름표를 그대로 써 주세요.\n\n" . $masked);
+        [$text, $model] = claude_call(AI_SYSTEM_PROMPT, "다음 분석 데이터를 바탕으로 보고서용 장애 및 진단 의견을 작성해 주세요. 고객·장비·볼륨 이름과 IP 는 CUST_A, HOST_1, VOL_1, IP_1 같은 이름표로 가려져 있으니 이름표를 그대로 써 주세요.\n\n" . $masked, 16000, 'high');
         return ['text' => ai_unmask($text, $map), 'model' => $model, 'fallback' => false, 'note' => '', 'masked' => count($map)];
     } catch (Throwable $e) {
         error_log('MRS Claude 호출 실패: ' . $e->getMessage());
         return ['text' => ai_rule_based($eqs, $type), 'model' => 'rule-based', 'fallback' => true, 'note' => 'Claude 호출에 실패해 규칙 기반 초안을 만들었습니다: ' . $e->getMessage()];
     }
+}
+
+/* 진단 의견 대화: 분석 데이터 + 처음 조언 + 지금 진단 의견 + 이전 대화 + 이번 질문을 함께 보내, 질문에는 답하고 고쳐 달라면 전체 수정안을 돌려줍니다 */
+function ai_chat_turn($r, $ctx, $extra, $question, $chat) {
+    $customer = $ctx['customer']['name']; $eqs = $ctx['equipments'];
+    $hist = ''; foreach (array_slice($chat, -8) as $t) $hist .= "엔지니어: {$t['q']}\nAI: {$t['reply']}" . (!empty($t['diagnosis']) ? "\n(이때 AI 가 낸 수정안)\n{$t['diagnosis']}" : '') . "\n\n";
+    $body = "<분석 데이터>\n" . ai_payload($r['report_type'], $r['work_subtype'], $customer, $eqs, $extra) . "\n</분석 데이터>\n\n"
+        . "<AI 가 처음 쓴 진단 조언>\n" . ($r['ai_advice'] ?: '(없음)') . "\n</AI 가 처음 쓴 진단 조언>\n\n"
+        . "<지금 진단 의견 (엔지니어가 고친 최신본)>\n" . ($r['diagnosis'] ?: '(없음)') . "\n</지금 진단 의견>\n\n"
+        . ($hist ? "<이전 대화>\n$hist</이전 대화>\n\n" : '') . "<엔지니어 메시지>\n" . mb_substr($question, 0, 3000) . "\n</엔지니어 메시지>";
+    [$masked, $map] = ai_mask($body, ai_mask_names($customer, $eqs));
+    $sys = AI_SYSTEM_PROMPT . "\n\n지금은 엔지니어와 대화하며 위 보고서의 '장애 및 진단 의견'을 함께 다듬습니다.\n"
+        . "- 이전 대화의 흐름을 이어서 이해합니다 ('아까 그 부분', '더 짧게' 등).\n"
+        . "- 질문이면 분석 데이터에 근거해 답하고, 데이터에 없는 것은 없다고 말합니다. 추측은 추측이라고 밝힙니다.\n"
+        . "- 의견을 고쳐 달라는 요청이면 '지금 진단 의견'을 바탕으로 요청한 부분만 고친 전체 진단 의견을 diagnosis 에 넣고, reply 에는 무엇을 바꿨는지 짧게 적습니다. 질문만 했으면 diagnosis 는 빈 문자열입니다.\n"
+        . "- 이름표(CUST_A, HOST_1, IP_1 등)는 그대로 씁니다.\n"
+        . "출력은 JSON 하나만: {\"reply\":\"엔지니어에게 하는 답\",\"diagnosis\":\"수정한 전체 진단 의견 또는 빈 문자열\"}";
+    [$text, $model] = claude_call($sys, $masked, 16000, 'high');
+    $a = strpos($text, '{'); $b = strrpos($text, '}'); $j = ($a !== false && $b !== false) ? json_decode(substr($text, $a, $b - $a + 1), true) : null;
+    $reply = is_array($j) ? (string)($j['reply'] ?? '') : $text; $diag = is_array($j) ? trim((string)($j['diagnosis'] ?? '')) : '';
+    return ['reply' => ai_unmask($reply, $map), 'diagnosis' => $diag === '' ? '' : ai_unmask($diag, $map), 'model' => $model, 'masked' => count($map)];
 }
