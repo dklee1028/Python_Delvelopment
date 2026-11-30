@@ -1,4 +1,4 @@
--- v13 에서 올릴 때 자동으로 추가: mrs_log_file.used_report_id, mrs_perf_archive.used_report_id (보고서에 쓴 로그·성능 파일). v13 의 mrs_equipment(cycle_from, cycle_prev)는 옮긴 뒤 지움
+-- v13·v14 에서 올릴 때 자동으로 추가: mrs_log_file(used_report_id, used_at), mrs_perf_archive.used_report_id (보고서에 쓴 로그·성능 파일). v13 의 mrs_equipment(cycle_from, cycle_prev)는 옮긴 뒤 지움
 -- v12 에서 올릴 때 자동으로 추가: mrs_report.form_extra
 -- v11 에서 올릴 때 자동으로 추가: mrs_user.sign_file (엔지니어 서명 이미지)
 -- v10 에서 올릴 때 자동으로 추가: mrs_report.ai_chat (AI 진단 의견 대화 기록)
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS mrs_equipment (id INT AUTO_INCREMENT PRIMARY KEY, cus
 
 CREATE TABLE IF NOT EXISTS mrs_log_file (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed MEDIUMTEXT, note VARCHAR(500), uploaded_by INT,
-        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_perf_archive (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, equipment_id INT NOT NULL, original_name VARCHAR(300), stored_path VARCHAR(600),
         size_bytes BIGINT NOT NULL DEFAULT 0, received_bytes BIGINT NOT NULL DEFAULT 0, upload_token VARCHAR(64), status VARCHAR(20) NOT NULL DEFAULT 'uploading',

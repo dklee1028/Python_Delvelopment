@@ -447,6 +447,11 @@ route('POST', 'legacy/sync', function () {
 
 /* ===== 고객 · 전산담당자 · 장비 ===== */
 function contact_out($c) { return ['id' => (int)$c['id'], 'name' => $c['name'], 'department' => $c['department'] ?: '', 'position' => $c['position'] ?: '', 'email' => $c['email'] ?: '', 'phone' => $c['phone'] ?: '', 'receive_reports' => (bool)(int)$c['receive_reports'], 'is_primary' => (bool)(int)$c['is_primary']]; }
+function eq_log_counts($cid) {
+    static $memo = []; $cid = (int)$cid;
+    if (!isset($memo[$cid])) { $memo[$cid] = []; foreach (all("SELECT equipment_id, COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur FROM mrs_log_file WHERE customer_id=? AND equipment_id IS NOT NULL GROUP BY equipment_id", [$cid]) as $r) $memo[$cid][(int)$r['equipment_id']] = [(int)$r['n'], (int)$r['cur']]; }
+    return $memo[$cid];
+}
 function eq_out($e) {
     $d = []; foreach (['id', 'customer_id', 'name', 'vendor', 'model', 'serial', 'os_version', 'ha_type', 'disk_info', 'location', 'contract_type', 'memo', 'exclude_vols'] as $k) $d[$k] = in_array($k, ['id', 'customer_id'], true) ? (int)$e[$k] : ($e[$k] ?? '');
     $d['is_active'] = (bool)(int)$e['is_active']; $d['disposed'] = !empty($e['disposed_at']); $d['disposed_at'] = $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null; $d['dispose_note'] = $e['dispose_note'] ?? '';
@@ -454,8 +459,8 @@ function eq_out($e) {
     $pa = one("SELECT id, status, created_at FROM mrs_perf_archive WHERE equipment_id=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$e['id']]);
     $d['last_perf'] = $pa ? ['id' => (int)$pa['id'], 'at' => substr($pa['created_at'], 0, 10), 'status' => $pa['status']] : null;
     $d['last_log'] = $st ? ['at' => substr($st['collected_at'], 0, 10), 'status' => $st['status'] ?: 'normal', 'crit' => (int)$st['n_crit'], 'warn' => (int)$st['n_warn']] : null;
-    $n = one("SELECT COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur FROM mrs_log_file WHERE equipment_id=?", [$e['id']]);
-    $d['n_logs'] = (int)($n['n'] ?? 0); $d['n_cur_logs'] = (int)($n['cur'] ?? 0); // 이번 점검용(아직 보고서에 안 쓴) 로그 수
+    $n = eq_log_counts($e['customer_id'])[$e['id']] ?? [0, 0];
+    $d['n_logs'] = $n[0]; $d['n_cur_logs'] = $n[1]; // 보관 로그 수, 이번 점검(초기화 전) 로그 수
     $d['mgmt_host'] = $e['mgmt_host'] ?? ''; $d['access'] = jd($e['access_info'] ?? '', null) ?: null;
     return $d;
 }
@@ -678,12 +683,15 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     if (!$eqRow) fail('해당 고객의 장비가 아닙니다.');
     if ($eqRow['disposed_at']) fail('파기된 장비에는 로그를 올릴 수 없습니다.');
     $ts = strtotime((string)($_POST['collected_at'] ?? '')) ?: time(); $when = date('Y-m-d H:i:s', $ts);
-    $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = [];
+    $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = []; $dup = [];
     protect_dir(data_dir() . '/logs');
     foreach ($files as $f) {
         if ($f['error'] !== UPLOAD_ERR_OK) fail($f['name'] . ': ' . upload_err($f['error']));
         if ($f['size'] > 200 * 1048576) fail($f['name'] . ': 200MB 를 초과합니다.', 413);
         $data = (string)file_get_contents($f['tmp_name']);
+        // 같은 장비에 내용이 똑같은 로그가 이미 있으면 새로 보관하지 않고 그 로그를 돌려줌
+        $same = one("SELECT id FROM mrs_log_file WHERE equipment_id=? AND sha256=? ORDER BY id DESC LIMIT 1", [$eid, hash('sha256', $data)]);
+        if ($same) { $ids[] = (int)$same['id']; $dup[(int)$same['id']] = $f['name']; continue; }
         $parsed = parse_file($f['name'], $data); $sys = (array)$parsed['system'];
         $target = $eid;
         // 로그 시리얼이 고른 장비와 다르면: 같은 시리얼을 가진 다른 장비(다른 고객 포함)를 찾아 옮기기를 권하고, 없으면 시리얼 갱신을 권합니다
@@ -702,7 +710,7 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     }
     audit('log.upload', $cust['name'], implode(', ', array_column($files, 'name')));
     $names = eq_names($cid);
-    $res = array_map(function ($id) use ($names, $chk) { return log_out(one("SELECT * FROM mrs_log_file WHERE id=?", [$id]), $names) + (isset($chk[$id]) ? ['serial_check' => $chk[$id]] : []); }, $ids);
+    $res = array_map(function ($id) use ($names, $chk, $dup) { return log_out(one("SELECT l.*, r.report_no used_report_no FROM mrs_log_file l LEFT JOIN mrs_report r ON r.id=l.used_report_id WHERE l.id=?", [$id]), $names) + (isset($chk[$id]) ? ['serial_check' => $chk[$id]] : []) + (isset($dup[$id]) ? ['duplicate' => $dup[$id]] : []); }, $ids);
     if ($warn && $res) $res[0]['warnings'] = $warn;
     out($res);
 });
@@ -718,6 +726,7 @@ route('GET', 'customers/(\d+)/logs', function ($cid) {
     need('customer.view'); $sql = "SELECT l.*, r.report_no used_report_no FROM mrs_log_file l LEFT JOIN mrs_report r ON r.id=l.used_report_id WHERE l.customer_id=?"; $p = [$cid];
     if (!g('disposed')) $sql .= " AND (l.equipment_id IS NULL OR l.equipment_id NOT IN (SELECT id FROM mrs_equipment WHERE disposed_at IS NOT NULL))";
     if ($e = (int)g('equipment_id', 0)) { $sql .= " AND l.equipment_id=?"; $p[] = $e; }
+    if (g('state') === 'cur') $sql .= ' AND l.used_report_id IS NULL'; elseif (g('state') === 'past') $sql .= ' AND l.used_report_id IS NOT NULL';
     $sql .= period_where('l.collected_at', $p);
     $names = eq_names($cid);
     out(array_map(function ($l) use ($names) { return log_out($l, $names); }, all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT 500", $p)));
@@ -753,6 +762,10 @@ route('PATCH', 'logs/(\d+)', function ($id) {
     if ($eid && !one("SELECT id FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $l['customer_id']])) fail('해당 고객의 장비가 아닙니다.');
     upd('mrs_log_file', ['equipment_id' => $eid, 'updated_at' => now()], $id); out(log_out(log_get($id), eq_names($l['customer_id'])));
 });
+/* 지난 점검 로그를 다시 이번 점검 로그로 (같은 파일을 다시 넣었을 때) */
+route('POST', 'logs/(\d+)/reuse', function ($id) {
+    need('log.upload'); $l = log_get($id); q("UPDATE mrs_log_file SET used_report_id=NULL, used_at=NULL WHERE id=?", [$id]); audit('log.reuse', $l['original_name']); out(['ok' => true]);
+});
 /* 시리얼이 다른 장비의 로그를 맞는 장비로 옮깁니다 (다른 고객의 장비여도 됨) */
 route('POST', 'logs/(\d+)/move', function ($id) use ($in) {
     need('log.upload'); $l = log_get($id); $e = one("SELECT * FROM mrs_equipment WHERE id=? AND disposed_at IS NULL", [(int)($in['equipment_id'] ?? 0)]);
@@ -768,7 +781,7 @@ route('POST', 'equipment/(\d+)/serial', function ($id) use ($in) {
     upd('mrs_equipment', ['serial' => $ser, 'updated_at' => now()], $id); audit('equipment.serial', $e['name'], ($e['serial'] ?: '(없음)') . ' → ' . $ser);
     out(['ok' => true, 'serial' => $ser]);
 });
-route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); if ($l['stored_path'] === '') fail('계약 종료 후 원본 파일을 정리한 로그입니다. 분석 결과만 남아 있습니다.', 410); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });
+route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); if ($l['stored_path'] === '') fail('보관 기간(지난 점검 1년)이 지났거나 계약 종료로 원본 파일을 정리한 로그입니다. 분석 결과만 남아 있습니다.', 410); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });
 /* 고객 로그 한꺼번에 삭제: ids(고른 로그) 또는 scope=past(보고서에 쓴 지난 점검 로그 전부)·all(이 고객 로그 전부). 이미 만든 보고서 파일은 그대로 남습니다 */
 route('POST', 'customers/(\d+)/logs/delete', function ($cid) use ($in) {
     need('log.delete'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
@@ -1114,7 +1127,8 @@ function report_detail($rid) {
             all("SELECT * FROM mrs_customer_contact WHERE customer_id=? AND email<>'' ORDER BY is_primary DESC, id", [$r['customer_id']]))];
     $fm = !empty($r['form_id']) ? one("SELECT id, name, status FROM mrs_form WHERE id=?", [$r['form_id']]) : null;
     $d['form'] = $fm ? ['id' => (int)$fm['id'], 'name' => $fm['name'], 'deleted' => $fm['status'] === 'deleted'] : null;
-    $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]) + (int)val("SELECT COUNT(*) FROM mrs_perf_archive WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
+    $d['can_log_reset'] = can_log_reset(me(), $r);
+    $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
     $d['form_tables'] = $fm ? fb_extra_tables(report_form_spec($r), jd($r['form_extra'] ?? '', [])) : [];
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me());
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
@@ -1293,11 +1307,17 @@ route('POST', 'reports/(\d+)/generate', function ($id) {
     if ($r['status'] === 'draft') upd('mrs_report', ['status' => 'review'], $id);
     audit('report.generate', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
+function can_log_reset($me, $r) { return $me && in_array('log.upload', $me['perms'], true) && ((int)$me['id'] === (int)($r['engineer_id'] ?? 0) || can_approve($me, $r)); }
 /* 로그 초기화 (다음 점검 준비): 사용자가 버튼을 눌렀을 때만. undo=1 이면 이 보고서에 쓴 로그를 다시 이번 점검용으로 */
 route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
-    need('log.upload'); $r = report_get($id);
-    if (b($in['undo'] ?? false)) { foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=NULL WHERE used_report_id=?", [$id]); audit('report.log_reset_undo', $r['report_no']); }
-    else { if (!val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=?", [$id])) fail('보고서를 먼저 생성하세요.'); consume_logs($r); audit('report.log_reset', $r['report_no']); }
+    $me = need('log.upload'); $r = report_get($id);
+    if (!can_log_reset($me, $r)) fail('로그 초기화는 이 보고서 담당 엔지니어, 그 팀장, 관리자만 할 수 있습니다.', 403);
+    if (b($in['undo'] ?? false)) { q("UPDATE mrs_log_file SET used_report_id=NULL, used_at=NULL WHERE used_report_id=?", [$id]); q("UPDATE mrs_perf_archive SET used_report_id=NULL WHERE used_report_id=?", [$id]); audit('report.log_reset_undo', $r['report_no']); }
+    else {
+        if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 보고서에서만 로그를 초기화할 수 있습니다.');
+        if (val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$id])) fail('이미 초기화했습니다. 다시 하려면 먼저 [되돌리기]를 누르세요.');
+        consume_logs($r); audit('report.log_reset', $r['report_no']);
+    }
     out(report_detail($id));
 });
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
@@ -1387,7 +1407,7 @@ route('DELETE', 'reports/(\d+)', function ($id) {
     need('report.delete'); $r = report_get($id);
     rrmdir(data_dir() . '/reports/' . preg_replace('/[^A-Za-z0-9\-]/', '', $r['report_no']));
     foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_mail_log'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
-    foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=NULL WHERE used_report_id=?", [$id]); // 지운 보고서에 쓴 로그는 다시 이번 점검용으로
+    foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=0 WHERE used_report_id=?", [$id]); // 이 보고서로 초기화한 로그는 지난 점검으로 남김
     q("DELETE FROM mrs_report WHERE id=?", [$id]); audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
 });
 

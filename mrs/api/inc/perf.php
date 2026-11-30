@@ -58,6 +58,10 @@ function perf_cleanup($force = false) {
             else q("DELETE FROM mrs_perf_archive WHERE id=?", [$r['id']]);
             $n++;
         }
+        // 지난 점검으로 넘긴 지 1년이 지난 로그는 원본 파일만 지우고 분석 결과는 남깁니다
+        foreach (all("SELECT id, stored_path FROM mrs_log_file WHERE used_report_id IS NOT NULL AND used_at IS NOT NULL AND used_at<? AND stored_path<>''", [date('Y-m-d H:i:s', strtotime('-1 year'))]) as $l) {
+            @unlink(data_dir() . '/' . $l['stored_path']); upd('mrs_log_file', ['stored_path' => '', 'updated_at' => $now], $l['id']); $n++;
+        }
         if ($n) audit('perf.cleanup', '', "$n 건");
         return $n;
     } catch (Throwable $e) { error_log('MRS perf_cleanup: ' . $e->getMessage()); return 0; }

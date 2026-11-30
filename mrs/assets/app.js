@@ -463,7 +463,7 @@ async function pageNew(v, arg) {
             <td><b>${esc(c.name)}</b></td><td class="small muted" data-l="주소">${esc(c.address || c.site || "-")}</td><td data-l="내 담당">${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
             <td class="small" data-l="정 담당자">${esc((c.main || {}).name || "-")}</td><td style="text-align:center" data-l="장비">${c.equipment_count}</td><td style="text-align:center" data-l="보고서">${c.report_count}</td><td data-l="최근 상태">${c.health ? healthCell(c.health) : '<span class="muted small">-</span>'}</td></tr>`).join("")}</tbody></table></div>`
           : '<div class="empty">등록된 고객이 없습니다. 고객 메뉴에서 등록하세요.</div>';
-        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.eq = []; W.logs = []; list(); });
+        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.eq = []; W.logs = []; W.eqInit = false; W.pastOpen = []; list(); });
       };
       $("#cq").oninput = list; list();
       $$("[data-cs]", z).forEach((b) => b.onclick = async () => { W.cs = b.dataset.cs; $$("[data-cs]", z).forEach((x) => x.classList.toggle("on", x === b)); S.customers = await api("customers?scope=" + W.cs); list(); });
@@ -490,13 +490,15 @@ async function pageNew(v, arg) {
       sub();
     } else if (W.step === 3) {
       const eqs = W.customer.equipment.filter((e) => e.is_active && !e.disposed);
-      const allLogs = await api(`customers/${W.customer.id}/logs?period=all`);
-      const logs = allLogs.filter((l) => !l.past), past = allLogs.filter((l) => l.past); W.pastOpen = W.pastOpen || [];
+      const [logs, ...pastBy] = await Promise.all([api(`customers/${W.customer.id}/logs?period=all&state=cur`), ...eqs.map((e) => api(`customers/${W.customer.id}/logs?period=all&state=past&equipment_id=${e.id}`))]);
+      const past = pastBy.flat(); W.pastOpen = W.pastOpen || [];
+      const ageDays = (l) => Math.floor((Date.now() - new Date(l.collected_at.replace(" ", "T"))) / 864e5), OLD = 31; // 수집한 지 31일 이상 된 이번 점검 로그는 '오래된 로그'
+      if (!W.eqInit) { W.eqInit = true; W.eq = [...new Set([...W.eq, ...logs.filter((l) => ageDays(l) < OLD).map((l) => l.equipment_id).filter((id) => eqs.some((e) => e.id === id))])]; } // 최근 이번 점검 로그가 있는 장비는 미리 체크
       let box = []; try { box = (await OFF.list()).filter((it) => it.cid === W.customer.id); } catch (_) {}
       const variantOf = (n) => n <= 1 ? "1대용 상세 보고서" : n <= 3 ? "2~3대용 비교 보고서" : "4대 이상 Fleet 대시보드 보고서";
       W.ct = W.ct || nowLocal();
       const unassigned = logs.filter((l) => !l.equipment_id);
-      const logRow = (l) => `<label class="file-row"><input type="checkbox" data-l="${l.id}" data-le="${l.equipment_id}" ${W.logs.includes(l.id) ? "checked" : ""}><div class="grow"><b class="small">${esc(l.original_name)}</b>${l.past ? ` <span class="chip gray">지난 점검${l.used_report?.no ? " · " + esc(l.used_report.no) : ""}</span>` : ""}
+      const logRow = (l) => `<label class="file-row"><input type="checkbox" data-l="${l.id}" data-le="${l.equipment_id}" ${W.logs.includes(l.id) ? "checked" : ""}><div class="grow"><b class="small">${esc(l.original_name)}</b>${l.past ? ` <span class="chip gray">지난 점검${l.used_report?.no ? " · " + esc(l.used_report.no) : ""}</span>` : ageDays(l) >= OLD ? ` <span class="chip warning" title="초기화하지 않은 채 남은 로그입니다. 이번 점검에 맞는지 확인하세요">오래된 로그 · ${ageDays(l)}일 전</span>` : ""}
         <div class="small muted">수집 ${dt(l.collected_at)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}</label>`;
       z.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:10px"><span id="vt"></span><span class="right"></span>
           <label class="small muted">로그 수집 시점</label><input type="datetime-local" id="ct" style="max-width:220px" value="${esc(W.ct)}">
@@ -689,7 +691,7 @@ async function pageReport(v, id) {
     </div>
 
     <div class="grid g2" style="margin-top:22px">
-      <div class="card"><h3>생성된 문서</h3>${R.files.length && can("log.upload") ? (R.log_reset
+      <div class="card"><h3>생성된 문서</h3>${["completed", "sent"].includes(R.status) && R.can_log_reset ? (R.log_reset
         ? `<div class="reset-line done">${I.info}<span class="grow">이 고객의 로그 ${R.log_reset}건을 '지난 점검'으로 보관했습니다. 다음 보고서는 새로 넣은 로그로 시작합니다.</span><button class="btn sm ghost" id="r-reset-undo">되돌리기</button></div>`
         : `<div class="reset-line">${I.info}<span class="grow">이 점검이 끝났으면 <b>로그 초기화</b>를 누르세요. 이 고객 모든 장비의 로그를 지우지 않고 '지난 점검'으로 보관하고, 다음 보고서는 빈 칸에서 시작합니다.</span><button class="btn sm" id="r-reset">🔄 로그 초기화</button></div>`) : ""}${R.files.length ? `<div class="doc-list">${Object.values(R.files.reduce((g, f) => { const k = f.kind + "|" + f.filename.replace(/\.[^.]+$/, ""); (g[k] = g[k] || { name: f.filename.replace(/\.[^.]+$/, ""), kind: f.kind, at: f.created_at, files: [] }).files.push(f); return g; }, {})).map((d) => `<div class="doc-line"><div class="grow doc-name" title="${esc(d.name)}"><b>${d.kind === "form" ? "고객 점검양식" + (R.form?.name ? " · " + esc(R.form.name) : "") : d.kind === "custom" ? "고객 양식" : "표준 보고서"}</b><span class="small muted">${dt(d.at)}</span></div>
         ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : "PDF"}</span></a>${f.format === "pdf" ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="PDF 새 탭에서 보기">보기</a>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
@@ -769,7 +771,7 @@ async function pageReport(v, id) {
       const f = await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
       await reload(f.approval?.pending && !f.approval.can_approve ? "최종본이 완성되었습니다. 위험 판정이라 팀장 승인 뒤에 보낼 수 있습니다." : "최종본이 완성되었습니다!"); confetti(); toastWarnings(f);
       // 최종 확정할 때 로그 초기화를 한 번 권함 ([아니요]면 보고서 화면의 [🔄 로그 초기화] 버튼은 그대로)
-      if (!f.log_reset && can("log.upload") && await confirmBox("최종본을 만들었습니다. 이 고객의 로그도 초기화할까요?\n\n· 모든 장비의 로그·성능 파일을 지우지 않고 '지난 점검'으로 보관합니다.\n· 다음 보고서는 새로 넣은 로그로 시작합니다.\n· 나중에 [되돌리기]로 취소할 수 있습니다.", "초기화", "아니요")) {
+      if (!f.log_reset && f.can_log_reset && await confirmBox("최종본을 만들었습니다. 이 고객의 로그도 초기화할까요?\n\n· 모든 장비의 로그·성능 파일을 지우지 않고 '지난 점검'으로 보관합니다.\n· 다음 보고서는 새로 넣은 로그로 시작합니다.\n· 나중에 [되돌리기]로 취소할 수 있습니다.", "초기화", "아니요")) {
         await api(`reports/${id}/log-reset`, { method: "POST", body: {} }); await reload("로그를 초기화했습니다. 다음 점검 로그를 새로 넣어 주세요.");
       }
     }));
@@ -1210,15 +1212,15 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
     fd.append("note", [note, `AutoSupport ${f.name}${H.subject ? " · " + H.subject : ""}`].filter(Boolean).join(" · ").slice(0, 480));
     const up = await api(`customers/${cid}/logs`, { method: "POST", form: fd });
     for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
-    done.logs.push(...up); toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
+    done.logs.push(...up); if (await dupCheck(up)) continue; toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
   }
   if (logs.length) {
     box.innerHTML = row(logs.map((f) => f.name).join(", "), "로그 분석 중…");
     const fd = new FormData(); logs.forEach((f) => fd.append("files", f)); fd.append("equipment_id", eid); if (collectedAt) fd.append("collected_at", collectedAt); if (note) fd.append("note", note);
-    done.logs = await api(`customers/${cid}/logs`, { method: "POST", form: fd });
-    for (const l of done.logs) if (l.serial_check) await serialCheck(l, l.serial_check);
-    if (!done.logs.some((l) => l.serial_check)) toastWarnings(done.logs[0]);
-    toast(`${done.logs.length}개 로그를 이 장비에 보관했습니다.`, "ok");
+    const up = await api(`customers/${cid}/logs`, { method: "POST", form: fd }); done.logs.push(...up);
+    for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
+    if (!up.some((l) => l.serial_check)) toastWarnings(up[0]);
+    await dupCheck(up); const n = up.filter((l) => !l.duplicate).length; if (n) toast(`${n}개 로그를 이 장비에 보관했습니다.`, "ok");
   }
   for (const f of perf) {
     box.innerHTML = row(f.name, "준비 중…");
@@ -1234,6 +1236,16 @@ async function boxUpload(it, box) {
   const f = it.blob instanceof File ? it.blob : new File([it.blob], it.name, { type: it.blob.type || "application/octet-stream" });
   try { const r = await dropToEquipment(it.cid, it.eid, [f], it.collected_at, box, `오프라인 수집함 · ${TYPE_KO[it.type] || ""}`); await OFF.del(it.id); return r; }
   catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">⚠️ ${esc(it.name)}: ${esc(e.message)}</div>`; throw e; }
+}
+// 같은 내용의 로그가 이미 있으면 알리고, 지난 점검 로그면 이번 점검으로 다시 쓸지 물음. 모두 중복이면 true
+async function dupCheck(list) {
+  const d = list.filter((l) => l.duplicate); if (!d.length) return false;
+  for (const l of d) {
+    if (l.past && await confirmBox(`${l.duplicate}: 이 장비에 이미 있는 로그입니다 (${l.original_name} · 지난 점검${l.used_report?.no ? " · " + l.used_report.no : ""}).\n\n'이번 점검' 로그로 다시 쓸까요?`, "다시 쓰기", "그대로 두기")) {
+      await api(`logs/${l.id}/reuse`, { method: "POST" }); l.past = false; toast("이번 점검 로그로 다시 씁니다.", "ok");
+    } else if (!l.past) toast(`${l.duplicate}: 이 장비에 이미 있는 로그라 새로 보관하지 않았습니다.`);
+  }
+  return d.length === list.length;
 }
 async function perfDetail(id, reload) {
   const p = await api("perf/" + id); const a = p.analysis || {}; const sm = p.summary || {}; const k = a.kpi || {}; const as = sm.asup || null;
@@ -1332,7 +1344,7 @@ async function pageLogs(v, cid) {
     $("#lg-all") && ($("#lg-all").onchange = (e) => { $$("[data-lsel]", v).forEach((x) => x.checked = e.target.checked); syncDel(); });
     const warn = "\n\n이미 만든 보고서 파일(PPT·엑셀·PDF)은 그대로 남습니다. 삭제한 로그는 되살릴 수 없습니다.";
     $("#lg-del") && ($("#lg-del").onclick = (e) => bulk({ ids: selIds() }, `고른 로그 ${selIds().length}건을 삭제할까요?` + warn, e.target));
-    $("#lg-del-past") && ($("#lg-del-past").onclick = (e) => bulk({ scope: "past" }, "보고서에 쓴 지난 점검 로그를 모두 삭제할까요? (기간·장비 조건과 상관없이 이 고객 전체)" + warn, e.target));
+    $("#lg-del-past") && ($("#lg-del-past").onclick = (e) => bulk({ scope: "past" }, "초기화한 지난 점검 로그를 모두 삭제할까요? (기간·장비 조건과 상관없이 이 고객 전체)" + warn, e.target));
     $("#lg-del-all") && ($("#lg-del-all").onclick = (e) => bulk({ scope: "all" }, "이 고객의 로그를 모두 삭제할까요? (기간·장비 조건과 상관없이 이 고객의 모든 로그)" + warn, e.target));
     $$("[data-view]", v).forEach((b) => b.onclick = () => logDetail(+b.dataset.view));
     $$("[data-as]", v).forEach((s) => s.onchange = async () => { if (!s.value) return; await api(`logs/${s.dataset.as}?equipment_id=${s.value}`, { method: "PATCH" }); toast("장비가 지정되었습니다.", "ok"); load(); });

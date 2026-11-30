@@ -18,7 +18,15 @@ function report_log_ids($rid) { return array_map('intval', array_column(all("SEL
    다음 보고서는 새로 넣은 로그만 자동으로 고르므로 다음 달에는 빈 상태에서 시작합니다. 로그는 보관함에 그대로 남고,
    새 보고서 3단계에서 지난 점검 로그를 직접 골라 쓸 수도 있습니다 */
 function consume_logs($r) {
-    foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=? WHERE used_report_id IS NULL AND customer_id=?", [(int)$r['id'], (int)$r['customer_id']]);
+    // 같은 고객의 진행 중(작성·검토) 다른 보고서가 쓰는 로그·성능 파일은 그 보고서를 위해 남깁니다
+    $keepL = [0]; $keepP = [0];
+    foreach (all("SELECT id, analysis FROM mrs_report WHERE customer_id=? AND id<>? AND status IN ('draft','review')", [(int)$r['customer_id'], (int)$r['id']]) as $o) {
+        $keepL = array_merge($keepL, report_log_ids($o['id']));
+        foreach ((array)jd($o['analysis'] ?? '', []) as $x) { $keepL = array_merge($keepL, (array)($x['log_ids'] ?? [])); if (!empty($x['perf']['id'])) $keepP[] = $x['perf']['id']; }
+    }
+    $kl = implode(',', array_map('intval', $keepL)); $kp = implode(',', array_map('intval', $keepP));
+    q("UPDATE mrs_log_file SET used_report_id=?, used_at=? WHERE used_report_id IS NULL AND customer_id=? AND id NOT IN ($kl)", [(int)$r['id'], now(), (int)$r['customer_id']]);
+    q("UPDATE mrs_perf_archive SET used_report_id=? WHERE used_report_id IS NULL AND customer_id=? AND id NOT IN ($kp)", [(int)$r['id'], (int)$r['customer_id']]);
 }
 /* 연결된 로그를 장비별로 병합·분석하여 analysis 에 저장 */
 function run_analysis($r, $keepAuto = true) {
