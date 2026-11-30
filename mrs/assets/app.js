@@ -424,18 +424,39 @@ async function logListModal() {
 }
 function reportTable(rows, compact = false) {
   if (!rows.length) return `<div class="empty"><div class="big">${I.folder}</div>아직 보고서가 없습니다.${can("report.create") ? '<div style="margin-top:10px"><a class="btn sm primary" href="#/new">＋ 새 보고서</a></div>' : ""}</div>`;
-  return `<table class="t mlist"><thead><tr><th>보고서</th><th>고객</th><th>담당</th><th>유형</th>${compact ? "" : "<th>장비</th>"}<th>판정</th><th>상태</th><th>수정일</th>${compact ? "" : "<th></th>"}</tr></thead><tbody>
-  ${rows.map((r) => `<tr class="click" data-open="${r.id}"><td><a class="rlink" href="#/report/${r.id}"><b>${esc(r.title)}</b></a><div class="small muted mono">${esc(r.report_no)}</div></td><td data-l="고객">${esc(r.customer_name)}</td>
+  const sel = !compact && can("report.delete"); // 보고서 관리 목록: 골라서 삭제
+  return `<table class="t mlist"><thead><tr>${sel ? '<th class="m-hide" style="width:28px"><input type="checkbox" id="rsel-all" aria-label="전체 선택"></th>' : ""}<th>보고서</th><th>고객</th><th>담당</th><th>유형</th>${compact ? "" : "<th>장비</th>"}<th>판정</th><th>상태</th><th>수정일</th>${compact ? "" : "<th></th>"}</tr></thead><tbody>
+  ${rows.map((r) => `<tr class="click" data-open="${r.id}">${sel ? `<td class="m-hide"><input type="checkbox" data-rsel="${r.id}" aria-label="${esc(r.report_no)} 선택"></td>` : ""}<td><a class="rlink" href="#/report/${r.id}"><b>${esc(r.title)}</b></a><div class="small muted mono">${esc(r.report_no)}</div></td><td data-l="고객">${esc(r.customer_name)}</td>
     <td class="small" data-l="담당">${esc(r.engineer_name || "-")}${r.created_by_name && r.created_by_name !== r.engineer_name ? `<div class="muted">작성 ${esc(r.created_by_name)}</div>` : ""}</td>
     <td data-l="유형">${esc(r.report_type_label)}${r.work_subtype_label ? `<div class="small muted">${esc(r.work_subtype_label)}</div>` : ""}</td>
     ${compact ? "" : `<td data-l="장비">${r.equipment_count}대 <span class="small muted">(${esc(r.variant_label)})</span></td>`}
     <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}</td><td class="small muted" data-l="수정일">${dt(r.updated_at)}</td>
-    ${compact ? "" : `<td style="white-space:nowrap" class="m-hide"><a class="btn sm" href="#/report/${r.id}">열기</a></td>`}</tr>`).join("")}
+    ${compact ? "" : `<td style="white-space:nowrap" class="m-hide"><a class="btn sm" href="#/report/${r.id}">열기</a>${sel ? `<button class="btn sm danger" data-rdel="${r.id}">삭제</button>` : ""}</td>`}</tr>`).join("")}
   </tbody></table>`;
 }
-function bindReportRows(v) {
-  // 줄 어디를 눌러도 열림 (삭제는 보고서 상세 화면에서만 — 목록에서 잘못 누르는 일을 막습니다)
-  $$("[data-open]", v).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("button, a")) location.hash = "#/report/" + tr.dataset.open; });
+function bindReportRows(v, rows = [], reload) {
+  // 줄 어디를 눌러도 열림 (체크칸·버튼은 제외)
+  $$("[data-open]", v).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("button, a, input, label")) location.hash = "#/report/" + tr.dataset.open; });
+  if (!reload) return;
+  const picked = () => $$("[data-rsel]", v).filter((c) => c.checked).map((c) => +c.dataset.rsel);
+  const bar = $("#rsel-bar"), upd = () => { const n = picked().length; if (bar) bar.innerHTML = n ? `<span class="small"><b>${n}건</b> 선택</span><button class="btn sm danger" id="rsel-del">선택 삭제</button><button class="btn sm ghost" id="rsel-clr">선택 해제</button>` : "";
+    $("#rsel-del") && ($("#rsel-del").onclick = () => delReports(rows.filter((r) => picked().includes(r.id)), reload));
+    $("#rsel-clr") && ($("#rsel-clr").onclick = () => { $$("[data-rsel], #rsel-all", v).forEach((c) => c.checked = false); upd(); }); };
+  $$("[data-rsel]", v).forEach((c) => c.onchange = upd);
+  $("#rsel-all", v) && ($("#rsel-all", v).onchange = (e) => { $$("[data-rsel]", v).forEach((c) => c.checked = e.target.checked); upd(); });
+  $$("[data-rdel]", v).forEach((b) => b.onclick = () => delReports(rows.filter((r) => r.id === +b.dataset.rdel), reload));
+  upd();
+}
+// 보고서 삭제 (목록에서 한 건 또는 여러 건). 생성된 PPT·엑셀·PDF 파일도 함께 지우고, 이 보고서로 초기화한 로그는 지난 점검으로 남김
+async function delReports(list, reload) {
+  if (!list.length) return;
+  const sent = list.filter((r) => ["sent", "approved"].includes(r.status)).length;
+  const msg = `${list.length === 1 ? `"${list[0].title}" (${list[0].report_no})` : `보고서 ${list.length}건`}을 삭제할까요? 생성된 파일도 함께 지워지고 되돌릴 수 없습니다.${sent ? ` 이 중 ${sent}건은 승인·발송된 보고서입니다.` : ""}`;
+  if (!(await confirmBox(msg, "삭제"))) return;
+  let ok = 0; const errs = [];
+  for (const r of list) { try { await api("reports/" + r.id, { method: "DELETE" }); ok++; } catch (e) { errs.push(`${r.report_no}: ${e.message}`); } }
+  if (ok) toast(`${ok}건 삭제했습니다.`, "ok"); if (errs.length) toast(errs.join(" / "), "err");
+  await reload();
 }
 
 // ───────────────────────── 보고서 생성 마법사 ─────────────────────────
@@ -532,7 +553,7 @@ async function pageNew(v, arg) {
             : '<span class="small muted">이 PC 수집함에 이 고객 자료가 없습니다. 내부망에서 수집한 .mrsbox 파일이 있으면 여세요.</span><span class="right"></span>'}
           <button class="btn sm" id="wz-box-f">📂 .mrsbox 파일 열기</button><input type="file" id="wz-box-ff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${W.customer.id}">오프라인 수집 화면</a></div><div id="wz-box-st"></div></div>` : ""}
       <div class="grid g2" style="margin-top:14px">${eqs.map((e) => `<div class="card" data-box="${e.id}" style="${W.eq.includes(e.id) ? "outline:2px solid var(--blue)" : ""}">
-          <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b></label>
+          <div class="row" style="gap:8px"><label class="row grow" style="gap:8px;cursor:pointer"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b></label>${can("equipment.edit") ? `<button class="btn sm ghost" data-wrm="${e.id}" aria-label="${esc(e.name)} 장비 삭제">🗑 삭제</button>` : ""}</div>
           <div class="small muted">S/N ${esc(e.serial || "-")} · OS ${esc(e.os_version || "-")}${e.exclude_vols ? ` · 보고서 제외: ${esc(e.exclude_vols)}` : ""}</div>
           <div class="small" style="margin-top:6px">${perfLine(e.last_perf)}${W.type !== "special" && e.last_perf ? ' <span class="muted">(성능 아카이브는 특별점검 보고서에만 들어갑니다)</span>' : ""}</div>
           ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · AutoSupport · perf_archive.7z · 기타 파일</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 같은 파일이 이미 있으면 어떻게 할지 묻습니다</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
@@ -552,6 +573,9 @@ async function pageNew(v, arg) {
       $("#ipf").onchange = () => { W.include_perf = $("#ipf").checked; };
       bindCmd(z);
       $("#add-eq") && ($("#add-eq").onclick = () => equipmentForm(W.customer.id, null, async () => { W.customer = await api("customers/" + W.customer.id); draw(); }));
+      $$("[data-wrm]", z).forEach((b) => b.onclick = () => { const id = +b.dataset.wrm; removeEquipment(eqs.find((x) => x.id === id), async () => {
+        const gone = new Set(logs.concat(past).filter((l) => l.equipment_id === id).map((l) => l.id));
+        W.eq = W.eq.filter((x) => x !== id); W.logs = W.logs.filter((x) => !gone.has(x)); W.customer = await api("customers/" + W.customer.id); draw(); }); });
       $$("[data-drop]", z).forEach((d) => { const eid = +d.dataset.drop; setupDrop(d, $("input", d), async (files) => {
         W.ct = $("#ct").value;
         try {
@@ -943,11 +967,11 @@ async function pageReports(v) {
     <select id="fsc" style="max-width:140px"><option value="all">전체 보고서</option>${["admin", "manager"].includes(S.me.role) || can("user.manage") ? '<option value="team">우리 부서</option>' : ""}<option value="mine">내 보고서</option></select>
     <select id="fen" style="max-width:160px"><option value="">모든 담당자</option>${(C.engineers || []).map((u) => `<option value="${u.id}" ${String(u.id) === String(S.repEngineer || "") ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
     ${periodHtml("rep")}
-    ${can("report.create") ? '<a class="btn primary right" href="#/new">＋ 새 보고서</a>' : ""}</div>
+    ${can("report.create") ? '<a class="btn primary right" href="#/new">＋ 새 보고서</a>' : ""}</div><div class="row" id="rsel-bar" style="gap:8px;margin-top:6px"></div>
     <div class="small muted" style="margin-top:6px">기본은 최근 3개월(점검일 기준) 보고서와 아직 끝나지 않은 보고서만 보입니다. 이전 보고서는 기간을 바꿔 조회하세요.</div><div id="rl" style="margin-top:10px"></div></div>`;
   const load = async () => {
     const qs = periodQs("rep", new URLSearchParams({ q: $("#q").value, status: $("#fs").value, report_type: $("#ft").value, scope: $("#fsc").value, engineer_id: $("#fen").value }));
-    const rows = await api("reports?" + qs); $("#rl").innerHTML = reportTable(rows); bindReportRows($("#rl"));
+    const rows = await api("reports?" + qs); $("#rl").innerHTML = reportTable(rows); bindReportRows($("#rl"), rows, load);
   };
   let t; $("#q").oninput = () => { clearTimeout(t); t = setTimeout(load, 250); }; $("#fs").onchange = load; $("#ft").onchange = load; $("#fsc").onchange = load; $("#fen").onchange = () => { S.repEngineer = $("#fen").value; load(); };
   periodBind(v, "rep", load);
@@ -1108,6 +1132,19 @@ const contactForm = (cid, ct, done) => formModal(ct ? "담당자 수정" : "전�
   async (d) => { await api(ct ? "contacts/" + ct.id : `customers/${cid}/contacts`, { method: ct ? "PUT" : "POST", body: d }); done(); });
 const equipmentForm = (cid, e, done) => formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표로 구분, * 사용 가능 · 예: svm01, svm02:vol_tmp*) — SVM 루트·vol0 는 자동 제외", "text", false, true], ["memo", "메모", "textarea", false, true]], e || { vendor: "NetApp" },
   async (d) => { await api(e ? "equipment/" + e.id : `customers/${cid}/equipment`, { method: e ? "PUT" : "POST", body: { ...d, is_active: true } }); done(); });
+// 장비 삭제: 이력(로그·보고서·성능 아카이브)이 없으면 완전히 지우고, 있으면 기록을 지키려고 '파기'로 처리 (서버가 판단)
+function removeEquipment(e, done) {
+  const used = e.n_logs > 0 || e.last_perf;
+  const m = modal(`<h3>장비 삭제</h3><p><b>${esc(e.name)}</b>${e.model ? ` (${esc(e.model)})` : ""} 장비를 목록에서 뺍니다.</p>
+    <p class="small muted">${used ? `이 장비에는 보관된 로그 ${e.n_logs}건${e.last_perf ? "·성능 아카이브" : ""}가 있어 기록을 지우지 않고 <b>파기</b>로 처리합니다.` : "로그나 보고서 이력이 없으면 완전히 지웁니다. 보고서에 쓴 적이 있으면 <b>파기</b>로 처리합니다."}
+      파기한 장비는 현황과 새 보고서에서 빠지고, [파기장비 포함]을 켜면 로그와 함께 다시 보고 복원할 수 있습니다.</p>
+    <label class="f" for="rq-n">사유 / 메모 <span class="muted">(파기로 처리될 때 남김)</span></label><input type="text" id="rq-n" placeholder="예) 2026-11 장비 교체로 철수">
+    <div class="actions"><button class="btn" data-close>취소</button><button class="btn danger" id="rq-go">삭제</button></div>`);
+  $("#rq-go", m).onclick = (ev) => busy(ev.target, async () => {
+    try { const r = await api("equipment/" + e.id, { method: "DELETE", body: { or_dispose: true, note: $("#rq-n", m).value } }); m.remove(); toast(r.disposed ? "이력이 있어 파기 처리했습니다." : "삭제했습니다.", "ok"); await done(r); }
+    catch (err) { toast(err.message, "err"); }
+  });
+}
 
 // PMS 고객 전체 목록 (개수 제한 없음). 여기서 바로 연결하고, 원하면 정 담당까지 맡습니다.
 async function legacyDialog(onDone) {
@@ -1346,7 +1383,7 @@ async function pageLogs(v, cid) {
   cid = +cid || custs[0]?.id;
   if (!cid) { v.innerHTML = '<div class="card empty"><div class="big">🗄️</div>고객을 먼저 등록하세요.</div>'; return; }
   const c = await api(`customers/${cid}${S.showDisposed ? "?disposed=1" : ""}`);
-  const up = can("log.upload"), del = can("log.delete"); const eqs = c.equipment; const eqName = Object.fromEntries(eqs.map((e) => [e.id, e.name]));
+  const up = can("log.upload"), del = can("log.delete"), eqEd = can("equipment.edit"); const eqs = c.equipment; const eqName = Object.fromEntries(eqs.map((e) => [e.id, e.name]));
   S.logTab = S.logTab || "all";
   v.innerHTML = `<div class="card"><div class="row" style="gap:8px"><select id="lc" style="max-width:280px" aria-label="고객">${custs.map((x) => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${x.my_role === "main" ? "[정] " : "[부] "}${esc(x.name)}</option>`).join("")}</select>
     <select id="le" style="max-width:220px" aria-label="장비"><option value="">전체 장비</option>${eqs.map((e) => `<option value="${e.id}">${esc(e.name)}${e.model ? ` (${esc(e.model)})` : ""}</option>`).join("")}</select>
@@ -1360,13 +1397,13 @@ async function pageLogs(v, cid) {
       <div class="drop" id="lu-drop" style="margin-top:10px;padding:14px"><b>📥 로그 · AutoSupport(body.7z) · perf_archive.7z · 기타 파일(사진·문서 등)</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 로그가 아닌 파일은 '기타 파일'로 보관만 하고 분석에는 쓰지 않습니다</div><input type="file" multiple hidden></div><div id="lu-st"></div></div>
     <div class="card wz-box"><h3>${I.folder} 오프라인 수집함</h3><div id="lu-box"></div>
       <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" id="lu-bf">📂 .mrsbox 파일 열기</button><input type="file" id="lu-bff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${cid}">오프라인 수집 화면</a></div><div id="lu-bst"></div></div></div>` : ""}
-  <div class="card" style="margin-top:14px"><h3>장비별 보관 현황</h3>${eqs.length ? `<div style="overflow:auto"><table class="t mlist arch-eq"><thead><tr><th>장비</th><th>이번 점검 로그</th><th>보관 로그</th><th>최근 로그</th><th>성능 아카이브</th><th>관리 IP</th></tr></thead><tbody>
+  <div class="card" style="margin-top:14px"><div class="row" style="gap:8px"><h3 style="margin:0">장비별 보관 현황</h3>${eqEd ? '<button class="btn sm right" id="add-eq">＋ 장비 추가</button>' : ""}</div>${eqs.length ? `<div style="overflow:auto;margin-top:10px"><table class="t mlist arch-eq"><thead><tr><th>장비</th><th>이번 점검 로그</th><th>보관 로그</th><th>최근 로그</th><th>성능 아카이브</th><th>관리 IP</th>${eqEd ? "<th></th>" : ""}</tr></thead><tbody>
     ${eqs.map((e) => `<tr class="${e.disposed ? "is-off" : ""}"><td><b>${esc(e.name)}</b>${e.disposed ? ' <span class="chip gray">파기</span>' : ""}<div class="small muted">${esc(e.model || "-")} · S/N ${esc(e.serial || "-")}</div></td>
       <td data-l="이번 점검">${e.n_cur_logs ? `<span class="chip sent">${e.n_cur_logs}건 준비됨</span>` : '<span class="small muted">없음</span>'}</td>
       <td class="small" data-l="보관 로그">${e.n_logs ? `${e.n_logs}건${e.n_logs > e.n_cur_logs ? ` <span class="muted">(지난 점검 ${e.n_logs - e.n_cur_logs})</span>` : ""}` : '<span class="muted">-</span>'}</td>
       <td class="small" data-l="최근 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">-</span>'}</td>
       <td class="small" data-l="성능">${e.last_perf ? perfLine(e.last_perf) : '<span class="muted">-</span>'}</td>
-      <td class="small mono" data-l="관리 IP">${esc(e.mgmt_host || (e.access || {}).cluster_mgmt || "-")}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">장비가 없습니다. [고객 · 전산담당자]에서 장비를 먼저 등록하세요.</div>'}</div>
+      <td class="small mono" data-l="관리 IP">${esc(e.mgmt_host || (e.access || {}).cluster_mgmt || "-")}</td>${eqEd ? `<td style="white-space:nowrap">${e.disposed ? `<button class="btn sm" data-lrs="${e.id}">복원</button>` : `<button class="btn sm" data-led="${e.id}">수정</button><button class="btn sm danger" data-lrm="${e.id}">삭제</button>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<div class="empty" style="margin-top:10px">장비가 없습니다.${eqEd ? " [＋ 장비 추가]로 등록하세요." : ""}</div>`}</div>
   <div class="card" style="margin-top:14px"><div class="row" style="gap:8px"><h3 style="margin:0">로그 보관함</h3><div class="tabs arch-tabs" role="tablist">${[["all", "전체"], ["cur", "이번 점검"], ["past", "지난 점검"]].map(([k, l]) => `<button role="tab" data-lt="${k}" class="${S.logTab === k ? "on" : ""}" aria-selected="${S.logTab === k}">${l}</button>`).join("")}</div></div><div id="tl" style="margin-top:10px"></div></div>
   <div class="card" style="margin-top:14px"><h3>📈 성능 아카이브 (perf_archive)</h3><div id="pl"></div></div>`;
   $("#lc").onchange = () => location.hash = "#/logs/" + $("#lc").value;
@@ -1420,6 +1457,13 @@ async function pageLogs(v, cid) {
   };
   $$("[data-lt]", v).forEach((b) => b.onclick = () => { S.logTab = b.dataset.lt; $$("[data-lt]", v).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); }); load(); });
   $("#le").onchange = load; periodBind(v, "log", load);
+  if (eqEd) {
+    const again = () => pageLogs(v, cid);
+    $("#add-eq").onclick = () => equipmentForm(cid, null, again);
+    $$("[data-led]", v).forEach((b) => b.onclick = () => equipmentForm(cid, eqs.find((x) => x.id === +b.dataset.led), again));
+    $$("[data-lrm]", v).forEach((b) => b.onclick = () => removeEquipment(eqs.find((x) => x.id === +b.dataset.lrm), again));
+    $$("[data-lrs]", v).forEach((b) => b.onclick = async () => { try { await api(`equipment/${b.dataset.lrs}/restore`, { method: "POST" }); toast("복원했습니다.", "ok"); again(); } catch (e) { toast(e.message, "err"); } });
+  }
   $("#shw-d").onchange = () => { S.showDisposed = $("#shw-d").checked; route(); };
   if (up) {
     const refresh = async () => { const st = $("#lu-st").innerHTML; await pageLogs(v, cid); if (st && $("#lu-st")) $("#lu-st").innerHTML = ""; };

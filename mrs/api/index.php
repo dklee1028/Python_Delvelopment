@@ -662,12 +662,19 @@ route('POST', 'equipment/(\d+)/restore', function ($id) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     upd('mrs_equipment', ['is_active' => 1, 'disposed_at' => null, 'dispose_note' => '', 'updated_at' => now()], $id); audit('equipment.restore', $e['name']); out(['ok' => true]);
 });
-route('DELETE', 'equipment/(\d+)', function ($id) {
+// or_dispose: 로그·보고서 이력이 있으면 지우지 않고 파기로 처리 (보고서 생성·보관함의 [삭제] 버튼)
+route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
-    if (val("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=?", [$id]) || val("SELECT COUNT(*) FROM mrs_report_equipment WHERE equipment_id=?", [$id])) {
+    if (val("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=?", [$id]) || val("SELECT COUNT(*) FROM mrs_report_equipment WHERE equipment_id=?", [$id])
+        || val("SELECT COUNT(*) FROM mrs_perf_archive WHERE equipment_id=?", [$id])) {
+        if (b($in['or_dispose'] ?? false)) {
+            if (!$e['disposed_at']) { $note = s($in['note'] ?? '', 500); upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => $note, 'updated_at' => now()], $id); audit('equipment.dispose', $e['name'], $note); }
+            out(['ok' => true, 'disposed' => true]);
+        }
         fail('로그나 보고서 이력이 있는 장비는 삭제하지 않고 "파기"로 처리합니다. 파기하면 현황에서는 빠지고, "파기장비 포함"을 켜면 로그와 함께 다시 볼 수 있습니다.');
     }
-    q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit('equipment.delete', $e['name']); out(['ok' => true]);
+    q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); // 이 장비 전용 무시 규칙도 함께 (전체 규칙은 그대로)
+    q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit('equipment.delete', $e['name']); out(['ok' => true, 'deleted' => true]);
 });
 
 /* ===== 로그 (드래그&드롭 업로드 · 장비별/시점별 보관) ===== */
