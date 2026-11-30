@@ -665,7 +665,8 @@ function log_out($lg, $names = []) {
     $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p) : null; $sys = (array)($p['system'] ?? []);
     return ['id' => (int)$lg['id'], 'customer_id' => (int)$lg['customer_id'], 'equipment_id' => $lg['equipment_id'] === null ? null : (int)$lg['equipment_id'],
         'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'uploaded_at' => substr($lg['created_at'], 0, 16),
-        'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'used_report' => !empty($lg['used_report_id']) ? ['id' => (int)$lg['used_report_id'], 'no' => $lg['used_report_no'] ?? ''] : null,
+        'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'raw_purge_at' => !empty($lg['used_at']) && ($lg['stored_path'] ?? '') !== '' ? date('Y-m-d', strtotime($lg['used_at'] . ' +1 year')) : null, 'raw_gone' => ($lg['stored_path'] ?? '') === '',
+        'used_report' => !empty($lg['used_report_id']) ? ['id' => (int)$lg['used_report_id'], 'no' => $lg['used_report_no'] ?? ''] : null,
         'original_name' => $lg['original_name'], 'size_bytes' => (int)$lg['size_bytes'], 'note' => $lg['note'] ?: '',
         'summary' => ['model' => $sys['model'] ?? null, 'os_version' => $sys['os_version'] ?? null, 'aggregates' => count($p['aggregates'] ?? []), 'volumes' => count($p['volumes'] ?? []),
             'failed_disks' => count($p['disks']['failed'] ?? []), 'events' => ['emergency' => $p['events']['emergency'] ?? 0, 'alert' => $p['events']['alert'] ?? 0, 'error' => $p['events']['error'] ?? 0],
