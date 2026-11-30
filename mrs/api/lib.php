@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '16';
+const SCHEMA_V = '17';
 
 function cfg() {
     static $c = false;
@@ -126,8 +126,8 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
-        'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)',
-        'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)',
+        'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
+        'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
         'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)',
         'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)',
     ];
@@ -140,6 +140,7 @@ function install_schema($pdo, $driver) {
     // v4 → v5: 부서(dept_id), 비밀번호 변경 주기(pw_due_at), 부서·무시 규칙 테이블
     // v3 → v4: 장비 접속 정보 (관리 IP — 첫 로그에서 자동 수집, 직접 수정 가능)
     // v5 → v6: 정정본 (mrs_report.revision, revision_note, mrs_report_revision 테이블), 고객별 AI 끄기 (mrs_customer.ai_off)
+    // v16 → v17: 응답 속도용 인덱스 (로그: 장비·종류·수집 시각 / 판정 상태 / 고객·사용 여부, 보고서: 고객·종류·상태 / 담당자·상태)
     // v15 → v16: 기타 파일 (mrs_log_file.kind = 'etc' — 사진·문서 등 로그가 아닌 파일. 분석·자동 선택에서 빠짐)
     // v14 → v15: 초기화 시각 mrs_log_file.used_at (1년 뒤 원본 자동 삭제)
     // v13 → v14: 보고서에 쓴 로그·성능 파일 표시 (mrs_log_file.used_report_id, mrs_perf_archive.used_report_id). v13 의 cycle_from/cycle_prev 는 옮긴 뒤 지움

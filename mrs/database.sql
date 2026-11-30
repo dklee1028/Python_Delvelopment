@@ -86,6 +86,9 @@ CREATE INDEX ix_mrs_ign_e ON mrs_ignore_rule (equipment_id);
 CREATE INDEX ix_mrs_log_c ON mrs_log_file (customer_id);
 
 CREATE INDEX ix_mrs_log_e ON mrs_log_file (equipment_id);
+CREATE INDEX ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at);
+CREATE INDEX ix_mrs_log_st ON mrs_log_file (status);
+CREATE INDEX ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind);
 
 CREATE INDEX ix_mrs_log_at ON mrs_log_file (collected_at);
 
@@ -95,6 +98,8 @@ CREATE INDEX ix_mrs_rep_st ON mrs_report (status);
 CREATE INDEX ix_mrs_rep_ov ON mrs_report (overall_status);
 CREATE INDEX ix_mrs_rep_eng ON mrs_report (engineer_id);
 CREATE INDEX ix_mrs_rep_up ON mrs_report (updated_at);
+CREATE INDEX ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date);
+CREATE INDEX ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status);
 
 CREATE UNIQUE INDEX ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id);
 
