@@ -29,7 +29,9 @@ class XStyles {
     }
 }
 class XSheet {
-    public $name; public $cells = []; public $merges = []; public $widths = []; public $heights = []; public $cf = []; public $image = null; public $landscape = false;
+    public $name; public $cells = []; public $merges = []; public $widths = []; public $heights = []; public $cf = []; public $image = null; public $images = []; public $landscape = false;
+    /* 그림: [파일, 열, 행, 높이px, 열 안 x 오프셋px, 행 안 y 오프셋px] */
+    function pics() { $l = $this->images; if ($this->image) $l[] = $this->image; return array_values(array_filter($l, function ($i) { return is_file($i[0]); })); }
     function __construct($name) { $this->name = $name; }
     function set($r, $c, $v, $style = 0) { $this->cells[$r][$c] = [$v, $style]; }
     function style($r, $c, $style) { $v = $this->cells[$r][$c][0] ?? null; $this->cells[$r][$c] = [$v, $style]; }
@@ -50,17 +52,17 @@ class Xlsx {
         $z = new ZipArchive();
         if ($z->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) throw new Exception('엑셀 파일을 만들 수 없습니다.');
         $n = count($this->sheets); $ov = ''; $wbr = []; $sh = '';
-        $hasImg = false;
+        $hasImg = false; $media = [];
         foreach ($this->sheets as $i => $s) {
             $k = $i + 1;
             $ov .= '<Override PartName="/xl/worksheets/sheet' . $k . '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
-            if ($s->image) { $ov .= '<Override PartName="/xl/drawings/drawing' . $k . '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'; $hasImg = true; }
+            if ($s->pics()) { $ov .= '<Override PartName="/xl/drawings/drawing' . $k . '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'; $hasImg = true; }
             $wbr[] = ["rId$k", 'worksheet', "worksheets/sheet$k.xml"];
             $sh .= '<sheet name="' . xe($s->name) . '" sheetId="' . $k . '" r:id="rId' . $k . '"/>';
         }
         $wbr[] = ['rId' . ($n + 1), 'styles', 'styles.xml'];
         $z->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+            . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="jpeg" ContentType="image/jpeg"/>'
             . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             . '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
@@ -73,18 +75,23 @@ class Xlsx {
         foreach ($this->sheets as $i => $s) {
             $k = $i + 1;
             $z->addFromString("xl/worksheets/sheet$k.xml", $this->sheet_xml($s, $k));
-            if ($s->image) {
-                [$img, $col, $row, $hpx] = $s->image;
-                $sz = getimagesize($img); $wpx = (int)round($hpx * $sz[0] / $sz[1]);
+            if ($pics = $s->pics()) {
                 $z->addFromString("xl/worksheets/_rels/sheet$k.xml.rels", rels_xml([['rId1', 'drawing', "../drawings/drawing$k.xml"]]));
-                $z->addFromString("xl/drawings/drawing$k.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-                    . '<xdr:oneCellAnchor><xdr:from><xdr:col>' . ($col - 1) . '</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>' . ($row - 1) . '</xdr:row><xdr:rowOff>90000</xdr:rowOff></xdr:from><xdr:ext cx="' . ($wpx * 9525) . '" cy="' . ($hpx * 9525) . '"/>'
-                    . '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
-                    . '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . ($wpx * 9525) . '" cy="' . ($hpx * 9525) . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>');
-                $z->addFromString("xl/drawings/_rels/drawing$k.xml.rels", rels_xml([['rId1', 'image', '../media/logo.png']]));
+                $anc = ''; $drel = [];
+                foreach ($pics as $j => $pi) {
+                    [$img, $col, $row, $hpx] = $pi; $ox = (int)($pi[4] ?? 0); $oy = $pi[5] ?? null;
+                    $sz = getimagesize($img); $wpx = (int)round($hpx * $sz[0] / $sz[1]);
+                    if (!isset($media[$img])) $media[$img] = 'image' . (count($media) + 1) . '.' . (($sz[2] ?? 0) === IMAGETYPE_JPEG ? 'jpg' : 'png');
+                    $rid = 'rId' . ($j + 1); $drel[] = [$rid, 'image', '../media/' . $media[$img]];
+                    $anc .= '<xdr:oneCellAnchor><xdr:from><xdr:col>' . ($col - 1) . '</xdr:col><xdr:colOff>' . ($ox * 9525) . '</xdr:colOff><xdr:row>' . ($row - 1) . '</xdr:row><xdr:rowOff>' . ($oy === null ? 90000 : (int)$oy * 9525) . '</xdr:rowOff></xdr:from><xdr:ext cx="' . ($wpx * 9525) . '" cy="' . ($hpx * 9525) . '"/>'
+                        . '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="' . ($j + 2) . '" name="Picture ' . ($j + 1) . '"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="' . $rid . '"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+                        . '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . ($wpx * 9525) . '" cy="' . ($hpx * 9525) . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>';
+                }
+                $z->addFromString("xl/drawings/drawing$k.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' . $anc . '</xdr:wsDr>');
+                $z->addFromString("xl/drawings/_rels/drawing$k.xml.rels", rels_xml($drel));
             }
         }
-        if ($hasImg) $z->addFile(__DIR__ . '/../../assets/img/logo_color.png', 'xl/media/logo.png');
+        foreach ($media as $src => $name) $z->addFile($src, "xl/media/$name");
         $z->addFromString('xl/styles.xml', $this->st->xml());
         if (!$z->close()) throw new Exception('엑셀 파일 저장에 실패했습니다.');
     }
@@ -114,7 +121,7 @@ class Xlsx {
             . '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"' . ($k === 1 ? ' tabSelected="1"' : '') . '/></sheetViews><sheetFormatPr defaultRowHeight="16.5"/>'
             . $cols . '<sheetData>' . $rows . '</sheetData>' . $mg . $cf
             . '<printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="' . ($s->landscape ? 'landscape' : 'portrait') . '" fitToWidth="1" fitToHeight="0"/>'
-            . ($s->image ? '<drawing r:id="rId1"/>' : '') . '</worksheet>';
+            . ($s->pics() ? '<drawing r:id="rId1"/>' : '') . '</worksheet>';
     }
 }
 

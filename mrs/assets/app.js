@@ -1306,12 +1306,12 @@ function formThumb(spec, w = 200) {
     if (s.type === "visual") return ttl(s) + `<div class="ftb"><div class="fr h"><i>점검 항목</i><i>System 1</i><i>System 2</i></div>${(s.items || Object.keys(S.formHelp?.visual || {}).slice(0, 12)).slice(0, 6).map((x) => `<div class="fr"><i>${esc((s.labels || {})[x] || (S.formHelp?.visual || {})[x] || x)}</i><i class="ok">정상</i><i class="ok">정상</i></div>`).join("")}</div>`;
     if (s.type === "findings") return ttl(s) + `<div class="ftb"><div class="fr h">${(s.columns || ["장비", "등급", "구분", "진단 내용", "권고 조치"]).map((c) => `<i>${esc(c)}</i>`).join("")}</div>${cells(5)}</div>`;
     if (s.type === "text") return ttl(s) + `<div class="ftx" style="border-color:${acc}"><span></span><span></span><span style="width:60%"></span></div>`;
-    if (s.type === "signature") return ttl(s) + `<div class="ftb"><div class="fr kv"><b>${esc((s.labels || {}).company || "회사명")}</b><i>DATANEX</i><b>${esc((s.labels || {}).contact || "연락처")}</b><i></i></div><div class="fr kv"><b>${esc((s.labels || {}).engineer || "점검자")}</b><i>(서명)</i><b>${esc((s.labels || {}).customer || "고객 확인")}</b><i style="text-align:right">(서명)</i></div></div>`;
+    if (s.type === "signature") return ttl(s) + `<div class="ftb"><div class="fr kv"><b>${esc((s.labels || {}).company || "회사명")}</b><i>${esc(spec.company?.name || "DATANEX")}</i><b>${esc((s.labels || {}).contact || "연락처")}</b><i></i></div><div class="fr kv"><b>${esc((s.labels || {}).engineer || "점검자")}</b><i>${s.engineer_sign ? '<span class="fsign">✍ 서명</span>' : "(서명)"}</i><b>${esc((s.labels || {}).customer || "고객 확인")}</b><i style="text-align:right">(서명)</i></div></div>`;
     if (s.type === "page_break") return '<div class="fpb"></div>';
     return "";
   }).join("");
   return `<div class="fth" style="width:${w}px;height:${Math.round(w * 1.414)}px" aria-hidden="true"><div class="fth-in" style="transform:scale(${k})">
-    <div class="fcv"><div class="fbar" style="background:${acc}"></div><div><div class="ft">${esc(spec.title)}</div><div class="fsub">${esc([spec.subtitle, "예시 고객사", "2026-11-30"].filter(Boolean).join(" · "))}</div></div></div>${body}</div></div>`;
+    <div class="fcv"><div class="fbar" style="background:${acc}"></div><div style="flex:1;min-width:0"><div class="ft">${esc(spec.title)}</div><div class="fsub">${esc([spec.subtitle, "예시 고객사", "2026-11-30"].filter(Boolean).join(" · "))}</div></div><div class="fco">${spec.company?.logo ? `<img src="${apiUrl("forms/logo/" + spec.company.logo)}" alt="">` : esc(spec.company?.name || "DATANEX")}</div></div>${body}</div></div>`;
 }
 function formThumbBig(f) {
   const m = modal(`<h3>${esc(f.name)}</h3><div style="display:flex;justify-content:center;overflow:auto;max-height:70vh">${formThumb(f.spec, Math.min(520, innerWidth - 80))}</div>
@@ -1439,10 +1439,13 @@ async function formEditor(v, id) {
     if (s.type === "visual") b += `<label class="f">넣을 항목과 양식에 쓰는 이름</label><div class="grid g2" style="gap:4px">${Object.entries(H.visual).map(([k, l]) => `<label class="row small" style="gap:6px"><input type="checkbox" data-vk="${k}" data-i="${i}" ${!s.items || s.items.includes(k) ? "checked" : ""} ${ed ? "" : "disabled"}><input type="text" data-vl="${k}" data-i="${i}" value="${esc((s.labels || {})[k] || "")}" placeholder="${esc(l)}" ${ed ? "" : "readonly"}></label>`).join("")}</div>`;
     if (s.type === "text") b += `<label class="f">내용</label><textarea data-f="text" data-i="${i}" rows="3" ${ed ? "" : "readonly"}>${esc(s.text || "")}</textarea>`;
     if (s.type === "findings") b += '<p class="small muted">MRS 진단 결과(장비·등급·구분·내용·권고)가 자동으로 들어갑니다.</p>';
-    if (s.type === "signature") b += '<p class="small muted">회사·연락처·점검자(서명)·고객 확인(서명) 칸이 자동으로 들어갑니다.</p>';
+    if (s.type === "signature") b += `<p class="small muted">회사·연락처·점검자(서명)·고객 확인(서명) 칸이 자동으로 들어갑니다.</p>
+      <label class="row small" style="gap:6px"><input type="checkbox" data-f="engineer_sign" data-i="${i}" ${s.engineer_sign ? "checked" : ""} ${ed ? "" : "disabled"}> 점검자 칸에 엔지니어 서명 이미지 넣기</label>
+      <p class="small muted" style="margin:2px 0 0 22px">서명은 [사용자 관리]에서 사람마다 올립니다. 서명을 올리지 않은 엔지니어는 '(서명)' 글자로 나옵니다.</p>`;
     return `<div class="fsec"><div class="row"><span class="chip gray">${i + 1}</span><b>${FORM_SEC[s.type]}</b>${ed ? `<span class="right"></span><button class="btn sm ghost" data-mv="${i}" data-d="-1" aria-label="위로">▲</button><button class="btn sm ghost" data-mv="${i}" data-d="1" aria-label="아래로">▼</button><button class="btn sm ghost danger" data-rm="${i}" aria-label="섹션 삭제">✕</button>` : ""}</div>${b}</div>`;
   };
   const draw = () => {
+    const co = spec.company && spec.company.mode === "other" ? spec.company : null;
     v.innerHTML = `<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/templates">← 점검양식</a><h2 style="font-size:18px;margin:0 8px">${esc(f.name)}</h2>${f.source_name ? `<span class="small muted">원본 ${f.has_source ? `<a href="${apiUrl(`forms/${f.id}/source`)}">${esc(f.source_name)}</a>` : esc(f.source_name)}</span>` : ""}
       <span class="right small muted" id="fe-dirty">${dirty ? "● 저장하지 않은 변경" : ""}</span>${ed ? '<button class="btn primary" id="fe-save">저장</button>' : ""}</div>
     <div class="grid fe-grid">
@@ -1461,6 +1464,19 @@ async function formEditor(v, id) {
         <div><label class="f">강조 색</label><div class="row" style="gap:6px;margin-top:4px">${Object.entries(FORM_ACCENT).map(([k, c]) => `<button class="swatch ${spec.accent === k ? "on" : ""}" data-ac="${k}" style="background:${c}" aria-label="${k}" ${ed ? "" : "disabled"}></button>`).join("")}</div></div>
         <div><label class="f">고객 전용</label><select id="fe-cust" ${ed ? "" : "disabled"}><option value="">공용</option>${custs.map((c) => `<option value="${c.id}" ${c.id === f.customer_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
         <div><label class="f">보고서 종류</label><select id="fe-type" ${ed ? "" : "disabled"}><option value="">모든 보고서</option>${Object.entries(S.catalog.report_types).filter(([k]) => k !== "custom").map(([k, l]) => `<option value="${k}" ${k === f.report_type ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+        <div class="fsec" style="margin-top:14px"><div class="row"><b>제출 회사</b><span class="small muted">이 양식으로 낸 보고서의 머리말·바닥글·서명 칸에 나오는 회사</span></div>
+          <div class="row" style="gap:16px;margin-top:6px"><label class="row small" style="gap:6px"><input type="radio" name="fe-co" value="self" ${co ? "" : "checked"} ${ed ? "" : "disabled"}> 자사 (DATANEX · 시스템 설정의 회사 정보)</label>
+            <label class="row small" style="gap:6px"><input type="radio" name="fe-co" value="other" ${co ? "checked" : ""} ${ed ? "" : "disabled"}> 다른 회사 이름으로 제출</label></div>
+          ${co ? `<div class="grid g2" style="margin-top:8px">
+            <div><label class="f">회사명 <span class="req">*</span></label><input type="text" data-co="name" value="${esc(co.name || "")}" placeholder="예: OO정보통신" ${ed ? "" : "readonly"}></div>
+            <div><label class="f">주소</label><input type="text" data-co="address" value="${esc(co.address || "")}" ${ed ? "" : "readonly"}></div>
+            <div><label class="f">대표 전화 <span class="small muted">(비우면 엔지니어 연락처)</span></label><input type="text" data-co="tel" value="${esc(co.tel || "")}" ${ed ? "" : "readonly"}></div>
+            <div><label class="f">이메일 <span class="small muted">(비우면 엔지니어 이메일)</span></label><input type="text" data-co="email" value="${esc(co.email || "")}" ${ed ? "" : "readonly"}></div></div>
+            <label class="f">로고 <span class="small muted">(선택, PNG·JPG. 없으면 회사명을 글자로 넣습니다)</span></label>
+            <div class="row" style="gap:10px;align-items:center"><div class="sign-pv">${co.logo ? `<img src="${apiUrl("forms/logo/" + co.logo)}" alt="${esc(co.name)} 로고">` : '<span class="small muted">로고 없음</span>'}</div>
+              ${ed ? `<input type="file" id="fe-logo" accept="image/png,image/jpeg" aria-label="로고 파일">${co.logo ? '<button class="btn sm ghost danger" id="fe-logo-rm">로고 빼기</button>' : ""}` : ""}</div>
+            ${!co.name ? '<p class="small" style="color:var(--amber-t)">회사명을 적어야 다른 회사로 저장됩니다.</p>' : ""}` : ""}
+        </div>
         <h3 style="margin-top:16px">구성 <span class="small muted">(위에서 아래 순서로 그려집니다)</span></h3>
         <div id="fe-secs">${spec.sections.map(secHtml).join("")}</div>
         ${ed ? `<div class="row" style="gap:6px;margin-top:8px"><select id="fe-addt" style="width:auto">${Object.entries(FORM_SEC).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn sm" id="fe-add">＋ 섹션 추가</button><button class="btn sm ghost right" id="fe-json">고급: 설계 JSON</button></div>` : ""}
@@ -1479,6 +1495,13 @@ async function formEditor(v, id) {
     $("#fe-title").oninput = (e) => { spec.title = e.target.value; mark(); };
     $("#fe-sub").oninput = (e) => { spec.subtitle = e.target.value; mark(); };
     ["#fe-name", "#fe-cust", "#fe-type"].forEach((s) => $(s).addEventListener("change", mark));
+    $$('[name="fe-co"]', v).forEach((r) => r.onchange = () => { if (r.value === "other") spec.company = { mode: "other", name: "", ...(spec.company || {}) }; else delete spec.company; mark(); draw(); });
+    $$("[data-co]", v).forEach((el) => el.oninput = () => { spec.company[el.dataset.co] = el.value; mark(); });
+    $("#fe-logo") && ($("#fe-logo").onchange = (e) => busy(e.target, async () => {
+      const file = e.target.files[0]; if (!file) return; const fd = new FormData(); fd.append("file", file);
+      const r = await api("forms/logo", { method: "POST", form: fd }); spec.company.logo = r.logo; mark(); draw(); toast("로고를 넣었습니다. [저장]을 눌러 확정하세요.", "ok");
+    }));
+    $("#fe-logo-rm") && ($("#fe-logo-rm").onclick = () => { delete spec.company.logo; mark(); draw(); });
     $$("[data-ac]", v).forEach((b) => b.onclick = () => { spec.accent = b.dataset.ac; $$("[data-ac]", v).forEach((x) => x.classList.toggle("on", x === b)); mark(); });
     $$("[data-f]", v).forEach((el) => {
       const ev = el.type === "checkbox" ? "change" : "input";
@@ -1489,6 +1512,7 @@ async function formEditor(v, id) {
         else if (k === "columns") s.columns = el.value.split("|").map((c) => c.trim()).filter((c, j, a) => c || j < a.length - 1);
         else if (k === "row") s.row = el.value.split("|").map((c) => c.trim());
         else if (k === "rows") s.rows = unl(el.value);
+        else if (k === "engineer_sign") { if (el.checked) s.engineer_sign = true; else delete s.engineer_sign; }
         else if (k === "repeat") { s.repeat = el.checked ? "equipment" : undefined; if (el.checked && !s.row) s.row = s.columns.map(() => ""); mark(); return draw(); }
         else s[k] = el.value;
         mark();
@@ -1606,6 +1630,9 @@ async function pageUsers(v) {
       <div><label class="f">이름</label><input type="text" id="uf" value="${esc(u?.full_name || "")}"></div><div><label class="f">직급</label><input type="text" id="ut" value="${esc(u?.title || "")}"></div>
       <div><label class="f">이메일</label><input type="email" id="ue" value="${esc(u?.email || "")}"></div><div><label class="f">연락처</label><input type="text" id="uph" value="${esc(u?.phone || "")}"></div>
       <p class="small muted" style="grid-column:1/-1;margin:0">이 사용자가 담당 엔지니어인 보고서에는 위 연락처와 이메일이 회사 연락처로 표시됩니다.</p>
+      <div style="grid-column:1/-1"><label class="f" for="usg">서명 이미지 <span class="small muted">(PNG·JPG, 흰 바탕이나 투명 바탕. 고객 양식의 서명 칸에 들어갑니다)</span></label>
+        <div class="row" style="gap:10px;align-items:center"><div class="sign-pv" id="usg-pv">${u?.has_sign ? `<img src="${apiUrl(`users/${u.id}/sign`)}&v=${u.sign_v}" alt="등록된 서명">` : '<span class="small muted">등록된 서명 없음</span>'}</div>
+          <input type="file" id="usg" accept="image/png,image/jpeg">${u?.has_sign ? '<button class="btn sm ghost danger" id="usg-del">서명 지우기</button>' : ""}</div></div>
       <div><label class="f">부서</label><select id="ud">${deptOpts(u?.dept_id || null)}</select></div><div></div>
       <div><label class="f">역할</label><select id="ur">${Object.entries(cat.roles).map(([k, l]) => `<option value="${k}" ${(u?.role || "engineer") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div><label class="row" style="margin-top:28px"><input type="checkbox" id="ua" ${u?.is_active !== false ? "checked" : ""}> 활성</label></div></div>
@@ -1631,11 +1658,18 @@ async function pageUsers(v) {
       $$("[data-pm]", m).forEach((c) => c.onchange = () => { const b = base.has(c.dataset.pm); if (c.checked === b) delete ov[c.dataset.pm]; else ov[c.dataset.pm] = c.checked; drawPerm(); });
     };
     $("#ur", m).onchange = () => { for (const k in ov) delete ov[k]; drawPerm(); }; drawPerm();
+    let signDel = false;
+    $("#usg", m).onchange = (e) => { const f = e.target.files[0]; if (f) { signDel = false; $("#usg-pv", m).innerHTML = `<img src="${URL.createObjectURL(f)}" alt="새 서명">`; } };
+    $("#usg-del", m) && ($("#usg-del", m).onclick = (e) => { signDel = true; $("#usg", m).value = ""; $("#usg-pv", m).innerHTML = '<span class="small muted">저장하면 서명을 지웁니다</span>'; e.target.remove(); });
     $("#us", m).onclick = (e) => busy(e.target, async () => {
       let heir = {};
       if (u && u.is_active && !$("#ua", m).checked) { heir = await pickHeir("사용자 비활성", `'${u.full_name || u.username}' 사용자를 비활성으로 바꿀까요?`); if (!heir) return; }
       const body = { ...heir, username: $("#un", m).value.trim(), password: $("#up", m).value || null, full_name: $("#uf", m).value, title: $("#ut", m).value, email: $("#ue", m).value, phone: $("#uph", m).value, role: $("#ur", m).value, dept_id: $("#ud", m).value ? +$("#ud", m).value : null, is_active: $("#ua", m).checked, overrides: ov };
-      await api(u ? "users/" + u.id : "users", { method: u ? "PUT" : "POST", body }); m.remove(); toast("저장되었습니다.", "ok"); route();
+      const saved = await api(u ? "users/" + u.id : "users", { method: u ? "PUT" : "POST", body });
+      const sf = $("#usg", m).files[0];
+      if (sf) { const fd = new FormData(); fd.append("file", sf); await api(`users/${saved.id}/sign`, { method: "POST", form: fd }); }
+      else if (signDel && u) await api(`users/${u.id}/sign`, { method: "DELETE" });
+      m.remove(); toast("저장되었습니다.", "ok"); route();
     });
   };
   $("#new-u") && ($("#new-u").onclick = () => form(null));

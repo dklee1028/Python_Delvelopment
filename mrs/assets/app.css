@@ -503,3 +503,9 @@ main.content:focus { outline: none; }
 .ai-chat .me { justify-self: end; max-width: 88%; background: var(--blue); color: #fff; padding: 6px 10px; border-radius: 10px 10px 2px 10px; font-size: 12.5px; white-space: pre-wrap; }
 .ai-chat .bot { justify-self: start; max-width: 96%; background: var(--soft); border: 1px solid var(--line); padding: 7px 10px; border-radius: 10px 10px 10px 2px; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; }
 .ai-chat .bot .nd { margin-top: 4px; color: var(--amber-t, #8a5a00); }
+/* 제출 회사 로고·서명 */
+.fth .fco { font-size: 13px; font-weight: 700; color: #1f6fb2; max-width: 120px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fth .fco img { max-width: 120px; max-height: 30px; display: block; margin-left: auto; }
+.fth .fsign { font-style: italic; color: #1f3a5a; }
+.sign-pv { width: 180px; height: 64px; border: 1px dashed var(--line); background: #fff; display: flex; align-items: center; justify-content: center; border-radius: 4px; overflow: hidden; }
+.sign-pv img { max-width: 100%; max-height: 100%; }

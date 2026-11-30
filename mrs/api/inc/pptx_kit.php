@@ -294,12 +294,21 @@ function k_kpi($s, $x, $y, $w, $h, $value, $label, $color = C_NAVY, $accent = C_
     k_text($s, $x + cm(0.3), $y + cm(0.1), $w - cm(0.4), (int)($h * 0.55), $value, 16, true, $color, 'l', 'm', 1.0);
     k_text($s, $x + cm(0.3), $y + (int)($h * 0.58), $w - cm(0.4), (int)($h * 0.38), $label, 7.5, false, C_GREY, 'l', 't', 1.05);
 }
-function k_footer($s, $sw, $sh, $company, $page, $total) {
+/* 제출 회사 표시: $brand = null 이면 DATANEX 로고, ['name'=>, 'logo'=>파일|null] 이면 그 회사 로고(없으면 이름 글자) */
+function k_brand($s, $x, $yMid, $w, $h, $brand, $align = 'l', $size = 10) {
+    if (!$brand) { k_logo($s, $align === 'r' ? $x : $x, $yMid, $w, 'color'); return; }
+    if (!empty($brand['logo']) && ($sz = @getimagesize($brand['logo']))) {
+        $k = min($w / $sz[0], $h / $sz[1]); $iw = (int)($sz[0] * $k); $ih = (int)($sz[1] * $k);
+        k_image($s, $brand['logo'], $align === 'r' ? $x + $w - $iw : $x, $yMid - intdiv($ih, 2), $ih); return;
+    }
+    k_text($s, $x, $yMid - intdiv($h, 2), $w, $h, $brand['name'], $size, true, C_NAVY, $align, 'm', 1.0);
+}
+function k_footer($s, $sw, $sh, $company, $page, $total, $brand = null) {
     $y = $sh - cm(1.0);
     k_line($s, cm(1.0), $y, $sw - cm(1.0), $y);
     $parts = array_filter([$company['address'] ?? '']); // 회사 이름은 왼쪽 로고로 표시
     $contact = implode(' | ', array_filter([!empty($company['tel']) ? 'Tel: ' . $company['tel'] : '', !empty($company['email']) ? 'Email: ' . $company['email'] : '']));
-    k_logo($s, cm(1.0), $y + cm(0.42), cm(2.1), 'color');
+    k_brand($s, cm(1.0), $y + cm(0.42), cm(2.1), cm(0.5), $brand, 'l', 8);
     k_text($s, cm(3.4), $y + cm(0.1), $sw - cm(7.4), cm(0.4), implode(' | ', $parts), 7, false, C_GREY, 'l', 't', 1.0);
     if ($contact) k_text($s, cm(3.4), $y + cm(0.45), $sw - cm(7.4), cm(0.4), $contact, 7, false, C_GREY, 'l', 't', 1.0);
     k_text($s, $sw - cm(4), $y + cm(0.1), cm(3), cm(0.4), "$page / $total", 8, true, C_NAVY, 'r', 't', 1.0);

@@ -1,3 +1,4 @@
+-- v11 에서 올릴 때 자동으로 추가: mrs_user.sign_file (엔지니어 서명 이미지)
 -- v10 에서 올릴 때 자동으로 추가: mrs_report.ai_chat (AI 진단 의견 대화 기록)
 -- v9 에서 올릴 때 자동으로 추가: mrs_form, mrs_customer_form 테이블 (고객 점검양식), mrs_report.form_id
 -- MRS 테이블 참고용 DDL (MariaDB, 스키마 v9). install.php 와 첫 접속 시 자동으로 만들고/추가하므로 직접 실행할 필요는 없습니다.
@@ -11,7 +12,7 @@
 
 CREATE TABLE IF NOT EXISTS mrs_user (id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE, full_name VARCHAR(100), email VARCHAR(200), phone VARCHAR(50),
         title VARCHAR(50), password_hash VARCHAR(255) NOT NULL, role VARCHAR(20) NOT NULL DEFAULT 'engineer', permissions TEXT, is_active INT NOT NULL DEFAULT 1,
-        leader_id INT, dept_id INT, pw_due_at VARCHAR(19), must_change_pw INT NOT NULL DEFAULT 0, fail_count INT NOT NULL DEFAULT 0, locked_until VARCHAR(19), last_login_at VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        leader_id INT, dept_id INT, pw_due_at VARCHAR(19), sign_file VARCHAR(120), must_change_pw INT NOT NULL DEFAULT 0, fail_count INT NOT NULL DEFAULT 0, locked_until VARCHAR(19), last_login_at VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_customer (id INT AUTO_INCREMENT PRIMARY KEY, legacy_customer_id VARCHAR(64), name VARCHAR(200) NOT NULL, address VARCHAR(500), site VARCHAR(200),
         memo TEXT, created_at VARCHAR(19), updated_at VARCHAR(19), ai_off INT NOT NULL DEFAULT 0, inspect_cycle INT NOT NULL DEFAULT 0, contract_ended_at VARCHAR(19), contract_end_note VARCHAR(500), raw_purged_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

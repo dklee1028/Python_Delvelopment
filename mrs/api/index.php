@@ -95,6 +95,7 @@ function user_out($u) {
     return ['id' => (int)$u['id'], 'username' => $u['username'], 'full_name' => $u['full_name'] ?: '', 'email' => $u['email'] ?: '', 'phone' => $u['phone'] ?: '', 'title' => $u['title'] ?: '',
         'role' => $u['role'], 'role_label' => ROLE_LABELS[$u['role']] ?? $u['role'], 'permissions' => effective_perms($u), 'overrides' => (object)jd($u['permissions'], []),
         'is_active' => (bool)(int)$u['is_active'], 'must_change_pw' => (bool)(int)$u['must_change_pw'], 'last_login_at' => $u['last_login_at'],
+        'has_sign' => (bool)user_sign_path($u), 'sign_v' => user_sign_path($u) ? substr(md5((string)$u['sign_file']), 0, 8) : '',
         'dept_id' => empty($u['dept_id']) ? null : (int)$u['dept_id'], 'dept_name' => empty($u['dept_id']) ? '' : (string)val("SELECT name FROM mrs_dept WHERE id=?", [$u['dept_id']]),
 
         'assigned' => ['main' => (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]),
@@ -326,6 +327,27 @@ function can_manage_user($me, $tid) {
 /* 현황을 볼 수 있는 사용자: 관리자 = 전체(null), 팀장 = 본인+같은 부서, 그 외 = 본인 */
 function visible_user_ids($me) { if (is_admin_u($me)) return null; return is_leader_u($me) ? array_merge([(int)$me['id']], team_ids($me['id'])) : [(int)$me['id']]; }
 route('POST', 'users', function () use ($in) { user_save(null, $in); });
+/* 엔지니어 서명 이미지: 관리자(사용자 관리 권한) 또는 본인이 올리고 지웁니다. 양식의 서명 칸에서 '서명 이미지 넣기'를 켜면 보고서에 들어갑니다 */
+function sign_target($id) {
+    $me = need_login(); $u = one("SELECT * FROM mrs_user WHERE id=?", [$id]); if (!$u) fail('사용자를 찾을 수 없습니다.', 404);
+    if ((int)$me['id'] !== (int)$id && !in_array('user.manage', effective_perms($me), true)) fail('본인 서명만 바꿀 수 있습니다.', 403);
+    return $u;
+}
+route('POST', 'users/(\d+)/sign', function ($id) {
+    $u = sign_target($id); $rel = store_image(upload_list('file')[0] ?? null, 'signs', 'u' . (int)$id, 600, 240);
+    if ($old = user_sign_path($u)) @unlink($old);
+    upd('mrs_user', ['sign_file' => $rel, 'updated_at' => now()], $id); audit('user.sign', $u['username'], '서명 이미지 등록');
+    out(user_out(one("SELECT * FROM mrs_user WHERE id=?", [$id])));
+});
+route('DELETE', 'users/(\d+)/sign', function ($id) {
+    $u = sign_target($id); if ($old = user_sign_path($u)) @unlink($old);
+    upd('mrs_user', ['sign_file' => null, 'updated_at' => now()], $id); audit('user.sign', $u['username'], '서명 이미지 삭제');
+    out(user_out(one("SELECT * FROM mrs_user WHERE id=?", [$id])));
+});
+route('GET', 'users/(\d+)/sign', function ($id) {
+    need_login(); $p = user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$id])); if (!$p) fail('등록된 서명이 없습니다.', 404);
+    send_file($p, 'sign.' . pathinfo($p, PATHINFO_EXTENSION), substr($p, -4) === '.jpg' ? 'image/jpeg' : 'image/png', true);
+});
 route('PUT', 'users/(\d+)', function ($id) use ($in) { user_save((int)$id, $in); });
 route('DELETE', 'users/(\d+)', function ($id) use ($in) {
     $me = need('user.manage');
@@ -932,6 +954,7 @@ route('POST', 'forms/(\d+)/ai-edit', function ($id) use ($in) {
     // 바로 저장하지 않고 제안만 돌려줍니다. 화면에서 전/후를 비교하고 [적용]하면 PUT 으로 저장 (대화 기록에 남음)
     $base = is_array($in['spec'] ?? null) ? fb_clean($in['spec']) : fb_clean(jd($f['spec'], []));
     try { [$r, $model] = fb_ai_edit($base, $cmd, (string)$f['source_text'], $f['source_path'] ? data_dir() . '/' . $f['source_path'] : '', form_chat($f)); } catch (Throwable $e) { fail('AI 수정 실패: ' . $e->getMessage()); }
+    unset($r['spec']['company']); if (isset($base['company'])) $r['spec']['company'] = $base['company']; // 제출 회사·로고는 AI 가 바꾸지 않습니다
     audit('form.ai_edit', $f['name'], mb_substr($cmd, 0, 200));
     out($r + ['model' => $model, 'outline' => fb_outline($r['spec'])]);
 });
@@ -954,6 +977,15 @@ route('DELETE', 'forms/(\d+)', function ($id) {
     if ((int)val("SELECT COUNT(*) FROM mrs_report WHERE form_id=?", [$id])) upd('mrs_form', ['status' => 'deleted', 'updated_at' => now()], $id);
     else { if ($f['source_path']) @unlink(data_dir() . '/' . $f['source_path']); q("DELETE FROM mrs_form WHERE id=?", [$id]); }
     audit('form.delete', $f['name']); out(['ok' => true]);
+});
+/* 제출 회사 로고: 올리면 파일 이름을 돌려주고, 화면이 설계(spec.company.logo)에 넣어 저장합니다 */
+route('POST', 'forms/logo', function () {
+    need('template.manage'); $rel = store_image(upload_list('file')[0] ?? null, 'forms/logos', 'logo', 900, 300);
+    audit('form.logo', basename($rel)); out(['logo' => basename($rel)]);
+});
+route('GET', 'forms/logo/([\w\-]+\.(?:png|jpg))', function ($name) {
+    need_login(); $p = fb_logo_path($name); if (!$p) fail('로고 파일이 없습니다.', 404);
+    send_file($p, $name, substr($p, -4) === '.jpg' ? 'image/jpeg' : 'image/png', true);
 });
 route('GET', 'forms/(\d+)/source', function ($id) { need('report.view'); $f = form_get($id); if (!$f['source_path']) fail('원본 파일이 없습니다.', 404); send_file(data_dir() . '/' . $f['source_path'], $f['source_name'] ?: 'form'); });
 /* 미리보기: 예시 보고서 내용으로 PPT·엑셀·PDF 를 만들어 바로 내려받기 (저장 전 설계는 POST 로 보내 미리 볼 수 있음) */

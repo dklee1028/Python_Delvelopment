@@ -12,7 +12,8 @@
      visual    { title, items:[키...], labels:{키:이름} }   육안 점검 결과 (장비별 열)
      findings  { title, columns:[5개] }                    진단 결과 (장비·등급·구분·내용·권고)
      text      { title, text }                            글 상자 (예: {{diagnosis}})
-     signature { title, labels:{company,contact,engineer,customer} }  확인·서명
+     signature { title, labels:{company,contact,engineer,customer}, engineer_sign:true|false }  확인·서명 (engineer_sign = 엔지니어 서명 이미지 넣기)
+   company { mode:'self'|'other', name, address, tel, email, logo }  이 양식을 제출하는 회사 (self = 설정의 자사 정보)
      page_break {}                                        다음 장(PPT)·다음 쪽(PDF)에서 시작 */
 
 const FB_TYPES = ['heading', 'kv', 'table', 'visual', 'findings', 'text', 'signature', 'page_break'];
@@ -50,10 +51,15 @@ function fb_clean($spec) {
             $lb = []; foreach ((array)($s['labels'] ?? []) as $k => $v) if (in_array($k, $vk, true) && fb_str($v, 60) !== '') $lb[$k] = fb_str($v, 60); if ($lb) $x['labels'] = $lb;
         } elseif ($t === 'findings') { $c = fb_row($s['columns'] ?? [], 5); if (count($c) === 5) $x['columns'] = $c; }
         elseif ($t === 'text') { $x['text'] = fb_str($s['text'] ?? '', 4000); }
-        elseif ($t === 'signature') { $lb = []; foreach (['company', 'contact', 'engineer', 'customer'] as $k) if (fb_str($s['labels'][$k] ?? '', 30) !== '') $lb[$k] = fb_str($s['labels'][$k], 30); if ($lb) $x['labels'] = $lb; }
+        elseif ($t === 'signature') { if (!empty($s['engineer_sign'])) $x['engineer_sign'] = true; $lb = []; foreach (['company', 'contact', 'engineer', 'customer'] as $k) if (fb_str($s['labels'][$k] ?? '', 30) !== '') $lb[$k] = fb_str($s['labels'][$k], 30); if ($lb) $x['labels'] = $lb; }
         $o['sections'][] = $x;
     }
     if (!$o['sections']) $o['sections'] = fb_default_spec()['sections'];
+    $c = (array)($spec['company'] ?? []);
+    if (($c['mode'] ?? '') === 'other' && fb_str($c['name'] ?? '', 100) !== '') {
+        $o['company'] = ['mode' => 'other', 'name' => fb_str($c['name'], 100), 'address' => fb_str($c['address'] ?? '', 200), 'tel' => fb_str($c['tel'] ?? '', 50), 'email' => fb_str($c['email'] ?? '', 120)];
+        if (preg_match('#^[\w\-]+\.(png|jpg)$#', (string)($c['logo'] ?? ''))) $o['company']['logo'] = $c['logo'];
+    }
     return $o;
 }
 function fb_default_spec($title = '정기점검 보고서') {
@@ -71,6 +77,18 @@ function fb_default_spec($title = '정기점검 보고서') {
 }
 
 /* ---------- 값 채우기 ---------- */
+/* 양식에 지정한 제출 회사로 보고서 내용의 회사 정보를 바꿉니다 (세 형식 공통) */
+function fb_logo_path($name) { if (!preg_match('#^[\w\-]+\.(png|jpg)$#', (string)$name)) return null; $p = data_dir() . '/forms/logos/' . $name; return is_file($p) ? $p : null; }
+function fb_ctx($spec, $ctx) {
+    if (isset($ctx['brand'])) return $ctx;
+    $c = $spec['company'] ?? null; $ctx['brand'] = null;
+    if ($c && ($c['mode'] ?? '') === 'other') {
+        $e = $ctx['engineer'];
+        $ctx['company'] = ['name' => $c['name'], 'address' => $c['address'] ?? '', 'tel' => ($c['tel'] ?? '') ?: ($e['phone'] ?? ''), 'email' => ($c['email'] ?? '') ?: ($e['email'] ?? '')];
+        $ctx['brand'] = ['name' => $c['name'], 'logo' => fb_logo_path($c['logo'] ?? '')];
+    }
+    return $ctx;
+}
 function fb_values($ctx) {
     $v = tpl_values($ctx);
     $v['today'] = today(); $v['findings_count'] = (string)array_sum(array_map(function ($e) { return count($e['analysis']['findings'] ?? []); }, $ctx['equipments']));
@@ -133,9 +151,11 @@ function fb_blocks($spec, $ctx) {
         if ($t === 'signature') {
             $L = ($s['labels'] ?? []) + ['company' => '회사명', 'contact' => '연락처', 'engineer' => '점검자', 'customer' => '고객 확인'];
             $e = $ctx['engineer']; $c = $ctx['company'];
-            $rows = [[$L['company'], $c['name'] ?: '-', $L['contact'], trim(($e['phone'] ?: ($c['tel'] ?? '')) . ($e['email'] ? '  ' . $e['email'] : '')) ?: '-'],
-                [$L['engineer'], trim($e['name'] . ' ' . ($e['title'] ?? '')) . ' (서명)', $L['customer'], sign_cell(customer_signer($ctx))]];
-            $out[] = ['t' => 'table', 'title' => $title, 'rows' => $rows, 'o' => ['header' => false, 'col_w' => [1.2, 3.0, 1.2, 2.6], 'label_cols' => [0, 2], 'status' => [], 'align' => ['c', 'l', 'c', 'l'], 'sign' => true]];
+            $img = !empty($s['engineer_sign']) ? ($e['sign'] ?? null) : null; $en = trim($e['name'] . ' ' . ($e['title'] ?? ''));
+            $tel = ($ctx['brand'] ?? null) ? ($c['tel'] ?? '') : ($e['phone'] ?: ($c['tel'] ?? '')); $mail = ($ctx['brand'] ?? null) ? ($c['email'] ?? '') : $e['email'];
+            $rows = [[$L['company'], $c['name'] ?: '-', $L['contact'], trim($tel . ($mail ? '  ' . $mail : '')) ?: '-'],
+                [$L['engineer'], $img ? ['v' => $en ?: '-', 'align' => 'l'] : $en . ' (서명)', $L['customer'], sign_cell(customer_signer($ctx))]];
+            $out[] = ['t' => 'table', 'title' => $title, 'rows' => $rows, 'o' => ['header' => false, 'col_w' => [1.2, 3.0, 1.2, 2.6], 'label_cols' => [0, 2], 'status' => [], 'align' => ['c', 'l', 'c', 'l'], 'sign' => true, 'sign_img' => $img]];
         }
     }
     return $out;
@@ -150,16 +170,17 @@ function fb_cell_v($c) { return is_array($c) ? (string)($c['v'] ?? '') : (string
 
 /* ---------- PPT (16:9) ---------- */
 function fb_build_pptx($spec, $ctx, $path) {
+    $ctx = fb_ctx($spec, $ctx); $brand = $ctx['brand'];
     $sw = WIDE_W; $sh = WIDE_H; $L = cm(1.2); $W = $sw - 2 * $L; $bottom = $sh - cm(1.35); $acc = fb_accent($spec);
     $prs = new Pptx($sw, $sh); $slides = []; $s = null; $y = 0; $size = 9;
     $title = $spec['title']; $sub = trim($ctx['customer']['name'] . '  ·  ' . $ctx['report']['date'] . '  ·  No. ' . $ctx['report']['no']);
-    $new = function ($first = false) use (&$s, &$y, &$slides, $prs, $sw, $L, $W, $acc, $title, $sub, $spec) {
+    $new = function ($first = false) use (&$s, &$y, &$slides, $prs, $sw, $L, $W, $acc, $title, $sub, $spec, $brand) {
         $s = $prs->slide(); $slides[] = $s;
         if ($first) {
             k_rect($s, 0, 0, $sw, cm(3.1), C_LIGHT); k_rect($s, 0, cm(3.1), $sw, cm(0.06), C_SKY); k_rect($s, $L, cm(0.75), cm(0.16), cm(1.6), $acc);
             k_text($s, $L + cm(0.45), cm(0.6), $W - cm(6), cm(1.1), $title, 22, true, C_NAVY, 'l', 'm', 1.0);
             k_text($s, $L + cm(0.45), cm(1.7), $W - cm(6), cm(0.7), trim(($spec['subtitle'] ? $spec['subtitle'] . '  ·  ' : '') . $sub), 10, false, C_GREY, 'l', 'm', 1.0);
-            k_logo($s, $sw - $L - cm(3.2), cm(1.5), cm(3.2), 'color');
+            if ($brand) k_brand($s, $sw - $L - cm(4.2), cm(1.5), cm(4.2), cm(1.3), $brand, 'r', 12); else k_logo($s, $sw - $L - cm(3.2), cm(1.5), cm(3.2), 'color');
             $y = cm(3.7);
         } else {
             k_rect($s, $L, cm(0.55), cm(0.12), cm(0.6), $acc);
@@ -197,10 +218,12 @@ function fb_build_pptx($spec, $ctx, $path) {
         // 표: 슬라이드를 넘으면 행을 나눠 다음 장에 머리줄과 함께 이어 그립니다
         $o = $b['o']; $rows = $b['rows']; $hd = $o['header'] ? array_shift($rows) : null; $n = count($b['rows'][0]);
         $cw = $o['col_w'] ?? array_fill(0, $n, 1); $tot = array_sum($cw); $widths = array_map(function ($v) use ($W, $tot) { return (int)($W * $v / $tot); }, $cw);
-        $rh = function ($r) use ($widths, $size) { $h = cm(0.62); foreach ($r as $i => $c) $h = max($h, row_need(fb_cell_v($c), $widths[$i] ?? $widths[0], $size)); return $h; };
+        $sgi = $o['sign_img'] ?? null; $minh = $sgi ? cm(1.4) : cm(0.62);
+        $rh = function ($r) use ($widths, $size, $minh) { $h = $minh; foreach ($r as $i => $c) $h = max($h, row_need(fb_cell_v($c), $widths[$i] ?? $widths[0], $size)); return $h; };
         $hh = $hd ? $rh($hd) : 0; $first = true;
         $st = $o['status']; $tint = function ($ri, $c, $v) use ($st) { if (!in_array($c, $st, true)) return null; $t = fb_tone($v); return $t ? STATUS_COLOR[$t] : null; };
-        $opt = ['col_w' => $cw, 'header' => (bool)$hd, 'size' => $size, 'label_cols' => $o['label_cols'], 'align' => $o['align'] ?? array_fill(0, $n, 'c'), 'tint' => $tint];
+        $opt = ['col_w' => $cw, 'header' => (bool)$hd, 'size' => $size, 'label_cols' => $o['label_cols'], 'align' => $o['align'] ?? array_fill(0, $n, 'c'), 'tint' => $tint, 'row_h' => $minh];
+        if ($sgi && $y + ($b['title'] ? cm(0.8) : 0) + array_sum(array_map($rh, $rows)) > $bottom) $new(); // 서명 표는 나누지 않습니다
         while ($rows || ($first && !$hd && !$rows)) {
             $tt = $first && $b['title'] ? cm(0.8) : 0;
             $avail = $bottom - $y - $tt - $hh;
@@ -208,17 +231,24 @@ function fb_build_pptx($spec, $ctx, $path) {
             foreach ($rows as $r) { $h = $rh($r); if ($take && $used + $h > $avail) break; if (!$take && $h > $avail && $y > cm(4)) break; $take[] = $r; $used += $h; }
             if (!$take) { $new(); continue; }
             if ($tt) $head($b['title']); $first = false;
-            $y = k_table($s, $L, $y, $W, $hd ? array_merge([$hd], $take) : $take, $opt) + cm(0.35);
+            $y = k_table($s, $L, $y, $W, $hd ? array_merge([$hd], $take) : $take, $opt);
+            if ($sgi && count($take) === 2 && ($sz = @getimagesize($sgi))) { // 점검자 칸 오른쪽에 서명 그림
+                $kw = array_map(function ($v) use ($W, $tot) { return (int)($W * $v / $tot); }, $cw); $h1 = $rh($take[1]);
+                $bw = (int)($kw[1] * 0.45); $bh = $h1 - cm(0.2); $k = min($bw / $sz[0], $bh / $sz[1]); $ih = (int)($sz[1] * $k); $iw = (int)($sz[0] * $k);
+                k_image($s, $sgi, $L + $kw[0] + $kw[1] - $iw - cm(0.3), $y - $h1 + intdiv($h1 - $ih, 2), $ih);
+            }
+            $y += cm(0.35);
             $rows = array_slice($rows, count($take));
             if ($rows) $new();
         }
     }
-    $tot = count($slides); foreach ($slides as $i => $sl) k_footer($sl, $sw, $sh, $ctx['company'], $i + 1, $tot);
+    $tot = count($slides); foreach ($slides as $i => $sl) k_footer($sl, $sw, $sh, $ctx['company'], $i + 1, $tot, $brand);
     $prs->save($path);
 }
 
 /* ---------- 엑셀 (한 시트, 8칸 격자에 표를 맞춰 합침) ---------- */
 function fb_build_xlsx($spec, $ctx, $path) {
+    $ctx = fb_ctx($spec, $ctx);
     $x = new Xlsx(); $x->title = $spec['title']; $ws = $x->sheet(mb_substr($spec['title'], 0, 28) ?: '보고서'); $acc = fb_accent($spec);
     $blocks = fb_blocks($spec, $ctx);
     $wc = 8; foreach ($blocks as $b) if ($b['t'] === 'table') $wc = max($wc, min(12, count($b['rows'][0])));
@@ -227,6 +257,9 @@ function fb_build_xlsx($spec, $ctx, $path) {
     for ($r = 1; $r <= 2; $r++) for ($c = 1; $c <= $wc; $c++) $ws->set($r, $c, null, $x->st->get(['fill' => C_LIGHT]));
     $ws->set(1, 1, $spec['title'], $x->st->get(['size' => 18, 'bold' => true, 'color' => C_NAVY, 'fill' => C_LIGHT, 'indent' => 1]));
     $ws->set(2, 1, trim(($spec['subtitle'] ? $spec['subtitle'] . '  ·  ' : '') . $ctx['customer']['name'] . '  ·  ' . $ctx['report']['date'] . '  ·  No. ' . $ctx['report']['no']), $x->st->get(['size' => 9, 'color' => C_GREY, 'fill' => C_LIGHT, 'indent' => 1]));
+    if ($ctx['brand']) { if ($ctx['brand']['logo']) $ws->images[] = [$ctx['brand']['logo'], max(1, $wc - 1), 1, 34, 0, 6]; else $ws->set(1, $wc, $ctx['brand']['name'], $x->st->get(['size' => 12, 'bold' => true, 'color' => C_NAVY, 'fill' => C_LIGHT, 'h' => 'right'])); }
+    else $ws->images[] = [__DIR__ . '/../../assets/img/logo_color.png', max(1, $wc - 1), 1, 18, 0, 14];
+    if ($ctx['brand'] && !$ctx['brand']['logo']) { $ws->merges[0] = 'A1:' . col_letter($wc - 1) . '1'; }
     $ws->heights[1] = 36; $ws->heights[2] = 20; for ($c = 1; $c <= $wc; $c++) $ws->set(3, $c, null, $x->st->get(['fill' => $acc])); $ws->heights[3] = 2;
     $r = 5;
     $sec = function ($t, $size = 11) use ($x, $ws, &$r, $acc) { $ws->set($r, 1, '▌ ' . $t, $x->st->get(['size' => $size, 'bold' => true, 'color' => $size > 11 ? $acc : C_NAVY])); $ws->heights[$r] = $size > 11 ? 26 : 21; $r++; };
@@ -257,6 +290,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
                 if (!$head && in_array($j, $o['status'], true) && ($t = fb_tone($v))) { $stx['color'] = STATUS_COLOR[$t]; $stx['bold'] = true; }
                 $sid = $x->st->get($stx);
                 for ($k = 0; $k < $sp; $k++) $ws->set($r, $col + $k, $k ? null : $v, $sid);
+                if ($i === 1 && $j === 1 && !empty($o['sign_img'])) { $ws->images[] = [$o['sign_img'], $col + max(0, $sp - 1), $r, 40, 0, 4]; $hmax = max($hmax, 3); }
                 if ($sp > 1) $ws->merges[] = col_letter($col) . $r . ':' . col_letter($col + $sp - 1) . $r;
                 $lines = 0; foreach (explode("\n", $v) as $ln) $lines += max(1, (int)ceil(text_pt($ln, 1) / max(4, $sp * 6.2)));
                 $hmax = max($hmax, $lines); $col += $sp;
@@ -272,11 +306,16 @@ function fb_build_xlsx($spec, $ctx, $path) {
 /* ---------- PDF (A4 세로, 쪽이 넘치면 이어서) ---------- */
 class FormFlow extends PdfFlow {
     public $acc = C_BLUE;
+    function page($cover = false) {
+        $b = $this->ctx['brand'] ?? null;
+        if ($b && $b['logo'] && $cover) { $n = $this->ctx['company']['name']; $this->ctx['company']['name'] = ' '; parent::page($cover); $this->ctx['company']['name'] = $n; $this->pdf->imageFit($b['logo'], $this->m + $this->W - 130, 18, 130, 28, 'r'); return; }
+        parent::page($cover);
+    }
     function section($t) { $this->need(90); $p = $this->pdf; $p->rect($this->m, $this->y + 1, 2.5, 11, $this->acc); $p->text($this->m + 8, $this->y, $t, 10.5, true, C_NAVY); $this->y += 18; }
     function heading($t) { $this->need(110); $p = $this->pdf; $this->y += 4; $p->text($this->m, $this->y, $t, 13, true, $this->acc); $this->y += 19; $p->line($this->m, $this->y, $this->m + $this->W, $this->y, $this->acc, 0.8); $this->y += 10; }
 }
 function fb_build_pdf($spec, $ctx, $path) {
-    $c2 = $ctx; $c2['report']['type_label'] = $spec['title']; $c2['report']['variant_label'] = ''; $c2['plan_title'] = $spec['title'];
+    $ctx = fb_ctx($spec, $ctx); $c2 = $ctx; $c2['report']['type_label'] = $spec['title']; $c2['report']['variant_label'] = ''; $c2['plan_title'] = $spec['title'];
     $F = new FormFlow($c2); $F->acc = fb_accent($spec); $F->page(true);
     if ($spec['subtitle']) { $F->pdf->text($F->m, $F->y - 8, $spec['subtitle'], 8.5, false, C_GREY_T); $F->gap(8); }
     foreach (fb_blocks($spec, $ctx) as $b) {
@@ -286,7 +325,10 @@ function fb_build_pdf($spec, $ctx, $path) {
         if ($b['t'] === 'text') { $F->para($b['text'], 9, C_INK, ['fill' => C_PALE, 'bar' => $F->acc]); continue; }
         $o = $b['o']; $st = $o['status'];
         $tint = function ($r, $c, $v) use ($st) { if (!in_array($c, $st, true)) return null; $t = fb_tone($v); return $t ? STATUS_TEXT_COLOR[$t] : null; };
-        $F->table($b['rows'], ['col_w' => $o['col_w'] ?? null, 'header' => $o['header'], 'size' => 8.5, 'label_cols' => $o['label_cols'], 'align' => $o['align'] ?? [], 'tint' => $tint]);
+        $rows = $b['rows']; $sgi = $o['sign_img'] ?? null; $lh = 8.5 * 1.45;
+        if ($sgi) { $rows[1][1]["v"] .= "\n \n "; $F->need(5 * $lh + 30); } // 서명 칸은 3줄 높이로
+        $F->table($rows, ['col_w' => $o['col_w'] ?? null, 'header' => $o['header'], 'size' => 8.5, 'label_cols' => $o['label_cols'], 'align' => $o['align'] ?? [], 'tint' => $tint]);
+        if ($sgi) { $cw = $o['col_w']; $t = array_sum($cw); $w0 = $F->W * $cw[0] / $t; $w1 = $F->W * $cw[1] / $t; $h1 = 3 * $lh + 7; $F->pdf->imageFit($sgi, $F->m + $w0 + $w1 * 0.5, $F->y - 10 - $h1 + 3, $w1 * 0.5 - 6, $h1 - 6, 'r'); }
     }
     $F->footers(); file_put_contents($path, $F->pdf->output());
 }
@@ -310,8 +352,8 @@ function fb_sample_ctx() {
     return ['customer' => ['name' => '예시 고객사', 'address' => '서울시 중구 예시로 1', 'site' => '본사 전산실', 'contact_name' => '홍길동', 'contact_position' => '과장', 'contact_phone' => '02-000-0000', 'contact_email' => 'it@example.com'],
         'report' => ['id' => 0, 'no' => 'MRS-예시-001', 'type' => 'regular', 'type_label' => '정기점검 보고서', 'subtype_label' => '', 'title' => '예시 고객사 정기점검 보고서', 'date' => today(), 'variant' => '', 'variant_label' => '',
             'overall_status' => 'warning', 'overall_label' => STATUS_LONG['warning'], 'service_codes' => ['PM'], 'sections' => [], 'service' => []],
-        'company' => ['name' => conf('company_name') ?: 'DATANEX', 'address' => conf('company_address') ?: '', 'tel' => '02-000-0000', 'email' => 'engineer@example.com'],
-        'engineer' => ['name' => '김엔지', 'title' => '책임', 'phone' => '010-0000-0000', 'email' => 'engineer@example.com'],
+        'company' => ['name' => conf('company_name') ?: 'DATANEX', 'address' => conf('company_address') ?: '', 'tel' => '02-000-0000', 'email' => 'engineer@example.com', 'sign' => (function_exists('me') && ($u = me())) ? user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$u['id']])) : null], // 미리보기는 지금 사용자의 서명
+        'engineer' => ['name' => '김엔지', 'title' => '책임', 'phone' => '010-0000-0000', 'email' => 'engineer@example.com', 'sign' => (function_exists('me') && ($u = me())) ? user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$u['id']])) : null], // 미리보기는 지금 사용자의 서명
         'equipments' => [$mk(1, 'AFF A300', '7219XXXXXX01', 'warning', [['severity' => 'warning', 'category' => '하드웨어', 'title' => 'PSU 2 경고', 'detail' => '전원 공급 장치 2번 입력 전압 낮음', 'recommendation' => '전원 케이블·PDU 점검']]),
             $mk(2, 'AFF A300', '7219XXXXXX02', 'normal', [])],
         'diagnosis' => "1. 전체 시스템은 정상 운영 중입니다.\n2. System 1 의 PSU 2 경고는 전원 케이블 점검을 권장합니다.", 'final_comment' => '다음 정기점검 때 PSU 상태를 다시 확인하겠습니다.',
@@ -381,7 +423,7 @@ function fb_schema_help() {
         . '- {"type":"visual","title":"육안 점검","items":["' . implode('","', array_column(VISUAL_ITEMS, 0)) . '" 중 필요한 것],"labels":{"psu":"양식에 적힌 이름"}}  장비별 정상/비정상 표' . "\n"
         . '- {"type":"findings","title":"..","columns":["장비","등급","구분","진단 내용","권고 조치"]}  MRS 진단 결과 표 (자동)' . "\n"
         . '- {"type":"text","title":"..","text":"{{diagnosis}} 같은 글"}  글 상자' . "\n"
-        . '- {"type":"signature","title":"..","labels":{"company":"회사명","contact":"연락처","engineer":"점검자","customer":"고객 확인"}}  서명 칸 (엔지니어·고객 이름 자동)' . "\n"
+        . '- {"type":"signature","title":"..","labels":{"company":"회사명","contact":"연락처","engineer":"점검자","customer":"고객 확인"},"engineer_sign":true}  서명 칸 (엔지니어·고객 이름 자동, engineer_sign 이 true 면 엔지니어 서명 그림. 이미 있는 값은 그대로 둡니다)' . "\n"
         . '- {"type":"page_break"}  다음 장에서 시작' . "\n"
         . "보고서 전체 치환자:\n" . implode("\n", $ph) . "\n장비별 치환자 (table 의 repeat:\"equipment\" row 안에서):\n" . implode("\n", $eq);
 }

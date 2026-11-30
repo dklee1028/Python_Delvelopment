@@ -79,9 +79,32 @@ function cmd_check_rows($p, $type) {
     }
     return $rows;
 }
+/* 등록된 서명 이미지 파일 경로 (없으면 null) */
+function user_sign_path($u) {
+    $f = (string)($u['sign_file'] ?? ''); if (!preg_match('#^signs/[\w.\-]+\.(png|jpg)$#', $f)) return null;
+    $p = data_dir() . '/' . $f; return is_file($p) ? $p : null;
+}
+/* 올린 그림을 확인하고 (가능하면 GD 로) 크기를 줄여 PNG 로 저장합니다. 돌려주는 값: data 아래 상대 경로 */
+function store_image($f, $sub, $stem, $maxW = 800, $maxH = 400) {
+    if (!$f || $f['error'] !== UPLOAD_ERR_OK) fail($f ? upload_err($f['error']) : '그림 파일을 골라 주세요.');
+    if ($f['size'] > 5 * 1024 * 1024) fail('그림 파일은 5MB 까지 올릴 수 있습니다.');
+    $sz = @getimagesize($f['tmp_name']); $ok = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
+    if (!$sz || !isset($ok[$sz[2]])) fail('PNG·JPG 그림 파일만 올릴 수 있습니다.');
+    $dir = data_dir() . "/$sub"; protect_dir($dir); $name = $stem . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(3));
+    if (function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring(file_get_contents($f['tmp_name'])))) {
+        $w = imagesx($im); $h = imagesy($im); $k = min(1, $maxW / $w, $maxH / $h); $nw = max(1, (int)round($w * $k)); $nh = max(1, (int)round($h * $k));
+        $out = imagecreatetruecolor($nw, $nh); imagealphablending($out, false); imagesavealpha($out, true);
+        imagefill($out, 0, 0, imagecolorallocatealpha($out, 255, 255, 255, 127));
+        imagecopyresampled($out, $im, 0, 0, 0, 0, $nw, $nh, $w, $h); imagepng($out, "$dir/$name.png", 6); imagedestroy($im); imagedestroy($out);
+        return "$sub/$name.png";
+    }
+    if (!in_array($sz[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG], true)) fail('이 서버에서는 PNG·JPG 그림만 올릴 수 있습니다.');
+    $ext = $ok[$sz[2]]; if (!move_uploaded_file($f['tmp_name'], "$dir/$name.$ext") && !rename($f['tmp_name'], "$dir/$name.$ext")) fail('그림을 저장할 수 없습니다.', 500);
+    return "$sub/$name.$ext";
+}
 function engineer_of($r) {
-    $u = $r['engineer_id'] ? one("SELECT full_name, title, phone, email FROM mrs_user WHERE id=?", [$r['engineer_id']]) : null;
-    return ['name' => $u['full_name'] ?? '', 'title' => $u['title'] ?? '', 'phone' => $u['phone'] ?? '', 'email' => $u['email'] ?? ''];
+    $u = $r['engineer_id'] ? one("SELECT full_name, title, phone, email, sign_file FROM mrs_user WHERE id=?", [$r['engineer_id']]) : null;
+    return ['name' => $u['full_name'] ?? '', 'title' => $u['title'] ?? '', 'phone' => $u['phone'] ?? '', 'email' => $u['email'] ?? '', 'sign' => user_sign_path($u)];
 }
 function build_context($r) {
     $r = one("SELECT * FROM mrs_report WHERE id=?", [$r['id']]);

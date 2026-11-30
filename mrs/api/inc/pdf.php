@@ -84,9 +84,28 @@ class TtfFont {
 }
 
 class Pdf {
-    public $W, $H, $pages = [], $p = -1; private $fonts = [], $cur = ['R', 10];
+    public $W, $H, $pages = [], $p = -1; private $fonts = [], $cur = ['R', 10], $imgs = [];
     function __construct($landscape = false) { [$this->W, $this->H] = $landscape ? [842, 595] : [595, 842];
         $dir = dirname(__DIR__) . '/fonts/'; $this->fonts = ['R' => new TtfFont($dir . 'NanumSquareR.ttf'), 'B' => new TtfFont($dir . 'NanumSquareB.ttf')]; }
+    /* 그림(로고·서명): 투명 배경은 흰색으로 채워 JPEG 로 넣습니다. GD 가 없으면 JPG 파일만 넣습니다 */
+    function image($path, $x, $y, $w, $h) {
+        if (!isset($this->imgs[$path])) {
+            $sz = @getimagesize($path); if (!$sz) return false; $data = null;
+            if (function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring(file_get_contents($path)))) {
+                $bg = imagecreatetruecolor($sz[0], $sz[1]); imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255)); imagecopy($bg, $im, 0, 0, 0, 0, $sz[0], $sz[1]);
+                ob_start(); imagejpeg($bg, null, 92); $data = ob_get_clean(); imagedestroy($im); imagedestroy($bg);
+            } elseif ($sz[2] === IMAGETYPE_JPEG) $data = file_get_contents($path);
+            if ($data === null) return false;
+            $this->imgs[$path] = ['n' => 'Im' . (count($this->imgs) + 1), 'd' => $data, 'w' => $sz[0], 'h' => $sz[1], 'gray' => ($sz['channels'] ?? 3) === 1 && $sz[2] === IMAGETYPE_JPEG];
+        }
+        $this->o(sprintf('q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q', $w, $h, $x, $this->Y($y + $h), $this->imgs[$path]['n'])); return true;
+    }
+    /* 상자 안에 비율을 지켜 맞춰 넣기 (align: l/c/r) */
+    function imageFit($path, $x, $y, $w, $h, $align = 'c') {
+        $sz = @getimagesize($path); if (!$sz) return false; $k = min($w / $sz[0], $h / $sz[1]); $iw = $sz[0] * $k; $ih = $sz[1] * $k;
+        $ix = $align === 'l' ? $x : ($align === 'r' ? $x + $w - $iw : $x + ($w - $iw) / 2);
+        return $this->image($path, $ix, $y + ($h - $ih) / 2, $iw, $ih);
+    }
     function addPage() { $this->pages[] = ''; $this->p = count($this->pages) - 1; return $this->p; }
     private function o($s) { $this->pages[$this->p] .= $s . "\n"; }
     private static function rgb($hex) { $hex = ltrim($hex, '#'); return sprintf('%.3F %.3F %.3F', hexdec(substr($hex, 0, 2)) / 255, hexdec(substr($hex, 2, 2)) / 255, hexdec(substr($hex, 4, 2)) / 255); }
@@ -155,7 +174,8 @@ class Pdf {
             $tu = $add("<< /Length " . strlen($cz) . " /Filter /FlateDecode >>\nstream\n$cz\nendstream");
             $fontIds[$k] = $add("<< /Type /Font /Subtype /Type0 /BaseFont /{$tag}+{$f->name} /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $tu 0 R >>");
         }
-        $res = "<< /Font << /FR {$fontIds['R']} 0 R /FB {$fontIds['B']} 0 R >> >>"; $kids = [];
+        $xo = ''; foreach ($this->imgs as $im) { $id = $add("<< /Type /XObject /Subtype /Image /Width {$im['w']} /Height {$im['h']} /ColorSpace /" . ($im['gray'] ? 'DeviceGray' : 'DeviceRGB') . " /BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($im['d']) . " >>\nstream\n{$im['d']}\nendstream"); $xo .= "/{$im['n']} $id 0 R "; }
+        $res = "<< /Font << /FR {$fontIds['R']} 0 R /FB {$fontIds['B']} 0 R >>" . ($xo ? " /XObject << $xo>>" : '') . " >>"; $kids = [];
         foreach ($this->pages as $c) {
             $z = gzcompress($c, 6); $cs = $add("<< /Length " . strlen($z) . " /Filter /FlateDecode >>\nstream\n$z\nendstream");
             $kids[] = $add("<< /Type /Page /Parent $pagesId 0 R /MediaBox [0 0 {$this->W} {$this->H}] /Resources $res /Contents $cs 0 R >>");
