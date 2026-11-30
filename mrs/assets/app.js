@@ -1164,7 +1164,7 @@ async function delCustomer(c) {
 async function legacyDialog(onDone) {
   const m = modal(`<h3>🔗 PMS 고객 불러오기</h3><p class="small muted">PMS 고객 테이블을 읽기 전용으로 불러옵니다. <b>정 담당으로 연결</b>을 누르면 내가 정 담당이 되고, <b>연결만</b>을 누르면 MRS에 등록만 합니다(나에게는 부 사이트). PMS 쪽 데이터는 바꾸지 않습니다.</p>
     <div class="row"><input type="search" id="lq" placeholder="고객명·코드·주소로 거르기"><label class="small row" style="gap:6px;white-space:nowrap"><input type="checkbox" id="lonly"> 미연결만</label><button class="btn" id="lsync" title="연결된 고객명·주소를 PMS 기준으로 갱신">동기화</button></div>
-    <div class="small muted" id="lcnt" style="margin-top:8px"></div><div id="lr" style="margin-top:8px;max-height:56vh;overflow:auto"></div>
+    <div class="small muted" id="lcnt" style="margin-top:8px"></div><div id="lr" class="lg-list" style="margin-top:8px;height:56vh;overflow:auto"></div>
     <div class="actions"><button class="btn" data-close>닫기</button></div>`, "wide");
   const r = await api("legacy/customers");
   if (!r.enabled) { $("#lr", m).innerHTML = '<div class="missing">PMS 고객 테이블을 찾지 못했습니다. [시스템 설정] → 기존 고객 DB 연동에서 테이블 이름을 확인하세요.</div>'; return; }
@@ -1173,9 +1173,9 @@ async function legacyDialog(onDone) {
     const q = $("#lq", m).value.trim(), only = $("#lonly", m).checked;
     const list = r.items.filter((x) => (!q || x.name.includes(q) || (x.code || "").includes(q) || (x.address || "").includes(q)) && (!only || !x.mrs_customer_id));
     $("#lcnt", m).textContent = `PMS 고객 ${r.total}곳 중 ${list.length}곳 표시 · 연결됨 ${r.items.filter((x) => x.mrs_customer_id).length}곳`;
-    $("#lr", m).innerHTML = `<table class="t"><thead><tr><th>코드</th><th>고객명</th><th>주소</th><th>정 담당</th><th></th></tr></thead><tbody>${list.map((x) => `<tr><td class="mono small">${esc(x.code || x.id)}</td><td><b>${esc(x.name)}</b></td><td class="small">${esc(x.address)}</td>
+    $("#lr", m).innerHTML = `<table class="t lg-tbl"><colgroup><col style="width:9%"><col style="width:22%"><col style="width:25%"><col style="width:11%"><col style="width:33%"></colgroup><thead><tr><th>코드</th><th>고객명</th><th>주소</th><th>정 담당</th><th></th></tr></thead><tbody>${list.map((x) => `<tr><td class="mono small">${esc(x.code || x.id)}</td><td><b>${esc(x.name)}</b></td><td class="small">${esc(x.address)}</td>
       <td class="small">${x.mrs_customer_id ? esc(x.main_name || "미지정") : '<span class="muted">-</span>'}</td>
-      <td style="white-space:nowrap"><button class="btn sm primary" data-link="${esc(x.id)}" data-k="main">정 담당으로 연결</button><button class="btn sm" data-link="${esc(x.id)}" data-k="">연결만</button>${x.mrs_customer_id ? `<a class="btn sm ghost" href="#/customers/${x.mrs_customer_id}">열기</a>${can("customer.edit") ? `<button class="btn sm danger" data-unlink="${x.mrs_customer_id}" data-nm="${esc(x.name)}">MRS에서 삭제</button>` : ""}` : ""}</td></tr>`).join("")}</tbody></table>`;
+      <td><div class="row" style="gap:4px;flex-wrap:wrap"><button class="btn sm primary" data-link="${esc(x.id)}" data-k="main">정 담당으로 연결</button><button class="btn sm" data-link="${esc(x.id)}" data-k="">연결만</button>${x.mrs_customer_id ? `<a class="btn sm ghost" href="#/customers/${x.mrs_customer_id}">열기</a>${can("customer.edit") ? `<button class="btn sm danger" data-unlink="${x.mrs_customer_id}" data-nm="${esc(x.name)}">MRS에서 삭제</button>` : ""}` : ""}</div></td></tr>`).join("") || `<tr><td colspan="5" class="empty">${q ? `'${esc(q)}' 검색 결과가 없습니다.` : "표시할 고객이 없습니다."}</td></tr>`}</tbody></table>`;
     $$("[data-unlink]", m).forEach((b) => b.onclick = async () => {
       if (!(await delCustomer({ id: +b.dataset.unlink, name: b.dataset.nm, linked: true }))) return;
       r.items.forEach((x) => { if (x.mrs_customer_id === +b.dataset.unlink) { x.mrs_customer_id = null; x.main_name = ""; } }); changed = true; draw();
