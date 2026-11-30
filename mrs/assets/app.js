@@ -1326,11 +1326,12 @@ async function pageLogs(v, cid) {
     const shown = logs.filter((l) => S.logTab === "all" || (S.logTab === "past") === l.past);
     const byMon = {}; shown.forEach((l) => (byMon[l.collected_at.slice(0, 7)] = byMon[l.collected_at.slice(0, 7)] || []).push(l));
     const useCell = (l) => !l.past ? '<span class="chip sent">이번 점검</span>' : l.used_report ? `<a class="chip gray" href="#/report/${l.used_report.id}" title="이 보고서에서 초기화함">지난 점검 · ${esc(l.used_report.no || "보고서")}</a>` : '<span class="chip gray">지난 점검</span>';
-    $("#tl").innerHTML = (del && shown.length ? `<div class="row arch-bulk" style="gap:6px"><label class="small row" style="gap:6px"><input type="checkbox" id="lg-all"> 보이는 ${shown.length}건 모두 고르기</label>
-      <button class="btn sm danger" id="lg-del" disabled>고른 로그 삭제</button>${nPast ? `<button class="btn sm ghost danger" id="lg-del-past">지난 점검 로그 모두 삭제</button>` : ""}<button class="btn sm ghost danger right" id="lg-del-all">이 고객 로그 모두 삭제</button></div>` : "")
-      + (shown.length ? `<div style="overflow:auto"><table class="t mlist arch-log"><thead><tr>${del ? '<th class="ck"></th>' : ""}<th>수집 시점</th><th>장비</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>
-      ${Object.entries(byMon).map(([m, ls]) => `<tr class="grp"><td colspan="${del ? 7 : 6}">${esc(m.replace("-", "년 "))}월 <span class="muted">· ${ls.length}건</span></td></tr>
-      ${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">${del ? `<td class="ck"><input type="checkbox" data-lsel="${l.id}" aria-label="${esc(l.original_name)} 고르기"></td>` : ""}
+    const arch = c.can_archive_logs;
+    $("#tl").innerHTML = ((del || arch) && shown.length ? `<div class="row arch-bulk" style="gap:6px"><label class="small row" style="gap:6px"><input type="checkbox" id="lg-all"> 보이는 ${shown.length}건 모두 고르기</label>
+      ${arch ? '<button class="btn sm" id="lg-arch" disabled title="지우지 않고 지난 점검으로 보관">고른 로그를 지난 점검으로</button><button class="btn sm ghost" id="lg-unarch" disabled>고른 로그를 이번 점검으로</button>' : ""}${del ? `<button class="btn sm danger" id="lg-del" disabled>고른 로그 삭제</button>${nPast ? `<button class="btn sm ghost danger" id="lg-del-past">지난 점검 로그 모두 삭제</button>` : ""}<button class="btn sm ghost danger right" id="lg-del-all">이 고객 로그 모두 삭제</button>` : ""}</div>` : "")
+      + (shown.length ? `<div style="overflow:auto"><table class="t mlist arch-log"><thead><tr>${del || arch ? '<th class="ck"></th>' : ""}<th>수집 시점</th><th>장비</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>
+      ${Object.entries(byMon).map(([m, ls]) => `<tr class="grp"><td colspan="${del || arch ? 7 : 6}">${esc(m.replace("-", "년 "))}월 <span class="muted">· ${ls.length}건</span></td></tr>
+      ${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">${del || arch ? `<td class="ck"><input type="checkbox" data-lsel="${l.id}" data-past="${l.past ? 1 : 0}" aria-label="${esc(l.original_name)} 고르기"></td>` : ""}
         <td class="small nowrap" data-l="수집 시점">${esc(l.collected_at.replace("T", " ").slice(0, 16))}</td>
         <td class="small" data-l="장비">${l.equipment_name ? esc(l.equipment_name) : up ? `<select class="small" data-as="${l.id}" aria-label="장비 지정"><option value="">장비 지정…</option>${eqs.filter((e) => !e.disposed).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>` : '<span style="color:var(--red-t)">장비 미지정</span>'}</td>
         <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}${l.summary.failed_disks ? " · ❗Failed Disk " + l.summary.failed_disks : ""}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
@@ -1339,7 +1340,14 @@ async function pageLogs(v, cid) {
       : `<div class="empty"><div class="big">📭</div>${S.logTab === "cur" ? `이번 점검 로그가 없습니다.${can("report.create") ? ` <a href="#/new/${cid}">새 보고서</a>를 만들며 넣으세요.` : ""}` : "조건에 맞는 로그가 없습니다. 기간을 넓혀 보세요."}</div>`);
     const selIds = () => $$("[data-lsel]", v).filter((x) => x.checked).map((x) => +x.dataset.lsel);
     const bulk = async (body, msg, btn) => { if (!(await confirmBox(msg))) return; await busy(btn, async () => { const r = await api(`customers/${cid}/logs/delete`, { method: "POST", body }); toast(`로그 ${r.deleted}건을 삭제했습니다.`, "ok"); route(); }); };
-    const syncDel = () => { const n = selIds().length; if ($("#lg-del")) { $("#lg-del").disabled = !n; $("#lg-del").textContent = n ? `고른 로그 ${n}건 삭제` : "고른 로그 삭제"; } };
+    const selBy = (past) => $$("[data-lsel]", v).filter((x) => x.checked && x.dataset.past === (past ? "1" : "0")).map((x) => +x.dataset.lsel);
+    const syncDel = () => { const n = selIds().length; if ($("#lg-del")) { $("#lg-del").disabled = !n; $("#lg-del").textContent = n ? `고른 로그 ${n}건 삭제` : "고른 로그 삭제"; }
+      const a = selBy(false).length, u = selBy(true).length;
+      if ($("#lg-arch")) { $("#lg-arch").disabled = !a; $("#lg-arch").textContent = a ? `고른 ${a}건을 지난 점검으로` : "고른 로그를 지난 점검으로"; }
+      if ($("#lg-unarch")) { $("#lg-unarch").disabled = !u; $("#lg-unarch").textContent = u ? `고른 ${u}건을 이번 점검으로` : "고른 로그를 이번 점검으로"; } };
+    const archive = async (undo, btn) => { const ids = selBy(undo); if (!(await confirmBox(undo ? `고른 지난 점검 로그 ${ids.length}건을 다시 '이번 점검' 로그로 쓸까요?` : `고른 로그 ${ids.length}건을 '지난 점검'으로 보관할까요?\n\n지우지 않고, 다음 보고서에 자동으로 들어가지 않게만 합니다. 필요하면 새 보고서 3단계에서 직접 고를 수 있습니다.`))) return;
+      await busy(btn, async () => { const r = await api(`customers/${cid}/logs/archive`, { method: "POST", body: { ids, undo } }); toast(`${r.changed}건을 ${undo ? "이번 점검" : "지난 점검"}으로 옮겼습니다.`, "ok"); route(); }); };
+    $("#lg-arch") && ($("#lg-arch").onclick = (e) => archive(false, e.target)); $("#lg-unarch") && ($("#lg-unarch").onclick = (e) => archive(true, e.target));
     $$("[data-lsel]", v).forEach((x) => x.onchange = syncDel);
     $("#lg-all") && ($("#lg-all").onchange = (e) => { $$("[data-lsel]", v).forEach((x) => x.checked = e.target.checked); syncDel(); });
     const warn = "\n\n이미 만든 보고서 파일(PPT·엑셀·PDF)은 그대로 남습니다. 삭제한 로그는 되살릴 수 없습니다.";

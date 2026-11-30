@@ -507,11 +507,17 @@ function log_stat_fill($where = '1=1', $p = []) {
         upd('mrs_log_file', ['status' => $a['status'], 'n_crit' => $c['critical'], 'n_warn' => $c['warning']], $l['id']);
     }
 }
+/* 보관함에서 보고서 없이 로그를 '지난 점검'으로 넘길 수 있는 사람: 관리자, 그 고객의 정 담당자, 정 담당자의 팀장 */
+function can_archive_logs($me, $cid) {
+    if (!$me || !in_array('log.upload', $me['perms'], true)) return false; if (is_admin_u($me)) return true;
+    $main = cust_assign($cid)[0]; return $main && ((int)$main['id'] === (int)$me['id'] || (is_leader_u($me) && can_manage_user($me, (int)$main['id'])));
+}
 function customer_out($cid, $detail = false) {
     $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     [$main, $subs] = cust_assign($cid); $uid = (int)(me()['id'] ?? 0);
     $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null, 'ended' => retention_info($c),
         'main' => $main, 'subs' => $subs, 'my_role' => $main && $main['id'] === $uid ? 'main' : 'sub', // 정이 아니면 모두 부
+        'can_archive_logs' => can_archive_logs(me(), $cid),
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
         'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
@@ -793,6 +799,16 @@ route('POST', 'customers/(\d+)/logs/delete', function ($cid) use ($in) {
     foreach ($rows as $l) { if ($l['stored_path'] !== '') @unlink(data_dir() . '/' . $l['stored_path']); q("DELETE FROM mrs_report_log WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_log_file WHERE id=?", [$l['id']]); }
     audit('log.delete_bulk', $c['name'], ($scope ?: 'selected') . ' ' . count($rows) . '건');
     out(['deleted' => count($rows)]);
+});
+/* 고른 이번 점검 로그를 보고서 없이 '지난 점검'으로 (지우지 않음). undo=1 이면 고른 지난 점검 로그를 이번 점검으로 */
+route('POST', 'customers/(\d+)/logs/archive', function ($cid) use ($in) {
+    $me = need('log.upload'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    if (!can_archive_logs($me, $cid)) fail('이 고객의 정 담당자, 그 팀장, 관리자만 할 수 있습니다.', 403);
+    $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (!$ids) fail('로그를 고르세요.');
+    $w = 'customer_id=? AND id IN (' . implode(',', array_slice($ids, 0, 1000)) . ')';
+    $n = b($in['undo'] ?? false) ? q("UPDATE mrs_log_file SET used_report_id=NULL, used_at=NULL WHERE $w AND used_report_id IS NOT NULL", [$cid])->rowCount()
+        : q("UPDATE mrs_log_file SET used_report_id=0, used_at=? WHERE $w AND used_report_id IS NULL", [now(), $cid])->rowCount();
+    audit(b($in['undo'] ?? false) ? 'log.unarchive' : 'log.archive', $c['name'], "$n 건"); out(['changed' => $n]);
 });
 route('DELETE', 'logs/(\d+)', function ($id) {
     need('log.delete'); $l = log_get($id); @unlink(data_dir() . '/' . $l['stored_path']);
