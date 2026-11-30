@@ -523,7 +523,7 @@ async function pageNew(v, arg) {
         <div class="small muted">수집 ${dt(l.collected_at)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}</label>`;
       z.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:10px"><span id="vt"></span><span class="right"></span>
           <label class="small muted">로그 수집 시점</label><input type="datetime-local" id="ct" style="max-width:220px" value="${esc(W.ct)}">
-          <button class="btn sm" data-cmd="${W.type === "special" ? "special" : "regular"}">📋 점검 명령어</button>${can("equipment.edit") ? '<button class="btn sm" id="add-eq">＋ 장비 추가</button>' : ""}</div>
+          <button class="btn sm" data-cmd="${W.type === "special" ? "special" : "regular"}" data-mode="${eqMode(eqs.find((e) => W.eq.includes(e.id)) || eqs[0])}">📋 점검 명령어</button>${can("equipment.edit") ? '<button class="btn sm" id="add-eq">＋ 장비 추가</button>' : ""}</div>
         <p class="small muted" style="margin:10px 0 0">① 점검할 장비에 체크 → ② <b>그 장비 칸에</b> 로그 파일(.txt .log .zip .gz)·AutoSupport·perf_archive.7z 를 끌어다 놓거나, 아래 <b>오프라인 수집함</b>에서 가져오세요. 로그를 고르지 않은 장비는 이번 점검 로그 중 가장 최근 것을 자동으로 씁니다.
           지난 점검 로그로 만들려면 장비 칸 아래 <b>🗂 지난 점검 로그</b>에서 고르세요. 보고서를 만든 뒤 보고서 화면의 <b>[🔄 로그 초기화]</b>를 누르면 다음 점검은 빈 칸에서 시작합니다.</p>
         <label class="row small" style="margin-top:8px;gap:6px"><input type="checkbox" id="ipf" ${W.include_perf ? "checked" : ""}> <b>특별점검</b> 보고서에 성능 아카이브 세부 분석을 넣기 (최근 120일 이내 1건 · 정기점검 보고서에는 넣지 않음) · CPU·디스크·네트워크 사용률 표는 정기·특별 모두 로그에서 자동</label></div>
@@ -855,12 +855,12 @@ function svcCard(R, editable) {
       <textarea data-svc="${c}.${k}" rows="2" style="min-height:54px" placeholder="${esc(ph)}" ${editable ? "" : "readonly"}>${esc((sv[c] || {})[k] || "")}</textarea>`).join("")}</div>`).join("")}</div>
     ${editable ? '<div class="row" style="margin-top:10px"><button class="btn right" id="svc-save">작업 내역 저장</button></div>' : ""}</div>`;
 }
-// 장비 카드 아래 한 줄 정보: cDOT 점검 항목 결과, 제외한 볼륨, 자동 선택한 로그, 성능 아카이브
+// 장비 카드 아래 한 줄 정보: 점검 항목 결과(cDOT·7-Mode), 제외한 볼륨, 자동 선택한 로그, 성능 아카이브
 const CK_LABEL = { normal: ["정상", "normal"], warning: ["요주의", "warning"], critical: ["위험", "critical"], info: ["참고", "gray"], missing: ["로그 없음", "gray"] };
 function eqInfo(e) {
   const out = [];
   const cs = e.cmd_summary || {};
-  if (e.os_mode === "cdot" && Object.keys(cs).length) out.push(`<div class="row small" style="gap:4px;flex-wrap:wrap"><span class="muted">점검 항목</span>${Object.entries(CK_LABEL).filter(([k]) => cs[k]).map(([k, [l, c]]) => `<span class="chip ${c}" style="font-size:11px">${l} ${cs[k]}</span>`).join("")}</div>`);
+  if ((e.os_mode === "cdot" || e.os_mode === "7mode") && Object.keys(cs).length) out.push(`<div class="row small" style="gap:4px;flex-wrap:wrap"><span class="muted">점검 항목</span>${Object.entries(CK_LABEL).filter(([k]) => cs[k]).map(([k, [l, c]]) => `<span class="chip ${c}" style="font-size:11px">${l} ${cs[k]}</span>`).join("")}</div>`);
   if (e.util && (e.util.nodes.length || e.util.ifaces.length)) {
     const lv = (x) => x == null ? "gray" : x >= 80 ? "critical" : x >= 60 ? "warning" : "normal";
     out.push(`<div class="row small" style="gap:4px;flex-wrap:wrap"><span class="muted">사용률</span>${e.util.nodes.map((n) => `<span class="chip ${lv(Math.max(n.cpu_avg || 0, n.disk_avg || 0))}" style="font-size:11px">${esc(n.node)} CPU ${n.cpu_avg ?? "-"}% · 디스크 ${n.disk_avg ?? "-"}%</span>`).join("")}
@@ -1316,21 +1316,28 @@ async function perfDetail(id, reload) {
   $("#pa-keep", m) && ($("#pa-keep", m).onclick = (e) => busy(e.target, async () => { await api("perf/" + id, { method: "PUT", body: { keep_forever: !p.keep_forever } }); again(p.keep_forever ? "기한이 지나면 자동 삭제됩니다." : "자동 삭제하지 않고 계속 보관합니다."); }));
   $("#pa-del", m) && ($("#pa-del", m).onclick = async () => { if (await confirmBox("성능 아카이브와 분석 결과를 삭제할까요?")) { await api("perf/" + id, { method: "DELETE" }); m.remove(); toast("삭제되었습니다.", "ok"); reload && reload(); } });
 }
-// cDOT 점검 명령어 (정기점검 = 평시, 특별점검 = 평시 + 상세)
-function showCmds(kind) {
-  const txt = ((S.catalog || {}).cmd_scripts || {})[kind] || "";
-  const m = modal(`<h3>📋 cDOT 점검 명령어</h3>
+// 장비 방식: 로그·OS 버전에 '7-Mode'가 있거나 7.x 이면 7-Mode, 아니면 cDOT(ONTAP 9)
+const eqMode = (e) => (e && (e.os_mode === "7mode" || /7-mode/i.test(e.os_version || "") || /^[1-7]\./.test(e.os_version || ""))) ? "7mode" : "cdot";
+const MODE_KO = { cdot: "cDOT (ONTAP 9)", "7mode": "7-Mode" };
+const cmdKey = (kind, mode) => kind + (mode === "7mode" ? "_7mode" : "");
+const modeTabs = (mode, attr) => `<div class="tabs mode-tabs">${Object.entries(MODE_KO).map(([k, l]) => `<button ${attr}="${k}" class="${mode === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+// 점검 명령어 (정기점검 = 평시, 특별점검 = 평시 + 상세) · cDOT / 7-Mode 따로
+function showCmds(kind, mode = "cdot") {
+  const txt = ((S.catalog || {}).cmd_scripts || {})[cmdKey(kind, mode)] || "";
+  const m = modal(`<h3>📋 ${MODE_KO[mode]} 점검 명령어</h3>
+    ${modeTabs(mode, "data-cm")}
     <div class="tabs"><button data-ck="regular" class="${kind === "regular" ? "on" : ""}">정기점검 (평시)</button><button data-ck="special" class="${kind === "special" ? "on" : ""}">특별점검 (평시 + 상세)</button></div>
-    <p class="small muted">장비에 SSH로 접속해 아래 명령어를 실행하고, 화면 출력 전체를 텍스트 파일로 저장해 <b>해당 장비 칸</b>에 넣으세요. 결과는 보고서의 점검 항목 표에 자동으로 채워집니다. (7-Mode 명령어는 추후 반영)</p>
+    <p class="small muted">장비에 SSH(${mode === "7mode" ? "7-Mode 는 telnet/SSH" : "SSH"})로 접속해 아래 명령어를 실행하고, 화면 출력 전체를 텍스트 파일로 저장해 <b>해당 장비 칸</b>에 넣으세요. 결과는 보고서의 점검 항목 표에 자동으로 채워집니다. 장비 방식(cDOT / 7-Mode)은 로그의 프롬프트로 알아봅니다.</p>
     <textarea id="ckt" readonly style="min-height:340px;font-family:ui-monospace,Consolas,monospace;font-size:12px">${esc(txt)}</textarea>
     <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="ckc">📋 복사</button></div>`, "wide");
-  $$("[data-ck]", m).forEach((b) => b.onclick = () => { m.remove(); showCmds(b.dataset.ck); });
+  $$("[data-ck]", m).forEach((b) => b.onclick = () => { m.remove(); showCmds(b.dataset.ck, mode); });
+  $$("[data-cm]", m).forEach((b) => b.onclick = () => { m.remove(); showCmds(kind, b.dataset.cm); });
   $("#ckc", m).onclick = async () => {
     try { await navigator.clipboard.writeText(txt); } catch (_) { const t = $("#ckt", m); t.select(); document.execCommand("copy"); }
     toast("명령어를 복사했습니다.", "ok");
   };
 }
-const bindCmd = (root) => $$("[data-cmd]", root).forEach((b) => b.onclick = () => showCmds(b.dataset.cmd));
+const bindCmd = (root) => $$("[data-cmd]", root).forEach((b) => b.onclick = () => showCmds(b.dataset.cmd, b.dataset.mode || "cdot"));
 
 // ───────────────────────── 장비 · 로그 보관함 ─────────────────────────
 async function pageLogs(v, cid) {
@@ -2103,7 +2110,8 @@ async function pageCollect(v, arg) {
   const cust = cat.customers.find((c) => c.id === st.cid) || cat.customers[0];
   if (!cust) { v.innerHTML = '<div class="card empty">담당 고객이 없습니다.</div>'; return; }
   st.cid = cust.id; const eq = cust.equipment.find((e) => e.id === st.eid) || cust.equipment[0]; st.eid = eq ? eq.id : null;
-  const script = (cat.cmd_scripts || {})[st.type] || "";
+  if (!st.mode || st.modeEid !== st.eid) { st.mode = eqMode(eq); st.modeEid = st.eid; } // 장비를 바꾸면 그 장비 방식으로
+  const script = (cat.cmd_scripts || {})[cmdKey(st.type, st.mode)] || "";
   try { localStorage.setItem("mrs-off-sel", JSON.stringify(st)); } catch (_) {}
   const online = !S.offline && navigator.onLine;
   v.innerHTML = `${S.standalone ? `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--amber)"><b>💻 MRS 오프라인 수집기</b> <span class="small muted">${esc(SA.me.full_name || SA.me.username)} · 장비 목록 ${esc(SA.cat.at || "-")} 기준</span>
@@ -2119,12 +2127,13 @@ async function pageCollect(v, arg) {
       <div id="col-prog" class="col-prog" style="margin-top:8px"></div>
       <div class="tabs" style="margin-top:12px"><button data-ty="regular" class="${st.type === "regular" ? "on" : ""}">정기점검 (평시)</button><button data-ty="special" class="${st.type === "special" ? "on" : ""}">특별점검 (평시 + 상세)</button></div>
       ${eq ? `<div style="margin-bottom:10px"><div class="small muted" style="margin-bottom:4px">🗄️ ${esc(eq.name)} · S/N ${esc(eq.serial || "-")} · OS ${esc(eq.os_version || "-")}</div>${accessHtml(eq)}</div>` : ""}
-      <label class="f">${TYPE_KO[st.type]} 명령어 <span class="small muted">(CPU·디스크·네트워크 사용률 명령어 포함)</span></label>
+      ${modeTabs(st.mode, "data-md")}
+      <label class="f">${MODE_KO[st.mode]} ${TYPE_KO[st.type]} 명령어 <span class="small muted">(CPU·디스크·네트워크 사용률 명령어 포함)</span></label>
       <textarea id="col-sc" readonly style="min-height:260px;font-family:ui-monospace,Consolas,monospace;font-size:12px">${esc(script)}</textarea>
       <div class="foot"><button class="btn" id="col-cp">📋 명령어 복사</button></div></div>
     <div class="card"><h3>2. 출력 · 파일 넣기</h3>
       <div class="grid g2"><div><label class="f">수집 시점</label><input type="datetime-local" id="col-at" value="${nowLocal()}"></div></div>
-      <label class="f">명령어 출력 붙여넣기</label><textarea id="col-tx" placeholder="cluster1::> system node show ... 처럼 프롬프트가 포함된 출력 전체를 붙여 넣으세요" style="min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
+      <label class="f">명령어 출력 붙여넣기</label><textarea id="col-tx" placeholder="${st.mode === "7mode" ? "filer1> sysconfig -a" : "cluster1::> system node show"} ... 처럼 프롬프트가 포함된 출력 전체를 붙여 넣으세요" style="min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
       <div class="drop" id="col-drop" style="margin-top:10px;padding:14px"><b>📎 저장한 로그 파일 · AutoSupport(body.7z) · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭 (.txt .log .zip .gz .7z)</div><input type="file" multiple hidden></div>
       <div id="col-files" class="small" style="margin-top:6px"></div>
       <div class="foot"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
@@ -2137,6 +2146,7 @@ async function pageCollect(v, arg) {
   $("#col-c").onchange = () => { st.cid = +$("#col-c").value; st.eid = null; pageCollect(v); };
   $("#col-e").onchange = () => { st.eid = +$("#col-e").value; pageCollect(v); };
   $$("[data-ty]", v).forEach((b) => b.onclick = () => { st.type = b.dataset.ty; pageCollect(v); });
+  $$("[data-md]", v).forEach((b) => b.onclick = () => { st.mode = b.dataset.md; st.modeEid = st.eid; pageCollect(v); });
   $("#col-sa") && ($("#col-sa").onclick = (e) => busy(e.target, async () => { await buildStandalone(); toast("수집기 파일을 받았습니다. USB 등으로 내부망 PC에 옮겨 더블클릭하면 열립니다.", "ok"); }));
   $("#col-ex").onclick = (e) => busy(e.target, async () => {
     const items = await OFF.list(); if (!items.length) return toast("수집함이 비어 있습니다.", "err");

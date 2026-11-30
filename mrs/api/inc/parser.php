@@ -228,7 +228,7 @@ function parse_text($txt) {
     $res['ha'] = $ha ?: new stdClass();
     // cDOT 점검 명령어별 결과 (정기=평시 / 특별=평시+상세)
     if (preg_match('/^\s*[\w.\-]+::\*?>/m', $txt)) { $res['cdot'] = cdot_eval($txt); $res['os_mode'] = 'cdot'; $res['util'] = util_parse($txt); $res['access'] = access_parse($txt); }
-    elseif (preg_match('/^\s*[\w.\-]+\*?>\s/m', $txt)) $res['os_mode'] = '7mode';
+    elseif (preg_match('/^\s*[\w.\-]+\*?>\s/m', $txt)) { $res['cdot'] = cdot_eval($txt, '7mode'); $res['os_mode'] = '7mode'; $res['util'] = util_parse($txt, '7mode'); }
     $res['hw_hits'] = hw_scan($allLines);
     $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);

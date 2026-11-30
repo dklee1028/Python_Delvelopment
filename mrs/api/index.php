@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -505,6 +505,8 @@ function cust_assign($cid) {
     foreach ($rows as $r) if ($r['kind'] === 'main') $main = ['id' => (int)$r['user_id'], 'name' => $r['full_name'] ?: $r['username']];
     return [$main, $subs];
 }
+/* 점검 명령어 (정기·특별 × cDOT·7-Mode). 키: regular, special, regular_7mode, special_7mode */
+function cmd_scripts_all() { $o = []; foreach (['regular', 'special'] as $t) { $o[$t] = cdot_command_script($t); $o[$t . '_7mode'] = cdot_command_script($t, '7mode'); } return $o; }
 /* 로그 상태 요약을 저장해 두고 고객 현황표에서 빠르게 씁니다. */
 function log_stat_fill($where = '1=1', $p = []) {
     static $rules = [];
@@ -1101,7 +1103,7 @@ route('GET', 'collect/catalog', function () {
             all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL AND is_active=1 ORDER BY name", [$c['id']]));
         $cs[] = ['id' => (int)$c['id'], 'name' => $c['name'], 'my_role' => $c['kind'] ?: '', 'equipment' => $eqs];
     }
-    out(['at' => now(), 'customers' => $cs, 'cmd_scripts' => ['regular' => cdot_command_script('regular'), 'special' => cdot_command_script('special')]]);
+    out(['at' => now(), 'customers' => $cs, 'cmd_scripts' => cmd_scripts_all()]);
 });
 
 /* ===== 보고서 ===== */
@@ -1110,7 +1112,7 @@ route('GET', 'catalog', function () {
     out(['report_types' => REPORT_TYPES, 'work_subtypes' => WORK_SUBTYPES, 'service_codes' => SERVICE_CODES, 'service_profile' => SERVICE_PROFILE, 'visual_items' => VISUAL_ITEMS, 'visual_choices' => VISUAL_CHOICES,
         'default_steps' => default_steps(), 'default_rollback' => DEFAULT_ROLLBACK, 'status' => STATUS_KO, 'variants' => VARIANT_LABEL,
         'ai_enabled' => (bool)conf('anthropic_key'), 'mail_enabled' => mail_ready(),
-        'cmd_scripts' => ['regular' => cdot_command_script('regular'), 'special' => cdot_command_script('special')],
+        'cmd_scripts' => cmd_scripts_all(),
         'engineers' => array_map(function ($u) { return ['id' => (int)$u['id'], 'name' => trim(($u['full_name'] ?: $u['username']) . ' ' . $u['title'])]; }, all("SELECT id, username, full_name, title FROM mrs_user WHERE is_active=1 ORDER BY full_name"))]);
 });
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }

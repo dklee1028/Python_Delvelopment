@@ -95,20 +95,20 @@ function visual_hints($p, $an, $perf = null) {
     $keys = function ($test) use ($all) { $o = []; foreach ($all as $x) if (!empty($x['key']) && $test($x)) $o[] = $x['key']; return $o; };
     $kFail = $fk('디스크', 'Failed/Broken 디스크 1EA'); $kHa = $fk('HA', 'Takeover 불가 상태'); $kHot = $fk('용량', '고사용률 볼륨 1개 (90% 이상)');
     $kSys = $keys(function ($x) { return $x['category'] === '시스템 로그'; });
-    $ck = (array)($p['cdot'] ?? []); $byId = array_column(CDOT_CHECKS, null, 'id');
+    $ck = (array)($p['cdot'] ?? []); $CK = checks_for_mode(($p['os_mode'] ?? '') === '7mode' ? '7mode' : 'cdot'); $byId = array_column($CK, null, 'id');
     $csrc = function ($id) use ($ck, $fk, $keys, $byId, $kFail, $kHa, $kHot, $kSys) { // 점검 명령어 결과 → 그것으로 만든 진단 항목 키
-        if ($id === 'broken') return [$kFail]; if ($id === 'failover') return [$kHa]; if ($id === 'df') return [$kHot]; if ($id === 'event') return $kSys;
+        if ($id === 'broken' || $id === 'failed') return [$kFail]; if ($id === 'failover' || $id === 'cf') return [$kHa]; if ($id === 'df') return [$kHot]; if ($id === 'event' || $id === 'messages') return $kSys;
         if ($id === 'aggr') return $keys(function ($x) { return $x['category'] === '용량' && strpos($x['title'], 'Aggregate ') === 0; });
         $c = $byId[$id] ?? null; return $c && isset($ck[$id]) ? [$fk($c['group'], $c['point'] . ' – ' . mb_substr($ck[$id]['summary'], 0, 60))] : [];
     };
     $f = $p['disks']['failed'] ?? [];
     if ($f) $add('hdd', 'Failed/Broken 디스크 ' . count($f) . 'EA (' . implode(', ', array_slice(array_column($f, 'disk'), 0, 3)) . ')', [$kFail]);
     $bad = function ($id) use ($ck) { return isset($ck[$id]) && in_array($ck[$id]['status'], ['warning', 'critical'], true) ? $ck[$id]['summary'] : null; };
-    foreach (CDOT_CHECKS as $c) if (!empty($c['visual']) && ($w = $bad($c['id']))) {
+    foreach ($CK as $c) if (!empty($c['visual']) && ($w = $bad($c['id']))) {
         $s = $csrc($c['id']);
         if ($c['id'] === 'spare' || $c['id'] === 'unassigned') { $add('hdd', $w, $s); continue; }
         if (in_array($c['id'], ['volstate', 'df'], true)) { $add('volume', $w, $s); continue; }
-        if ($c['id'] === 'lif' || $c['id'] === 'port') continue; // Down 포트는 미사용 포트일 수 있어 자동 체크하지 않음
+        if (in_array($c['id'], ['lif', 'port', 'ifgrp'], true)) continue; // Down 포트는 미사용 포트일 수 있어 자동 체크하지 않음
         $add($c['visual'], $w, $s);
     }
     $hw = array_merge($csrc('alert'), $csrc('sensor'), $csrc('health')); // 로그의 부품 고장 문구 ↔ 헬스 알림·센서 진단

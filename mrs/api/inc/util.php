@@ -23,9 +23,9 @@ function util_node_header($l) {
     if (preg_match('/^\s*([A-Za-z][\w-]*\d[\w-]*)\s*:\s*$/', $l, $m)) return $m[1]; // system node run -node * 의 "노드이름:" 머리말
     return null;
 }
-function util_parse($txt) {
+function util_parse($txt, $mode = 'cdot') {
     $nodes = []; $ifaces = []; $cluster = null; $speeds = [];
-    foreach (cdot_sections($txt) as $sec) {
+    foreach (cdot_sections($txt, $mode) as $sec) {
         $cmd = $sec['cmd']; $L = $sec['lines'];
         // network port show: Node / Port / ... / Speed(auto/10000)
         if (preg_match('/^net(work)?\s+port\s+show\s*$/', $cmd)) {
@@ -35,8 +35,8 @@ function util_parse($txt) {
                 if (preg_match('/^\s*(e\d+\w*|a\d+\w*|[\w-]+-\d+)\s+\S+\s+\S+\s+(up|down)\s+\d+\s+\S*\/(\d+)/', $l, $m)) $speeds["$node|{$m[1]}"] = (int)$m[3];
             }
         }
-        if (preg_match('/sysstat\s+-x/', $cmd)) {
-            $node = util_node_of($cmd, 'node'); $cpu = []; $disk = []; $nin = []; $nout = [];
+        if (preg_match('/sysstat\b.*-x/', $cmd)) {
+            $node = util_node_of($cmd, $mode === '7mode' ? $sec['host'] : 'node'); $cpu = []; $disk = []; $nin = []; $nout = [];
             foreach ($L as $l) {
                 if ($h = util_node_header($l)) { if ($cpu) $nodes[$node] = util_node_row($node, $cpu, $disk, $nin, $nout); $node = $h; $cpu = $disk = $nin = $nout = []; continue; }
                 if (!preg_match('/^\s*\d{1,3}%\s/', $l)) continue;
@@ -54,7 +54,7 @@ function util_parse($txt) {
             if ($c) $cluster = ['cpu_avg' => round(array_sum($c) / count($c)), 'cpu_max' => max($c), 'busy_max' => max($busy), 'samples' => count($c)];
         }
         if (preg_match('/ifstat/', $cmd)) {
-            $node = util_node_of($cmd, ''); $cur = null; $part = '';
+            $node = util_node_of($cmd, $mode === '7mode' ? $sec['host'] : ''); $cur = null; $part = '';
             $flush = function () use (&$cur, &$ifaces) { if ($cur && ($cur['rx'] !== null || $cur['tx'] !== null)) $ifaces[$cur['node'] . '|' . $cur['if']] = $cur; };
             foreach ($L as $l) {
                 if ($h = util_node_header($l)) { $flush(); $cur = null; $node = $h; continue; }
@@ -127,7 +127,8 @@ function access_parse($txt) {
     return $out;
 }
 /* 정기·특별 공통으로 사용률 수집 명령어 (점검 항목 표와는 별도) */
-function util_commands() {
+function util_commands($mode = 'cdot') {
+    if ($mode === '7mode') return ['# [시스템 사용률 (CPU·디스크·네트워크)]', 'sysstat -c 5 -x 2', 'ifstat -a'];
     return ['# [시스템 사용률 (CPU·디스크·네트워크)]',
         'network interface show',
         'system node run -node * -command "sysstat -x -c 5 2"',

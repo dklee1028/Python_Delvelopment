@@ -57,15 +57,18 @@ const CDOT_CHECKS = [
     ['id' => 'asupinvoke', 'kind' => 'detail', 'group' => '전체 덤프', 'cmd' => 'system node autosupport invoke -node * -type all -message "점검"', 'match' => '/autosupport\s+invoke/', 'point' => 'AutoSupport 즉시 전송', 'rule' => 'info', 'what' => '전송 요청'],
 ];
 
-/* 로그를 프롬프트(클러스터::> 명령어) 단위로 나눕니다 */
-function cdot_sections($txt) {
+/* 점검 방식: cdot = ONTAP 9 (프롬프트 "클러스터::>"), 7mode = Data ONTAP 7-Mode (프롬프트 "장비이름>") */
+function checks_for_mode($mode) { return $mode === '7mode' ? SEVEN_CHECKS : CDOT_CHECKS; }
+/* 로그를 프롬프트(명령어) 단위로 나눕니다. host = 프롬프트의 장비(노드) 이름 */
+function cdot_sections($txt, $mode = 'cdot') {
     $out = []; $cur = null;
+    $re = $mode === '7mode' ? '/^\s*([\w.\-]+)\*?>\s*(.+?)\s*$/' : '/^\s*([\w.\-]+)::\*?>\s*(.+?)\s*$/';
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $ln) {
-        if (preg_match('/^\s*[\w.\-]+::\*?>\s*(.+?)\s*$/', $ln, $m)) {
+        if (preg_match($re, $ln, $m)) {
             if ($cur) $out[] = $cur;
-            $cmd = strtolower(preg_replace('/\s+/', ' ', $m[1]));
-            $cmd = preg_replace('/^(set\s+(-priv(ilege)?\s+)?\w+\s*;\s*)/', '', $cmd);
-            $cur = ['cmd' => $cmd, 'lines' => []]; continue;
+            $cmd = strtolower(preg_replace('/\s+/', ' ', $m[2]));
+            $cmd = preg_replace('/^((set\s+(-priv(ilege)?\s+)?\w+|priv\s+set\s+(-q\s+)?\w+)\s*;\s*)/', '', $cmd);
+            $cur = ['cmd' => $cmd, 'host' => $m[1], 'lines' => []]; continue;
         }
         if ($cur && count($cur['lines']) < 20000) $cur['lines'][] = rtrim($ln);
     }
@@ -158,29 +161,33 @@ function ck_ifstat($lines) {
     return $n ? ['warning', "CRC/에러 카운터 증가 {$n}건"] : ['normal', 'CRC 에러 없음'];
 }
 
-/* 섹션별 결과: [id => [status, summary, excerpt]] */
-function cdot_eval($txt) {
-    $res = [];
-    foreach (cdot_sections($txt) as $sec) {
-        foreach (CDOT_CHECKS as $c) {
+/* 섹션별 결과: [id => [status, summary, excerpt]]. merge 항목(예: messages.0~5)은 같은 항목 출력을 모두 합쳐 한 번에 봅니다 */
+function cdot_eval($txt, $mode = 'cdot') {
+    $res = []; $list = checks_for_mode($mode); $secs = []; $merged = [];
+    foreach (cdot_sections($txt, $mode) as $sec) {
+        foreach ($list as $c) {
             if (!preg_match($c['match'], $sec['cmd'])) continue;
+            if (!empty($c['merge'])) { if (isset($merged[$c['id']])) { $secs[$merged[$c['id']]][1]['lines'] = array_merge($secs[$merged[$c['id']]][1]['lines'], $sec['lines']); break; } $merged[$c['id']] = count($secs); }
+            $secs[] = [$c, $sec]; break;
+        }
+    }
+    foreach ($secs as [$c, $sec]) {
             $L = $sec['lines'];
             if ($c['rule'] === 'custom') [$st, $sum] = ($c['fn'])($L);
             elseif ($c['rule'] === 'info') { $n = count(ck_rows($L)); [$st, $sum] = ['info', ck_noentry($L) ? '항목 없음' : "{$c['what']} {$n}건 수집"]; }
             elseif ($c['rule'] === 'empty_ok') { $rows = ck_noentry($L) ? [] : ck_rows($L); [$st, $sum] = $rows ? [$c['sev'], "{$c['what']} " . count($rows) . '건'] : ['normal', "{$c['what']} 없음"]; }
             else { $hit = array_values(preg_grep($c['bad'], ck_rows($L))); [$st, $sum] = $hit ? [$c['sev'], "{$c['what']} " . count($hit) . '건: ' . mb_substr(trim(preg_replace('/\s+/', ' ', $hit[0])), 0, 70)] : ['normal', '이상 없음']; }
-            $ex = array_slice(array_values(array_filter($L, function ($l) { return trim($l) !== ''; })), 0, 14);
+            $ex = empty($c['noexcerpt']) ? array_slice(array_values(array_filter($L, function ($l) { return trim($l) !== ''; })), 0, 14) : [];
             $res[$c['id']] = ['status' => $st, 'summary' => $sum, 'cmd' => $sec['cmd'], 'excerpt' => array_map(function ($l) { return mb_substr($l, 0, 160); }, $ex)];
-            break;
-        }
     }
     return $res;
 }
 /* 보고서 종류에 맞는 항목: 정기 = 평시, 특별 = 평시 + 상세 */
-function cdot_items_for($type) { return array_values(array_filter(CDOT_CHECKS, function ($c) use ($type) { return $c['kind'] === 'base' || $type === 'special'; })); }
-function cdot_findings($checks, $type) {
-    $f = []; $skip = ['aggr', 'df', 'dfa', 'event', 'failover', 'broken', 'asup', 'periodic', 'sysstat']; // CPU·디스크 사용률은 사용률 표(util)에서 따로 판정 // 기존 로그 분석과 겹치는 항목은 제외
-    foreach (cdot_items_for($type) as $c) {
+function cdot_items_for($type, $mode = 'cdot') { return array_values(array_filter(checks_for_mode($mode), function ($c) use ($type) { return $c['kind'] === 'base' || $type === 'special'; })); }
+function cdot_findings($checks, $type, $mode = 'cdot') {
+    // CPU·디스크 사용률은 사용률 표(util)에서 따로 판정 // 기존 로그 분석과 겹치는 항목은 제외
+    $f = []; $skip = $mode === '7mode' ? ['df', 'dfa', 'messages', 'cf', 'failed', 'sysstat'] : ['aggr', 'df', 'dfa', 'event', 'failover', 'broken', 'asup', 'periodic', 'sysstat'];
+    foreach (cdot_items_for($type, $mode) as $c) {
         $r = $checks[$c['id']] ?? null; if (!$r || !in_array($r['status'], ['warning', 'critical'], true) || in_array($c['id'], $skip, true)) continue;
         $f[] = ['severity' => $r['status'], 'category' => $c['group'], 'title' => $c['point'] . ' – ' . mb_substr($r['summary'], 0, 60), 'detail' => '명령어: ' . $c['cmd'],
             'recommendation' => $c['kind'] === 'detail' ? '상세 점검 결과를 바탕으로 원인 확인 및 조치 계획을 수립하십시오.' : '해당 항목을 확인하고 필요한 조치를 진행하십시오.'];
@@ -188,9 +195,20 @@ function cdot_findings($checks, $type) {
     return $f;
 }
 /* 엔지니어가 실행할 명령어 목록 (화면에서 복사용) */
-function cdot_command_script($type) {
+function cdot_command_script($type, $mode = 'cdot') {
     $L = []; $g = '';
-    foreach (cdot_items_for($type) as $c) { if ($c['group'] !== $g) { $g = $c['group']; $L[] = "# [$g]"; } foreach (array_map('trim', explode(' / ', $c['cmd'])) as $x) $L[] = $x; }
-    foreach (util_commands() as $x) $L[] = $x;
+    foreach (cdot_items_for($type, $mode) as $c) {
+        if ($c['group'] !== $g) { $g = $c['group']; $L[] = "# [$g]"; }
+        if ($mode === '7mode') foreach (mode7_cmd_lines($c) as $x) $L[] = $x;
+        else foreach (array_map('trim', explode(' / ', $c['cmd'])) as $x) $L[] = $x;
+    }
+    foreach (util_commands($mode) as $x) if (!in_array($x, $L, true)) $L[] = $x;
     return implode("\n", $L);
+}
+/* 7-Mode 명령어 한 항목 → 실제로 입력할 줄들 (advanced 명령은 priv set 으로 감쌈, messages 는 .0~.5 까지) */
+function mode7_cmd_lines($c) {
+    if ($c['id'] === 'messages') return array_merge(['rdfile /etc/messages'], array_map(function ($i) { return "rdfile /etc/messages.$i"; }, range(0, 5)));
+    if ($c['id'] === 'shm') return ['priv set advanced', 'disk shm_stats', 'priv set admin'];
+    if ($c['id'] === 'statit') return ['priv set advanced', 'statit -b', '# (부하 구간 동안 1~2분 기다린 뒤)', 'statit -e', 'priv set admin'];
+    return array_map('trim', explode(' / ', $c['cmd']));
 }

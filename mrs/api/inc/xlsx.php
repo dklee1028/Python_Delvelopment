@@ -265,7 +265,7 @@ function x_cmd_checks($x, $ctx) {
     if (!has_cmd_checks($ctx)) return;
     $eqs = $ctx['equipments']; $sp = $ctx['report']['type'] === 'special';
     $ws = $x->sheet('점검항목');
-    $r = x_title($x, $ws, $sp ? '점검 항목 결과 (특별점검: 평시 + 상세)' : '점검 항목 결과 (정기점검: 평시)', 'cDOT 점검 명령어 리스트 기준 · 로그에 없는 명령어는 "미수집"', 4 + count($eqs));
+    $r = x_title($x, $ws, $sp ? '점검 항목 결과 (특별점검: 평시 + 상세)' : '점검 항목 결과 (정기점검: 평시)', '장비 방식(cDOT · 7-Mode)별 점검 명령어 리스트 기준 · 로그에 없는 명령어는 "미수집"', 4 + count($eqs));
     $ws->widths = [1 => 8, 16, 40, 36]; foreach ($eqs as $i => $e) $ws->widths[5 + $i] = 44;
     $base = null; foreach ($eqs as $e) if ($e['cmd_checks']) { $base = $e['cmd_checks']; break; }
     $rows = [array_merge(['구분', '항목', '명령어', '확인 포인트'], array_map(function ($e) { return "#{$e['seq']} 결과"; }, $eqs))];
