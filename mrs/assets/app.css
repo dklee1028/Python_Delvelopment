@@ -551,3 +551,78 @@ main.content:focus { outline: none; }
 .wz-box { padding: 10px 14px; }
 .wz-box svg { width: 16px; height: 16px; color: var(--blue); }
 @media (max-width: 640px) { .arch-log .fname { max-width: 180px; } .arch-tabs { margin-left: 0; } }
+/* ══ 디자인 다듬기 (2026-11-30) — 위의 값을 덮어씁니다 ══
+   흰 카드가 흰 바탕에 묻히던 것을 옅은 회색 바탕으로 띄우고, 숫자·제목의 위계를 키우고,
+   표 안쪽 세로선을 걷어 읽기 쉽게, 화면 전환에 가벼운 움직임을 줍니다. */
+:root { --bg: #f4f6f9; --hover: #f3f7fc; --ease: cubic-bezier(.2,.8,.2,1); }
+:root[data-theme="dark"] { --bg: #0b1420; --hover: rgba(255,255,255,.035); }
+body { background: var(--bg); }
+.content { max-width: 1680px; }
+
+/* 사이드바: 같은 남회색을 위→아래로 아주 살짝 깊게, 선택된 메뉴는 왼쪽 파란 막대 */
+.side { background: linear-gradient(180deg, var(--side) 0%, color-mix(in srgb, var(--side) 82%, #000) 100%); }
+.nav .ng-c a.on, .nav a.ng-top.on { box-shadow: inset 3px 0 0 #5fb2ee; }
+.nav .ng-c a, .nav a.ng-top { transition: background .15s, color .15s, padding-left .15s; }
+.nav .ng-c a:hover { padding-left: 13px; }
+
+/* 위쪽 머리글: 사용자 표시를 이름 머리글자 동그라미로, 비밀번호·로그아웃은 가벼운 버튼 */
+.top { box-shadow: 0 1px 0 rgba(15,27,42,.02); }
+.who { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px 0 2px; }
+.who .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12.5px; font-weight: 600;
+  color: #fff; background: linear-gradient(135deg, var(--blue), var(--blue-2)); flex: none; }
+.who-t { display: flex; flex-direction: column; line-height: 1.15; }
+.who-t b { font-size: 12.5px; color: var(--ink); } .who-t small { font-size: 11px; color: var(--muted); }
+#pw-btn, #logout-btn { color: var(--muted); } #pw-btn:hover, #logout-btn:hover { color: var(--ink); }
+@media (max-width: 900px) { .who-t { display: none; } }
+
+/* 카드: 흰 바탕 + 아주 옅은 그림자로 바탕에서 뜨게 */
+.card { box-shadow: 0 1px 2px rgba(15,27,42,.04); }
+:root[data-theme="dark"] .card { box-shadow: none; }
+.card h3 { font-size: 14.5px; letter-spacing: -.02em; }
+
+/* KPI: 숫자를 크게·고정폭 숫자, 눌리는 카드는 위로 살짝 + 위쪽 파란 선 */
+.kpi .v { font-size: 30px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 4px; }
+.card.kpi.click { transition: transform .2s var(--ease), box-shadow .2s, border-color .2s; border-top: 3px solid transparent; }
+.card.kpi.click:hover, .card.kpi.click:focus-visible { transform: translateY(-2px); border-top-color: var(--blue); box-shadow: 0 6px 18px rgba(15,27,42,.08); }
+.kpi-risk.on, .kpi-risk.on:hover { border-top-color: var(--red) !important; background: linear-gradient(180deg, rgba(214,69,69,.05), transparent 60%), var(--card); }
+.kpi-risk.on .v { animation: pulse-red 2.4s ease-in-out infinite; }
+@keyframes pulse-red { 50% { opacity: .72; } }
+
+/* 표: 안쪽 세로선 없애고(머리줄 구분선만 유지), 숫자는 고정폭, 마우스 올린 줄은 옅은 파랑 */
+table.t td + td { border-left-color: transparent; }
+:root[data-theme="dark"] table.t td + td { border-left-color: transparent; }
+table.t td { font-variant-numeric: tabular-nums; }
+table.t tbody tr:hover { background: var(--hover); }
+@media (min-width: 721px) { table.t tr.click:hover td:first-child { box-shadow: inset 2px 0 0 var(--blue); } }
+table.t th { color: var(--muted); }
+
+/* 상태 막대: 어두운 화면에서 '로그 없음' 회색이 튀지 않게 */
+:root[data-theme="dark"] .stack .x { background: #3a4a5e; }
+.stack > span { transition: width .9s var(--ease); }
+
+/* 탭: 선택 밑줄이 미끄러지듯 */
+.tabs button { transition: color .15s, box-shadow .2s; }
+
+/* 화면 전환: 카드가 차례로 떠오르기 (움직임 줄이기 설정이면 끔) */
+@media (prefers-reduced-motion: no-preference) {
+  #view > .card, #view > .grid > .card, #view > .grid > *, #view > .steps .s { animation: rise-in .38s var(--ease) both; }
+  #view > :nth-child(2), #view > .grid > :nth-child(2) { animation-delay: .04s; }
+  #view > :nth-child(3), #view > .grid > :nth-child(3) { animation-delay: .08s; }
+  #view > :nth-child(4), #view > .grid > :nth-child(4) { animation-delay: .12s; }
+  #view > :nth-child(5), #view > .grid > :nth-child(5) { animation-delay: .16s; }
+  #view > :nth-child(n+6), #view > .grid > :nth-child(n+6) { animation-delay: .2s; }
+}
+@keyframes rise-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* 알림(토스트): 오른쪽에서 밀려 들어오기, 휴대폰은 화면 아래 전체 폭 */
+.toast { animation: toast-in .3s var(--ease) both; box-shadow: 0 8px 24px rgba(15,27,42,.18); }
+@keyframes toast-in { from { opacity: 0; transform: translateX(24px); } }
+@media (max-width: 720px) {
+  #toasts { left: 10px; right: 10px; bottom: 10px; } .toast { min-width: 0; font-size: 12.5px; padding: 10px 12px; }
+  body { background: var(--bg); }
+  /* 보고서 생성 1단계 고객 목록: 카드로, 라디오와 고객명은 한 줄 */
+  table.wz-cl td:first-child, table.wz-cl td:nth-child(2) { display: inline-block; width: auto; vertical-align: middle; }
+  table.wz-cl td:nth-child(2) { font-size: 14px; margin-left: 4px; }
+  table.mlist td[data-l] { text-align: left !important; }
+  table.wz-cl tr.sel { border-color: var(--blue); box-shadow: inset 3px 0 0 var(--blue); }
+}
