@@ -829,6 +829,13 @@ async function pageReport(v, id) {
   draw();
 }
 
+// 진단별 조치 방법 (NetApp KB·공식 문서 기준): 간단하면 단계, 복잡하면 문서 링크
+function guideHtml(g) {
+  if (!g) return "";
+  return `<details class="kb-guide"><summary class="small">🛠 조치 방법 <span class="chip ${g.level === "simple" ? "normal" : "gray"}">${g.level === "simple" ? "직접 조치" : "공식 문서 참고"}</span></summary>
+    ${g.steps.length ? `<ol class="small">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+    ${g.refs.length ? `<div class="small kb-refs">${g.refs.map((r) => `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">📘 ${esc(r.title)}</a>`).join("")}</div>` : ""}</details>`;
+}
 function eqCard(e, wide) {
   const a = e.analysis || { score: 0, status: "normal", findings: [], capacity: {} };
   const cap = a.capacity || {};
@@ -837,7 +844,7 @@ function eqCard(e, wide) {
     ${cap.total_gb ? `<div style="margin-top:12px"><div class="row small"><span>Data 용량</span><b class="right">${cap.pct}% · ${gb(cap.used_gb)} / ${gb(cap.total_gb)}</b></div><div class="bar"><i data-w="${cap.pct}" style="background:${cap.pct >= 95 ? "var(--red)" : cap.pct >= 85 ? "var(--amber)" : "var(--blue)"}"></i></div></div>` : '<div class="small muted" style="margin-top:12px">용량 데이터 없음 (로그 미연결)</div>'}
     ${wide && e.aggregates.length ? `<div class="grid g2" style="margin-top:12px">${e.aggregates.slice(0, 8).map((g) => `<div><div class="row small"><span class="mono">${esc(g.name)}</span><span class="right">${g.pct}%</span></div><div class="bar"><i data-w="${g.pct}" style="background:${g.pct >= 95 ? "var(--red)" : g.pct >= 85 ? "var(--amber)" : "var(--blue)"}"></i></div></div>`).join("")}</div>` : ""}
     ${eqInfo(e)}
-    <div style="margin-top:12px">${a.findings.length ? a.findings.map((f, i) => `<div class="finding"><span class="sev ${f.severity}"></span><div class="grow"><b class="small">${esc(f.title)}</b><div class="small muted">${esc(f.recommendation)}</div></div>
+    <div style="margin-top:12px">${a.findings.length ? a.findings.map((f, i) => `<div class="finding"><span class="sev ${f.severity}"></span><div class="grow"><b class="small">${esc(f.title)}</b><div class="small muted">${esc(f.recommendation)}</div>${guideHtml(f.guide)}</div>
         ${can("report.edit") && f.severity !== "info" ? `<button class="btn sm" data-ign="${e.id}:${i}" title="이 항목을 판정에서 빼기">무시</button>` : ""}</div>`).join("")
       : '<div class="ok-box">주요 이상 징후가 없습니다.</div>'}
     ${(a.ignored || []).length ? `<details style="margin-top:8px"><summary class="small muted" style="cursor:pointer">무시 설정 항목 ${a.ignored.length}건 (판정·점수에서 제외)</summary>${a.ignored.map((f) => `<div class="finding"><span class="sev info"></span><div class="grow"><span class="small ign">${esc(f.title)}</span>
@@ -1351,7 +1358,7 @@ async function perfDetail(id, reload) {
     ${kp.length ? `<div class="grid g4" style="margin-top:12px">${kp.map(([x, l, u]) => `<div class="card kpi"><div class="l">${l}</div><div class="v" style="font-size:20px">${nfmt(k[x])}${u}</div></div>`).join("")}</div>` : ""}
     ${sm.note ? `<div class="missing" style="margin-top:10px">${esc(sm.note)}</div>` : ""}
     <h3 style="margin-top:14px">분석 의견 ${p.ai_model ? `<span class="chip gray">${esc(p.ai_model)}</span>` : ""}</h3><div class="ai-box">${esc(a.text || "아직 분석 결과가 없습니다.")}</div>
-    ${(a.findings || []).length ? `<h3 style="margin-top:14px">진단 ${a.findings.length}건</h3>${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b class="small">${esc(f.title)}</b><div class="small muted">${esc(f.detail || "")}</div><div class="small">→ ${esc(f.recommendation || "")}</div></div></div>`).join("")}` : ""}
+    ${(a.findings || []).length ? `<h3 style="margin-top:14px">진단 ${a.findings.length}건</h3>${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b class="small">${esc(f.title)}</b><div class="small muted">${esc(f.detail || "")}</div><div class="small">→ ${esc(f.recommendation || "")}</div>${guideHtml(f.guide)}</div></div>`).join("")}` : ""}
     ${(sm.metrics || []).length ? `<h3 style="margin-top:14px">성능 지표 (상위 ${Math.min(40, sm.metrics.length)}개)</h3><div style="overflow:auto;max-height:300px"><table class="t"><thead><tr><th>구분</th><th>개체</th><th>카운터</th><th>평균</th><th>P95</th><th>최대</th></tr></thead><tbody>
       ${sm.metrics.slice(0, 40).map((x) => `<tr><td>${esc(PERF_KO[x.group] || x.group)}</td><td class="small">${esc(x.object)}</td><td class="mono small">${esc(x.counter)}${x.unit ? ` (${esc(x.unit)})` : ""}</td><td>${nfmt(x.avg)}</td><td>${nfmt(x.p95)}</td><td>${nfmt(x.max)}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <p class="small muted" style="margin-top:12px">원본 보관: ${p.file_available ? (p.keep_forever ? "<b>계속 보관</b> (자동 삭제 안 함)" : `<b>${esc(p.expires_at)}</b>까지 · 이후 원본만 자동 삭제되고 분석 결과는 남습니다`) : p.file_deleted_at ? `원본 삭제됨 (${esc(p.file_deleted_at)}) · 분석 결과는 남아 있습니다` : "원본 없음"}</p>
@@ -1508,7 +1515,7 @@ async function logDetail(id) {
   const m = modal(`<h3>📄 ${esc(l.original_name)}</h3><div class="row">${ring(a.score, a.status, 70)}<div><div>${chip(a.status, a.status_label)}</div>
     <div class="small muted" style="margin-top:6px">모델 ${esc(p.system?.model || "-")} · OS ${esc(p.system?.os_version || "-")} · S/N ${esc(p.system?.serial || "-")}</div></div></div>
     <div class="tabs" style="margin-top:14px"><button class="on" data-tab="f">진단</button><button data-tab="a">Aggregate</button><button data-tab="v">Volume</button><button data-tab="e">이벤트</button></div>
-    <div data-pane="f">${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b>${esc(f.title)}</b><div class="small muted">${esc(f.detail)}</div><div class="small">→ ${esc(f.recommendation)}</div></div></div>`).join("") || '<div class="ok-box">이상 없음</div>'}</div>
+    <div data-pane="f">${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b>${esc(f.title)}</b><div class="small muted">${esc(f.detail)}</div><div class="small">→ ${esc(f.recommendation)}</div>${guideHtml(f.guide)}</div></div>`).join("") || '<div class="ok-box">이상 없음</div>'}</div>
     <div data-pane="a" hidden><table class="t"><thead><tr><th>Aggr</th><th>Node</th><th>Total</th><th>Used%</th></tr></thead><tbody>${(p.aggregates || []).map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.node)}</td><td>${gb(g.total_gb)}</td><td>${g.pct}%</td></tr>`).join("")}</tbody></table></div>
     <div data-pane="v" hidden><table class="t"><thead><tr><th>Volume</th><th>Total</th><th>Used%</th><th>Inode%</th></tr></thead><tbody>${(p.volumes || []).map((g) => `<tr><td>${esc(g.name)}</td><td>${gb(g.total_gb)}</td><td>${g.pct}%</td><td>${g.inode_pct ?? "-"}</td></tr>`).join("")}</tbody></table></div>
     <div data-pane="e" hidden><table class="t"><thead><tr><th>Severity</th><th>Event</th><th>Count</th></tr></thead><tbody>${(p.events?.top || []).map((x) => `<tr><td>${esc(x.severity)}</td><td class="mono small">${esc(x.event)}</td><td>${x.count}</td></tr>`).join("")}</tbody></table></div>

@@ -68,6 +68,7 @@ function analyze($eq, $p, $extra = []) {
     if (array_key_exists('autosupport', $p) && $p['autosupport'] === false) $add('warning', '시스템', 'AutoSupport 비활성화',
         '장애 발생 시 벤더 사전 감지 및 부품 자동 발송이 불가합니다.', 'AutoSupport 활성화를 권장합니다.');
 
+    $f = kb_attach($f, (string)($p['os_mode'] ?? '')); // 진단마다 NetApp KB·공식 문서 기준 조치 방법 (간단 = 단계, 복잡 = 문서 URL)
     // 미리 설정한 '무시' 항목은 판정·점수에서 빼고 따로 보관 (보고서에는 '무시 설정 항목'으로만 표시)
     $rules = []; foreach ((array)($eq['ignore'] ?? []) as $r) $rules[$r['rule_key']] = $r;
     $ign = []; $keep = [];

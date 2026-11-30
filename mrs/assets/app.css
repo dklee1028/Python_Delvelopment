@@ -647,3 +647,9 @@ table.t th { color: var(--muted); }
 .dup-row select { max-width: 100%; }
 .modal h3 > svg { width: 20px; height: 20px; vertical-align: -3px; }
 .mode-tabs { margin-bottom: 6px; }
+.kb-guide { margin-top: 4px; }
+.kb-guide summary { cursor: pointer; color: var(--blue); }
+.kb-guide ol { margin: 6px 0 4px; padding-left: 20px; }
+.kb-guide li { margin: 2px 0; word-break: break-word; }
+.kb-refs { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.kb-refs a { color: var(--blue); text-decoration: underline; word-break: break-all; }

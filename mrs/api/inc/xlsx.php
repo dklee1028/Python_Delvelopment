@@ -221,6 +221,10 @@ function x_system($x, $ctx, $e) {
     foreach ($e['analysis']['findings'] as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], $f['title'], $f['detail'], $f['recommendation']];
     if (count($rows) === 1) $rows[] = ['Normal', '-', '주요 이상 징후 없음', '', '정기 모니터링 유지'];
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 0]);
+    // 진단별 조치 방법 (간단 = 단계, 복잡 = 공식 문서 URL). 같은 조치는 한 번만
+    $seen = []; $gs = [];
+    foreach ($e['analysis']['findings'] as $f) { $g = $f['guide'] ?? null; if (!$g || $f['severity'] === 'info' || isset($seen[$g['id']])) continue; $seen[$g['id']] = 1; $gs[] = '■ ' . $f['title'] . ($g['level'] === 'docs' ? ' (공식 문서 참고)' : '') . "\n" . x_guide_text($g); }
+    if ($gs) { $r = x_section($x, $ws, $r, '조치 방법 (NetApp Knowledge Base · 공식 문서 기준)'); foreach ($gs as $t) $r = x_note($x, $ws, $r, $t) - 1; $r++; }
     $top = $e['parsed']['events']['top'] ?? [];
     if ($top) {
         $r = x_section($x, $ws, $r, '주요 이벤트 (Top Events)');
@@ -319,4 +323,11 @@ function build_xlsx($ctx, $path) {
     if ($SEC['checks'] ?? false) x_cmd_checks($x, $ctx);
     if ($SEC['visual'] ?? false) x_visual($x, $ctx);
     $x->save($path);
+}
+/* 엑셀 '조치 방법' 칸: 단계 + 참고 문서 URL */
+function x_guide_text($g) {
+    if (!$g) return '';
+    $L = []; foreach ($g['steps'] as $i => $st) $L[] = ($i + 1) . ". $st";
+    foreach ($g['refs'] as $r) $L[] = "참고: {$r['title']} – {$r['url']}";
+    return implode("\n", $L);
 }

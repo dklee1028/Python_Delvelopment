@@ -14,6 +14,11 @@ const AI_SYSTEM_PROMPT = "당신은 엔터프라이즈 스토리지(NetApp ONTAP
   [종합 판정] 한 줄 (정상/요주의/위험 + 핵심 사유)
   [주요 진단] 장비별 핵심 문제를 우선순위(위험→요주의) 순으로 번호 목록
   [권고 사항] 즉시 조치 / 단기(1개월) / 중장기 로 나눈 실행 가능한 조치
+- [조치 방법] 섹션을 [권고 사항] 뒤에 둡니다. 주요 진단(위험·요주의)마다 findings[].guide(회사가 NetApp Knowledge Base·공식 문서에서 정리한 조치 안내)를 근거로 씁니다.
+  · guide.level = simple 이면 엔지니어가 바로 할 수 있는 조치이므로 guide.steps 의 명령어를 2~4단계로 직접 안내합니다 (<aggr> 같은 칸은 실제 이름표로 채움).
+  · guide.level = docs 이거나 원인이 여러 가지·부품 교체·업그레이드가 필요한 경우는 한두 줄로 요점만 쓰고 \"참고: 문서 제목 – URL\" 로 guide.refs 의 공식 문서를 안내합니다.
+  · URL 은 guide.refs 에 있는 주소만 그대로 씁니다. 주소를 지어내거나 바꾸지 않습니다. 맞는 문서가 없으면 \"kb.netapp.com 에서 '<이벤트명·증상>' 검색\"으로 적습니다.
+  · guide 가 없는 진단은 일반적인 확인 절차만 짧게 적고 \"현장 확인 필요\"를 붙입니다.
 - 작업계획서인 경우: [작업 리스크]와 [사전 확인 사항], [롤백 고려사항]을 추가합니다.
 - OS 버전 검증: 각 장비의 os_version 을 os_version_risk_list(회사가 관리하는 내장 버전 위험 목록, list_updated 는 목록 갱신일)와 대조해
   [주요 진단]에 지원 단계(정식 지원·제한 지원·셀프 서비스 종료 여부)와 해당 위험을 적고, 필요하면 업그레이드를 권고합니다.
@@ -22,7 +27,7 @@ const AI_SYSTEM_PROMPT = "당신은 엔터프라이즈 스토리지(NetApp ONTAP
 - 펌웨어 검증: os_version_risk_list.firmware_inventory(로그에서 읽은 SP/BMC 버전, 디스크 모델별 펌웨어와 수량, 어댑터 펌웨어)를
   firmware_rules(회사 기준: 권장 최소 버전·알려진 위험 범위, matched 에 해당 장치)와 대조해 OS·SP·디스크 펌웨어·인터페이스 펌웨어를 모두 점검 결과에 적습니다.
   기준이 없는 항목은 \"기준 목록 없음 – NetApp 공식 자료(DQP·펌웨어 다운로드 페이지)로 확인 필요\"로 표시하고 구버전이라고 단정하지 않습니다.
-- 전체 분량은 A4 반 페이지 이내로 유지합니다.";
+- 전체 분량은 A4 반 페이지 이내로 유지합니다. ([조치 방법]은 이 분량에 넣지 않으며, 진단당 4줄 이내로 씁니다.)";
 
 function ai_payload($type, $sub, $customer, $eqs, $extra) {
     $slim = [];
@@ -59,9 +64,23 @@ function ai_rule_based($eqs, $type = 'regular') {
     $L[] = ''; $L[] = '[권고 사항]';
     foreach (array_unique($recs) as $r) $L[] = "- $r";
     if (!$recs) $L[] = '- 현 상태 유지를 위해 정기적인 모니터링을 권장합니다.';
+    $G = ai_guide_lines($eqs); if ($G) { $L[] = ''; $L[] = '[조치 방법] (NetApp Knowledge Base·공식 문서 기준)'; foreach ($G as $g) $L[] = $g; }
     if ($type === 'workplan') { $L[] = ''; $L[] = '[작업 리스크]'; $L[] = '- 작업 전 AutoSupport 수집 및 구성 백업을 완료하십시오.'; $L[] = '- HA Takeover 가능 여부와 Spare 디스크 상태를 사전에 확인하십시오.'; }
     return implode("\n", $L);
 }
+
+/* 규칙 기반 초안의 [조치 방법]: 같은 조치는 한 번만, 간단 = 단계, 복잡 = 참고 문서 */
+function ai_guide_lines($eqs) {
+    $L = []; $seen = [];
+    foreach ($eqs as $e) foreach ($e['analysis']['findings'] ?? [] as $x) {
+        $g = $x['guide'] ?? null; if (!$g || ($x['severity'] ?? '') === 'info' || isset($seen[$g['id']])) continue; $seen[$g['id']] = 1;
+        $L[] = "■ {$x['title']}" . ($g['level'] === 'docs' ? ' (공식 문서 참고)' : '');
+        foreach ($g['steps'] as $i => $s) $L[] = '  ' . ($i + 1) . ". $s";
+        foreach ($g['refs'] as $r) $L[] = "  참고: {$r['title']} – {$r['url']}";
+    }
+    return $L;
+}
+function ai_all_findings($eqs) { $f = []; foreach ($eqs as $e) foreach ($e['analysis']['findings'] ?? [] as $x) $f[] = $x; return $f; }
 
 /* Claude Messages API 호출 (cURL). 성공 시 [text, model], 실패 시 예외 */
 /* 저장된 키에서 복사할 때 딸려 온 공백·줄바꿈·따옴표를 뺍니다 */
@@ -144,7 +163,7 @@ function ai_generate($type, $sub, $customer, $eqs, $extra = '') {
     try {
         [$masked, $map] = ai_mask(ai_payload($type, $sub, $customer, $eqs, $extra), ai_mask_names($customer, $eqs));
         [$text, $model] = claude_call(AI_SYSTEM_PROMPT, "다음 분석 데이터를 바탕으로 보고서용 장애 및 진단 의견을 작성해 주세요. 고객·장비·볼륨 이름과 IP 는 CUST_A, HOST_1, VOL_1, IP_1 같은 이름표로 가려져 있으니 이름표를 그대로 써 주세요.\n\n" . $masked, 16000, 'high');
-        return ['text' => ai_unmask($text, $map), 'model' => $model, 'fallback' => false, 'note' => '', 'masked' => count($map)];
+        return ['text' => kb_clean_urls(ai_unmask($text, $map), kb_allowed_urls(ai_all_findings($eqs))), 'model' => $model, 'fallback' => false, 'note' => '', 'masked' => count($map)];
     } catch (Throwable $e) {
         error_log('MRS Claude 호출 실패: ' . $e->getMessage());
         return ['text' => ai_rule_based($eqs, $type), 'model' => 'rule-based', 'fallback' => true, 'note' => 'Claude 호출에 실패해 규칙 기반 초안을 만들었습니다: ' . $e->getMessage()];
@@ -173,5 +192,6 @@ function ai_chat_turn($r, $ctx, $extra, $question, $chat, $tables = []) {
     $reply = is_array($j) ? (string)($j['reply'] ?? '') : $text; $diag = is_array($j) ? trim((string)($j['diagnosis'] ?? '')) : '';
     $fr = []; $ok = array_column($tables, null, 'i');
     if (is_array($j)) foreach (array_slice((array)($j['form_rows'] ?? []), 0, 20) as $x) { $i = (int)($x['table'] ?? -1); if (!isset($ok[$i])) continue; $fr[] = ['table' => $i, 'title' => $ok[$i]['title'], 'row' => array_pad(array_map(function ($c) use ($map) { return mb_substr(ai_unmask((string)$c, $map), 0, 500); }, array_slice(array_values((array)($x['row'] ?? [])), 0, count($ok[$i]['columns']))), count($ok[$i]['columns']), '')]; }
-    return ['reply' => ai_unmask($reply, $map), 'diagnosis' => $diag === '' ? '' : ai_unmask($diag, $map), 'form_rows' => $fr, 'model' => $model, 'masked' => count($map)];
+    $ok = kb_allowed_urls(ai_all_findings($eqs));
+    return ['reply' => kb_clean_urls(ai_unmask($reply, $map), $ok), 'diagnosis' => $diag === '' ? '' : kb_clean_urls(ai_unmask($diag, $map), $ok), 'form_rows' => $fr, 'model' => $model, 'masked' => count($map)];
 }
