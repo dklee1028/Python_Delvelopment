@@ -23,7 +23,8 @@ function inspect_due_map($ids = null) {
     // 끝난(최종 확정·발송) 정기점검만 '마지막 점검'으로 칩니다. 작성 중인 보고서는 progress 로 따로 표시
     $rows = all("SELECT c.id, c.name, c.inspect_cycle, c.created_at,
         (SELECT MAX(r.inspection_date) FROM mrs_report r WHERE r.customer_id=c.id AND r.report_type='regular' AND r.status IN ('completed','sent')) last,
-        (SELECT r.id FROM mrs_report r WHERE r.customer_id=c.id AND r.report_type='regular' AND r.status NOT IN ('completed','sent') ORDER BY r.id DESC LIMIT 1) prog
+        (SELECT r.id FROM mrs_report r WHERE r.customer_id=c.id AND r.report_type='regular' AND r.status NOT IN ('completed','sent') ORDER BY r.id DESC LIMIT 1) prog,
+        (SELECT COUNT(*) FROM mrs_log_file l WHERE l.customer_id=c.id AND l.used_report_id IS NULL) cur
         FROM mrs_customer c WHERE c.inspect_cycle>0 AND (c.contract_ended_at IS NULL OR c.contract_ended_at='')$w"); // 계약 종료 고객은 빼고
     $today = new DateTime('today'); $ym = $today->format('Y-m'); $out = [];
     foreach ($rows as $r) {
@@ -35,7 +36,8 @@ function inspect_due_map($ids = null) {
         $state = $days < 0 ? 'overdue' : ($days <= INSPECT_SOON_DAYS ? 'soon' : (substr($due, 0, 7) === $ym ? 'month' : 'ok'));
         $p = $r['prog'] ? one("SELECT id, report_no, status FROM mrs_report WHERE id=?", [$r['prog']]) : null;
         $out[(int)$r['id']] = ['name' => $r['name'], 'cycle' => $cy, 'label' => INSPECT_CYCLES[$cy], 'last' => $last, 'due' => $due, 'days' => $days, 'state' => $state,
-            'done_month' => substr($last, 0, 7) === $ym, 'progress' => $p ? ['id' => (int)$p['id'], 'no' => $p['report_no'], 'status' => $p['status']] : null];
+            'done_month' => substr($last, 0, 7) === $ym, 'progress' => $p ? ['id' => (int)$p['id'], 'no' => $p['report_no'], 'status' => $p['status']] : null,
+            'logs_only' => !$p && (int)$r['cur'] > 0 ? (int)$r['cur'] : 0]; // 이번 점검 로그는 있는데 진행 중 보고서가 없음
     }
     return $out;
 }
@@ -47,13 +49,14 @@ function inspect_board($me, $scope) {
         $ids = array_map('intval', array_column(all("SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id IN (" . implode(',', $us) . ")"), 'customer_id'));
     }
     $mains = []; foreach (all("SELECT a.customer_id, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE a.kind='main'") as $a) $mains[$a['customer_id']] = $a['full_name'] ?: $a['username'];
-    $n = ['total' => 0, 'overdue' => 0, 'month' => 0, 'progress' => 0, 'done_month' => 0]; $items = [];
+    $n = ['total' => 0, 'overdue' => 0, 'month' => 0, 'progress' => 0, 'done_month' => 0, 'logs_only' => 0]; $items = [];
     foreach (inspect_due_map($ids) as $cid => $d) {
         $n['total']++; $todo = $d['state'] === 'overdue' || $d['state'] === 'soon' || substr($d['due'], 0, 7) === date('Y-m');
         if ($d['state'] === 'overdue') $n['overdue']++; elseif ($todo) $n['month']++;
         if ($d['progress']) $n['progress']++;
         if ($d['done_month']) $n['done_month']++;
-        if ($todo || $d['done_month']) $items[] = ['customer_id' => $cid, 'engineer' => $mains[$cid] ?? ''] + $d;
+        if ($d['logs_only']) $n['logs_only']++;
+        if ($todo || $d['done_month'] || $d['logs_only']) $items[] = ['customer_id' => $cid, 'engineer' => $mains[$cid] ?? ''] + $d;
     }
     // 기한 지남 → 곧 → 이번 달 → 이번 달 완료 순, 같은 단계는 예정일 순
     $rank = function ($x) { return $x['state'] === 'overdue' ? 0 : ($x['done_month'] && $x['state'] === 'ok' ? 3 : ($x['state'] === 'soon' ? 1 : 2)); };
