@@ -527,3 +527,8 @@ main.content:focus { outline: none; }
 .doc-fmt .file-ico { width: 34px; height: 26px; }
 .doc-fmt:hover .file-ico, .doc-fmt:focus-visible .file-ico { filter: brightness(1.15); outline: 2px solid var(--blue); outline-offset: 1px; }
 @media (max-width: 640px) { .doc-name { flex-direction: column; gap: 0; } .vis-cell { flex-direction: column; gap: 3px; } .vis-cell .auto-note { max-width: 160px; } }
+
+/* 오프라인 수집: 장비별 수집 현황 */
+.btn.cp-done { border-color: var(--green); color: var(--green-t); }
+.btn.cp-todo { border-style: dashed; color: var(--amber-t); }
+.btn.cp-cur { box-shadow: 0 0 0 2px var(--blue) inset; }

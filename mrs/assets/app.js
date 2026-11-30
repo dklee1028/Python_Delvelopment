@@ -1983,6 +1983,7 @@ async function pageCollect(v, arg) {
     <div class="card"><h3>1. 장비 · 점검 종류</h3>
       <div class="grid g2"><div><label class="f">고객</label><select id="col-c">${cat.customers.map((c) => `<option value="${c.id}" ${c.id === cust.id ? "selected" : ""}>${c.my_role === "main" ? "[정] " : "[부] "}${esc(c.name)}</option>`).join("")}</select></div>
       <div><label class="f">장비</label><select id="col-e">${cust.equipment.map((e) => `<option value="${e.id}" ${e.id === st.eid ? "selected" : ""}>${esc(e.name)} (${esc(e.model || "-")})</option>`).join("") || "<option value=''>장비 없음</option>"}</select></div></div>
+      <div id="col-prog" class="col-prog" style="margin-top:8px"></div>
       <div class="tabs" style="margin-top:12px"><button data-ty="regular" class="${st.type === "regular" ? "on" : ""}">정기점검 (평시)</button><button data-ty="special" class="${st.type === "special" ? "on" : ""}">특별점검 (평시 + 상세)</button></div>
       ${eq ? `<div style="margin-bottom:10px"><div class="small muted" style="margin-bottom:4px">🗄️ ${esc(eq.name)} · S/N ${esc(eq.serial || "-")} · OS ${esc(eq.os_version || "-")}</div>${accessHtml(eq)}</div>` : ""}
       <label class="f">${TYPE_KO[st.type]} 명령어 <span class="small muted">(CPU·디스크·네트워크 사용률 명령어 포함)</span></label>
@@ -2030,6 +2031,11 @@ async function pageCollect(v, arg) {
   };
   const listItems = async () => {
     let items = []; try { items = await OFF.list(); } catch (e) { $("#col-list").innerHTML = `<div class="missing">${esc(e.message)}</div>`; return; }
+    // 이 고객 장비별 수집 현황: 수집함에 담은 장비 ✓, 아직 안 담은 장비 ○ (누르면 그 장비로 바꿈)
+    const done = new Set(items.filter((it) => it.cid === cust.id).map((it) => it.eid)); const ceq = cust.equipment.filter((e) => !e.disposed);
+    if ($("#col-prog")) $("#col-prog").innerHTML = ceq.length ? `<span class="small muted">이 고객 수집 현황 <b style="color:${done.size >= ceq.length ? "var(--green-t)" : "var(--amber-t)"}">${ceq.filter((e) => done.has(e.id)).length}/${ceq.length}대</b>${ceq.some((e) => !done.has(e.id)) ? " · 아직 안 담은 장비가 있습니다" : " · 모두 담았습니다"}</span>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${ceq.map((e) => `<button class="btn sm ${done.has(e.id) ? "cp-done" : "cp-todo"} ${e.id === st.eid ? "cp-cur" : ""}" data-cpe="${e.id}" title="${done.has(e.id) ? "수집함에 담음" : "아직 안 담음"}">${done.has(e.id) ? "✓" : "○"} ${esc(e.name)}</button>`).join("")}</div>` : "";
+    $$("[data-cpe]", v).forEach((x) => x.onclick = () => { st.eid = +x.dataset.cpe; pageCollect(v); });
     $("#col-list").innerHTML = items.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>고객 · 장비</th><th>종류</th><th>파일</th><th>수집 시점</th><th></th></tr></thead><tbody>${items.map((it) => `<tr>
       <td><b class="small">${esc(it.cname)}</b><div class="small muted">🗄️ ${esc(it.ename)}</div></td><td><span class="chip ${it.type === "special" ? "warning" : "gray"}">${TYPE_KO[it.type]}</span></td>
       <td class="small">${it.kind === "perf" ? "📈" : "📄"} ${esc(it.name)} <span class="muted">${fmtSize(it.size)}</span><div data-ub="${it.id}"></div></td><td class="small">${esc(it.collected_at.replace("T", " "))}</td>
