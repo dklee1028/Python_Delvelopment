@@ -1291,7 +1291,7 @@ async function logDetail(id) {
 // ───────────────────────── 고객 양식 ─────────────────────────
 // ───────────────────────── 고객 점검양식 (AI 재현 양식) ─────────────────────────
 const FORM_ACCENT = { blue: "#4A7FB0", navy: "#2F4A66", teal: "#3E8A8A", green: "#5A9A7B", plum: "#7A5C8E", slate: "#5F6B7A" };
-const FORM_SEC = { heading: "큰 제목", kv: "이름-값 표", table: "표", visual: "육안 점검", findings: "진단 결과", text: "글 상자", signature: "확인·서명", page_break: "다음 장으로" };
+const FORM_SEC = { heading: "큰 제목", kv: "이름-값 표", table: "표", visual: "육안 점검", findings: "진단 결과", text: "글 상자", signature: "확인·서명", spacer: "빈 여백", page_break: "다음 장으로" };
 const formTypeLabel = (t) => t ? (S.catalog.report_types[t] || t) : "모든 보고서";
 /* 양식 첫 장 모양을 작은 그림으로 (설계만 보고 그립니다. 값은 {{치환자}} 대신 예시 글자) */
 function formThumb(spec, w = 200) {
@@ -1308,6 +1308,7 @@ function formThumb(spec, w = 200) {
     if (s.type === "text") return ttl(s) + `<div class="ftx" style="border-color:${acc}"><span></span><span></span><span style="width:60%"></span></div>`;
     if (s.type === "signature") return ttl(s) + `<div class="ftb"><div class="fr kv"><b>${esc((s.labels || {}).company || "회사명")}</b><i>${esc(spec.company?.name || "DATANEX")}</i><b>${esc((s.labels || {}).contact || "연락처")}</b><i></i></div><div class="fr kv"><b>${esc((s.labels || {}).engineer || "점검자")}</b><i>${s.engineer_sign ? '<span class="fsign">✍ 서명</span>' : "(서명)"}</i><b>${esc((s.labels || {}).customer || "고객 확인")}</b><i style="text-align:right">(서명)</i></div></div>`;
     if (s.type === "page_break") return '<div class="fpb"></div>';
+    if (s.type === "spacer") return `<div style="height:${Math.round((s.size || 1) * 12)}px"></div>`;
     return "";
   }).join("");
   return `<div class="fth" style="width:${w}px;height:${Math.round(w * 1.414)}px" aria-hidden="true"><div class="fth-in" style="transform:scale(${k})">
@@ -1429,6 +1430,7 @@ async function formEditor(v, id) {
     const inp = (k, val, ph = "") => `<input type="text" data-f="${k}" data-i="${i}" value="${esc(val || "")}" placeholder="${esc(ph)}" ${ed ? "" : "readonly"}>`;
     let b = "";
     if (s.type === "heading") b = inp("text", s.text, "예: 1. 고객 정보");
+    else if (s.type === "spacer") b = `<label class="f">여백 크기</label><div class="row" style="gap:6px;align-items:center"><input type="number" data-f="size" data-i="${i}" value="${s.size || 1}" min="0.2" max="6" step="0.1" style="width:90px" ${ed ? "" : "readonly"}><span class="small">cm</span>${ed ? [0.5, 1, 2, 3].map((x) => `<button class="btn sm ghost" data-sz="${x}" data-i="${i}">${x}cm</button>`).join("") : ""}</div><p class="small muted">바로 위 블록과 아래 블록 사이에 빈 공간을 둡니다 (PPT·엑셀·PDF 공통).</p>`;
     else if (s.type !== "page_break") b = `<label class="f">제목</label>${inp("title", s.title, "표 위 작은 제목 (선택)")}`;
     if (s.type === "kv") b += `<label class="f">한 줄에 '이름 | 값' <span class="small muted">(값에 {{치환자}})</span></label><textarea data-f="kvrows" data-i="${i}" rows="${Math.min(10, s.rows.length + 1)}" ${ed ? "" : "readonly"}>${esc(lines(s.rows))}</textarea>
       <label class="row small" style="gap:6px"><input type="checkbox" data-f="cols" data-i="${i}" ${s.cols === 2 ? "checked" : ""} ${ed ? "" : "disabled"}> 한 줄에 두 쌍씩</label>`;
@@ -1512,6 +1514,7 @@ async function formEditor(v, id) {
         else if (k === "columns") s.columns = el.value.split("|").map((c) => c.trim()).filter((c, j, a) => c || j < a.length - 1);
         else if (k === "row") s.row = el.value.split("|").map((c) => c.trim());
         else if (k === "rows") s.rows = unl(el.value);
+        else if (k === "size") s.size = Math.max(0.2, Math.min(6, +el.value || 1));
         else if (k === "engineer_sign") { if (el.checked) s.engineer_sign = true; else delete s.engineer_sign; }
         else if (k === "repeat") { s.repeat = el.checked ? "equipment" : undefined; if (el.checked && !s.row) s.row = s.columns.map(() => ""); mark(); return draw(); }
         else s[k] = el.value;
@@ -1520,11 +1523,12 @@ async function formEditor(v, id) {
     });
     $$("[data-vk]", v).forEach((el) => el.onchange = () => { const s = spec.sections[+el.dataset.i]; s.items = $$(`[data-vk][data-i="${el.dataset.i}"]`, v).filter((x) => x.checked).map((x) => x.dataset.vk); mark(); });
     $$("[data-vl]", v).forEach((el) => el.oninput = () => { const s = spec.sections[+el.dataset.i]; s.labels = s.labels || {}; if (el.value.trim()) s.labels[el.dataset.vl] = el.value.trim(); else delete s.labels[el.dataset.vl]; mark(); });
+    $$("[data-sz]", v).forEach((b) => b.onclick = () => { spec.sections[+b.dataset.i].size = +b.dataset.sz; mark(); draw(); });
     $$("[data-mv]", v).forEach((b) => b.onclick = () => { const i = +b.dataset.mv, j = i + +b.dataset.d; if (j < 0 || j >= spec.sections.length) return; [spec.sections[i], spec.sections[j]] = [spec.sections[j], spec.sections[i]]; dirty = true; draw(); });
     $$("[data-rm]", v).forEach((b) => b.onclick = () => { spec.sections.splice(+b.dataset.rm, 1); dirty = true; draw(); });
     $("#fe-add").onclick = () => {
       const t = $("#fe-addt").value;
-      spec.sections.push({ heading: { type: t, text: "새 제목" }, kv: { type: t, title: "", cols: 1, rows: [["항목", ""]] }, table: { type: t, title: "", columns: ["항목", "내용"], rows: [] }, text: { type: t, title: "", text: "" } }[t] || { type: t, title: t === "page_break" ? undefined : FORM_SEC[t] });
+      spec.sections.push({ heading: { type: t, text: "새 제목" }, kv: { type: t, title: "", cols: 1, rows: [["항목", ""]] }, table: { type: t, title: "", columns: ["항목", "내용"], rows: [] }, text: { type: t, title: "", text: "" }, spacer: { type: t, size: 1 } }[t] || { type: t, title: t === "page_break" ? undefined : FORM_SEC[t] });
       dirty = true; draw(); $("#fe-secs").lastElementChild?.scrollIntoView({ block: "center" });
     };
     $("#fe-json").onclick = () => {

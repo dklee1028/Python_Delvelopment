@@ -14,9 +14,10 @@
      text      { title, text }                            글 상자 (예: {{diagnosis}})
      signature { title, labels:{company,contact,engineer,customer}, engineer_sign:true|false }  확인·서명 (engineer_sign = 엔지니어 서명 이미지 넣기)
    company { mode:'self'|'other', name, address, tel, email, logo }  이 양식을 제출하는 회사 (self = 설정의 자사 정보)
+     spacer { size }  빈 여백 (size = cm, 0.2~6)
      page_break {}                                        다음 장(PPT)·다음 쪽(PDF)에서 시작 */
 
-const FB_TYPES = ['heading', 'kv', 'table', 'visual', 'findings', 'text', 'signature', 'page_break'];
+const FB_TYPES = ['heading', 'kv', 'table', 'visual', 'findings', 'text', 'signature', 'spacer', 'page_break'];
 const FB_ACCENT = ['blue' => '4A7FB0', 'navy' => '2F4A66', 'teal' => '3E8A8A', 'green' => '5A9A7B', 'plum' => '7A5C8E', 'slate' => '5F6B7A'];
 const FB_EXT = ['pptx', 'xlsx', 'docx', 'pdf', 'png', 'jpg', 'jpeg'];
 const FB_EQ_KEYS = ['seq' => '장비 순번', 'name' => '장비 이름', 'model' => '모델', 'serial' => '시리얼(S/N)', 'os' => 'OS 버전', 'status' => '장비 판정', 'score' => '건강 점수',
@@ -51,6 +52,7 @@ function fb_clean($spec) {
             $lb = []; foreach ((array)($s['labels'] ?? []) as $k => $v) if (in_array($k, $vk, true) && fb_str($v, 60) !== '') $lb[$k] = fb_str($v, 60); if ($lb) $x['labels'] = $lb;
         } elseif ($t === 'findings') { $c = fb_row($s['columns'] ?? [], 5); if (count($c) === 5) $x['columns'] = $c; }
         elseif ($t === 'text') { $x['text'] = fb_str($s['text'] ?? '', 4000); }
+        elseif ($t === 'spacer') { unset($x['title']); $x['size'] = fb_space($s['size'] ?? 1); }
         elseif ($t === 'signature') { if (!empty($s['engineer_sign'])) $x['engineer_sign'] = true; $lb = []; foreach (['company', 'contact', 'engineer', 'customer'] as $k) if (fb_str($s['labels'][$k] ?? '', 30) !== '') $lb[$k] = fb_str($s['labels'][$k], 30); if ($lb) $x['labels'] = $lb; }
         $o['sections'][] = $x;
     }
@@ -62,6 +64,7 @@ function fb_clean($spec) {
     }
     return $o;
 }
+function fb_space($v) { $v = is_numeric($v) ? (float)$v : 1.0; return round(max(0.2, min(6.0, $v)), 1); }
 function fb_default_spec($title = '정기점검 보고서') {
     return ['title' => $title, 'subtitle' => 'Storage Inspection Report', 'accent' => 'blue', 'sections' => [
         ['type' => 'heading', 'text' => '1. 점검 개요'],
@@ -118,6 +121,7 @@ function fb_blocks($spec, $ctx) {
     foreach ($spec['sections'] as $s) {
         $t = $s['type']; $title = isset($s['title']) ? fb_sub($s['title'], $V) : '';
         if ($t === 'page_break') { $out[] = ['t' => 'break']; continue; }
+        if ($t === 'spacer') { $out[] = ['t' => 'space', 'cm' => $s['size'] ?? 1.0]; continue; }
         if ($t === 'heading') { $out[] = ['t' => 'heading', 'text' => fb_sub($s['text'], $V)]; continue; }
         if ($t === 'text') { $out[] = ['t' => 'text', 'title' => $title, 'text' => trim(fb_sub($s['text'] ?? '', $V)) ?: '-']; continue; }
         if ($t === 'kv') {
@@ -197,6 +201,7 @@ function fb_build_pptx($spec, $ctx, $path) {
     $new(true);
     foreach (fb_blocks($spec, $ctx) as $b) {
         if ($b['t'] === 'break') { if ($y > cm(4)) $new(); continue; }
+        if ($b['t'] === 'space') { $y = min($bottom, $y + (int)cm($b['cm'])); continue; }
         if ($b['t'] === 'heading') {
             if ($y + cm(2.2) > $bottom) $new();
             k_text($s, $L, $y, $W, cm(0.8), $b['text'], 14, true, $acc, 'l', 'm', 1.0); k_line($s, $L, $y + cm(0.82), $L + $W, $y + cm(0.82), $acc, 1.0); $y += cm(1.05); continue;
@@ -265,6 +270,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
     $sec = function ($t, $size = 11) use ($x, $ws, &$r, $acc) { $ws->set($r, 1, '▌ ' . $t, $x->st->get(['size' => $size, 'bold' => true, 'color' => $size > 11 ? $acc : C_NAVY])); $ws->heights[$r] = $size > 11 ? 26 : 21; $r++; };
     foreach ($blocks as $b) {
         if ($b['t'] === 'break') continue;
+        if ($b['t'] === 'space') { $ws->heights[$r] = min(409, max(4, round($b['cm'] * 28.35))); $r++; continue; }
         if ($b['t'] === 'heading') { $r++; $sec($b['text'], 13); continue; }
         if ($b['t'] === 'text') {
             if ($b['title']) $sec($b['title']);
@@ -320,6 +326,7 @@ function fb_build_pdf($spec, $ctx, $path) {
     if ($spec['subtitle']) { $F->pdf->text($F->m, $F->y - 8, $spec['subtitle'], 8.5, false, C_GREY_T); $F->gap(8); }
     foreach (fb_blocks($spec, $ctx) as $b) {
         if ($b['t'] === 'break') { if ($F->y > $F->top + 40) $F->page(); continue; }
+        if ($b['t'] === 'space') { $F->y = min($F->bottom, $F->y + $b['cm'] * 28.35); continue; }
         if ($b['t'] === 'heading') { $F->heading($b['text']); continue; }
         if (!empty($b['title'])) $F->section($b['title']);
         if ($b['t'] === 'text') { $F->para($b['text'], 9, C_INK, ['fill' => C_PALE, 'bar' => $F->acc]); continue; }
@@ -424,6 +431,7 @@ function fb_schema_help() {
         . '- {"type":"findings","title":"..","columns":["장비","등급","구분","진단 내용","권고 조치"]}  MRS 진단 결과 표 (자동)' . "\n"
         . '- {"type":"text","title":"..","text":"{{diagnosis}} 같은 글"}  글 상자' . "\n"
         . '- {"type":"signature","title":"..","labels":{"company":"회사명","contact":"연락처","engineer":"점검자","customer":"고객 확인"},"engineer_sign":true}  서명 칸 (엔지니어·고객 이름 자동, engineer_sign 이 true 면 엔지니어 서명 그림. 이미 있는 값은 그대로 둡니다)' . "\n"
+        . '- {"type":"spacer","size":1}  블록 사이 빈 여백 (cm, 0.2~6)' . "\n"
         . '- {"type":"page_break"}  다음 장에서 시작' . "\n"
         . "보고서 전체 치환자:\n" . implode("\n", $ph) . "\n장비별 치환자 (table 의 repeat:\"equipment\" row 안에서):\n" . implode("\n", $eq);
 }
@@ -433,6 +441,7 @@ function fb_outline($spec) {
     foreach ($spec['sections'] as $i => $s) {
         $n = $i + 1; $t = $s['type'];
         if ($t === 'page_break') { $page++; $o[] = "$n. [다음 장으로] → 여기부터 {$page}장"; continue; }
+        if ($t === 'spacer') { $o[] = "$n. [빈 여백] {$s['size']}cm"; continue; }
         $d = $t === 'heading' ? "[큰 제목] {$s['text']}" : '[' . ['kv' => '이름-값 표', 'table' => '표', 'visual' => '육안 점검', 'findings' => '진단 결과', 'text' => '글 상자', 'signature' => '확인·서명'][$t] . ']' . (!empty($s['title']) ? " {$s['title']}" : '');
         if ($t === 'kv') $d .= ' (' . implode(', ', array_column($s['rows'], 0)) . ')' . ($s['cols'] === 2 ? ' 한 줄 두 쌍' : '');
         if ($t === 'table') $d .= ' 열: ' . implode(' | ', $s['columns']) . (!empty($s['repeat']) ? ' / 장비마다 한 줄' : '') . (count($s['rows']) ? ' / 고정 줄 ' . count($s['rows']) . '개' : '');
@@ -452,7 +461,7 @@ function fb_ai_json($text) {
     return ['spec' => fb_clean($spec), 'changes' => $list($j['changes'] ?? []), 'not_done' => $list($j['not_done'] ?? [])];
 }
 function fb_ai_rules() {
-    return "할 수 있는 것과 없는 것:\n- 할 수 있음: 섹션 추가·삭제·순서 바꾸기, 제목·항목 이름·열 바꾸기, 장 나누기(page_break), 강조색(" . implode('/', array_keys(FB_ACCENT)) . "), 표 열 너비 비율(widths), 이름-값 표 한 줄 두 쌍(cols:2), 치환자 연결.\n"
+    return "할 수 있는 것과 없는 것:\n- 할 수 있음: 섹션 추가·삭제·순서 바꾸기, 제목·항목 이름·열 바꾸기, 장 나누기(page_break), 블록 사이 빈 여백(spacer, cm), 강조색(" . implode('/', array_keys(FB_ACCENT)) . "), 표 열 너비 비율(widths), 이름-값 표 한 줄 두 쌍(cols:2), 치환자 연결.\n"
         . "- 할 수 없음(설계에 없는 기능): 셀 병합, 칸마다 다른 글꼴·글자 크기·색, 그림·로고 넣기, 가로/세로 방향 바꾸기, 쪽 여백. 이런 요청은 가장 가까운 방법으로 하고 not_done 에 무엇을 못 했는지와 대신 한 것을 적습니다.\n"
         . "- '3장으로'처럼 장 수를 말하면 page_break 로 나눕니다. 슬라이드 한 장에 넘치는 내용은 MRS 가 자동으로 다음 장에 이어 그리므로, 장 수는 page_break 개수 + 1 이 최소입니다.\n"
         . "- 'N번'은 아래 <현재 구성> 목록의 번호입니다.\n\n"
