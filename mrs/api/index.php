@@ -283,7 +283,7 @@ route('POST', 'fw-rules/update', function () use ($in) {
 route('GET', 'fw-rules/inventory', function () {
     $me = need_login(); if (!is_admin_u($me)) fail('관리자만 볼 수 있습니다.', 403);
     $os = []; $sp = []; $dk = []; $ad = [];
-    foreach (all("SELECT l.parsed FROM mrs_log_file l JOIN (SELECT MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) {
+    foreach (all("SELECT l.parsed FROM mrs_log_file l JOIN (SELECT MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) {
         $p = jd($l['parsed'], []); $v = (string)($p['system']['os_version'] ?? ''); if ($v !== '') $os[$v] = ($os[$v] ?? 0) + 1;
         $fw = (array)($p['fw'] ?? []);
         foreach ((array)($fw['sp'] ?? []) as $x) { $k = $x['type'] . ' ' . $x['version']; $sp[$k] = ($sp[$k] ?? 0) + 1; }
@@ -449,13 +449,13 @@ route('POST', 'legacy/sync', function () {
 function contact_out($c) { return ['id' => (int)$c['id'], 'name' => $c['name'], 'department' => $c['department'] ?: '', 'position' => $c['position'] ?: '', 'email' => $c['email'] ?: '', 'phone' => $c['phone'] ?: '', 'receive_reports' => (bool)(int)$c['receive_reports'], 'is_primary' => (bool)(int)$c['is_primary']]; }
 function eq_log_counts($cid) {
     static $memo = []; $cid = (int)$cid;
-    if (!isset($memo[$cid])) { $memo[$cid] = []; foreach (all("SELECT equipment_id, COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur FROM mrs_log_file WHERE customer_id=? AND equipment_id IS NOT NULL GROUP BY equipment_id", [$cid]) as $r) $memo[$cid][(int)$r['equipment_id']] = [(int)$r['n'], (int)$r['cur']]; }
+    if (!isset($memo[$cid])) { $memo[$cid] = []; foreach (all("SELECT equipment_id, COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur FROM mrs_log_file WHERE customer_id=? AND equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id", [$cid]) as $r) $memo[$cid][(int)$r['equipment_id']] = [(int)$r['n'], (int)$r['cur']]; }
     return $memo[$cid];
 }
 function eq_out($e) {
     $d = []; foreach (['id', 'customer_id', 'name', 'vendor', 'model', 'serial', 'os_version', 'ha_type', 'disk_info', 'location', 'contract_type', 'memo', 'exclude_vols'] as $k) $d[$k] = in_array($k, ['id', 'customer_id'], true) ? (int)$e[$k] : ($e[$k] ?? '');
     $d['is_active'] = (bool)(int)$e['is_active']; $d['disposed'] = !empty($e['disposed_at']); $d['disposed_at'] = $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null; $d['dispose_note'] = $e['dispose_note'] ?? '';
-    $st = one("SELECT status, n_crit, n_warn, collected_at FROM mrs_log_file WHERE equipment_id=? ORDER BY collected_at DESC, id DESC LIMIT 1", [$e['id']]);
+    $st = one("SELECT status, n_crit, n_warn, collected_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL ORDER BY collected_at DESC, id DESC LIMIT 1", [$e['id']]);
     $pa = one("SELECT id, status, created_at FROM mrs_perf_archive WHERE equipment_id=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$e['id']]);
     $d['last_perf'] = $pa ? ['id' => (int)$pa['id'], 'at' => substr($pa['created_at'], 0, 10), 'status' => $pa['status']] : null;
     $d['last_log'] = $st ? ['at' => substr($st['collected_at'], 0, 10), 'status' => $st['status'] ?: 'normal', 'crit' => (int)$st['n_crit'], 'warn' => (int)$st['n_warn']] : null;
@@ -500,7 +500,7 @@ function cust_assign($cid) {
 /* 로그 상태 요약을 저장해 두고 고객 현황표에서 빠르게 씁니다. */
 function log_stat_fill($where = '1=1', $p = []) {
     static $rules = [];
-    foreach (all("SELECT id, equipment_id, parsed FROM mrs_log_file WHERE status IS NULL AND $where LIMIT 300", $p) as $l) {
+    foreach (all("SELECT id, equipment_id, parsed FROM mrs_log_file WHERE status IS NULL AND kind IS NULL AND $where LIMIT 300", $p) as $l) {
         $e = (int)$l['equipment_id']; if (!isset($rules[$e])) $rules[$e] = ignore_rules_for($e);
         $pa = jd($l['parsed'], []); $a = $pa ? analyze(['ignore' => $rules[$e]], $pa) : ['status' => 'normal', 'findings' => []]; $c = ['critical' => 0, 'warning' => 0];
         foreach ($a['findings'] as $f) if (isset($c[$f['severity']])) $c[$f['severity']]++;
@@ -548,7 +548,7 @@ route('GET', 'customers', function () {
     $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
     $st = []; // 사용 중 장비별 최신 로그 기준 현재 상태
     foreach (all("SELECT l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
-        JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND x.m=l.collected_at") as $l) {
+        JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND x.m=l.collected_at") as $l) {
         $s = &$st[$l['customer_id']]; $s = $s ?? ['crit' => 0, 'warn' => 0, 'worst' => 'normal', 'last' => '', 'checked' => 0];
         $s['crit'] += (int)$l['n_crit']; $s['warn'] += (int)$l['n_warn']; $s['checked']++; if ($l['collected_at'] > $s['last']) $s['last'] = $l['collected_at'];
         if (($l['status'] === 'critical') || ($l['status'] === 'warning' && $s['worst'] === 'normal')) $s['worst'] = $l['status']; unset($s);
@@ -667,7 +667,7 @@ function log_out($lg, $names = []) {
         'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'uploaded_at' => substr($lg['created_at'], 0, 16),
         'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'raw_purge_at' => !empty($lg['used_at']) && ($lg['stored_path'] ?? '') !== '' ? date('Y-m-d', strtotime($lg['used_at'] . ' +1 year')) : null, 'raw_gone' => ($lg['stored_path'] ?? '') === '',
         'used_report' => !empty($lg['used_report_id']) ? ['id' => (int)$lg['used_report_id'], 'no' => $lg['used_report_no'] ?? ''] : null,
-        'original_name' => $lg['original_name'], 'size_bytes' => (int)$lg['size_bytes'], 'note' => $lg['note'] ?: '',
+        'original_name' => $lg['original_name'], 'size_bytes' => (int)$lg['size_bytes'], 'note' => $lg['note'] ?: '', 'etc' => ($lg['kind'] ?? '') === 'etc',
         'summary' => ['model' => $sys['model'] ?? null, 'os_version' => $sys['os_version'] ?? null, 'aggregates' => count($p['aggregates'] ?? []), 'volumes' => count($p['volumes'] ?? []),
             'failed_disks' => count($p['disks']['failed'] ?? []), 'events' => ['emergency' => $p['events']['emergency'] ?? 0, 'alert' => $p['events']['alert'] ?? 0, 'error' => $p['events']['error'] ?? 0],
             'status' => $a['status'] ?? 'normal', 'score' => $a['score'] ?? null]];
@@ -690,19 +690,22 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     if (!$eqRow) fail('해당 고객의 장비가 아닙니다.');
     if ($eqRow['disposed_at']) fail('파기된 장비에는 로그를 올릴 수 없습니다.');
     $ts = strtotime((string)($_POST['collected_at'] ?? '')) ?: time(); $when = date('Y-m-d H:i:s', $ts);
-    $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = []; $dup = [];
+    $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = []; $dup = []; $force = b($_POST['force_dup'] ?? false);
     protect_dir(data_dir() . '/logs');
     foreach ($files as $f) {
         if ($f['error'] !== UPLOAD_ERR_OK) fail($f['name'] . ': ' . upload_err($f['error']));
         if ($f['size'] > 200 * 1048576) fail($f['name'] . ': 200MB 를 초과합니다.', 413);
         $data = (string)file_get_contents($f['tmp_name']);
         // 같은 장비에 내용이 똑같은 로그가 이미 있으면 새로 보관하지 않고 그 로그를 돌려줌
-        $same = one("SELECT id FROM mrs_log_file WHERE equipment_id=? AND sha256=? ORDER BY id DESC LIMIT 1", [$eid, hash('sha256', $data)]);
+        // (사용자가 '그래도 새로 보관'을 고르면 force_dup=1 로 다시 올림)
+        $same = $force ? null : one("SELECT id FROM mrs_log_file WHERE equipment_id=? AND sha256=? ORDER BY id DESC LIMIT 1", [$eid, hash('sha256', $data)]);
         if ($same) { $ids[] = (int)$same['id']; $dup[(int)$same['id']] = $f['name']; continue; }
-        $parsed = parse_file($f['name'], $data); $sys = (array)$parsed['system'];
+        // 사진·문서 등 로그가 아닌 파일은 '기타 파일'로 보관만 (분석·보고서 자동 선택에서 빠짐)
+        $etc = !is_log_name($f['name']);
+        $parsed = $etc ? ['system' => []] : parse_file($f['name'], $data); $sys = (array)$parsed['system'];
         $target = $eid;
         // 로그 시리얼이 고른 장비와 다르면: 같은 시리얼을 가진 다른 장비(다른 고객 포함)를 찾아 옮기기를 권하고, 없으면 시리얼 갱신을 권합니다
-        $ser = explode(' / ', $sys['serial'] ?? '')[0]; $sc = serial_check($ser, $eqRow);
+        $ser = explode(' / ', $sys['serial'] ?? '')[0]; $sc = $etc ? null : serial_check($ser, $eqRow);
         if (!$eqRow['serial'] && $ser) { upd('mrs_equipment', ['serial' => mb_substr($sys['serial'], 0, 200), 'updated_at' => now()], $eid); $eqRow['serial'] = $sys['serial']; } // 비어 있으면 로그 값으로 채움
         $rel = "logs/c$cid/" . ($target ? "e$target" : 'unassigned') . '/' . date('Ymd_His', $ts);
         $dir = data_dir() . '/' . $rel; if (!is_dir($dir)) mkdir($dir, 0755, true);
@@ -710,8 +713,8 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
         while (is_file("$dir/$name")) $name = pathinfo($base, PATHINFO_FILENAME) . '_' . (++$k) . (pathinfo($base, PATHINFO_EXTENSION) ? '.' . pathinfo($base, PATHINFO_EXTENSION) : '');
         if (!move_uploaded_file($f['tmp_name'], "$dir/$name") && !rename($f['tmp_name'], "$dir/$name")) fail('파일을 저장할 수 없습니다. data 폴더 쓰기 권한을 확인하세요.', 500);
         $ids[] = ins('mrs_log_file', ['customer_id' => (int)$cid, 'equipment_id' => $target, 'collected_at' => $when, 'original_name' => mb_substr($f['name'], 0, 300), 'stored_path' => "$rel/$name",
-            'size_bytes' => strlen($data), 'sha256' => hash('sha256', $data), 'parsed' => je($parsed), 'note' => $note, 'uploaded_by' => me()['id'], 'created_at' => now(), 'updated_at' => now()]);
-        log_stat_fill('id=?', [end($ids)]);
+            'size_bytes' => strlen($data), 'sha256' => hash('sha256', $data), 'parsed' => $etc ? '' : je($parsed), 'kind' => $etc ? 'etc' : null, 'status' => $etc ? 'etc' : null, 'note' => $note, 'uploaded_by' => me()['id'], 'created_at' => now(), 'updated_at' => now()]);
+        if (!$etc) log_stat_fill('id=?', [end($ids)]);
         if ($sc) { $chk[end($ids)] = $sc + ['file' => $f['name']]; $warn[] = "{$f['name']}: 로그 시리얼($ser)이 고른 장비 '{$eqRow['name']}'의 시리얼과 다릅니다."; }
         if (!empty($parsed['access'])) eq_access_fill($target, $parsed['access']);
     }
@@ -721,6 +724,8 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     if ($warn && $res) $res[0]['warnings'] = $warn;
     out($res);
 });
+/* 로그로 분석할 파일인지 (확장자 기준). 아니면 기타 파일 */
+function is_log_name($n) { return !preg_match('/\.[A-Za-z0-9]{1,5}$/', $n) || preg_match('/\.(txt|log|out|text|zip|gz|tgz|tar|asup|cfg|conf)$/i', $n); }
 function serial_check($ser, $eq) {
     if (!$ser || !$eq['serial'] || strpos((string)$eq['serial'], $ser) !== false) return null;
     $like = '%' . str_replace(['%', '_', '\\'], '', $ser) . '%'; // 시리얼은 영문·숫자라 LIKE 특수문자는 뺍니다
@@ -824,6 +829,8 @@ route('POST', 'equipment/(\d+)/perf', function ($eid) use ($in) {
     $name = s($in['name'] ?? '', 300); $size = (int)($in['size'] ?? 0); $upload = b($in['upload'] ?? true);
     if (!preg_match('/\.(7z|zip|tgz|gz|tar)$/i', $name)) fail('perf_archive.7z 같은 압축 파일만 올릴 수 있습니다.');
     if ($size <= 0 || $size > PERF_MAX_BYTES) fail('파일 크기가 올바르지 않거나 4GB 를 넘습니다.');
+    // 같은 장비에 이름·크기가 같은 성능 아카이브가 이미 있으면 만들지 않고 알림 (force_dup 이면 새로 보관)
+    if (!b($in['force_dup'] ?? false) && ($same = one("SELECT * FROM mrs_perf_archive WHERE equipment_id=? AND original_name=? AND size_bytes=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$eid, $name, $size]))) out(['duplicate' => perf_out($same)]);
     $rel = "perf/c{$e['customer_id']}/e$eid/" . date('Ymd_His') . '_' . bin2hex(random_bytes(3)) . '_' . safe_name($name);
     protect_dir(data_dir() . '/perf'); $dir = dirname(data_dir() . '/' . $rel); if (!is_dir($dir)) mkdir($dir, 0755, true);
     $id = ins('mrs_perf_archive', ['customer_id' => (int)$e['customer_id'], 'equipment_id' => (int)$eid, 'original_name' => $name, 'stored_path' => $upload ? $rel : '', 'size_bytes' => $upload ? $size : 0,
@@ -1185,7 +1192,7 @@ function team_status($me) {
 /* 장비별 최신 로그 한 줄 (요청 안에서 한 번만 읽음 — 대시보드의 장비 현황·담당자 현황이 같이 씀) */
 function latest_logs() {
     static $last = null;
-    if ($last === null) { $last = []; foreach (all("SELECT l.equipment_id, l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) $last[(int)$l['equipment_id']] = $l; }
+    if ($last === null) { $last = []; foreach (all("SELECT l.equipment_id, l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(id) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id) x ON x.m=l.id") as $l) $last[(int)$l['equipment_id']] = $l; }
     return $last;
 }
 function eq_status_rows($me, $scope) {
@@ -1236,7 +1243,7 @@ function report_apply($rid, $in, $isNew) {
     $ok = all('SELECT id FROM mrs_equipment WHERE customer_id=? AND id IN (' . implode(',', $eids) . ')', [$cust['id']]);
     if (count($ok) !== count($eids)) fail('선택한 장비가 고객 소속이 아닙니다.');
     $lids = array_values(array_unique(array_map('intval', (array)($in['log_ids'] ?? []))));
-    $lids = $lids ? array_map('intval', array_column(all('SELECT id FROM mrs_log_file WHERE customer_id=? AND id IN (' . implode(',', $lids) . ')', [$cust['id']]), 'id')) : [];
+    $lids = $lids ? array_map('intval', array_column(all('SELECT id FROM mrs_log_file WHERE customer_id=? AND kind IS NULL AND id IN (' . implode(',', $lids) . ')', [$cust['id']]), 'id')) : [];
     $tid = (int)($in['template_id'] ?? 0) ?: null;
     if ($type === 'custom' && !$tid) fail('고객 양식 보고서는 양식을 선택해야 합니다.');
     if ($tid && !one("SELECT id FROM mrs_report_template WHERE id=?", [$tid])) fail('양식을 찾을 수 없습니다.');

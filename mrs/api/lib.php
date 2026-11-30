@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '15';
+const SCHEMA_V = '16';
 
 function cfg() {
     static $c = false;
@@ -89,7 +89,7 @@ function schema_sql($driver) {
         disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_log_file (id $pk, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed $T, note VARCHAR(500), uploaded_by INT,
-        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), kind VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 성능 아카이브(perf_archive.7z): 원본은 보관 기한(기본 90일)이 지나면 자동 삭제, 분석 요약은 남김
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_perf_archive (id $pk, customer_id INT NOT NULL, equipment_id INT NOT NULL, original_name VARCHAR(300), stored_path VARCHAR(600),
         size_bytes BIGINT NOT NULL DEFAULT 0, received_bytes BIGINT NOT NULL DEFAULT 0, upload_token VARCHAR(64), status VARCHAR(20) NOT NULL DEFAULT 'uploading',
@@ -140,6 +140,7 @@ function install_schema($pdo, $driver) {
     // v4 → v5: 부서(dept_id), 비밀번호 변경 주기(pw_due_at), 부서·무시 규칙 테이블
     // v3 → v4: 장비 접속 정보 (관리 IP — 첫 로그에서 자동 수집, 직접 수정 가능)
     // v5 → v6: 정정본 (mrs_report.revision, revision_note, mrs_report_revision 테이블), 고객별 AI 끄기 (mrs_customer.ai_off)
+    // v15 → v16: 기타 파일 (mrs_log_file.kind = 'etc' — 사진·문서 등 로그가 아닌 파일. 분석·자동 선택에서 빠짐)
     // v14 → v15: 초기화 시각 mrs_log_file.used_at (1년 뒤 원본 자동 삭제)
     // v13 → v14: 보고서에 쓴 로그·성능 파일 표시 (mrs_log_file.used_report_id, mrs_perf_archive.used_report_id). v13 의 cycle_from/cycle_prev 는 옮긴 뒤 지움
     // v12 → v13: 보고서별 양식 추가 줄 mrs_report.form_extra
@@ -150,7 +151,7 @@ function install_schema($pdo, $driver) {
     // v7 → v8: 목록·대시보드 속도용 인덱스 (mrs_report overall_status·engineer_id·updated_at)
     // v6 → v7: 정기점검 주기 (mrs_customer.inspect_cycle), 위험 보고서 승인 (mrs_report.approved_by, approved_at, approval_reminded_at),
     //          계약 종료 (mrs_customer.contract_ended_at, contract_end_note, raw_purged_at)
-    $add = ['mrs_equipment' => ['disposed_at' => 'VARCHAR(19)', 'dispose_note' => 'VARCHAR(500)', 'exclude_vols' => 'VARCHAR(500)', 'mgmt_host' => 'VARCHAR(200)', 'access_info' => 'TEXT'], 'mrs_log_file' => ['status' => 'VARCHAR(20)', 'n_crit' => 'INT', 'n_warn' => 'INT', 'used_report_id' => 'INT', 'used_at' => 'VARCHAR(19)'], 'mrs_perf_archive' => ['used_report_id' => 'INT'],
+    $add = ['mrs_equipment' => ['disposed_at' => 'VARCHAR(19)', 'dispose_note' => 'VARCHAR(500)', 'exclude_vols' => 'VARCHAR(500)', 'mgmt_host' => 'VARCHAR(200)', 'access_info' => 'TEXT'], 'mrs_log_file' => ['status' => 'VARCHAR(20)', 'n_crit' => 'INT', 'n_warn' => 'INT', 'used_report_id' => 'INT', 'used_at' => 'VARCHAR(19)', 'kind' => 'VARCHAR(10)'], 'mrs_perf_archive' => ['used_report_id' => 'INT'],
         'mrs_user' => ['leader_id' => 'INT', 'dept_id' => 'INT', 'pw_due_at' => 'VARCHAR(19)', 'sign_file' => 'VARCHAR(120)'], 'mrs_report' => ['include_perf' => 'INT NOT NULL DEFAULT 1', 'revision' => 'INT NOT NULL DEFAULT 0', 'revision_note' => 'TEXT', 'approved_by' => 'INT', 'approved_at' => 'VARCHAR(19)', 'approval_reminded_at' => 'VARCHAR(19)', 'form_id' => 'INT', 'ai_chat' => 'TEXT', 'form_extra' => 'TEXT'], 'mrs_customer' => ['ai_off' => 'INT NOT NULL DEFAULT 0', 'inspect_cycle' => 'INT NOT NULL DEFAULT 0', 'contract_ended_at' => 'VARCHAR(19)', 'contract_end_note' => 'VARCHAR(500)', 'raw_purged_at' => 'VARCHAR(19)']];
     foreach ($add as $tb => $cols) {
         if (!has_table($tb)) continue;

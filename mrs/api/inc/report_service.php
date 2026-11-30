@@ -45,6 +45,7 @@ function run_analysis($r, $keepAuto = true) {
         }
         if (!$mine) { // 이 장비 로그를 고르지 않았으면 아직 다른 보고서에 안 쓴 로그 중 점검일 기준 가장 최근 것을 자동으로 씁니다
             $cw = ' AND (used_report_id IS NULL OR used_report_id=?)'; $ord = ' ORDER BY COALESCE(used_report_id=?, 0) DESC, collected_at DESC, id DESC LIMIT 1'; $rp = [(int)$r['id'], (int)$r['id']];
+            $cw .= ' AND kind IS NULL';
             $lg = one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at<=?$cw$ord", array_merge([$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59'], $rp))
                 ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=?$cw$ord", array_merge([$eq['id']], $rp));
             if ($lg) { $mine = [$lg]; $auto = true; }

@@ -511,7 +511,8 @@ async function pageNew(v, arg) {
     } else if (W.step === 3) {
       const eqs = W.customer.equipment.filter((e) => e.is_active && !e.disposed);
       const [logs, ...pastBy] = await Promise.all([api(`customers/${W.customer.id}/logs?period=all&state=cur`), ...eqs.map((e) => api(`customers/${W.customer.id}/logs?period=all&state=past&equipment_id=${e.id}`))]);
-      const past = pastBy.flat(); W.pastOpen = W.pastOpen || [];
+      const etcs = logs.filter((l) => l.etc), past = pastBy.flat().filter((l) => !l.etc); W.pastOpen = W.pastOpen || [];
+      logs.splice(0, logs.length, ...logs.filter((l) => !l.etc)); // 기타 파일(사진·문서)은 분석에 쓰지 않으므로 고르는 목록에서 뺌
       const ageDays = (l) => Math.floor((Date.now() - new Date(l.collected_at.replace(" ", "T"))) / 864e5), OLD = 31; // 수집한 지 31일 이상 된 이번 점검 로그는 '오래된 로그'
       if (!W.eqInit) { W.eqInit = true; W.eq = [...new Set([...W.eq, ...logs.filter((l) => ageDays(l) < OLD).map((l) => l.equipment_id).filter((id) => eqs.some((e) => e.id === id))])]; } // 최근 이번 점검 로그가 있는 장비는 미리 체크
       let box = []; try { box = (await OFF.list()).filter((it) => it.cid === W.customer.id); } catch (_) {}
@@ -534,7 +535,8 @@ async function pageNew(v, arg) {
           <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b></label>
           <div class="small muted">S/N ${esc(e.serial || "-")} · OS ${esc(e.os_version || "-")}${e.exclude_vols ? ` · 보고서 제외: ${esc(e.exclude_vols)}` : ""}</div>
           <div class="small" style="margin-top:6px">${perfLine(e.last_perf)}${W.type !== "special" && e.last_perf ? ' <span class="muted">(성능 아카이브는 특별점검 보고서에만 들어갑니다)</span>' : ""}</div>
-          ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · AutoSupport · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
+          ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · AutoSupport · perf_archive.7z · 기타 파일</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 같은 파일이 이미 있으면 어떻게 할지 묻습니다</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
+          ${etcs.some((l) => l.equipment_id === e.id) ? `<div class="small muted" style="margin-top:6px">📎 기타 파일 ${etcs.filter((l) => l.equipment_id === e.id).length}건 (보관만, 분석에는 안 씀)</div>` : ""}
           <div style="max-height:190px;overflow:auto;margin-top:8px">${logs.filter((l) => l.equipment_id === e.id).map(logRow).join("") || `<div class="small muted">이번 점검 로그가 없습니다. 위 칸에 넣거나 아래 지난 점검 로그에서 고르세요.</div>`}</div>
           ${(() => { const pl = past.filter((l) => l.equipment_id === e.id); if (!pl.length) return ""; const open = W.pastOpen.includes(e.id) || pl.some((l) => W.logs.includes(l.id));
             return `<details class="past-pick" data-pd="${e.id}" ${open ? "open" : ""}><summary class="small">🗂 보관함의 지난 점검 로그에서 고르기 <span class="muted">(${pl.length}건${pl.some((l) => W.logs.includes(l.id)) ? ` · ${pl.filter((l) => W.logs.includes(l.id)).length}건 고름` : ""})</span></summary><div style="max-height:170px;overflow:auto">${pl.map(logRow).join("")}</div></details>`; })()}</div>`).join("") || '<div class="card empty">장비가 없습니다. 장비를 추가하세요.</div>'}</div>
@@ -554,7 +556,7 @@ async function pageNew(v, arg) {
         W.ct = $("#ct").value;
         try {
           const r = await dropToEquipment(W.customer.id, eid, files, W.ct, $(`[data-up="${eid}"]`, z));
-          r.logs.forEach((l) => W.logs.push(l.id)); if (!W.eq.includes(eid)) W.eq.push(eid);
+          r.logs.filter((l) => !l.etc).forEach((l) => W.logs.push(l.id)); if (!W.eq.includes(eid)) W.eq.push(eid);
           W.customer = await api("customers/" + W.customer.id); draw();
         } catch (e) { toast(e.message, "err"); $(`[data-up="${eid}"]`, z).innerHTML = ""; }
       }); });
@@ -563,7 +565,7 @@ async function pageNew(v, arg) {
         const st = $("#wz-box-st"); let ok = 0, bad = 0;
         for (const it of box.slice().reverse()) {
           if (!eqs.some((x) => x.id === it.eid)) { bad++; continue; }
-          try { const r = await boxUpload(it, st); r.logs.forEach((l) => W.logs.push(l.id)); if (!W.eq.includes(it.eid)) W.eq.push(it.eid); ok++; } catch (_) { bad++; }
+          try { const r = await boxUpload(it, st); r.logs.filter((l) => !l.etc).forEach((l) => W.logs.push(l.id)); if (!W.eq.includes(it.eid)) W.eq.push(it.eid); ok++; } catch (_) { bad++; }
         }
         toast(`수집함 자료 ${ok}건을 장비 칸에 넣었습니다.${bad ? ` 넣지 못한 ${bad}건은 수집함에 남아 있습니다.` : ""}`, bad ? "err" : "ok");
         W.customer = await api("customers/" + W.customer.id); draw();
@@ -1160,7 +1162,12 @@ function extractPerf(file, onProg) {
 async function uploadPerf(eid, file, onProg) {
   const cfg = await api("perf/config");
   if (file.size > cfg.max_bytes) throw new Error(`${file.name}: ${fmtSize(cfg.max_bytes)}보다 커서 올릴 수 없습니다.`);
-  const rec = await api(`equipment/${eid}/perf`, { method: "POST", body: { name: file.name, size: file.size, upload: true } });
+  let rec = await api(`equipment/${eid}/perf`, { method: "POST", body: { name: file.name, size: file.size, upload: true } });
+  if (rec.duplicate) { // 이름·크기가 같은 성능 아카이브가 이미 있음 → 고르게 함
+    const p = rec.duplicate, ch = (await dupDecide([{ file: file.name, perf: true, info: `${p.original_name} · ${fmtSize(p.size_bytes)} · ${p.status_label} · 올린 날 ${dt(p.created_at)}` }]))[0];
+    if (ch !== "new") return null;
+    rec = await api(`equipment/${eid}/perf`, { method: "POST", body: { name: file.name, size: file.size, upload: true, force_dup: true } });
+  }
   const cs = rec.chunk_size || cfg.chunk_size;
   let upPct = 0, exPct = 0, exStage = "준비";
   const show = () => onProg(`원본 올리기 ${upPct}% · 압축 풀어 분석 ${exPct}% (${exStage})`);
@@ -1224,48 +1231,68 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
   }
   const perf = z7.filter((f) => !asups.some((a) => a.f === f)), logs = files.filter((f) => !isPerfFile(f));
   const done = { logs: [], perf: [] };
+  const fdLogs = (fs, at, nt, force) => { const fd = new FormData(); fs.forEach((f) => fd.append("files[]", f)); fd.append("equipment_id", eid); if (at) fd.append("collected_at", at); if (nt) fd.append("note", nt); if (force) fd.append("force_dup", "1"); return fd; };
+  // 올리고, 같은 내용이 이미 있으면 파일마다 어떻게 할지 고르게 함 (그대로 / 이번 점검으로 다시 쓰기 / 새로 따로 보관 / 빼기)
+  const sendLogs = async (fs, at, nt) => {
+    const up = await api(`customers/${cid}/logs`, { method: "POST", form: fdLogs(fs, at, nt) });
+    for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
+    const d = up.filter((l) => l.duplicate); if (!d.length) return up;
+    const ch = await dupDecide(d.map((l) => ({ file: l.duplicate, past: l.past, info: `${l.original_name} · ${l.past ? "지난 점검" + (l.used_report?.no ? " · " + l.used_report.no : "") : "이번 점검"} · 수집 ${dt(l.collected_at)}` })));
+    const out = up.filter((l) => !l.duplicate), again = [];
+    for (let i = 0; i < d.length; i++) { const l = d[i];
+      if (ch[i] === "new") { const f = fs.find((x) => x.name === l.duplicate); if (f) again.push(f); }
+      else if (ch[i] === "reuse") { await api(`logs/${l.id}/reuse`, { method: "POST" }); l.past = false; out.push(l); }
+      else if (ch[i] === "keep") out.push(l); }
+    if (again.length) { const up2 = await api(`customers/${cid}/logs`, { method: "POST", form: fdLogs(again, at, nt, true) }); for (const l of up2) if (l.serial_check) await serialCheck(l, l.serial_check); out.push(...up2); toast(`${again.length}개 파일을 새로 따로 보관했습니다.`, "ok"); }
+    if (ch.includes("reuse")) toast("고른 지난 점검 로그를 이번 점검으로 다시 씁니다.", "ok");
+    return out;
+  };
   for (const { f, r } of asups) { // 장비·생성 시각별 로그로 보관 (시각은 AutoSupport 헤더 기준)
     const H = r.header || {}, at = asupTime(H.generated) || collectedAt;
     const name = `ASUP_${(H.hostname || "node").replace(/[^\w.-]/g, "_")}_${(at || nowLocal()).replace(/[-:T]/g, "").slice(0, 12)}.txt`;
     box.innerHTML = row(f.name, "AutoSupport 분석 중…");
-    const fd = new FormData(); fd.append("files", new File([r.text], name, { type: "text/plain" })); fd.append("equipment_id", eid); if (at) fd.append("collected_at", at);
-    fd.append("note", [note, `AutoSupport ${f.name}${H.subject ? " · " + H.subject : ""}`].filter(Boolean).join(" · ").slice(0, 480));
-    const up = await api(`customers/${cid}/logs`, { method: "POST", form: fd });
-    for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
-    done.logs.push(...up); if (await dupCheck(up)) continue; toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
+    const up = await sendLogs([new File([r.text], name, { type: "text/plain" })], at, [note, `AutoSupport ${f.name}${H.subject ? " · " + H.subject : ""}`].filter(Boolean).join(" · ").slice(0, 480));
+    done.logs.push(...up); if (!up.some((l) => !l.duplicate)) continue; toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
   }
   if (logs.length) {
     box.innerHTML = row(logs.map((f) => f.name).join(", "), "로그 분석 중…");
-    const fd = new FormData(); logs.forEach((f) => fd.append("files", f)); fd.append("equipment_id", eid); if (collectedAt) fd.append("collected_at", collectedAt); if (note) fd.append("note", note);
-    const up = await api(`customers/${cid}/logs`, { method: "POST", form: fd }); done.logs.push(...up);
-    for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
-    if (!up.some((l) => l.serial_check)) toastWarnings(up[0]);
-    await dupCheck(up); const n = up.filter((l) => !l.duplicate).length; if (n) toast(`${n}개 로그를 이 장비에 보관했습니다.`, "ok");
+    const up = await sendLogs(logs, collectedAt, note); done.logs.push(...up);
+    if (up.length && !up.some((l) => l.serial_check)) toastWarnings(up[0]);
+    const nl = up.filter((l) => !l.duplicate && !l.etc).length, ne = up.filter((l) => !l.duplicate && l.etc).length;
+    if (nl || ne) toast(`${[nl ? `로그 ${nl}개` : "", ne ? `기타 파일 ${ne}개` : ""].filter(Boolean).join(", ")}를 이 장비에 보관했습니다.`, "ok");
   }
   for (const f of perf) {
     box.innerHTML = row(f.name, "준비 중…");
     const r = await uploadPerf(eid, f, (msg) => { box.innerHTML = row(f.name, msg); });
-    done.perf.push(r); toast(`${f.name}: ${r.status_label}${r.findings_count ? ` · 진단 ${r.findings_count}건` : ""}`, r.status === "done" ? "ok" : "");
+    if (!r) continue; done.perf.push(r); toast(`${f.name}: ${r.status_label}${r.findings_count ? ` · 진단 ${r.findings_count}건` : ""}`, r.status === "done" ? "ok" : "");
   }
   box.innerHTML = "";
   return done;
 }
-// 오프라인 수집함 자료 1건을 그 장비 로그·성능 아카이브로 올리고 수집함에서 지움 (새 보고서 3단계에서 씀)
+// 오프라인 수집함 자료 1건을 그 장비 로그·성능 아카이브로 올리고 수집함에서 지움 (보관함·수집 화면·새 보고서 3단계에서 씀)
 async function boxUpload(it, box) {
   box = box || document.createElement("div");
   const f = it.blob instanceof File ? it.blob : new File([it.blob], it.name, { type: it.blob.type || "application/octet-stream" });
   try { const r = await dropToEquipment(it.cid, it.eid, [f], it.collected_at, box, `오프라인 수집함 · ${TYPE_KO[it.type] || ""}`); await OFF.del(it.id); return r; }
   catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">⚠️ ${esc(it.name)}: ${esc(e.message)}</div>`; throw e; }
 }
-// 같은 내용의 로그가 이미 있으면 알리고, 지난 점검 로그면 이번 점검으로 다시 쓸지 물음. 모두 중복이면 true
-async function dupCheck(list) {
-  const d = list.filter((l) => l.duplicate); if (!d.length) return false;
-  for (const l of d) {
-    if (l.past && await confirmBox(`${l.duplicate}: 이 장비에 이미 있는 로그입니다 (${l.original_name} · 지난 점검${l.used_report?.no ? " · " + l.used_report.no : ""}).\n\n'이번 점검' 로그로 다시 쓸까요?`, "다시 쓰기", "그대로 두기")) {
-      await api(`logs/${l.id}/reuse`, { method: "POST" }); l.past = false; toast("이번 점검 로그로 다시 씁니다.", "ok");
-    } else if (!l.past) toast(`${l.duplicate}: 이 장비에 이미 있는 로그라 새로 보관하지 않았습니다.`);
-  }
-  return d.length === list.length;
+// 이 장비에 내용이 같은 파일이 이미 있을 때 파일마다 고르게 함 → ["keep" | "reuse" | "new" | "skip", …]
+//  keep  = 새로 올리지 않고 이미 있는 것을 씀 · reuse = 지난 점검 로그를 이번 점검으로 되돌려 씀 · new = 그래도 새로 따로 보관 · skip = 이번에는 빼기
+function dupDecide(items) {
+  return new Promise((done) => {
+    const opts = (it) => (it.perf ? [["keep", "올리지 않기 (이미 있는 것 그대로)"], ["new", "그래도 새로 따로 보관"]]
+      : [...(it.past ? [["reuse", "이미 있는 로그를 이번 점검으로 되돌려 쓰기"]] : []), ["keep", it.past ? "올리지 않기 (지난 점검 그대로 두고 이 보고서에만 쓰기)" : "올리지 않기 (이미 있는 로그 그대로 쓰기)"], ["new", "그래도 새 파일로 따로 보관"], ["skip", "이번에는 빼기"]]);
+    const m = modal(`<h3>⚠️ 이미 있는 파일입니다 (${items.length}건)</h3>
+      <p class="small muted">이 장비에 내용이 똑같은 파일이 이미 보관되어 있습니다. 파일마다 어떻게 할지 고르세요.</p>
+      ${items.map((it, i) => `<div class="dup-row"><b class="small">${esc(it.file)}</b><div class="small muted">이미 있는 파일: ${esc(it.info)}</div>
+        <select data-dup="${i}" aria-label="${esc(it.file)} 처리">${opts(it).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></div>`).join("")}
+      ${items.length > 1 ? `<div class="row small" style="gap:6px;margin-top:8px">모두 <button class="btn sm" data-dall="keep">올리지 않기</button><button class="btn sm" data-dall="new">새로 보관</button></div>` : ""}
+      <div class="actions"><button class="btn primary" id="dup-ok">확인</button></div>`);
+    let fin = false; const end = (v) => { if (fin) return; fin = true; ob.disconnect(); m.remove(); done(v); };
+    const ob = new MutationObserver(() => { if (!m.isConnected) end(items.map(() => "keep")); }); ob.observe($("#modal-root"), { childList: true });
+    $$("[data-dall]", m).forEach((b) => b.onclick = () => $$("[data-dup]", m).forEach((x) => x.value = b.dataset.dall));
+    $("#dup-ok", m).onclick = () => end($$("[data-dup]", m).map((x) => x.value));
+  });
 }
 async function perfDetail(id, reload) {
   const p = await api("perf/" + id); const a = p.analysis || {}; const sm = p.summary || {}; const k = a.kpi || {}; const as = sm.asup || null;
@@ -1318,8 +1345,14 @@ async function pageLogs(v, cid) {
     <select id="le" style="max-width:220px" aria-label="장비"><option value="">전체 장비</option>${eqs.map((e) => `<option value="${e.id}">${esc(e.name)}${e.model ? ` (${esc(e.model)})` : ""}</option>`).join("")}</select>
     ${periodHtml("log")}<label class="small row" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label>
     ${can("report.create") ? `<a class="btn sm primary right" href="#/new/${cid}">＋ 이 고객 새 보고서 (로그 넣기)</a>` : ""}</div>
-    <p class="small muted" style="margin:8px 0 0">로그는 <b>[새 보고서] › 3. 장비·로그</b>에서 장비별로 넣습니다 (직접 넣은 파일·오프라인 수집함 모두). 이곳은 넣은 로그를 고객·장비별로 시점마다 보관하고 찾아보고 지우는 곳입니다.
+    <p class="small muted" style="margin:8px 0 0">고객·장비별로 로그와 기타 파일(사진·문서 등)을 시점마다 보관합니다. 아래 <b>파일 올리기</b>에서 넣거나, 오프라인 수집함 자료를 올리거나, <b>[새 보고서] › 3. 장비·로그</b>에서 넣어도 여기에 쌓입니다. 같은 파일이 이미 있으면 어떻게 할지 묻습니다.
       보고서 화면에서 <b>[🔄 로그 초기화]</b>를 누르면 이 고객의 로그가 모두 <span class="chip gray">지난 점검</span>으로 넘어가고, 다음 보고서는 새로 넣은 로그만 자동으로 씁니다. 지난 점검 로그도 새 보고서 3단계에서 골라 쓸 수 있습니다.</p></div>
+  ${up ? `<div class="grid g2 pair" style="margin-top:14px"><div class="card"><h3>📥 파일 올리기</h3>
+      <div class="grid g2"><div><label class="f" for="lu-e">장비</label><select id="lu-e">${eqs.filter((e) => !e.disposed).map((e) => `<option value="${e.id}">${esc(e.name)}${e.model ? ` (${esc(e.model)})` : ""}</option>`).join("") || "<option value=''>장비 없음</option>"}</select></div>
+        <div><label class="f" for="lu-at">수집 시점</label><input type="datetime-local" id="lu-at" value="${nowLocal()}"></div></div>
+      <div class="drop" id="lu-drop" style="margin-top:10px;padding:14px"><b>📥 로그 · AutoSupport(body.7z) · perf_archive.7z · 기타 파일(사진·문서 등)</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 로그가 아닌 파일은 '기타 파일'로 보관만 하고 분석에는 쓰지 않습니다</div><input type="file" multiple hidden></div><div id="lu-st"></div></div>
+    <div class="card wz-box"><h3>${I.folder} 오프라인 수집함</h3><div id="lu-box"></div>
+      <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" id="lu-bf">📂 .mrsbox 파일 열기</button><input type="file" id="lu-bff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${cid}">오프라인 수집 화면</a></div><div id="lu-bst"></div></div></div>` : ""}
   <div class="card" style="margin-top:14px"><h3>장비별 보관 현황</h3>${eqs.length ? `<div style="overflow:auto"><table class="t mlist arch-eq"><thead><tr><th>장비</th><th>이번 점검 로그</th><th>보관 로그</th><th>최근 로그</th><th>성능 아카이브</th><th>관리 IP</th></tr></thead><tbody>
     ${eqs.map((e) => `<tr class="${e.disposed ? "is-off" : ""}"><td><b>${esc(e.name)}</b>${e.disposed ? ' <span class="chip gray">파기</span>' : ""}<div class="small muted">${esc(e.model || "-")} · S/N ${esc(e.serial || "-")}</div></td>
       <td data-l="이번 점검">${e.n_cur_logs ? `<span class="chip sent">${e.n_cur_logs}건 준비됨</span>` : '<span class="small muted">없음</span>'}</td>
@@ -1339,7 +1372,7 @@ async function pageLogs(v, cid) {
       <td>${p.verdict ? chip(p.verdict) : ""} <span class="small muted">${esc(p.status_label)}${p.findings_count ? ` · 진단 ${p.findings_count}건` : ""}</span></td>
       <td class="small">${p.file_available ? (p.keep_forever ? "계속 보관" : `${esc(p.expires_at)}까지`) : p.file_deleted_at ? `<span class="muted">원본 삭제됨 ${esc(p.file_deleted_at)}</span>` : p.status === "uploading" ? `<span class="muted">올리는 중 ${Math.round(p.received_bytes / Math.max(1, p.size_bytes) * 100)}%</span>` : "-"}</td>
       <td style="white-space:nowrap"><button class="btn sm" data-pv="${p.id}">결과</button>${p.file_available ? `<a class="btn sm" href="${apiUrl(`perf/${p.id}/download`)}" aria-label="원본 내려받기">⬇</a>` : ""}</td></tr>`).join("")}</tbody></table></div>`
-      : '<div class="small muted">이 기간에 성능 아카이브가 없습니다. 특별점검 보고서를 만들 때 장비 칸에 perf_archive.7z 를 넣으면 여기에 보관됩니다.</div>';
+      : '<div class="small muted">이 기간에 성능 아카이브가 없습니다. 위 [파일 올리기]나 새 보고서 3단계 장비 칸에 perf_archive.7z 를 넣으면 여기에 보관됩니다.</div>';
     $$("[data-pv]", v).forEach((b) => b.onclick = () => perfDetail(+b.dataset.pv, load));
     const nPast = logs.filter((l) => l.past).length, nCur = logs.length - nPast;
     $$("[data-lt]", v).forEach((b) => { const n = { all: logs.length, cur: nCur, past: nPast }[b.dataset.lt]; b.innerHTML = `${{ all: "전체", cur: "이번 점검", past: "지난 점검" }[b.dataset.lt]} <span class="n">${n}</span>`; });
@@ -1354,10 +1387,10 @@ async function pageLogs(v, cid) {
       ${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">${del || arch ? `<td class="ck"><input type="checkbox" data-lsel="${l.id}" data-past="${l.past ? 1 : 0}" aria-label="${esc(l.original_name)} 고르기"></td>` : ""}
         <td class="small nowrap" data-l="수집 시점">${esc(l.collected_at.replace("T", " ").slice(0, 16))}</td>
         <td class="small" data-l="장비">${l.equipment_name ? esc(l.equipment_name) : up ? `<select class="small" data-as="${l.id}" aria-label="장비 지정"><option value="">장비 지정…</option>${eqs.filter((e) => !e.disposed).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>` : '<span style="color:var(--red-t)">장비 미지정</span>'}</td>
-        <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}${l.summary.failed_disks ? " · ❗Failed Disk " + l.summary.failed_disks : ""}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
-        <td data-l="상태">${chip(l.summary.status)}</td><td data-l="보고서">${useCell(l)}${l.raw_purge_at ? `<div class="small muted">원본 삭제 예정 ${esc(l.raw_purge_at)}</div>` : l.raw_gone ? '<div class="small muted">원본 삭제됨 (분석 결과만)</div>' : ""}</td>
-        <td class="nowrap"><button class="btn sm" data-view="${l.id}">상세</button>${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-rm="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}`).join("")}</tbody></table></div>`
-      : `<div class="empty"><div class="big">📭</div>${S.logTab === "cur" ? `이번 점검 로그가 없습니다.${can("report.create") ? ` <a href="#/new/${cid}">새 보고서</a>를 만들며 넣으세요.` : ""}` : "조건에 맞는 로그가 없습니다. 기간을 넓혀 보세요."}</div>`);
+        <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.etc ? "" : ` · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}${l.summary.failed_disks ? " · ❗Failed Disk " + l.summary.failed_disks : ""}`}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
+        <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td><td data-l="보고서">${useCell(l)}${l.raw_purge_at ? `<div class="small muted">원본 삭제 예정 ${esc(l.raw_purge_at)}</div>` : l.raw_gone ? '<div class="small muted">원본 삭제됨 (분석 결과만)</div>' : ""}</td>
+        <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-view="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-rm="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}`).join("")}</tbody></table></div>`
+      : `<div class="empty"><div class="big">📭</div>${S.logTab === "cur" ? `이번 점검 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}` : "조건에 맞는 로그가 없습니다. 기간을 넓혀 보세요."}</div>`);
     const selIds = () => $$("[data-lsel]", v).filter((x) => x.checked).map((x) => +x.dataset.lsel);
     const bulk = async (body, msg, btn) => { if (!(await confirmBox(msg))) return; await busy(btn, async () => { const r = await api(`customers/${cid}/logs/delete`, { method: "POST", body }); toast(`로그 ${r.deleted}건을 삭제했습니다.`, "ok"); route(); }); };
     const selBy = (past) => $$("[data-lsel]", v).filter((x) => x.checked && x.dataset.past === (past ? "1" : "0")).map((x) => +x.dataset.lsel);
@@ -1381,6 +1414,29 @@ async function pageLogs(v, cid) {
   $$("[data-lt]", v).forEach((b) => b.onclick = () => { S.logTab = b.dataset.lt; $$("[data-lt]", v).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); }); load(); });
   $("#le").onchange = load; periodBind(v, "log", load);
   $("#shw-d").onchange = () => { S.showDisposed = $("#shw-d").checked; route(); };
+  if (up) {
+    const refresh = async () => { const st = $("#lu-st").innerHTML; await pageLogs(v, cid); if (st && $("#lu-st")) $("#lu-st").innerHTML = ""; };
+    if ($("#lu-drop")) setupDrop($("#lu-drop"), $("#lu-drop input"), async (files) => {
+      const eid = +$("#lu-e").value; if (!eid) return toast("장비를 먼저 고르세요.", "err");
+      try { await dropToEquipment(cid, eid, files, $("#lu-at").value, $("#lu-st")); await refresh(); } catch (e) { toast(e.message, "err"); $("#lu-st").innerHTML = ""; }
+    });
+    // 이 PC 오프라인 수집함에 담긴 이 고객 자료 → 보관함으로 (올린 자료는 수집함에서 지움)
+    const drawBox = async () => {
+      let box = []; try { box = (await OFF.list()).filter((it) => it.cid === cid); } catch (_) {}
+      $("#lu-box").innerHTML = box.length ? `<div class="small">이 PC 수집함에 이 고객 자료 <b>${box.length}건</b></div>
+        <div style="max-height:150px;overflow:auto;margin-top:6px">${box.map((it) => `<div class="file-row small"><span class="grow">${it.kind === "perf" ? "📈" : "📄"} ${esc(it.ename)} · ${esc(it.name)} <span class="muted">${fmtSize(it.size)} · ${esc(it.collected_at.replace("T", " "))}</span></span></div>`).join("")}</div>
+        <button class="btn sm primary" id="lu-bin" style="margin-top:8px">⬆ ${box.length}건 보관함에 올리기</button>`
+        : '<div class="small muted">이 PC 수집함에 이 고객 자료가 없습니다. 내부망에서 만든 .mrsbox 파일이 있으면 여세요.</div>';
+      $("#lu-bin") && ($("#lu-bin").onclick = (e) => busy(e.target, async () => {
+        let ok = 0, bad = 0;
+        for (const it of box.slice().reverse()) { if (!eqs.some((x) => x.id === it.eid && !x.disposed)) { bad++; continue; } try { await boxUpload(it, $("#lu-bst")); ok++; } catch (_) { bad++; } }
+        toast(`수집함 자료 ${ok}건을 보관함에 올렸습니다.${bad ? ` 올리지 못한 ${bad}건은 수집함에 남아 있습니다.` : ""}`, bad ? "err" : "ok"); await refresh();
+      }));
+    };
+    $("#lu-bf").onclick = () => $("#lu-bff").click();
+    $("#lu-bff").onchange = async (e) => { for (const f of [...e.target.files]) { try { const r = await OFF.importBox(f); toast(`${f.name}: ${r.added}건을 수집함에 담았습니다${r.skip ? ` · 이미 있는 ${r.skip}건 건너뜀` : ""}`, "ok"); } catch (err) { toast(`${f.name}: ${err.message}`, "err"); } } e.target.value = ""; drawBox(); };
+    drawBox();
+  }
   await load();
 }
 
@@ -2051,11 +2107,11 @@ async function pageCollect(v, arg) {
   try { localStorage.setItem("mrs-off-sel", JSON.stringify(st)); } catch (_) {}
   const online = !S.offline && navigator.onLine;
   v.innerHTML = `${S.standalone ? `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--amber)"><b>💻 MRS 오프라인 수집기</b> <span class="small muted">${esc(SA.me.full_name || SA.me.username)} · 장비 목록 ${esc(SA.cat.at || "-")} 기준</span>
-      <p class="small" style="margin:6px 0 0">인터넷 없이 이 파일만으로 수집합니다. 수집이 끝나면 아래 수집함의 <b>[💾 파일로 내보내기]</b>로 .mrsbox 파일을 만들고, 인터넷 되는 PC의 MRS <b>[새 보고서] › 3. 장비·로그 › [📂 .mrsbox 파일 열기]</b>로 넣으세요. 장비가 새로 생기면 MRS에서 수집기 파일을 다시 받으세요.</p></div>` : ""}
+      <p class="small" style="margin:6px 0 0">인터넷 없이 이 파일만으로 수집합니다. 수집이 끝나면 아래 수집함의 <b>[💾 파일로 내보내기]</b>로 .mrsbox 파일을 만들고, 인터넷 되는 PC의 MRS <b>[장비·로그 보관함]</b>이나 <b>[새 보고서] › 3. 장비·로그</b>의 <b>[📂 .mrsbox 파일 열기]</b>로 넣으세요. 장비가 새로 생기면 MRS에서 수집기 파일을 다시 받으세요.</p></div>` : ""}
   <div class="card"><div class="row" style="flex-wrap:wrap;gap:8px"><b>${online ? "🟢 인터넷 연결됨" : "🟠 오프라인 (내부망)"}</b>
       <span class="small muted">장비 목록 기준 ${esc(cat.at || "-")}${S.offline ? " · 수집만 가능, 보고서에 넣기는 인터넷 연결 후" : ""}</span>
       ${online ? `<label class="small row right" style="gap:6px"><input type="checkbox" id="col-all" ${S.colScope === "all" ? "checked" : ""}> 부 사이트도 보기</label><button class="btn sm" id="col-sa" title="인터넷이 없는 PC에서도 열리는 수집 전용 파일(HTML 1개)">💻 오프라인 수집기 파일 받기</button>` : ""}</div>
-    <p class="small muted" style="margin:8px 0 0">① 고객·장비와 <b>정기점검/특별점검</b>을 고르면 그 장비의 관리 IP와 명령어가 나옵니다. ② PuTTY 등으로 접속해 명령어를 실행하고 ③ 출력 전체를 붙여 넣거나 저장한 파일·perf_archive.7z 를 넣어 [수집함에 담기]. 수집한 내용은 <b>이 PC 브라우저에만</b> 보관되며, 인터넷이 되는 곳에서 <b>[새 보고서] › 3. 장비·로그</b>를 열면 [수집함 자료 넣기]로 장비 칸에 들어갑니다.</p></div>
+    <p class="small muted" style="margin:8px 0 0">① 고객·장비와 <b>정기점검/특별점검</b>을 고르면 그 장비의 관리 IP와 명령어가 나옵니다. ② PuTTY 등으로 접속해 명령어를 실행하고 ③ 출력 전체를 붙여 넣거나 저장한 파일·perf_archive.7z 를 넣어 [수집함에 담기]. 수집한 내용은 <b>이 PC 브라우저에만</b> 보관되며, 인터넷이 되면 아래 <b>[⬆ 올리기]</b>로 바로 장비·로그 보관함에 올리거나, [장비·로그 보관함]·[새 보고서] › 3. 장비·로그에서 넣습니다.</p></div>
   <div class="grid g2 pair" style="margin-top:14px">
     <div class="card"><h3>1. 장비 · 점검 종류</h3>
       <div class="grid g2"><div><label class="f">고객</label><select id="col-c">${cat.customers.map((c) => `<option value="${c.id}" ${c.id === cust.id ? "selected" : ""}>${c.my_role === "main" ? "[정] " : "[부] "}${esc(c.name)}</option>`).join("")}</select></div>
@@ -2073,7 +2129,7 @@ async function pageCollect(v, arg) {
       <div id="col-files" class="small" style="margin-top:6px"></div>
       <div class="foot"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">수집함 (이 PC에 보관 중)</h3><span class="right"></span><button class="btn sm" id="col-ex">💾 파일로 내보내기</button><button class="btn sm" id="col-im">📂 파일 가져오기</button><input type="file" id="col-imf" accept=".mrsbox" multiple hidden>${online && can("report.create") ? `<a class="btn primary sm" href="#/new/${cust.id}">보고서 만들며 넣기 →</a>` : ""}</div><div id="col-list" style="margin-top:10px"></div></div>`;
+  <div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">수집함 (이 PC에 보관 중)</h3><span class="right"></span><button class="btn sm" id="col-ex">💾 파일로 내보내기</button><button class="btn sm" id="col-im">📂 파일 가져오기</button><input type="file" id="col-imf" accept=".mrsbox" multiple hidden>${online && can("log.upload") ? '<button class="btn primary sm" id="col-upall">⬆ 모두 보관함에 올리기</button>' : ""}${online && can("report.create") ? `<a class="btn sm" href="#/new/${cust.id}">보고서 만들며 넣기 →</a>` : ""}</div><div id="col-ust"></div><div id="col-list" style="margin-top:10px"></div></div>`;
   let picked = [];
   const showPicked = () => { $("#col-files").innerHTML = picked.map((f, i) => `<div class="file-row"><span class="grow">${isPerfFile(f) ? "📈" : "📄"} ${esc(f.name)} <span class="muted">${fmtSize(f.size)}</span></span><button class="btn sm" data-px="${i}">빼기</button></div>`).join("");
     $$("[data-px]", v).forEach((b) => b.onclick = () => { picked.splice(+b.dataset.px, 1); showPicked(); }); };
@@ -2106,6 +2162,7 @@ async function pageCollect(v, arg) {
     toast(`${(txt ? 1 : 0) + picked.length}건을 수집함에 담았습니다.`, "ok");
     $("#col-tx").value = ""; picked = []; showPicked(); listItems();
   };
+  const upOk = online && can("log.upload");
   const listItems = async () => {
     let items = []; try { items = await OFF.list(); } catch (e) { $("#col-list").innerHTML = `<div class="missing">${esc(e.message)}</div>`; return; }
     // 이 고객 장비별 수집 현황: 수집함에 담은 장비 ✓, 아직 안 담은 장비 ○ (누르면 그 장비로 바꿈)
@@ -2116,16 +2173,22 @@ async function pageCollect(v, arg) {
     $("#col-list").innerHTML = items.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>고객 · 장비</th><th>종류</th><th>파일</th><th>수집 시점</th><th></th></tr></thead><tbody>${items.map((it) => `<tr>
       <td><b class="small">${esc(it.cname)}</b><div class="small muted">🗄️ ${esc(it.ename)}</div></td><td><span class="chip ${it.type === "special" ? "warning" : "gray"}">${TYPE_KO[it.type]}</span></td>
       <td class="small">${it.kind === "perf" ? "📈" : "📄"} ${esc(it.name)} <span class="muted">${fmtSize(it.size)}</span></td><td class="small">${esc(it.collected_at.replace("T", " "))}</td>
-      <td style="white-space:nowrap"><button class="btn sm danger" data-di="${it.id}">삭제</button></td></tr>`).join("")}</tbody></table></div>`
+      <td style="white-space:nowrap">${upOk ? `<button class="btn sm" data-ui="${it.id}" title="장비·로그 보관함에 올리고 수집함에서 지움">⬆ 올리기</button>` : ""}<button class="btn sm danger" data-di="${it.id}">삭제</button></td></tr>`).join("")}</tbody></table></div>`
       : '<div class="small muted">수집함이 비어 있습니다.</div>';
     $$("[data-di]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("이 PC에서 수집 자료를 지울까요? (올리지 않은 자료는 되살릴 수 없습니다)")) { await OFF.del(+b.dataset.di); listItems(); } });
+    $$("[data-ui]", v).forEach((b) => b.onclick = () => busy(b, async () => { const it = items.find((x) => x.id === +b.dataset.ui); try { await boxUpload(it, $("#col-ust")); toast(`${it.ename} · ${it.name}: 보관함에 올렸습니다.`, "ok"); } catch (e) { toast(e.message, "err"); } listItems(); }));
+    $("#col-upall") && ($("#col-upall").onclick = (e) => busy(e.target, async () => {
+      if (!items.length) return toast("수집함이 비어 있습니다.", "err"); let ok = 0, bad = 0;
+      for (const it of items.slice().reverse()) { try { await boxUpload(it, $("#col-ust")); ok++; } catch (_) { bad++; } }
+      toast(`${ok}건을 장비·로그 보관함에 올렸습니다.${bad ? ` 올리지 못한 ${bad}건은 수집함에 남아 있습니다.` : ""}`, bad ? "err" : "ok"); listItems();
+    }));
   };
   listItems();
 }
 // 오프라인 ↔ 온라인 전환: 인터넷이 다시 되면 로그인 상태를 확인하고 일반 화면으로
 addEventListener("online", async () => {
   if (!S.offline || S.standalone) return;
-  try { const me = await api("auth/me"); S.me = me; S.offline = false; toast("인터넷에 연결되었습니다. 수집함 자료는 [새 보고서] › 3. 장비·로그에서 넣습니다.", "ok"); render(); }
+  try { const me = await api("auth/me"); S.me = me; S.offline = false; toast("인터넷에 연결되었습니다. 수집함 자료는 [오프라인 수집함]의 [⬆ 올리기]나 [장비·로그 보관함]에서 올립니다.", "ok"); render(); }
   catch (e) { if (!(e instanceof TypeError)) { S.offline = false; S.me = null; render(); } }
 });
 // 파일 이름은 영문·숫자만 (한글 이름은 일부 브라우저에서 'download'로 바뀌어 저장됨)
