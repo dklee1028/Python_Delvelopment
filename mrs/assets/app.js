@@ -243,8 +243,8 @@ function render() {
         <div class="right row">
           ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
           <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
-          <span class="chip gray">${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}</span>
-          ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm" id="pw-btn">비밀번호</button><button class="btn sm" id="logout-btn">로그아웃</button>'}
+          <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="av" aria-hidden="true">${esc([...(S.me.full_name || S.me.username || "?")][0])}</i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
+          ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm ghost" id="pw-btn">비밀번호</button><button class="btn sm ghost" id="logout-btn">로그아웃</button>'}
         </div>
       </header>
       <main class="content" id="view" tabindex="-1"></main>
@@ -464,10 +464,10 @@ async function pageNew(v) {
         const q = $("#cq").value.trim();
         const rank = (c) => !c.health ? 3 : c.health.crit ? 0 : c.health.warn ? 1 : 2; // 위험 → 요주의 → 정상 → 장비 없음
         const rows = S.customers.filter((c) => !q || c.name.includes(q) || (c.address || "").includes(q)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ko"));
-        $("#cl").innerHTML = rows.length ? `<div style="overflow:auto;max-height:560px"><table class="t"><thead><tr><th style="width:28px"></th><th>고객</th><th>주소 · 사이트</th><th>내 담당</th><th>정 담당자</th><th style="text-align:center">장비</th><th style="text-align:center">보고서</th><th>최근 상태</th></tr></thead><tbody>
+        $("#cl").innerHTML = rows.length ? `<div style="overflow:auto;max-height:560px"><table class="t mlist wz-cl"><thead><tr><th style="width:28px"></th><th>고객</th><th>주소 · 사이트</th><th>내 담당</th><th>정 담당자</th><th style="text-align:center">장비</th><th style="text-align:center">보고서</th><th>최근 상태</th></tr></thead><tbody>
           ${rows.map((c) => `<tr class="click ${W.customer?.id === c.id ? "sel" : ""}" data-c="${c.id}"><td><input type="radio" name="wzc" ${W.customer?.id === c.id ? "checked" : ""} tabindex="-1"></td>
-            <td><b>${esc(c.name)}</b></td><td class="small muted">${esc(c.address || c.site || "-")}</td><td>${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
-            <td class="small">${esc((c.main || {}).name || "-")}</td><td style="text-align:center">${c.equipment_count}</td><td style="text-align:center">${c.report_count}</td><td>${c.health ? healthCell(c.health) : '<span class="muted small">-</span>'}</td></tr>`).join("")}</tbody></table></div>`
+            <td><b>${esc(c.name)}</b></td><td class="small muted" data-l="주소">${esc(c.address || c.site || "-")}</td><td data-l="내 담당">${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
+            <td class="small" data-l="정 담당자">${esc((c.main || {}).name || "-")}</td><td style="text-align:center" data-l="장비">${c.equipment_count}</td><td style="text-align:center" data-l="보고서">${c.report_count}</td><td data-l="최근 상태">${c.health ? healthCell(c.health) : '<span class="muted small">-</span>'}</td></tr>`).join("")}</tbody></table></div>`
           : '<div class="empty">등록된 고객이 없습니다. 고객 메뉴에서 등록하세요.</div>';
         $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.eq = []; W.logs = []; list(); });
       };
