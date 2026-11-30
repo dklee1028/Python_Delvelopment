@@ -626,3 +626,18 @@ table.t th { color: var(--muted); }
   table.mlist td[data-l] { text-align: left !important; }
   table.wz-cl tr.sel { border-color: var(--blue); box-shadow: inset 3px 0 0 var(--blue); }
 }
+
+/* 보고서 화면: 로그 초기화 줄 */
+.reset-line { display: flex; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 10px; border: 1px solid rgba(25,105,165,.3); background: rgba(25,105,165,.06); border-radius: 3px; font-size: 12.5px; }
+.reset-line.done { border-color: var(--line); background: var(--soft); color: var(--muted); }
+.reset-line svg { width: 16px; height: 16px; flex: none; color: var(--blue); }
+/* 새 보고서 3단계: 지난 점검 로그 고르기 */
+.past-pick { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.past-pick summary { cursor: pointer; color: var(--blue); padding: 2px 0; }
+@media (max-width: 640px) {
+  table.mlist.arch-log tr.grp { border: 0; padding: 4px 2px; background: none; margin: 6px 0 4px; }
+  table.mlist.arch-log tr.grp td { background: none; padding: 0; }
+  table.mlist.arch-log td.ck { float: right; width: auto; }
+  table.mlist.arch-log td[data-l="파일"] { display: block; } table.mlist.arch-log td[data-l="파일"]::before { display: none; }
+  table.mlist.arch-log td[data-l="파일"] > div { white-space: normal; }
+}

@@ -14,22 +14,11 @@ function report_eq_links($rid) {
 }
 function report_log_ids($rid) { return array_map('intval', array_column(all("SELECT log_id FROM mrs_report_log WHERE report_id=?", [$rid]), 'log_id')); }
 
-/* 보고서를 만들면 쓴 로그(와 그 장비에 그보다 먼저 올린 로그)·성능 파일을 '지난 점검'으로 넘깁니다.
-   다음 보고서는 아직 안 쓴 로그만 자동으로 고르므로 다음 달에는 빈 상태에서 시작합니다. 로그는 보관함에 그대로 남습니다 */
+/* [로그 초기화]: 그 고객의 모든 장비에서 아직 '이번 점검'인 로그·성능 파일을 '지난 점검'으로 넘깁니다 (이 보고서 번호를 붙여 되돌릴 수 있게).
+   다음 보고서는 새로 넣은 로그만 자동으로 고르므로 다음 달에는 빈 상태에서 시작합니다. 로그는 보관함에 그대로 남고,
+   새 보고서 3단계에서 지난 점검 로그를 직접 골라 쓸 수도 있습니다 */
 function consume_logs($r) {
-    $rid = (int)$r['id'];
-    foreach ((array)jd($r['analysis'] ?? '', []) as $eid => $x) {
-        $ids = array_values(array_filter(array_map('intval', (array)($x['log_ids'] ?? []))));
-        if ($ids) {
-            $in = implode(',', $ids); q("UPDATE mrs_log_file SET used_report_id=? WHERE used_report_id IS NULL AND id IN ($in)", [$rid]);
-            $upto = val("SELECT MAX(created_at) FROM mrs_log_file WHERE id IN ($in)");
-            if ($upto) q("UPDATE mrs_log_file SET used_report_id=? WHERE used_report_id IS NULL AND equipment_id=? AND created_at<=?", [$rid, (int)$eid, $upto]);
-        }
-        if (!empty($x['perf']['id'])) {
-            $pc = val("SELECT created_at FROM mrs_perf_archive WHERE id=?", [(int)$x['perf']['id']]);
-            if ($pc) q("UPDATE mrs_perf_archive SET used_report_id=? WHERE used_report_id IS NULL AND equipment_id=? AND created_at<=?", [$rid, (int)$eid, $pc]);
-        }
-    }
+    foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=? WHERE used_report_id IS NULL AND customer_id=?", [(int)$r['id'], (int)$r['customer_id']]);
 }
 /* 연결된 로그를 장비별로 병합·분석하여 analysis 에 저장 */
 function run_analysis($r, $keepAuto = true) {

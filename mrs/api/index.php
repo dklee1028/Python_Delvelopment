@@ -713,13 +713,12 @@ function serial_check($ser, $eq) {
     return ['log_serial' => $ser, 'equipment_id' => (int)$eq['id'], 'equipment' => $eq['name'], 'equipment_serial' => $eq['serial'],
         'match' => $m ? ['equipment_id' => (int)$m['id'], 'equipment' => $m['name'], 'serial' => $m['serial'], 'customer_id' => (int)$m['customer_id'], 'customer' => $m['cname'], 'other_customer' => (int)$m['customer_id'] !== (int)$eq['customer_id']] : null];
 }
-/* 고객 로그 목록. current=1: 이번 점검용(아직 보고서에 안 쓴) 로그만 — for_report 를 주면 그 보고서에 쓴 로그도 함께 (기간 조건 없음) */
+/* 고객 로그 목록 (past: [로그 초기화]로 지난 점검이 된 로그, used_report: 초기화한 보고서) */
 route('GET', 'customers/(\d+)/logs', function ($cid) {
     need('customer.view'); $sql = "SELECT l.*, r.report_no used_report_no FROM mrs_log_file l LEFT JOIN mrs_report r ON r.id=l.used_report_id WHERE l.customer_id=?"; $p = [$cid];
     if (!g('disposed')) $sql .= " AND (l.equipment_id IS NULL OR l.equipment_id NOT IN (SELECT id FROM mrs_equipment WHERE disposed_at IS NOT NULL))";
     if ($e = (int)g('equipment_id', 0)) { $sql .= " AND l.equipment_id=?"; $p[] = $e; }
-    if (g('current')) { $sql .= " AND (l.used_report_id IS NULL OR l.used_report_id=?)"; $p[] = (int)g('for_report', 0) ?: -1; }
-    else $sql .= period_where('l.collected_at', $p);
+    $sql .= period_where('l.collected_at', $p);
     $names = eq_names($cid);
     out(array_map(function ($l) use ($names) { return log_out($l, $names); }, all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT 500", $p)));
 });
@@ -1115,6 +1114,7 @@ function report_detail($rid) {
             all("SELECT * FROM mrs_customer_contact WHERE customer_id=? AND email<>'' ORDER BY is_primary DESC, id", [$r['customer_id']]))];
     $fm = !empty($r['form_id']) ? one("SELECT id, name, status FROM mrs_form WHERE id=?", [$r['form_id']]) : null;
     $d['form'] = $fm ? ['id' => (int)$fm['id'], 'name' => $fm['name'], 'deleted' => $fm['status'] === 'deleted'] : null;
+    $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]) + (int)val("SELECT COUNT(*) FROM mrs_perf_archive WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
     $d['form_tables'] = $fm ? fb_extra_tables(report_form_spec($r), jd($r['form_extra'] ?? '', [])) : [];
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me());
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
@@ -1289,9 +1289,16 @@ route('POST', 'reports/(\d+)/generate', function ($id) {
     if (!$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     if (!(int)$r['diagnosis_reviewed'] || trim($r['diagnosis']) === '') fail('엔지니어가 진단 의견을 검토·확정해야 보고서를 생성할 수 있습니다.');
     if (!class_exists('ZipArchive')) fail('서버에 PHP zip 확장이 없어 PPT/엑셀을 만들 수 없습니다. 호스팅 관리 화면에서 zip 확장을 켜 주세요.', 500);
-    run_analysis($r); $warn = generate_files(report_get($id), false); consume_logs(report_get($id));
+    run_analysis($r); $warn = generate_files(report_get($id), false);
     if ($r['status'] === 'draft') upd('mrs_report', ['status' => 'review'], $id);
     audit('report.generate', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
+});
+/* 로그 초기화 (다음 점검 준비): 사용자가 버튼을 눌렀을 때만. undo=1 이면 이 보고서에 쓴 로그를 다시 이번 점검용으로 */
+route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
+    need('log.upload'); $r = report_get($id);
+    if (b($in['undo'] ?? false)) { foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=NULL WHERE used_report_id=?", [$id]); audit('report.log_reset_undo', $r['report_no']); }
+    else { if (!val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=?", [$id])) fail('보고서를 먼저 생성하세요.'); consume_logs($r); audit('report.log_reset', $r['report_no']); }
+    out(report_detail($id));
 });
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id);
@@ -1300,7 +1307,7 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id); // 입력값은 임시 저장
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
-    $warn = generate_files(report_get($id), true); consume_logs(report_get($id));
+    $warn = generate_files(report_get($id), true);
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
