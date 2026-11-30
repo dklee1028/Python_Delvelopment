@@ -145,6 +145,10 @@ function generate_files($r, $final) {
             $made[] = [$t['file_format'], 'custom', $name];
         }
     }
+    if (!empty($r['form_id']) && ($fm = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { // 고객이 고른 점검양식으로 PPT·엑셀·PDF
+        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $ctx, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
+        foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn);
+    }
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,
         'stored_path' => "$rel/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);

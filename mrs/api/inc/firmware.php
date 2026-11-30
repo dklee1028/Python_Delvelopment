@@ -6,7 +6,7 @@
 function fw_empty() { return ['sp' => [], 'disks' => [], 'adapters' => []]; }
 function fw_parse($txt) {
     $fw = fw_empty(); $host = ''; $ctx = ''; $node = ''; $spType = ''; $model = ''; $slot = null; $fcp = ''; $hdr = null;
-    foreach (preg_split('/\R/', $txt) as $l) {
+    foreach (preg_split("/\r\n|\n|\r/", $txt) as $l) {
         if (preg_match('/^\s*([\w.\-]+)(?:::\*?)?>\s*(.*)$/', $l, $m)) { $host = $m[1]; $ctx = ''; $slot = null; $hdr = null; $spType = ''; $model = ''; continue; } // 새 명령어
         $t = trim($l);
         if ($t === '') { if ($ctx === 'disk') $model = ''; continue; }
