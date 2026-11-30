@@ -407,9 +407,17 @@ function fb_ai_from_source($text, $path, $ext, $hint) {
     [$out, $model] = claude_call($sys, $user, 12000);
     return [fb_ai_json($out), $model];
 }
-function fb_ai_edit($spec, $instruction) {
-    $sys = "당신은 점검 보고서 양식 디자이너입니다. 현재 MRS 양식 설계(JSON)와 사용자의 수정 지시를 받아, 지시한 부분만 바꾼 전체 설계를 돌려줍니다. 지시하지 않은 섹션·문구는 그대로 둡니다.\n\n" . fb_schema_help();
-    [$out, $model] = claude_call($sys, "<현재 설계>\n" . je($spec) . "\n</현재 설계>\n\n<수정 지시>\n" . mb_substr($instruction, 0, 2000) . "\n</수정 지시>", 12000);
+function fb_ai_edit($spec, $instruction, $srcText = '', $srcPath = '') {
+    $sys = "당신은 점검 보고서 양식 디자이너입니다. 현재 MRS 양식 설계(JSON)와 사용자의 수정 지시를 받아, 지시한 부분만 바꾼 전체 설계를 돌려줍니다. 지시하지 않은 섹션·문구는 그대로 둡니다.\n"
+        . "고객이 처음 올린 원본 양식이 함께 오면, 사용자가 '원본/첨부한 파일처럼'이라고 할 때 그 원본의 구조(장 나눔·표·항목·순서)를 따릅니다. 장을 나누라는 지시는 page_break 섹션으로 표현합니다.\n\n" . fb_schema_help();
+    $txt = "<현재 설계>\n" . je($spec) . "\n</현재 설계>\n\n<수정 지시>\n" . mb_substr($instruction, 0, 2000) . "\n</수정 지시>";
+    $ext = strtolower(pathinfo($srcPath, PATHINFO_EXTENSION));
+    if ($srcPath && is_file($srcPath) && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true) && filesize($srcPath) <= 15 * 1024 * 1024) {
+        $data = base64_encode((string)file_get_contents($srcPath));
+        $user = [$ext === 'pdf' ? ['type' => 'document', 'source' => ['type' => 'base64', 'media_type' => 'application/pdf', 'data' => $data]]
+            : ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $ext === 'png' ? 'image/png' : 'image/jpeg', 'data' => $data]], ['type' => 'text', 'text' => "위는 고객이 처음 올린 원본 양식입니다.\n\n" . $txt]];
+    } else $user = ($srcText !== '' ? "<원본 양식 내용>\n" . mb_substr($srcText, 0, 40000) . "\n</원본 양식 내용>\n\n" : '') . $txt;
+    [$out, $model] = claude_call($sys, $user, 12000);
     return [fb_ai_json($out), $model];
 }
 

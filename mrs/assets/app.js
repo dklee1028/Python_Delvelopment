@@ -1746,6 +1746,7 @@ async function pageSettings(v) {
   const chk = (ok, label) => `<span class="chip ${ok ? "" : "warning"}">${ok ? "✔" : "!"} ${label}</span>`;
   v.innerHTML = groups.map(([t, ks]) => `<div class="card" data-grp="${esc(t)}" style="margin-bottom:16px"><h3>${t}</h3><div class="grid g2">${ks.map((k) => field(by[k])).join("")}</div>
     <p class="small muted" style="margin-top:10px">${note[t]}</p>
+    ${t === "Claude AI" ? '<div class="row" style="margin-top:8px;gap:8px"><button class="btn sm" id="ai-test">AI 키 확인</button><span class="small muted">저장된 키로 Anthropic 에 접속해 키가 살아 있는지 봅니다 (비용 없음)</span></div>' : ""}
     ${t === "메일 발송" ? `<label class="f" for="tm-to">테스트 메일 받을 주소</label><div class="row" style="margin-top:0"><input type="email" id="tm-to" placeholder="예: me@company.com" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button></div>` : ""}</div>`).join("")
     + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">백업</h3><a class="btn sm primary right" href="${apiUrl("backup")}">${I.down} 백업 내려받기 (DB + 파일)</a></div>
       <p class="small" style="margin:8px 0 0">매달 5일에 관리자 메일로 백업을 자동으로 보냅니다. 전체가 15MB 를 넘으면 DB 만 첨부하니, 파일까지 받으려면 위 버튼을 쓰세요. 받은 파일은 회사 NAS 처럼 서버 밖에 보관하세요.</p>
@@ -1772,6 +1773,11 @@ async function pageSettings(v) {
     await api("settings", { method: "PUT", body: { values, clear } });
     S.catalog = null; toast("설정을 저장했습니다.", "ok"); route();
   });
+  $("#ai-test") && ($("#ai-test").onclick = (e) => busy(e.target, async () => {
+    if ($("[data-k=anthropic_key]", v)?.value) return toast("새 키를 먼저 [저장]한 뒤 확인해 주세요.", "err");
+    const r = await api("settings/test-ai", { method: "POST", body: {} });
+    toast(`AI 키가 정상입니다 (…${r.key_tail}). 모델 ${r.model}${r.model_listed ? "" : " 은 이 키의 모델 목록에 없습니다. 모델 칸을 비우면 기본 모델을 씁니다."}`, r.model_listed ? "ok" : "err");
+  }));
   $("#tm").onclick = (e) => busy(e.target, async () => {
     if ($$("[data-k]", v).some((i) => !i.dataset.k.endsWith("secret") && !i.dataset.k.endsWith("password") && i.type !== "password" && i.value !== (by[i.dataset.k] || {}).value)) return toast("바뀐 설정을 먼저 [저장]한 뒤 테스트해 주세요.", "err");
     await api("settings/test-mail", { method: "POST", body: { to: $("#tm-to").value } });

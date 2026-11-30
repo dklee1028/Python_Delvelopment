@@ -918,9 +918,9 @@ route('PUT', 'forms/(\d+)', function ($id) use ($in) {
 });
 route('POST', 'forms/(\d+)/ai-edit', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $cmd = s($in['instruction'] ?? '', 2000); if ($cmd === '') fail('AI 에게 시킬 수정 내용을 적어 주세요.');
-    if (!conf('anthropic_key')) fail('AI 키가 설정되지 않아 AI 명령을 쓸 수 없습니다. 설정 → AI 에서 키를 넣거나, 설계를 직접 고치세요.');
+    if (!ai_key()) fail('AI 키가 설정되지 않아 AI 명령을 쓸 수 없습니다. 설정 → AI 에서 키를 넣거나, 설계를 직접 고치세요.');
     if (!form_ai_allowed($f['customer_id'])) fail('이 고객은 외부 AI 사용이 꺼져 있습니다.');
-    try { [$spec, $model] = fb_ai_edit(fb_clean(jd($f['spec'], [])), $cmd); } catch (Throwable $e) { fail('AI 수정 실패: ' . $e->getMessage()); }
+    try { [$spec, $model] = fb_ai_edit(fb_clean(jd($f['spec'], [])), $cmd, (string)$f['source_text'], $f['source_path'] ? data_dir() . '/' . $f['source_path'] : ''); } catch (Throwable $e) { fail('AI 수정 실패: ' . $e->getMessage()); }
     form_save_spec($f, $spec, 'AI: ' . mb_substr($cmd, 0, 120), $model); audit('form.ai_edit', $f['name'], mb_substr($cmd, 0, 200)); out(form_out(form_get($id), true));
 });
 route('POST', 'forms/(\d+)/restore', function ($id) use ($in) {
@@ -1330,11 +1330,24 @@ route('PUT', 'settings', function () use ($in) {
         if ($k === 'legacy_table' && $v !== '' && !preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $v)) fail('테이블 이름 형식이 올바르지 않습니다.');
         if (in_array($k, ['m365_tenant', 'm365_client_id'], true) && $v !== '' && !preg_match('/^[A-Za-z0-9.\-]{3,100}$/', $v)) fail("{$label} 형식이 올바르지 않습니다. Azure 화면의 값을 그대로 복사해 주세요.");
         if ($k === 'mail_from' && $v !== '' && !filter_var($v, FILTER_VALIDATE_EMAIL)) fail('보내는 사람 주소 형식이 올바르지 않습니다.');
+        if ($k === 'anthropic_key') { $v = preg_replace('/[\s"\'`]+/', '', $v); if (!preg_match('/^sk-ant-[A-Za-z0-9_\-]{20,}$/', $v)) fail('Anthropic API 키 형식이 아닙니다. Claude Console(platform.claude.com) › API Keys 에서 만든 sk-ant- 로 시작하는 키 전체를 붙여 넣으세요.'); }
         set_setting($k, $v, $secret, $me['id']); $changed[] = $k;
     }
     foreach ((array)($in['clear'] ?? []) as $k) if (isset(SETTING_FIELDS[$k])) { del_setting($k); $changed[] = $k; }
     audit('settings.update', '', implode(', ', $changed)); // 값 자체는 기록하지 않음
     out(['changed' => $changed]);
+});
+/* AI 키 확인: 토큰을 쓰지 않는 모델 목록 조회로 키가 살아 있는지만 봅니다 */
+route('POST', 'settings/test-ai', function () {
+    need('settings.manage'); $key = ai_key(); if (!$key) fail('Anthropic API 키가 저장되어 있지 않습니다.');
+    if (!function_exists('curl_init')) fail('PHP cURL 확장이 없습니다.', 500);
+    $ch = curl_init('https://api.anthropic.com/v1/models?limit=20');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_HTTPHEADER => ['x-api-key: ' . $key, 'anthropic-version: 2023-06-01']]);
+    $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
+    if ($raw === false) fail("Anthropic 서버에 연결하지 못했습니다: $err (호스팅이 외부 접속을 막는지 확인)", 502);
+    $res = json_decode($raw, true); if ($code >= 400) fail(ai_http_error($code, is_array($res) ? $res : [], $raw), 400);
+    $ids = array_column($res['data'] ?? [], 'id'); $model = conf('ai_model') ?: 'claude-opus-5-5';
+    out(['ok' => true, 'key_tail' => substr($key, -4), 'model' => $model, 'model_listed' => !$ids || in_array($model, $ids, true)]);
 });
 route('POST', 'settings/test-mail', function () use ($in) {
     need('settings.manage'); $to = trim((string)($in['to'] ?? '')); if (!filter_var($to, FILTER_VALIDATE_EMAIL)) fail('받는 주소를 확인하세요.');

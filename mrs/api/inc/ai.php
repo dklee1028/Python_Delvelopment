@@ -64,8 +64,21 @@ function ai_rule_based($eqs, $type = 'regular') {
 }
 
 /* Claude Messages API 호출 (cURL). 성공 시 [text, model], 실패 시 예외 */
+/* 저장된 키에서 복사할 때 딸려 온 공백·줄바꿈·따옴표를 뺍니다 */
+function ai_key() { return preg_replace('/[\s"\'`]+/', '', (string)conf('anthropic_key')); }
+/* API 오류를 사람이 알아들을 말로 */
+function ai_http_error($code, $res, $raw) {
+    $msg = $res['error']['message'] ?? mb_substr((string)$raw, 0, 200);
+    if ($code === 401) return 'Anthropic API 키가 올바르지 않습니다 (401). 키가 삭제·만료됐거나 일부만 복사됐을 수 있습니다. [시스템 설정 › Claude AI]에 Claude Console(platform.claude.com) › API Keys 에서 새로 만든 키(sk-ant-로 시작)를 넣고 [AI 키 확인]을 눌러 주세요.';
+    if ($code === 403) return 'Anthropic API 키에 이 기능 권한이 없습니다 (403). 키의 워크스페이스·권한을 확인하세요.';
+    if ($code === 402 || stripos($msg, 'credit') !== false) return 'Anthropic 계정의 크레딧(결제)이 부족합니다. Claude Console 의 Billing 을 확인하세요.';
+    if ($code === 404 && stripos($msg, 'model') !== false) return "AI 모델 이름을 찾을 수 없습니다 (404): $msg. [시스템 설정 › Claude AI]의 모델 칸을 비우면 기본 모델을 씁니다.";
+    if ($code === 429) return 'AI 사용량 한도에 걸렸습니다 (429). 잠시 뒤 다시 시도하세요.';
+    if ($code === 529 || $code >= 500) return "AI 서버가 바쁘거나 일시 오류입니다 ($code). 잠시 뒤 다시 시도하세요.";
+    return 'API 오류 ' . $code . ': ' . $msg;
+}
 function claude_call($system, $user, $maxTokens = 16000) {
-    $key = conf('anthropic_key');
+    $key = ai_key();
     if (!$key) throw new Exception('Anthropic API 키가 설정되지 않았습니다.');
     if (!function_exists('curl_init')) throw new Exception('PHP cURL 확장이 없습니다.');
     $body = [
@@ -80,7 +93,7 @@ function claude_call($system, $user, $maxTokens = 16000) {
     $raw = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); $cerr = curl_error($ch); curl_close($ch);
     if ($raw === false) throw new Exception("연결 실패: $cerr");
     $res = json_decode($raw, true);
-    if ($code >= 400 || !is_array($res)) throw new Exception('API 오류 ' . $code . ': ' . ($res['error']['message'] ?? mb_substr((string)$raw, 0, 200)));
+    if ($code >= 400 || !is_array($res)) throw new Exception(ai_http_error((int)$code, is_array($res) ? $res : [], $raw));
     if (($res['stop_reason'] ?? '') === 'refusal') throw new Exception('AI가 응답을 거절했습니다.');
     $text = trim(implode("\n", array_column(array_filter($res['content'] ?? [], function ($b) { return ($b['type'] ?? '') === 'text'; }), 'text')));
     if ($text === '') throw new Exception('빈 응답');
