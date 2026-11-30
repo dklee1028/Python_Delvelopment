@@ -14,7 +14,7 @@
      text      { title, text }                            글 상자 (예: {{diagnosis}})
      signature { title, labels:{company,contact,engineer,customer}, engineer_sign:true|false }  확인·서명 (engineer_sign = 엔지니어 서명 이미지 넣기)
    company { mode:'self'|'other', name, address, tel, email, logo }  이 양식을 제출하는 회사 (self = 설정의 자사 정보)
-     spacer { size }  빈 여백 (size = cm, 0.2~6)
+     spacer { size }  빈 여백 (size = cm, 0.2~30)
      page_break {}                                        다음 장(PPT)·다음 쪽(PDF)에서 시작 */
 
 const FB_TYPES = ['heading', 'kv', 'table', 'visual', 'findings', 'text', 'signature', 'spacer', 'page_break'];
@@ -64,7 +64,7 @@ function fb_clean($spec) {
     }
     return $o;
 }
-function fb_space($v) { $v = is_numeric($v) ? (float)$v : 1.0; return round(max(0.2, min(6.0, $v)), 1); }
+function fb_space($v) { $v = is_numeric($v) ? (float)$v : 1.0; return round(max(0.2, min(30.0, $v)), 1); }
 function fb_default_spec($title = '정기점검 보고서') {
     return ['title' => $title, 'subtitle' => 'Storage Inspection Report', 'accent' => 'blue', 'sections' => [
         ['type' => 'heading', 'text' => '1. 점검 개요'],
@@ -270,7 +270,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
     $sec = function ($t, $size = 11) use ($x, $ws, &$r, $acc) { $ws->set($r, 1, '▌ ' . $t, $x->st->get(['size' => $size, 'bold' => true, 'color' => $size > 11 ? $acc : C_NAVY])); $ws->heights[$r] = $size > 11 ? 26 : 21; $r++; };
     foreach ($blocks as $b) {
         if ($b['t'] === 'break') continue;
-        if ($b['t'] === 'space') { $ws->heights[$r] = min(409, max(4, round($b['cm'] * 28.35))); $r++; continue; }
+        if ($b['t'] === 'space') { $pt = max(4, round($b['cm'] * 28.35)); while ($pt > 0) { $ws->heights[$r] = min(400, $pt); $pt -= 400; $r++; } continue; } // 엑셀 행 높이 한도(409pt)를 넘으면 여러 행으로
         if ($b['t'] === 'heading') { $r++; $sec($b['text'], 13); continue; }
         if ($b['t'] === 'text') {
             if ($b['title']) $sec($b['title']);
@@ -431,7 +431,7 @@ function fb_schema_help() {
         . '- {"type":"findings","title":"..","columns":["장비","등급","구분","진단 내용","권고 조치"]}  MRS 진단 결과 표 (자동)' . "\n"
         . '- {"type":"text","title":"..","text":"{{diagnosis}} 같은 글"}  글 상자' . "\n"
         . '- {"type":"signature","title":"..","labels":{"company":"회사명","contact":"연락처","engineer":"점검자","customer":"고객 확인"},"engineer_sign":true}  서명 칸 (엔지니어·고객 이름 자동, engineer_sign 이 true 면 엔지니어 서명 그림. 이미 있는 값은 그대로 둡니다)' . "\n"
-        . '- {"type":"spacer","size":1}  블록 사이 빈 여백 (cm, 0.2~6)' . "\n"
+        . '- {"type":"spacer","size":1}  블록 사이 빈 여백 (cm, 0.2~30)' . "\n"
         . '- {"type":"page_break"}  다음 장에서 시작' . "\n"
         . "보고서 전체 치환자:\n" . implode("\n", $ph) . "\n장비별 치환자 (table 의 repeat:\"equipment\" row 안에서):\n" . implode("\n", $eq);
 }
