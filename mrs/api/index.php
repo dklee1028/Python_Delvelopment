@@ -618,8 +618,11 @@ route('POST', 'customers/(\d+)/purge-raw', function ($id) {
 });
 route('DELETE', 'customers/(\d+)', function ($id) {
     need('customer.edit'); $c = customer_out($id);
-    if ($c['report_count']) fail('보고서가 있는 고객은 삭제할 수 없습니다. 보고서를 먼저 삭제하세요.');
-    foreach (all("SELECT stored_path FROM mrs_log_file WHERE customer_id=?", [$id]) as $l) @unlink(data_dir() . '/' . $l['stored_path']);
+    // PMS 에서 불러온 고객도 MRS 쪽 연결·자료만 지움 (pms_ 테이블은 읽기 전용, 다시 불러올 수 있음)
+    if ($c['report_count']) fail("보고서가 {$c['report_count']}건 있는 고객은 삭제할 수 없습니다. [보고서 관리]에서 보고서를 먼저 삭제하거나, 고객 화면의 [계약 종료]로 목록에서 빼세요.");
+    foreach (array_merge(all("SELECT stored_path FROM mrs_log_file WHERE customer_id=?", [$id]), all("SELECT stored_path FROM mrs_perf_archive WHERE customer_id=?", [$id])) as $l) if ($l['stored_path']) @unlink(data_dir() . '/' . $l['stored_path']);
+    q("DELETE FROM mrs_ignore_rule WHERE equipment_id IN (SELECT id FROM mrs_equipment WHERE customer_id=?)", [$id]);
+    q("DELETE FROM mrs_perf_archive WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_form WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_log_file WHERE customer_id=?", [$id]); q("DELETE FROM mrs_equipment WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_contact WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_customer_assign WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_customer WHERE id=?", [$id]); audit('customer.delete', $c['name']); out(['ok' => true]);

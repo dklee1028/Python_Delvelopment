@@ -1093,7 +1093,7 @@ async function customerDetail(box, id) {
     if (!await confirmBox(`${c.name} 고객의 로그·성능 원본 파일을 지울까요? 보고서와 분석 결과는 남고, 원본 파일은 되돌릴 수 없습니다. 지우기 전에 [시스템 설정] → [백업 내려받기]로 백업해 두세요.`)) return;
     busy(e.target, async () => { const r = await api(`customers/${id}/purge-raw`, { method: "POST", body: {} }); toast(`원본 파일 ${r.files}개(${r.mb}MB)를 정리했습니다.`, "ok"); route(); });
   });
-  $("#rm-c") && ($("#rm-c").onclick = async () => { if (await confirmBox(`${c.name} 고객을 삭제할까요? (담당자·장비·로그 포함)`)) api("customers/" + id, { method: "DELETE" }).then(() => { toast("삭제되었습니다.", "ok"); location.hash = "#/customers"; }).catch((e) => toast(e.message, "err")); });
+  $("#rm-c") && ($("#rm-c").onclick = async () => { if (await delCustomer(c)) location.hash = "#/customers"; });
   $("#add-ct") && ($("#add-ct").onclick = () => contactForm(id, null, refresh));
   $$("[data-ect]", box).forEach((b) => b.onclick = () => contactForm(id, c.contacts.find((x) => x.id === +b.dataset.ect), refresh));
   $$("[data-rct]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("담당자를 삭제할까요?")) { await api("contacts/" + b.dataset.rct, { method: "DELETE" }); refresh(); } });
@@ -1146,6 +1146,13 @@ function removeEquipment(e, done) {
   });
 }
 
+// 고객 삭제 (직접 등록·PMS 에서 불러온 고객 모두). 불러온 고객은 MRS 쪽만 지우고 PMS 원본은 그대로 → 다시 불러올 수 있음
+async function delCustomer(c) {
+  if (c.report_count) { toast(`보고서가 ${c.report_count}건 있어 삭제할 수 없습니다. [보고서 관리]에서 보고서를 먼저 삭제하거나 [계약 종료]를 쓰세요.`, "err"); return false; }
+  const msg = `${c.name} 고객을 삭제할까요?\n담당자·장비·로그·성능 아카이브가 함께 지워지고 되돌릴 수 없습니다.${c.linked ? "\nPMS 에서 불러온 고객입니다. PMS 원본은 그대로 두며, 필요하면 [PMS 고객 불러오기]로 다시 연결할 수 있습니다." : ""}`;
+  if (!(await confirmBox(msg, "삭제"))) return false;
+  try { await api("customers/" + c.id, { method: "DELETE" }); toast("삭제했습니다.", "ok"); return true; } catch (e) { toast(e.message, "err"); return false; }
+}
 // PMS 고객 전체 목록 (개수 제한 없음). 여기서 바로 연결하고, 원하면 정 담당까지 맡습니다.
 async function legacyDialog(onDone) {
   const m = modal(`<h3>🔗 PMS 고객 불러오기</h3><p class="small muted">PMS 고객 테이블을 읽기 전용으로 불러옵니다. <b>정 담당으로 연결</b>을 누르면 내가 정 담당이 되고, <b>연결만</b>을 누르면 MRS에 등록만 합니다(나에게는 부 사이트). PMS 쪽 데이터는 바꾸지 않습니다.</p>
@@ -1161,7 +1168,11 @@ async function legacyDialog(onDone) {
     $("#lcnt", m).textContent = `PMS 고객 ${r.total}곳 중 ${list.length}곳 표시 · 연결됨 ${r.items.filter((x) => x.mrs_customer_id).length}곳`;
     $("#lr", m).innerHTML = `<table class="t"><thead><tr><th>코드</th><th>고객명</th><th>주소</th><th>정 담당</th><th></th></tr></thead><tbody>${list.map((x) => `<tr><td class="mono small">${esc(x.code || x.id)}</td><td><b>${esc(x.name)}</b></td><td class="small">${esc(x.address)}</td>
       <td class="small">${x.mrs_customer_id ? esc(x.main_name || "미지정") : '<span class="muted">-</span>'}</td>
-      <td style="white-space:nowrap"><button class="btn sm primary" data-link="${esc(x.id)}" data-k="main">정 담당으로 연결</button><button class="btn sm" data-link="${esc(x.id)}" data-k="">연결만</button>${x.mrs_customer_id ? `<a class="btn sm ghost" href="#/customers/${x.mrs_customer_id}">열기</a>` : ""}</td></tr>`).join("")}</tbody></table>`;
+      <td style="white-space:nowrap"><button class="btn sm primary" data-link="${esc(x.id)}" data-k="main">정 담당으로 연결</button><button class="btn sm" data-link="${esc(x.id)}" data-k="">연결만</button>${x.mrs_customer_id ? `<a class="btn sm ghost" href="#/customers/${x.mrs_customer_id}">열기</a>${can("customer.edit") ? `<button class="btn sm danger" data-unlink="${x.mrs_customer_id}" data-nm="${esc(x.name)}">MRS에서 삭제</button>` : ""}` : ""}</td></tr>`).join("")}</tbody></table>`;
+    $$("[data-unlink]", m).forEach((b) => b.onclick = async () => {
+      if (!(await delCustomer({ id: +b.dataset.unlink, name: b.dataset.nm, linked: true }))) return;
+      r.items.forEach((x) => { if (x.mrs_customer_id === +b.dataset.unlink) { x.mrs_customer_id = null; x.main_name = ""; } }); changed = true; draw();
+    });
     $$("[data-link]", m).forEach((b) => b.onclick = (e) => busy(e.target, async () => {
       const c = await api(`legacy/customers/${encodeURIComponent(b.dataset.link)}/link`, { method: "POST", body: { kind: b.dataset.k } });
       const it = r.items.find((x) => x.id === b.dataset.link); it.mrs_customer_id = c.id; it.main_name = c.main ? c.main.name : ""; changed = true;
