@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '13';
+const SCHEMA_V = '14';
 
 function cfg() {
     static $c = false;
@@ -86,15 +86,15 @@ function schema_sql($driver) {
         email VARCHAR(200), phone VARCHAR(50), receive_reports INT NOT NULL DEFAULT 1, is_primary INT NOT NULL DEFAULT 0, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_equipment (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, vendor VARCHAR(50), model VARCHAR(100), serial VARCHAR(200),
         os_version VARCHAR(100), ha_type VARCHAR(50), disk_info VARCHAR(200), location VARCHAR(200), contract_type VARCHAR(100), memo TEXT, is_active INT NOT NULL DEFAULT 1,
-        disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, cycle_from VARCHAR(19), cycle_prev VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_log_file (id $pk, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed $T, note VARCHAR(500), uploaded_by INT,
-        status VARCHAR(20), n_crit INT, n_warn INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 성능 아카이브(perf_archive.7z): 원본은 보관 기한(기본 90일)이 지나면 자동 삭제, 분석 요약은 남김
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_perf_archive (id $pk, customer_id INT NOT NULL, equipment_id INT NOT NULL, original_name VARCHAR(300), stored_path VARCHAR(600),
         size_bytes BIGINT NOT NULL DEFAULT 0, received_bytes BIGINT NOT NULL DEFAULT 0, upload_token VARCHAR(64), status VARCHAR(20) NOT NULL DEFAULT 'uploading',
         summary $T, analysis $T, ai_model VARCHAR(60), period_from VARCHAR(19), period_to VARCHAR(19), expires_at VARCHAR(19), keep_forever INT NOT NULL DEFAULT 0,
-        file_deleted_at VARCHAR(19), uploaded_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        file_deleted_at VARCHAR(19), uploaded_by INT, used_report_id INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 고객 담당 배정: kind = main(정) / sub(부). 자료는 고객에 붙어 있으므로 배정을 옮겨도 그대로 유지됩니다.
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_assign (id $pk, customer_id INT NOT NULL, user_id INT NOT NULL, kind VARCHAR(10) NOT NULL DEFAULT 'sub', created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_template (id $pk, name VARCHAR(200) NOT NULL, report_type VARCHAR(30), customer_id INT, file_format VARCHAR(10),
@@ -140,7 +140,8 @@ function install_schema($pdo, $driver) {
     // v4 → v5: 부서(dept_id), 비밀번호 변경 주기(pw_due_at), 부서·무시 규칙 테이블
     // v3 → v4: 장비 접속 정보 (관리 IP — 첫 로그에서 자동 수집, 직접 수정 가능)
     // v5 → v6: 정정본 (mrs_report.revision, revision_note, mrs_report_revision 테이블), 고객별 AI 끄기 (mrs_customer.ai_off)
-    // v12 → v13: 다음 점검 준비(초기화) 시점 mrs_equipment.cycle_from/cycle_prev, 보고서별 양식 추가 줄 mrs_report.form_extra
+    // v13 → v14: 보고서에 쓴 로그·성능 파일 표시 (mrs_log_file.used_report_id, mrs_perf_archive.used_report_id). v13 의 cycle_from/cycle_prev 는 옮긴 뒤 지움
+    // v12 → v13: 보고서별 양식 추가 줄 mrs_report.form_extra
     // v11 → v12: 엔지니어 서명 이미지 (mrs_user.sign_file)
     // v10 → v11: AI 진단 의견 대화 기록 (mrs_report.ai_chat)
     // v9 → v10: 고객 점검양식 (mrs_form, mrs_customer_form), 보고서에 적용 양식 (mrs_report.form_id)
@@ -148,12 +149,17 @@ function install_schema($pdo, $driver) {
     // v7 → v8: 목록·대시보드 속도용 인덱스 (mrs_report overall_status·engineer_id·updated_at)
     // v6 → v7: 정기점검 주기 (mrs_customer.inspect_cycle), 위험 보고서 승인 (mrs_report.approved_by, approved_at, approval_reminded_at),
     //          계약 종료 (mrs_customer.contract_ended_at, contract_end_note, raw_purged_at)
-    $add = ['mrs_equipment' => ['disposed_at' => 'VARCHAR(19)', 'dispose_note' => 'VARCHAR(500)', 'exclude_vols' => 'VARCHAR(500)', 'mgmt_host' => 'VARCHAR(200)', 'access_info' => 'TEXT', 'cycle_from' => 'VARCHAR(19)', 'cycle_prev' => 'VARCHAR(19)'], 'mrs_log_file' => ['status' => 'VARCHAR(20)', 'n_crit' => 'INT', 'n_warn' => 'INT'],
+    $add = ['mrs_equipment' => ['disposed_at' => 'VARCHAR(19)', 'dispose_note' => 'VARCHAR(500)', 'exclude_vols' => 'VARCHAR(500)', 'mgmt_host' => 'VARCHAR(200)', 'access_info' => 'TEXT'], 'mrs_log_file' => ['status' => 'VARCHAR(20)', 'n_crit' => 'INT', 'n_warn' => 'INT', 'used_report_id' => 'INT'], 'mrs_perf_archive' => ['used_report_id' => 'INT'],
         'mrs_user' => ['leader_id' => 'INT', 'dept_id' => 'INT', 'pw_due_at' => 'VARCHAR(19)', 'sign_file' => 'VARCHAR(120)'], 'mrs_report' => ['include_perf' => 'INT NOT NULL DEFAULT 1', 'revision' => 'INT NOT NULL DEFAULT 0', 'revision_note' => 'TEXT', 'approved_by' => 'INT', 'approved_at' => 'VARCHAR(19)', 'approval_reminded_at' => 'VARCHAR(19)', 'form_id' => 'INT', 'ai_chat' => 'TEXT', 'form_extra' => 'TEXT'], 'mrs_customer' => ['ai_off' => 'INT NOT NULL DEFAULT 0', 'inspect_cycle' => 'INT NOT NULL DEFAULT 0', 'contract_ended_at' => 'VARCHAR(19)', 'contract_end_note' => 'VARCHAR(500)', 'raw_purged_at' => 'VARCHAR(19)']];
     foreach ($add as $tb => $cols) {
         if (!has_table($tb)) continue;
         $have = table_columns($tb);
         foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
+    }
+    // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그를 '보고서에 쓴 로그'(used_report_id=0)로 옮기고 열은 지움
+    if (has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
+        $pdo->exec("UPDATE mrs_log_file SET used_report_id=0 WHERE used_report_id IS NULL AND EXISTS (SELECT 1 FROM mrs_equipment e WHERE e.id=mrs_log_file.equipment_id AND e.cycle_from IS NOT NULL AND mrs_log_file.created_at<e.cycle_from)");
+        foreach (['cycle_from', 'cycle_prev'] as $c) try { $pdo->exec("ALTER TABLE mrs_equipment DROP COLUMN $c"); } catch (PDOException $e) { /* 못 지우면 쓰지 않는 열로 남김 */ }
     }
     foreach (schema_sql($driver) as $sql) {
         try { $pdo->exec($sql); } catch (PDOException $e) {

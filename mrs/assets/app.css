@@ -532,3 +532,22 @@ main.content:focus { outline: none; }
 .btn.cp-done { border-color: var(--green); color: var(--green-t); }
 .btn.cp-todo { border-style: dashed; color: var(--amber-t); }
 .btn.cp-cur { box-shadow: 0 0 0 2px var(--blue) inset; }
+
+/* 장비 · 로그 보관함 (보관·조회·삭제 전용) */
+.arch-tabs { margin: 0 0 0 8px; border-bottom: 0; }
+.arch-tabs button .n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 3px; border-radius: 9px; background: var(--soft); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; }
+.arch-tabs button.on .n { background: var(--blue); color: #fff; }
+.arch-bulk { padding: 6px 8px; background: var(--soft); border-radius: 3px; margin-bottom: 8px; }
+.arch-log td, .arch-eq td { vertical-align: middle; }
+.arch-log tr.grp td { background: var(--soft); font-weight: 600; font-size: 12.5px; color: var(--ink); padding-top: 5px; padding-bottom: 5px; }
+.arch-log tr.is-past td:not(.ck) { color: var(--muted); }
+.arch-log tr.is-past .fname { font-weight: 500; }
+.arch-log .ck { width: 28px; }
+.arch-log .fname { display: inline-block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.arch-log a.chip:hover { text-decoration: underline; }
+.arch-eq tr.is-off td { opacity: .6; }
+.nowrap { white-space: nowrap; }
+/* 새 보고서 3단계: 오프라인 수집함 줄 */
+.wz-box { padding: 10px 14px; }
+.wz-box svg { width: 16px; height: 16px; color: var(--blue); }
+@media (max-width: 640px) { .arch-log .fname { max-width: 180px; } .arch-tabs { margin-left: 0; } }
