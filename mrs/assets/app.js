@@ -470,19 +470,39 @@ async function pageNew(v, arg) {
     } else if (W.step === 2) {
       const types = [["regular", I.cal, "정기점검 보고서", "정기 예방 점검 결과"], ["special", I.search, "특별점검 보고서", "장애·이상 징후 집중 점검"], ["workplan", I.tool, "작업계획서", "OS·컨트롤러·디스크·장애처리 등"], ["custom", I.puzzle, "고객 양식 보고서", "고객이 요청한 별도 양식"]];
       const tpls = await api("templates?customer_id=" + W.customer.id);
-      const cforms = await api(`customers/${W.customer.id}/forms`).catch(() => ({ current: [] }));
+      let cforms = await api(`customers/${W.customer.id}/forms`).catch(() => ({ current: [] }));
+      const forms = await api("forms").catch(() => []);
       z.innerHTML = `<div class="card"><h3>보고서 종류</h3><div class="pick">${types.map(([k, e, t, d]) => `<div class="opt ${W.type === k ? "on" : ""}" data-t="${k}"><div class="em">${e}</div><b>${t}</b><small>${d}</small></div>`).join("")}</div>
         <div id="sub" style="margin-top:18px"></div></div>`;
       const sub = () => {
         let h = "";
         if (W.type === "workplan") h += `<h3>작업 유형</h3><div class="pick">${Object.entries(C.work_subtypes).map(([k, l]) => `<div class="opt ${W.subtype === k ? "on" : ""}" data-s="${k}"><b>${esc(l)}</b></div>`).join("")}</div>`;
-        h += `<h3 style="margin-top:16px">고객 양식 ${W.type === "custom" ? '<span class="chip critical">필수</span>' : '<span class="chip gray">선택</span>'}</h3>
-          ${tpls.length ? `<div class="pick">${tpls.map((t) => `<div class="opt ${W.template_id === t.id ? "on" : ""}" data-tp="${t.id}"><div class="em">${t.file_format === "pptx" ? I.slide : I.sheet}</div><b>${esc(t.name)}</b><small>${esc(t.original_name)}</small></div>`).join("")}</div>`
-            : '<div class="muted small">등록된 고객 양식이 없습니다. (고객 양식 메뉴에서 등록)</div>'}
-          <p class="small muted">※ 어떤 종류든 PPT · 엑셀 · PDF 세 가지 파일이 항상 함께 만들어집니다.</p>`;
+        // 고객 점검양식: 여기서 바로 고르고, 지정된 양식은 '선택됨'으로 표시 (지정은 이 고객·이 보고서 종류에 저장되어 다음에도 씀)
         const cf = cforms.current.filter((x) => x.report_type === W.type || x.report_type === "").sort((a, b) => (b.selected_at > a.selected_at ? 1 : -1))[0]; // 서버와 같이 가장 최근 지정
-        if (cf && cf.form_id) h += `<div class="hint-box" style="margin-top:8px">${I.info}<span>이 고객은 <b>${esc(cf.form_name)}</b> 점검양식을 씁니다 (${dt(cf.selected_at)} 지정). 표준 보고서와 함께 이 양식으로도 만들어집니다.</span></div>`;
+        const curId = cf && cf.form_id ? cf.form_id : 0, canSel = can("customer.edit");
+        const fl = forms.filter((f) => (!f.customer_id || f.customer_id === W.customer.id) && (!f.report_type || f.report_type === W.type));
+        if (W.type !== "custom") {
+          h += `<div class="row" style="margin-top:16px;gap:8px"><h3 style="margin:0">고객 점검양식</h3>${curId ? `<span class="chip normal">✓ 선택됨: ${esc(cf.form_name)}</span>` : '<span class="chip gray">표준 양식만</span>'}
+            ${can("template.manage") ? '<a class="small right" href="#/templates">양식 만들기·관리 →</a>' : ""}</div>
+            <p class="small muted" style="margin:4px 0 8px">고른 양식은 이 고객의 ${esc(C.report_types[W.type] || "")}에 저장되어 다음 보고서에도 그대로 씁니다. 표준 보고서(PPT·엑셀·PDF)는 늘 함께 만들어집니다.${canSel ? "" : " 양식을 바꾸려면 고객 수정 권한이 필요합니다."}</p>
+            ${fl.length ? `<div class="fgrid sm wz-forms" role="radiogroup" aria-label="고객 점검양식">
+              <div class="fcard ${canSel ? "pick" : ""} ${!curId ? "on" : ""}" data-wf="0" tabindex="0" role="radio" aria-checked="${!curId}"><div class="fth std" style="width:110px;height:155px"><span>MRS 표준<br><small>(고객 양식 없음)</small></span></div><div class="fmeta"><b class="small">표준 양식만</b>${!curId ? '<div class="small sel-tag">✓ 선택됨</div>' : ""}</div></div>
+              ${fl.map((f) => `<div class="fcard ${canSel ? "pick" : ""} ${curId === f.id ? "on" : ""}" data-wf="${f.id}" tabindex="0" role="radio" aria-checked="${curId === f.id}">${formThumb(f.spec, 110)}<div class="fmeta"><b class="small">${esc(f.name)}</b><div class="small muted">${f.customer_name ? "전용" : "공용"}</div>${curId === f.id ? '<div class="small sel-tag">✓ 선택됨</div>' : ""}<button class="btn sm ghost" data-wzoom="${f.id}" style="margin-top:4px">🔍 크게</button></div></div>`).join("")}</div>`
+              : `<div class="small muted">아직 만든 고객 점검양식이 없습니다.${can("template.manage") ? ' <a href="#/templates">[고객 양식]에서 만들기</a>' : ""} 지금은 표준 보고서만 만들어집니다.</div>`}`;
+        }
+        if (W.type === "custom" || tpls.length) h += `<h3 style="margin-top:16px">치환자 양식 (PPT·엑셀 파일) ${W.type === "custom" ? '<span class="chip critical">필수</span>' : '<span class="chip gray">선택</span>'}</h3>
+          ${tpls.length ? `<div class="pick">${tpls.map((t) => `<div class="opt ${W.template_id === t.id ? "on" : ""}" data-tp="${t.id}"><div class="em">${t.file_format === "pptx" ? I.slide : I.sheet}</div><b>${esc(t.name)}</b><small>${esc(t.original_name)}</small>${W.template_id === t.id ? '<small class="sel-tag">✓ 선택됨</small>' : ""}</div>`).join("")}</div>`
+            : `<div class="muted small">등록된 치환자 양식이 없습니다.${can("template.manage") ? ' <a href="#/templates">[고객 양식] › 치환자 양식</a>에서 올리세요.' : ""}</div>`}`;
+        h += '<p class="small muted" style="margin-top:10px">※ 어떤 종류든 PPT · 엑셀 · PDF 세 가지 파일이 항상 함께 만들어집니다.</p>';
         $("#sub").innerHTML = h;
+        $$("[data-wzoom]", z).forEach((b) => b.onclick = (e) => { e.stopPropagation(); formThumbBig(forms.find((f) => f.id === +b.dataset.wzoom)); });
+        if (canSel) $$("[data-wf]", z).forEach((o) => { const go = async () => {
+          const fid = +o.dataset.wf; if (fid === curId) return;
+          const f = forms.find((x) => x.id === fid);
+          if (!(await confirmBox(`${W.customer.name}의 ${C.report_types[W.type]} 양식을 '${fid ? f.name : "표준 양식만"}'(으)로 지정할까요?\n\n지금 만드는 보고서와 이 뒤에 만드는 보고서에 적용됩니다. 이미 만든 보고서는 그대로입니다.`, "지정"))) return;
+          try { await api(`customers/${W.customer.id}/forms`, { method: "POST", body: { report_type: W.type, form_id: fid || null, note: "보고서 생성 화면에서 지정" } }); cforms = await api(`customers/${W.customer.id}/forms`); toast(fid ? `'${f.name}' 양식을 지정했습니다.` : "표준 양식만 쓰도록 했습니다.", "ok"); sub(); }
+          catch (e) { toast(e.message, "err"); } };
+          o.onclick = (e) => { if (!e.target.closest("[data-wzoom]")) go(); }; o.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
         $$("[data-s]", z).forEach((o) => o.onclick = () => { W.subtype = o.dataset.s; W.plan = {}; sub(); });
         $$("[data-tp]", z).forEach((o) => o.onclick = () => { W.template_id = W.template_id === +o.dataset.tp ? null : +o.dataset.tp; sub(); });
       };

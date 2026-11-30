@@ -641,3 +641,9 @@ table.t th { color: var(--muted); }
   table.mlist.arch-log td[data-l="파일"] { display: block; } table.mlist.arch-log td[data-l="파일"]::before { display: none; }
   table.mlist.arch-log td[data-l="파일"] > div { white-space: normal; }
 }
+
+/* 보고서 생성 2단계: 고객 점검양식 고르기 */
+.wz-forms { max-height: none; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.wz-forms .fcard { position: relative; }
+.wz-forms .fcard.on { background: rgba(25,105,165,.05); }
+.sel-tag { color: var(--blue); font-weight: 600; }
