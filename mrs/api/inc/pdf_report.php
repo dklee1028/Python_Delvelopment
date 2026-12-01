@@ -1,0 +1,264 @@
+<?php
+/* 보고서 PDF — PPT 와 같은 내용을 A4 세로 문서로 이어서 씁니다 (페이지가 넘치면 자동으로 다음 장).
+   점검보고서: 표지 머리 · 고객/장비 정보 · 종합 판정 · 장비별 용량/진단 · 점검 항목 결과 · 사용률 · 육안 점검 · 서비스 내역 · 의견 · 서명
+   작업계획서: 개요 · 대상 장비 · 상세 절차 · 영향/롤백 · 사전 점검 · 의견 · 서명 */
+
+/* PDF 는 흰 종이에 읽는 글자라 글자용 진한 색(pptx_kit.php 의 *_T)을 씁니다 */
+
+class PdfFlow {
+    public $pdf, $y, $ctx, $m = 40, $top = 70, $bottom = 800; public $W;
+    function __construct($ctx) { $this->pdf = new Pdf(); $this->ctx = $ctx; $this->W = $this->pdf->W - 2 * $this->m; }
+    function page($cover = false) {
+        $p = $this->pdf; $p->addPage(); $c = $this->ctx; $m = $this->m;
+        if ($cover) {
+            $p->rect(0, 0, $p->W, 96, C_LIGHT); $p->rect(0, 96, $p->W, 1.5, C_SKY); $p->rect($m, 22, 3.5, 44, C_BLUE);
+            $title = $c['report']['type'] === 'workplan' ? $c['plan_title'] : $c['report']['type_label'];
+            [$tt, $ts] = $p->fit($title, $this->W - 150, 19, true, 13); $p->text($m + 12, 22 + (19 - $ts) / 2, $tt, $ts, true, C_NAVY); // 긴 제목은 글자를 줄이고, 그래도 길면 … 로 자릅니다
+            $p->text($m + 12, 50, trim(($c['report']['type'] === 'workplan' ? 'Work Plan' : 'Inspection Report') . '  ·  ' . $c['customer']['name'] . '  ·  ' . $c['report']['date']), 9, false, C_GREY_T);
+            $p->text($m, 30, $c['company']['name'] ?: 'DATANEX', 11, true, C_BLUE, 'r', $this->W);
+            $p->text($m, 50, 'No. ' . $c['report']['no'], 8, false, C_GREY_T, 'r', $this->W);
+            $this->y = 116;
+        } else {
+            $p->rect($m, 28, 3, 16, C_BLUE);
+            $right = $p->fit($c['customer']['name'] . ' · ' . $c['report']['date'], $this->W * 0.38, 8, false, 8)[0];
+            $ht = $c['report']['type'] === 'workplan' ? $c['plan_title'] : $c['report']['type_label'] . ($c['report']['variant_label'] ? ' · ' . $c['report']['variant_label'] : '');
+            $p->text($m + 9, 29, $p->fit($ht, $this->W - 9 - $p->width($right, 8) - 16, 11, true, 11)[0], 11, true, C_NAVY);
+            $p->text($m, 31, $right, 8, false, C_GREY_T, 'r', $this->W);
+            $p->line($m, 52, $m + $this->W, 52, C_LINE, 0.6);
+            $this->y = $this->top;
+        }
+    }
+    function need($h) { if ($this->y + $h > $this->bottom) $this->page(); }
+    function gap($h = 10) { $this->y += $h; }
+    function section($t) {
+        $this->need(90); $p = $this->pdf; // 제목만 페이지 끝에 남지 않도록
+        $p->rect($this->m, $this->y + 1, 2.5, 11, C_BLUE);
+        $p->text($this->m + 8, $this->y, $t, 10.5, true, C_NAVY); $this->y += 18;
+    }
+    function para($s, $size = 9, $color = C_INK, $box = null) {
+        $p = $this->pdf; $pad = $box ? 9 : 0; $lh = $size * 1.55;
+        $lines = $p->wrap($s, $this->W - 2 * $pad - ($box ? 4 : 0), $size);
+        $i = 0;
+        while ($i < count($lines)) {
+            $room = (int)floor(($this->bottom - $this->y - 2 * $pad) / $lh);
+            if ($room < 2) { $this->page(); continue; }
+            $chunk = array_slice($lines, $i, $room); $h = count($chunk) * $lh + 2 * $pad;
+            if ($box) { $p->rect($this->m, $this->y, $this->W, $h, $box['fill'] ?? C_PALE, C_LINE); if (!empty($box['bar'])) $p->rect($this->m, $this->y, 3, $h, $box['bar']); }
+            foreach ($chunk as $k => $ln) $p->text($this->m + $pad + ($box ? 4 : 0), $this->y + $pad + $k * $lh + ($lh - $size) / 2, $ln, $size, false, $color);
+            $this->y += $h; $i += count($chunk);
+        }
+        $this->y += 8;
+    }
+    /* 표. $rows[0] 이 머리줄(header=true). 칸 내용은 자동 줄바꿈, 페이지가 넘으면 머리줄을 다시 그립니다 */
+    function table($rows, $o = []) {
+        $o += ['col_w' => null, 'header' => true, 'size' => 8, 'align' => [], 'label_cols' => [], 'status_col' => null, 'tint' => null, 'zebra' => true];
+        $p = $this->pdf; $n = 0; foreach ($rows as $r) $n = max($n, count($r));
+        $cw = $o['col_w'] ?: array_fill(0, $n, 1); $tot = array_sum($cw); $ws = array_map(function ($v) use ($tot) { return $this->W * $v / $tot; }, $cw);
+        $sz = $o['size']; $lh = $sz * 1.45; $pad = 4;
+        $head = $o['header'] ? array_shift($rows) : null;
+        $lay = function ($r, $isHead) use ($p, $ws, $sz, $pad, $o) { // 칸별 줄 나누기
+            $nc = count($r); if ($nc < count($ws)) { $ws = array_slice($ws, 0, $nc - 1) + [$nc - 1 => array_sum(array_slice($ws, $nc - 1))]; } // 칸이 모자라면 마지막 칸을 끝까지 합칩니다
+            $cells = [];
+            foreach ($ws as $i => $w) {
+                $v = $r[$i] ?? ''; $al = is_array($v) ? ($v['align'] ?? null) : null; $mg = is_array($v) ? ['rs' => (int)($v['rs'] ?? 1), 'cont' => !empty($v['cont']), 'last' => !empty($v['last'])] : null; $v = is_array($v) ? ($v['v'] ?? '') : $v;
+                $bold = $isHead || in_array($i, $o['label_cols'], true);
+                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al, $mg];
+            }
+            return $cells;
+        };
+        /* 한 행의 [$from, $from+$cnt) 줄만 그립니다 — 한 페이지보다 긴 행은 나눠서 이어 그립니다 */
+        $paint = function ($cells, $isHead, $zebra, $from, $cnt, $spanH = []) use ($p, $sz, $lh, $pad, $o) {
+            $h = $cnt * $lh + 2 * $pad - 1; $x = $this->m;
+            foreach ($cells as $i => [$ls, $bold, $raw, $w, $cal]) {
+                $mg = $cells[$i][5] ?? null;
+                $fill = $isHead ? C_HEAD : (in_array($i, $o['label_cols'], true) ? C_LIGHT : ($zebra ? C_ZEBRA : null));
+                if ($mg && ($mg['cont'] || $mg['rs'] > 1)) { // 여러 행을 합친 칸: 합친 안쪽 가로선은 그리지 않음
+                    if ($fill) $p->rect($x, $this->y, $w, $h, $fill);
+                    $y0 = $this->y; $y1 = $this->y + $h;
+                    $p->line($x, $y0, $x, $y1, C_LINE); $p->line($x + $w, $y0, $x + $w, $y1, C_LINE);
+                    if (!$mg['cont']) $p->line($x, $y0, $x + $w, $y0, C_LINE);
+                    if ($mg['cont'] && $mg['last']) $p->line($x, $y1, $x + $w, $y1, C_LINE);
+                    if ($mg['cont']) { $x += $w; continue; }
+                    $al = $cal ?: ($o['align'][$i] ?? 'l'); $off = max(0, (($spanH[$i] ?? $h) - count($ls) * $lh - 2 * $pad) / 2); // 합친 높이의 가운데
+                    $color = C_INK;
+                    if ($o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
+                    foreach ($ls as $k => $ln) $p->text($x + $pad, $this->y + $pad + $off + $k * $lh + ($lh - $sz) / 2, $ln, $sz, $bold, $color, $al, $w - 2 * $pad);
+                    $x += $w; continue;
+                }
+                $p->rect($x, $this->y, $w, $h, $fill, C_LINE, 0.5);
+                $color = C_INK;
+                if (!$isHead && $o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
+                if (!$isHead && $o['tint']) { $t = call_user_func($o['tint'], 0, $i, $raw); if ($t) { $color = $t; $bold = true; } }
+                $al = $isHead ? 'c' : ($cal ?: ($o['align'][$i] ?? 'l'));
+                foreach (array_slice($ls, $from, $cnt) as $k => $ln) $p->text($x + $pad, $this->y + $pad + $k * $lh + ($lh - $sz) / 2, $ln, $sz, $bold, $isHead ? C_NAVY : $color, $al, $w - 2 * $pad);
+                $x += $w;
+            }
+            $this->y += $h;
+        };
+        $hc = $head ? $lay($head, true) : null;
+        $lines = function ($cells) { return max(1, max(array_map(function ($c) { return count($c[0]); }, $cells))); }; // 행에서 가장 긴 칸의 줄 수
+        $headLines = $hc ? $lines($hc) : 0;
+        $drawHead = function () use (&$hc, $headLines, $paint) { if ($hc) $paint($hc, true, false, 0, max(1, $headLines)); };
+        $room = function () use ($lh, $pad) { return (int)floor(($this->bottom - $this->y - 2 * $pad + 1) / $lh); };
+        $this->need(($hc ? max(1, $headLines) * $lh + 2 * $pad : 0) + $lh + 2 * $pad + 4);
+        $drawHead();
+        $fresh = $this->bottom - $this->top - ($hc ? max(1, $headLines) * $lh + 2 * $pad : 0); // 새 페이지에서 쓸 수 있는 높이
+        $all = array_values($rows);
+        foreach ($rows as $k => $r) {
+            $cells = $lay($r, false); $n = $lines($cells);
+            // 합친 칸: 합쳐지는 행들의 높이 합 (글자를 가운데에)
+            $spanH = []; foreach ($cells as $ci => $c) if (($c[5]['rs'] ?? 1) > 1) { $t = 0; for ($j = $k; $j < $k + $c[5]['rs'] && isset($all[$j]); $j++) $t += $lines($lay($all[$j], false)) * $lh + 2 * $pad - 1; $spanH[$ci] = $t; }
+            $from = 0;
+            if ($n > $room() && $n * $lh + 2 * $pad <= $fresh) { $this->page(); $drawHead(); } // 다음 장에 통째로 들어가면 넘김
+            while ($from < $n) {
+                $cnt = min($n - $from, $room());
+                if ($cnt < 1) { $this->page(); $drawHead(); if ($room() < 1) { $hc = null; $this->page(); } continue; } // 머리줄만으로 한 장이 차면 머리줄 반복을 멈춤
+                $paint($cells, false, $o['zebra'] && $k % 2 === 1, $from, $cnt, $spanH); $from += $cnt;
+                if ($from < $n) { $this->page(); $drawHead(); }
+            }
+        }
+        $this->y += 10;
+    }
+    function kpis($items) { // [값, 이름, 색]
+        $this->need(52); $p = $this->pdf; $n = count($items); $g = 8; $w = ($this->W - $g * ($n - 1)) / $n;
+        foreach ($items as $i => [$v, $l, $c]) {
+            $x = $this->m + $i * ($w + $g);
+            $p->rect($x, $this->y, $w, 44, C_WHITE, C_LINE); $p->rect($x, $this->y, $w, 2.5, $c);
+            $p->text($x, $this->y + 9, $v, 15, true, $c, 'c', $w); $p->text($x, $this->y + 29, $l, 7.5, false, C_GREY_T, 'c', $w);
+        }
+        $this->y += 54;
+    }
+    function sign() {
+        $c = $this->ctx; $e = $c['engineer'];
+        $this->table([['회사명', $c['company']['name'], '연락처', trim(($e['phone'] ?: ($c['company']['tel'] ?? '')) . ($e['email'] ? '  ' . $e['email'] : ''))],
+            ['점검자', trim($e['name'] . ' ' . ($e['title'] ?? '')) . '  (서명)', '고객 확인', sign_cell(customer_signer($c))]], ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
+    }
+    function footers() {
+        $p = $this->pdf; $n = count($p->pages);
+        foreach ($p->pages as $i => $_) { $p->p = $i;
+            $p->line($this->m, 816, $this->m + $this->W, 816, C_LINE, 0.5);
+            $p->text($this->m, 821, ($this->ctx['company']['name'] ?: 'DATANEX') . '  ·  ' . $this->ctx['report']['no'], 7, false, C_GREY_T);
+            $p->text($this->m, 821, ($i + 1) . ' / ' . $n, 7, false, C_GREY_T, 'r', $this->W);
+        }
+    }
+}
+
+function pdf_vis_tint($r, $c, $v) { return vis_tint($r, $c, $v, C_RED_T, C_GREEN_T); }
+function pdf_find_rows($e) { // PPT 와 달리 잘라 내지 않고 전체 문장
+    $rows = [['등급', '구분', '진단 내용', '권고 조치']];
+    foreach ($e['analysis']['findings'] as $f) $rows[] = [STATUS_TEXT[$f['severity']] ?? $f['severity'], $f['category'], $f['title'] . ($f['detail'] ? ' - ' . $f['detail'] : ''), $f['recommendation']];
+    if (count($rows) === 1) $rows[] = ['Normal', '-', '주요 이상 징후가 발견되지 않았습니다.', '정기 모니터링 유지'];
+    return $rows;
+}
+function pdf_customer($F) {
+    $c = $F->ctx['customer']; $r = $F->ctx['report'];
+    $F->section('고객 정보 (Customer Info)');
+    $rows = [['고객명', $c['name'], '점검일', $r['date']], ['위치', $c['site'] ?: $c['address'] ?: '-', '고객 담당', implode(' / ', array_filter([$c['contact_name'], $c['contact_phone']])) ?: '-']];
+    if ($r['service_codes']) $rows[] = ['서비스', implode('  ', array_map(function ($x) use ($r) { return (in_array($x, $r['service_codes'], true) ? '■ ' : '□ ') . $x; }, SERVICE_CODES)), '보고서 번호', $r['no']];
+    $F->table($rows, ['col_w' => [1.2, 3.2, 1.2, 2.4], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
+}
+function pdf_equipment_list($F) {
+    $F->section('점검 장비 정보 (Equipment Info)');
+    $rows = array_merge([['No.', 'System', 'Model', 'S/N', 'OS', 'Disk', '판정']], equip_rows($F->ctx['equipments']));
+    $p = $F->pdf;
+    // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭. 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
+    for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) {
+        $cw = []; for ($c = 0; $c < 7; $c++) { $w = 0; foreach ($rows as $i => $r) foreach (explode("\n", cell_v($r[$c])) as $ln) $w = max($w, $p->width($ln, $sz, $i === 0)); $cw[$c] = $w + 2 * 4 + 2; }
+        if (array_sum($cw) <= $F->W) break;
+    }
+    $cw[5] += max(0, $F->W - array_sum($cw));
+    $F->table($rows, ['col_w' => array_values($cw), 'size' => $sz, 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
+}
+/* 디스크 구성·부품 (로그 + 부품 DB) */
+function pdf_disks($F, $e) {
+    $d = disk_report_rows($e);
+    if ($d['layout']) {
+        $F->section('디스크 구성 (Disk Configuration)');
+        $F->table($d['layout'], ['col_w' => [1.5, 0.9, 0.6, 0.7, 0.8, 0.6, 1.4, 1.0], 'size' => 8, 'align' => array_fill(0, 8, 'c')]);
+        if ($d['aggrs']) $F->table([['애그리거트별', $d['aggrs']]], ['col_w' => [1.2, 6.8], 'header' => false, 'label_cols' => [0], 'size' => 7.5]);
+        $F->para($d['note'], 7, C_GREY_T);
+    }
+}
+/* 구성: 1) 종합(판정·고객·장비·범위·육안·서비스·진단 의견) 2) 장비마다 새 페이지에서 그 장비 내용만 3) 마지막 페이지에 최종 Comment·점검자 서명 */
+function build_pdf_inspection($ctx, $path) {
+    $F = new PdfFlow($ctx); $F->page(true); $r = $ctx['report']; $st = $r['overall_status'] ?: 'normal';
+    // 종합 판정 띠
+    $p = $F->pdf; $p->rect($F->m, $F->y, $F->W, 34, C_PALE, C_LINE); $p->rect($F->m, $F->y, 4, 34, STATUS_TEXT_COLOR[$st] ?? C_BLUE);
+    $p->text($F->m + 14, $F->y + 7, '종합 판정', 8, false, C_GREY_T); $p->text($F->m + 14, $F->y + 17, $r['overall_label'] ?: '-', 11, true, STATUS_TEXT_COLOR[$st] ?? C_NAVY);
+    $p->text($F->m, $F->y + 12, $p->fit($r['variant_label'] ? $r['type_label'] . ' · ' . $r['variant_label'] : $r['type_label'], $F->W * 0.6, 9)[0], 9, false, C_INK, 'r', $F->W - 12);
+    $F->y += 46;
+    pdf_customer($F); pdf_equipment_list($F);
+    $S = $r['sections'];
+    $F->section('점검 범위 (Scope)'); $F->table($ctx['scope'], ['col_w' => [1.4, 6.6], 'header' => false, 'label_cols' => [0], 'size' => 8.5]);
+    $eqs = $ctx['equipments'];
+    if ($eqs && !empty($S['visual'])) {
+        $F->section('육안 점검 (Visual Inspection)');
+        $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
+        foreach (VISUAL_ITEMS as [$k, $label]) { $rw = [$label]; foreach ($eqs as $e) $rw[] = vis_mark($e['visual'][$k] ?? ''); $rows[] = $rw; }
+        $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint']);
+    }
+    foreach ($r['service'] as $sv) { $F->section('서비스 작업 내역 – ' . $sv['title']); $F->table($sv['rows'], ['col_w' => [1.3, 6.7], 'header' => false, 'label_cols' => [0], 'size' => 8]); }
+    $F->section("엔지니어 진단 의견 (Engineer's Opinion)"); $F->para($ctx['diagnosis'] ?: '-', 9, C_INK, ['fill' => C_PALE, 'bar' => STATUS_TEXT_COLOR[$st] ?? C_BLUE]);
+    // 장비별: 장비마다 새 페이지
+    foreach ($eqs as $e) {
+        if (empty($S['system']) && empty($S['checks']) && empty($S['util'])) break;
+        $F->page();
+        $a = $e['analysis']; $pa = $e['parsed']; $cap = $a['capacity'] ?? ['total_gb' => 0, 'pct' => 0, 'used_gb' => 0];
+        $p = $F->pdf;
+        $p->rect($F->m, $F->y, $F->W, 24, C_LIGHT);
+        [$bt, $bs] = $p->fit("System {$e['seq']}  |  " . trim("{$e['vendor']} {$e['model']}") . "  (S/N: {$e['serial']})", $F->W - 130, 10, true, 8);
+        $p->text($F->m + 10, $F->y + 7 + (10 - $bs) / 2, $bt, $bs, true, C_NAVY);
+        $p->text($F->m, $F->y + 7, (STATUS_TEXT[$a['status']] ?? '') . ' · ' . ($a['score'] ?? '-') . '점', 9, true, STATUS_TEXT_COLOR[$a['status']] ?? C_NAVY, 'r', $F->W - 10);
+        $F->y += 30;
+        $F->table([['시스템명', $e['name'], 'OS 버전 (로그)', $e['os_version'] !== '' ? $e['os_version'] : '']], ['col_w' => [1.0, 3.0, 1.2, 2.8], 'header' => false, 'label_cols' => [0, 2], 'size' => 8]);
+        if (!empty($S['system'])) {
+            $failed = count($pa['disks']['failed'] ?? []); $L = $e['disk_layout'] ?? null;
+            $F->kpis([[($a['score'] ?? '-') . '', 'Health Score', STATUS_TEXT_COLOR[$a['status']] ?? C_BLUE],
+                [$cap['total_gb'] ? $cap['pct'] . '%' : '-', '데이터 용량 사용률', ($cap['pct'] ?? 0) >= 95 ? C_RED_T : (($cap['pct'] ?? 0) >= 85 ? C_AMBER_T : C_BLUE)],
+                [(string)$a['counts']['critical'], 'Critical 진단', $a['counts']['critical'] ? C_RED_T : C_GREEN_T],
+                [(string)$a['counts']['warning'], 'Warning 진단', $a['counts']['warning'] ? C_AMBER_T : C_GREEN_T],
+                [(string)$failed, 'Failed Disk · Spare ' . ($L ? $L['spare'] : ($pa['disks']['spare'] ?? 0)), $failed ? C_RED_T : C_GREEN_T]]);
+            pdf_disks($F, $e);
+            $F->section('Aggregate 현황'); $F->table(p_aggr_rows($e, 12), ['col_w' => [1.3, 1.8, 1.0, 1.0, 0.8, 1.0], 'size' => 7.5, 'align' => ['l', 'l', 'r', 'r', 'r', 'r']]);
+            if (count($eqs) > 1 || $r['type'] === 'special') { $F->section('볼륨 현황 (사용률 상위)'); $F->table(p_vol_rows($e, 10), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7.5, 'status_col' => 6, 'align' => ['l', 'l', 'r', 'r', 'r', 'r', 'c']]); }
+            $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]);
+        }
+        if (!empty($S['checks']) && !empty($e['cmd_checks'])) {
+            $F->section('점검 항목 결과');
+            $rows = [['구분', '항목', '명령어', '결과', '확인 내용']]; $last = '';
+            foreach ($e['cmd_checks'] as $c) { $rows[] = [($c['group'] !== $last ? $c['group'] : ''), $c['point'], $c['cmd'], STATUS_TEXT[$c['status']] ?? '', $c['summary']]; $last = $c['group']; }
+            $F->table($rows, ['col_w' => [1.1, 2.0, 2.4, 0.8, 3.2], 'size' => 6.8, 'status_col' => 3, 'align' => ['l', 'l', 'l', 'c', 'l']]);
+        }
+        if (!empty($S['util']) && !empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 12); if ($un || $ui) { $F->section('시스템 사용률 (CPU · 디스크 · 네트워크)'); if ($un) $F->table($un, ['size' => 7.5, 'col_w' => [1.2, 1.4, 1.4, 1.8, 0.8]]); if ($ui) $F->table($ui, ['size' => 7.5, 'col_w' => [1.2, 1.4, 0.8, 1.0, 1.0, 0.8, 0.8]]); } }
+    }
+    // 마지막 장비 내용 바로 아래에 최종 Comment + 점검자·고객 서명 (자리가 모자라면 다음 페이지로)
+    $F->gap(6); $F->need(200);
+    $F->section('엔지니어 최종 Comment'); $F->para($ctx['final_comment'], 9, C_INK, ['fill' => C_LIGHT]);
+    $F->section('점검자 확인 및 서명'); $F->sign(); $F->footers();
+    file_put_contents($path, $F->pdf->output());
+}
+function build_pdf_workplan($ctx, $path) {
+    $F = new PdfFlow($ctx); $F->page(true); $pl = $ctx['plan']; $c = $ctx['customer'];
+    $F->section('작업 개요');
+    $rows = [['고객사', $c['name'], '작업 일정', $pl['schedule'] ?? $ctx['report']['date']], ['작업 장소', $pl['location'] ?? ($c['site'] ?: $c['address']), '작업 종류', $ctx['report']['subtype_label'] ?: '-'],
+        ['작업 목적', ['v' => $pl['purpose'] ?? '-']], ['작업 대상', ['v' => $pl['target'] ?? '-']], ['작업자', $pl['workers'] ?? ($ctx['engineer']['name'] ?? ''), '의사 결정자', $pl['decision_maker'] ?? '-'],
+        ['서비스 중단', ['v' => $pl['downtime'] ?? '-']]];
+    $F->table($rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
+    pdf_equipment_list($F);
+    $F->section('상세 작업 절차');
+    $rows = [['No.', '단계', '작업 내용', '세부 사항', '영향', '소요(분)']];
+    foreach ($pl['steps'] ?? [] as $s) $rows[] = [$s['no'] ?? '', $s['phase'] ?? '', $s['activity'] ?? '', $s['detail'] ?? '', $s['impact'] ?? '', $s['minutes'] ?? ''];
+    if (count($rows) === 1) $rows[] = ['-', '-', '등록된 절차가 없습니다.', '', '', ''];
+    $F->table($rows, ['col_w' => [0.6, 1.0, 2.4, 3.0, 1.0, 0.7], 'size' => 7.5, 'align' => ['c', 'l', 'l', 'l', 'l', 'c']]);
+    $F->section('롤백 계획'); $F->para(trim(($pl['rollback'] ?? '') . (!empty($pl['rollback_criteria']) ? "\n\n롤백 기준: " . $pl['rollback_criteria'] : '')) ?: '-', 8.5, C_INK, ['fill' => C_PALE]);
+    foreach ($ctx['report']['service'] as $sv) { $F->section('서비스 작업 내역 – ' . $sv['title']); $F->table($sv['rows'], ['col_w' => [1.3, 6.7], 'header' => false, 'label_cols' => [0], 'size' => 8]); }
+    $eqs = $ctx['equipments'];
+    if ($eqs) { $F->section('사전 점검 (육안)'); $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
+        foreach (VISUAL_ITEMS as [$k, $label]) { $rw = [$label]; foreach ($eqs as $e) $rw[] = vis_mark($e['visual'][$k] ?? ''); $rows[] = $rw; }
+        $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint']); }
+    if (trim($ctx['diagnosis']) !== '') { $F->section('작업 리스크 진단 · 의견'); $F->para($ctx['diagnosis'], 9, C_INK, ['fill' => C_PALE, 'bar' => C_BLUE]); }
+    $F->section('엔지니어 최종 Comment'); $F->para($ctx['final_comment'], 9, C_INK, ['fill' => C_LIGHT]);
+    $F->need(70); $F->sign(); $F->footers();
+    file_put_contents($path, $F->pdf->output());
+}
+function build_pdf($ctx, $path) { $ctx['report']['type'] === 'workplan' ? build_pdf_workplan($ctx, $path) : build_pdf_inspection($ctx, $path); }
