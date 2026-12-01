@@ -131,7 +131,7 @@ function parts_for_findings($f, $p, $disks) {
 /* 디스크 구성 한 줄 (보고서 장비 표의 'Disk' 칸). 로그에서 센 값만 */
 function disk_layout_text($L) {
     if (!$L || empty($L['total'])) return '';
-    $one = function ($r) { $b = []; if ($r['os'] !== null) $b[] = "OS {$r['os']}"; $b[] = "데이터 {$r['data']}"; $b[] = "Hot Spare {$r['spare']}"; if (!empty($r['broken'])) $b[] = "고장 {$r['broken']}"; return "{$r['total']}개 (" . implode(' · ', $b) . ')'; };
+    $one = function ($r) { $b = []; if ($r['os'] !== null && $r['os']) $b[] = "OS {$r['os']}"; $b[] = "데이터 {$r['data']}"; $b[] = "Hot Spare {$r['spare']}"; if (!empty($r['broken'])) $b[] = "고장 {$r['broken']}"; return "{$r['total']}개 (" . implode(' · ', $b) . ')'; };
     $rows = $L['rows'] ?? [$L + ['node' => $L['node'] ?? '']];
     $out = [];
     foreach ($rows as $r) $out[] = (count($rows) > 1 ? ($r['node'] !== '' ? $r['node'] : (!empty($r['missing']) ? 'HA 상대 노드' : '이 노드')) . ' ' : '전체 ') . (!empty($r['missing']) ? "{$r['total']}개 (파트너 디스크, 구분은 이 노드 로그 필요)" : $one($r));
@@ -166,7 +166,8 @@ function disk_cell_nodes($L, $map = []) {
         uasort($g, function ($a, $b) { return array_sum($b) <=> array_sum($a); });
         $ln = [];
         foreach ($g as $x => $c) {
-            $p = []; if ($r['os'] !== null) $p[] = "{$c['o']}(OS)"; $p[] = "{$c['d']}(D)"; $p[] = "{$c['h']}(H)"; if ($c['b']) $p[] = "{$c['b']}(고장)";
+            // OS 0개면 (OS) 항목은 아예 적지 않음 (예: 20개 : 18(D)+2(H))
+            $p = []; if ($r['os'] !== null && $c['o']) $p[] = "{$c['o']}(OS)"; $p[] = "{$c['d']}(D)"; $p[] = "{$c['h']}(H)"; if ($c['b']) $p[] = "{$c['b']}(고장)";
             $ln[] = ($x === '디스크' ? '' : "$x ") . array_sum($c) . '개 : ' . implode('+', $p);
         }
         $out[] = ['node' => $r['node'] ?? '', 'lines' => $ln];

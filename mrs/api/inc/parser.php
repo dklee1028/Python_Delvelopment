@@ -165,7 +165,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 6;
+const PARSE_V = 7;
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
    - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0 에 할당된 디스크 = OS, 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
@@ -174,6 +174,8 @@ const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-
    ADP 는 OS 가 데이터 디스크의 파티션에 함께 있어 OS 디스크 개수를 따로 두지 않습니다(null). HA 상대 노드(partner) 디스크는 셈하지 않습니다. */
 /* 디스크 자리 열쇠: 셸프.베이 (RAID 표의 SHELF·BAY 칸, 또는 장치 이름 0b.06.0 / 1.6.0 의 뒤 두 자리). 모델 표와 RAID 표를 잇는 데 씀 */
 function disk_loc($dev, $shelf = null, $bay = null) {
+    // FC 루프 디스크 (DS14 ATA·FC 셸프, 예: 0b.16 = 어댑터.루프ID): 장치 이름 그대로 (sysconfig -a 의 어댑터별 '16: NETAPP X268_…' 줄과 이어 붙임)
+    if (preg_match('/^\d+[a-z]\.\d+$/i', preg_replace('/(?:L\d+)?(?:P\d)?$/', '', (string)$dev))) return strtolower(preg_replace('/(?:L\d+)?(?:P\d)?$/', '', (string)$dev));
     if ($shelf !== null && $bay !== null && ctype_digit((string)$shelf) && ctype_digit((string)$bay)) return (int)$shelf . '.' . (int)$bay;
     $p = explode('.', preg_replace('/(?:L\d+)?(?:P\d)?$/', '', (string)$dev));
     if (count($p) === 3 && ctype_digit($p[1]) && ctype_digit($p[2])) return (int)$p[1] . '.' . (int)$p[2];
@@ -182,12 +184,16 @@ function disk_loc($dev, $shelf = null, $bay = null) {
 }
 /* 디스크마다 모델 (셸프.베이 => 모델): disk show -instance 의 Disk:/Model:, disk show 모델 표, 7-Mode sysconfig -a 의 '0a.00.1 : NETAPP X…' */
 function disk_model_map($txt) {
-    $D = DISK_DEV; $o = []; $cur = null; $n = 0;
+    $D = DISK_DEV; $o = []; $cur = null; $n = 0; $ad = null;
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
+        // 7-Mode sysconfig -a 의 FC 어댑터 아래 루프 디스크: 'slot 0: FC Host Adapter 0b' 다음 '16: NETAPP X268_HVIPB500F15 …' → 0b.16
+        if (preg_match('/^\s*slot\s+\d+:.*\bAdapter\s+(\d+[a-z])\b/i', $l, $m)) $ad = strtolower($m[1]);
+        elseif (preg_match('/^\s*slot\s+\d+:|::\*?>|^\s*[\w.\-]+\*?>\s/', $l)) $ad = null;
+        if ($ad !== null && preg_match('/^\s*(\d{1,3})\s*:\s*\S+\s+(X\d{3,}[A-Z]?_\S+)/', $l, $m)) { $o[$ad . '.' . (int)$m[1]] = $m[2]; continue; }
         if (preg_match("/^\s*Disk:\s*($D)\s*$/", $l, $m)) { $cur = $m[1]; $n = 0; continue; }
         if ($cur !== null && ++$n > 20) $cur = null;
         if ($cur !== null && preg_match('/^\s*Model:\s*(\S+)/', $l, $m)) { $o[disk_loc($cur)] = $m[1]; $cur = null; continue; }
-        if (preg_match("/^\s*($D)\s*:\s*NETAPP\s+(\S+)/", $l, $m) || preg_match("/^\s*($D)\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m)) $o[disk_loc($m[1])] = $m[2];
+        if (preg_match("/^\s*($D)\s*:\s*NETAPP\s+(\S+)/", $l, $m) || preg_match("/^\s*($D)\s*:\s*\S+\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m) || preg_match("/^\s*($D)\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m)) $o[disk_loc($m[1])] = $m[2];
     }
     return $o;
 }
