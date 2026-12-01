@@ -216,7 +216,8 @@ function x_system($x, $ctx, $e) {
     }
     $r = x_section($x, $ws, $r, 'Aggregate 현황'); $a0 = $r;
     $rows = [['Node', 'Aggr Name', 'Total(GB)', 'Used(GB)', 'Used(%)', 'Avail(GB)', 'State']];
-    foreach ($e['parsed']['aggregates'] ?? [] as $a) $rows[] = [$a['node'] ?? '', $a['name'], round($a['total_gb'], 1), round($a['used_gb'], 1), (int)$a['pct'], round($a['avail_gb'], 1), $a['state'] ?? ''];
+    foreach ($e['parsed']['aggregates'] ?? [] as $a) $rows[] = $a['total_gb'] === null ? [$a['node'] ?? '', $a['name'], '', '', '', '', $a['state'] ?? '']
+        : [$a['node'] ?? '', $a['name'], round($a['total_gb'], 1), round($a['used_gb'], 1), (int)$a['pct'], round($a['avail_gb'], 1), $a['state'] ?? ''];
     $r = x_table($x, $ws, $r, $rows);
     if (count($rows) > 1) { $ref = 'E' . ($a0 + 1) . ':E' . ($a0 + count($rows) - 1); $ws->cf[] = [$ref, 'databar']; $ws->cf[] = [$ref, 'ge95']; }
     $r = x_section($x, $ws, $r, 'Volume 현황 (전체)'); $v0 = $r;

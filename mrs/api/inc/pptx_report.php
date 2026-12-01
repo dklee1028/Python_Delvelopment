@@ -49,7 +49,8 @@ function p_equipment_list($s, $ctx, $y, $sw, $compact = false) {
 function p_aggr_rows($e, $lim) {
     $rows = [['Node', 'Aggr Name', 'Total', 'Used', 'Used (%)', 'Available']];
     foreach (array_slice($e['parsed']['aggregates'] ?? [], 0, $lim) as $a)
-        $rows[] = [clip($a['node'] ?? '', 14), clip($a['name'], 18), human_gb($a['total_gb']), human_gb($a['used_gb']), $a['pct'] . '%', human_gb($a['avail_gb'])];
+        $rows[] = $a['total_gb'] === null ? [clip($a['node'] ?? '', 14), clip($a['name'], 18) . ' (' . clip($a['state'] ?? '', 30) . ')', '', '', '', '']
+            : [clip($a['node'] ?? '', 14), clip($a['name'], 18), human_gb($a['total_gb']), human_gb($a['used_gb']), $a['pct'] . '%', human_gb($a['avail_gb'])];
     if (count($rows) === 1) $rows[] = ['-', '로그 데이터 없음', '-', '-', '-', '-'];
     return $rows;
 }
@@ -311,7 +312,7 @@ function p_disks($s, $ctx, $e, $y, $sw) {
     if (!$d['layout']) return $y;
     $y = k_section($s, $m, $y, $W, '디스크 구성 (Disk Configuration)');
     if ($d['layout']) {
-        $y = k_table($s, $m, $y, $W, $d['layout'], ['col_w' => [1, 0.8, 0.8, 0.9, 0.7, 1.8, 1.3], 'size' => 7.5, 'row_h' => cm(0.48), 'align' => array_fill(0, 7, 'c')]) + cm(0.1);
+        $y = k_table($s, $m, $y, $W, $d['layout'], ['col_w' => [1.5, 0.9, 0.6, 0.7, 0.8, 0.6, 1.4, 1.0], 'size' => 7.5, 'row_h' => cm(0.48), 'align' => array_fill(0, 8, 'c')]) + cm(0.1);
         $note = ($d['aggrs'] ? '애그리거트별: ' . $d['aggrs'] . "\n" : '') . $d['note'];
         k_text($s, $m, $y, $W, cm(0.9), fit_lines($note, 3, (int)($W / cm(0.2))), 6.5, false, C_GREY); $y += cm(0.95);
     }

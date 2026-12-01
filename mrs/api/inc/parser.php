@@ -156,21 +156,22 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 3;
+const PARSE_V = 4;
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
    - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0 에 할당된 디스크 = OS, 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
    - ADP (SAS·NL-SAS, P1·P2): P1·P2 로 표시된 디스크 = 데이터 (물리 디스크 단위로 셈), spare 로 표시된 디스크 = Hot Spare
    - ADP (SSD·NVMe, P1·P2·P3): P1·P2·P3 로 표시된 디스크 = 데이터, spare = Hot Spare
    ADP 는 OS 가 데이터 디스크의 파티션에 함께 있어 OS 디스크 개수를 따로 두지 않습니다(null). HA 상대 노드(partner) 디스크는 셈하지 않습니다. */
-function disk_layout($txt) {
+function disk_layout_one($txt) {
     $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0;
-    $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = [];
+    $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = []; $info = [];
     $phys = function ($d) { return preg_replace('/P\d$/', '', $d); };
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
         if (preg_match('/::\*?>|^\s*[\w.\-]+>\s/', $l)) { $sect = ''; $cur = null; $dsHdr = false; }
         if (preg_match('/show-spare-disks/i', $l)) { $sect = 'cspare'; continue; }
-        if (preg_match('/^\s*Aggregate:?\s+(\S+)\s+\((?:online|offline|restricted|failed|creating|mounting|unmounted|quiesc\w*|reverted|relocating|destroying|inconsistent|partial|unknown)\b/i', $l, $m)) { $cur = $m[1]; $sect = 'aggr'; continue; }
+        if (preg_match('/^\s*Aggregate:?\s+(\S+)\s+\(((?:online|offline|restricted|failed|creating|mounting|unmounted|quiesc\w*|reverted|relocating|destroying|inconsistent|partial|unknown)\b[^)]*)\)/i', $l, $m)) {
+            $cur = $m[1]; $sect = 'aggr'; $st = array_map('trim', explode(',', $m[2])); $info[$cur] = ['state' => $st[0], 'raid' => $st[1] ?? '']; continue; }
         if (preg_match('/^\s*(?:Pool\d+\s+)?Spare disks\b/i', $l)) { $sect = 'spare'; $cur = null; continue; }
         if (preg_match('/^\s*Broken disks\b/i', $l)) { $sect = 'broken'; $cur = null; continue; }
         if (preg_match('/^\s*Partner disks\b/i', $l)) { $sect = 'partner'; $cur = null; continue; }
@@ -213,7 +214,11 @@ function disk_layout($txt) {
         $os = count($osDisks); $data = count(array_diff_key($inAgg, $osDisks));
     }
     $own = $inAgg + $spare + $broken + $unas;
-    return ['source' => $src, 'adp' => $adp, 'types' => array_keys($types), 'total' => count($own), 'aggrs' => $aggN, 'os_aggrs' => $osAggrs,
+    foreach ($aggN as $a => $n) $info[$a] = ($info[$a] ?? ['state' => '', 'raid' => '']) + ['disks' => $n];
+    // 이 노드와 HA 상대 노드 이름 (sysconfig -a 'System ID: … (이름); partner ID: … (이름)' 또는 AutoSupport 머리글)
+    $node = preg_match('/System ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
+    $pnode = preg_match('/partner ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-partner-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
+    return ['source' => $src, 'node' => $node, 'partner_node' => $pnode, 'aggr_info' => $info, 'adp' => $adp, 'types' => array_keys($types), 'total' => count($own), 'aggrs' => $aggN, 'os_aggrs' => $osAggrs,
         'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner)];
 }
 /* 부품 조회용 목록: 어댑터(slot 줄 + Part number / Model Name), 셸프(셸프 번호별 모델) */
@@ -343,7 +348,7 @@ function parse_text($txt) {
     elseif (preg_match('/^\s*[\w.\-]+\*?>\s/m', $txt)) { $res['cdot'] = cdot_eval($txt, '7mode'); $res['os_mode'] = '7mode'; $res['util'] = util_parse($txt, '7mode'); }
     $res['hw_hits'] = hw_scan($allLines);
     $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
-    $res['disk_layout'] = disk_layout($txt); $res['inv'] = parts_inventory($txt); $res['pv'] = PARSE_V;
+    $res['disk_nodes'] = disk_layout_nodes($txt); $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); $res['inv'] = parts_inventory($txt); $res['pv'] = PARSE_V;
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
     return $res;
 }
@@ -386,8 +391,52 @@ function hw_scan($lines) {
 function parse_file($name, $data) { $p = parse_text(extract_text($name, $data)); $p['file'] = $name; return $p; }
 
 /* 같은 장비의 여러 로그 파일을 하나로 합칩니다 (뒤에 온 값이 우선) */
+/* 노드별 디스크 구성 목록. 'node run -node * vol status -r' 처럼 'Node: 이름' 머리줄로 노드가 나뉘어 있으면 노드마다 따로 셈 */
+function disk_layout_nodes($txt) {
+    $chunks = []; $cur = null;
+    foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
+        if (preg_match('/^Node:\s*(\S+)\s*$/', $l, $m)) { $cur = $m[1]; $chunks[$cur] = $chunks[$cur] ?? ''; continue; }
+        if (preg_match('/::\*?>|^\s*[\w.\-]+\*?>\s/', $l)) $cur = null;
+        if ($cur !== null) $chunks[$cur] .= $l . "\n";
+    }
+    $Ls = [];
+    foreach ($chunks as $n => $c) { $L = disk_layout_one($c); if ($L && $L['source'] === 'raid') $Ls[$n] = ['node' => $n] + $L; }
+    if ($Ls) {
+        $names = array_keys($Ls);
+        foreach ($Ls as $n => &$L) { $o = array_values(array_diff($names, [$n])); $L['partner_node'] = count($o) === 1 ? $o[0] : ''; } unset($L);
+        return array_values($Ls);
+    }
+    $L = disk_layout_one($txt); return $L ? [$L] : [];
+}
+function disk_layout($txt) { return disk_layout_combine(disk_layout_nodes($txt)); }
+/* 노드별 디스크 구성을 한 장비(HA 쌍) 표로: 노드마다 한 줄. 상대 노드 로그가 없으면 그 노드 줄은 디스크 수만 (구분은 그 노드 로그 필요) */
+function disk_layout_combine($Ls) {
+    $Ls = array_values(array_filter($Ls)); if (!$Ls) return null;
+    $rows = []; $known = []; $sum = ['total' => 0, 'os' => 0, 'data' => 0, 'spare' => 0, 'broken' => 0]; $osNull = false;
+    $out = ['source' => $Ls[0]['source'], 'adp' => '', 'types' => [], 'aggrs' => [], 'os_aggrs' => [], 'aggr_info' => [], 'unassigned' => 0, 'partner' => 0];
+    foreach ($Ls as $L) {
+        $known[strtolower($L['node'] ?? '')] = 1;
+        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? ''];
+        foreach (['total', 'data', 'spare', 'broken'] as $k) $sum[$k] += (int)$L[$k];
+        if ($L['os'] === null) $osNull = true; else $sum['os'] += $L['os'];
+        if (!empty($L['adp'])) $out['adp'] = $L['adp'] === 'rdd' || $out['adp'] === 'rdd' ? 'rdd' : 'rd';
+        $out['types'] = array_values(array_unique(array_merge($out['types'], (array)($L['types'] ?? []))));
+        foreach ((array)$L['aggrs'] as $a => $n) $out['aggrs'][$a] = $n;
+        foreach ((array)($L['aggr_info'] ?? []) as $a => $x) $out['aggr_info'][$a] = $x + ['node' => $L['node'] ?? ''];
+        $out['os_aggrs'] = array_merge($out['os_aggrs'], (array)($L['os_aggrs'] ?? []));
+        $out['unassigned'] += (int)($L['unassigned'] ?? 0);
+    }
+    $seen = [];
+    foreach ($Ls as $L) {
+        $pn = (string)($L['partner_node'] ?? ''); $k = strtolower($pn);
+        if (empty($L['partner']) || ($pn !== '' && isset($known[$k])) || isset($seen[$k])) continue;
+        $seen[$k] = 1; $out['partner'] += (int)$L['partner'];
+        $rows[] = ['node' => $pn, 'total' => (int)$L['partner'], 'os' => null, 'data' => null, 'spare' => null, 'broken' => null, 'adp' => '', 'missing' => true];
+    }
+    return $out + ['rows' => $rows, 'node' => count($Ls) === 1 ? ($Ls[0]['node'] ?? '') : '', 'total' => $sum['total'], 'os' => $osNull ? null : $sum['os'], 'data' => $sum['data'], 'spare' => $sum['spare'], 'broken' => $sum['broken']];
+}
 function merge_parsed($list) {
-    $out = empty_parsed(); $sys = []; $ha = []; $aggr = []; $vols = []; $failed = []; $top = []; $files = [];
+    $out = empty_parsed(); $sys = []; $ha = []; $aggr = []; $vols = []; $failed = []; $top = []; $files = []; $layouts = [];
     foreach ($list as $p) {
         foreach ((array)($p['system'] ?? []) as $k => $v) if ($v) $sys[$k] = $v;
         foreach ($p['aggregates'] ?? [] as $a) $aggr[($a['node'] ?? '') . '|' . $a['name']] = $a;
@@ -408,11 +457,15 @@ function merge_parsed($list) {
         if (!empty($p['asup'])) $out['asup'] = $p['asup'];
         if (!empty($p['fw'])) $out['fw'] = fw_merge($out['fw'] ?? null, (array)$p['fw']);
         if (!empty($p['access'])) $out['access'] = array_merge($out['access'] ?? [], array_filter($p['access']));
-        // 디스크 구성: 디스크를 가장 많이 센 로그 하나 (여러 로그를 더하지 않음 — 같은 디스크를 두 번 세지 않게)
-        if (!empty($p['disk_layout']) && (int)$p['disk_layout']['total'] >= (int)($out['disk_layout']['total'] ?? -1)) $out['disk_layout'] = $p['disk_layout'];
+        // 디스크 구성: 노드마다 디스크를 가장 많이 센 로그 하나 (같은 디스크를 두 번 세지 않게), 노드끼리는 줄을 나눠 합침
+        foreach ((array)($p['disk_nodes'] ?? []) as $L) { $nk = strtolower((string)($L['node'] ?? '')) ?: '#'; if ((int)$L['total'] >= (int)($layouts[$nk]['total'] ?? -1)) $layouts[$nk] = $L; }
         if (!empty($p['inv'])) { $out['inv']['adapters'] = array_values(array_merge($out['inv']['adapters'] ?? [], (array)($p['inv']['adapters'] ?? [])));
             foreach ((array)($p['inv']['shelves'] ?? []) as $k => $v) $out['inv']['shelves'][$k] = $v; }
     }
+    $out['disk_nodes'] = array_values($layouts); $out['disk_layout'] = disk_layout_combine($out['disk_nodes']);
+    // 용량 명령(df -A, storage aggregate show 등)이 로그에 없으면 RAID 구성표의 aggr 이름·상태·디스크 수만 (용량 칸은 빈칸)
+    if (!$aggr && !empty($out['disk_layout']['aggr_info'])) foreach ($out['disk_layout']['aggr_info'] as $n => $x)
+        $aggr['raid|' . $n] = ['node' => $x['node'] ?? '', 'name' => $n, 'total_gb' => null, 'used_gb' => null, 'avail_gb' => null, 'pct' => null, 'state' => trim(($x['state'] ?? '') . ($x['raid'] ? ', ' . $x['raid'] : '')) . ' · 디스크 ' . ($x['disks'] ?? 0) . '개', 'from_raid' => true];
     if (!empty($out['inv']['adapters'])) { $u = []; foreach ($out['inv']['adapters'] as $a) $u[$a['slot'] . '|' . $a['desc']] = $a; $out['inv']['adapters'] = array_values($u); }
     $aggr = array_values($aggr); usort($aggr, function ($a, $b) { return [$b['pct'], $a['name']] <=> [$a['pct'], $b['name']]; });
     $vols = array_values($vols); usort($vols, function ($a, $b) { return $b['pct'] <=> $a['pct']; });

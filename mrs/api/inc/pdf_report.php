@@ -151,7 +151,7 @@ function pdf_disks($F, $e) {
     $d = disk_report_rows($e);
     if ($d['layout']) {
         $F->section('디스크 구성 (Disk Configuration)');
-        $F->table($d['layout'], ['col_w' => [1, 0.8, 0.8, 0.9, 0.7, 1.8, 1.3], 'size' => 8, 'align' => array_fill(0, 7, 'c')]);
+        $F->table($d['layout'], ['col_w' => [1.5, 0.9, 0.6, 0.7, 0.8, 0.6, 1.4, 1.0], 'size' => 8, 'align' => array_fill(0, 8, 'c')]);
         if ($d['aggrs']) $F->table([['애그리거트별', $d['aggrs']]], ['col_w' => [1.2, 6.8], 'header' => false, 'label_cols' => [0], 'size' => 7.5]);
         $F->para($d['note'], 7, C_GREY_T);
     }
