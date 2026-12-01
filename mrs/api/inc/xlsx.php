@@ -188,9 +188,16 @@ function x_summary($x, $ctx) {
         $ws->cf[] = ['B' . ($s0 + 1) . ':C' . ($s0 + count($rows) - 1), 'databar'];
     }
     $r = x_section($x, $ws, $r, '장애 및 진단 의견 (엔지니어 검토 완료)');
-    $r = x_note($x, $ws, $r, $ctx['diagnosis']);
+    x_note($x, $ws, $r, $ctx['diagnosis']);
+}
+/* 마지막 시트: 엔지니어 최종 Comment + 점검자·고객 서명 */
+function x_final($x, $ctx) {
+    $ws = $x->sheet('점검 확인');
+    $r = x_title($x, $ws, '점검 완료 확인', "{$ctx['report']['type_label']} · No. {$ctx['report']['no']} · {$ctx['report']['date']}");
+    $ws->widths = [1 => 16, 20, 18, 24, 14, 14, 12, 12];
     $r = x_section($x, $ws, $r, '엔지니어 최종 Comment');
     $r = x_note($x, $ws, $r, $ctx['final_comment'], C_LIGHT);
+    $r = x_section($x, $ws, $r, '점검자 확인 및 서명');
     $eng = $ctx['engineer'];
     x_table($x, $ws, $r, [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
         ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '이메일', $eng['email'] ?: ($ctx['company']['email'] ?? '')],
@@ -200,6 +207,16 @@ function x_system($x, $ctx, $e) {
     $ws = $x->sheet("System {$e['seq']}");
     $r = x_title($x, $ws, "System {$e['seq']} · {$e['vendor']} {$e['model']}", "S/N {$e['serial']} · OS {$e['os_version']} · {$e['analysis']['status_label']} · Health {$e['analysis']['score']}");
     $ws->widths = [1 => 16, 22, 14, 14, 11, 11, 14, 16];
+    $d = disk_report_rows($e);
+    if ($d['layout']) {
+        $r = x_section($x, $ws, $r, '디스크 구성 (Disk Configuration)');
+        $r = x_table($x, $ws, $r, $d['layout']);
+        if ($d['aggrs']) { $ws->set($r, 1, '애그리거트별: ' . $d['aggrs'], $x->st->get(['size' => 9])); $r++; }
+        $ws->set($r, 1, $d['note'], $x->st->get(['size' => 8, 'color' => C_GREY])); $r += 2;
+    }
+    if ($d['disks']) { $r = x_section($x, $ws, $r, '디스크 부품 정보 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['disks']); }
+    if ($d['shelves']) { $r = x_section($x, $ws, $r, '셸프 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['shelves']); }
+    if ($d['adapters']) { $r = x_section($x, $ws, $r, '어댑터 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['adapters']); }
     $r = x_section($x, $ws, $r, 'Aggregate 현황'); $a0 = $r;
     $rows = [['Node', 'Aggr Name', 'Total(GB)', 'Used(GB)', 'Used(%)', 'Avail(GB)', 'State']];
     foreach ($e['parsed']['aggregates'] ?? [] as $a) $rows[] = [$a['node'] ?? '', $a['name'], round($a['total_gb'], 1), round($a['used_gb'], 1), (int)$a['pct'], round($a['avail_gb'], 1), $a['state'] ?? ''];
@@ -230,6 +247,12 @@ function x_system($x, $ctx, $e) {
         $r = x_section($x, $ws, $r, '주요 이벤트 (Top Events)');
         $rows = [['Severity', 'Event', 'Count']]; foreach ($top as $t) $rows[] = [strtoupper($t['severity']), $t['event'], (int)$t['count']];
         $r = x_table($x, $ws, $r, $rows, ['tint' => function ($j, $v) { return $j === 0 ? (in_array($v, ['EMERGENCY', 'ALERT'], true) ? C_RED : C_AMBER) : null; }]);
+    }
+    if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) {
+        $r = x_section($x, $ws, $r, '점검 항목 결과 (로그에 결과가 있는 명령어)');
+        $rows = [['구분', '항목', '명령어', '확인 포인트', '결과', '확인 내용']];
+        foreach ($e['cmd_checks'] as $c) $rows[] = [$c['kind'] === 'detail' ? '상세' : '평시', $c['group'], $c['cmd'], $c['point'], STATUS_TEXT[$c['status']] ?? '', $c['summary']];
+        $r = x_table($x, $ws, $r, $rows, ['status_col' => 4]);
     }
     if (!empty($e['parsed']['files'])) $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY]));
 }
@@ -265,21 +288,6 @@ function x_perf($x, $ctx, $e) {
     $r = x_section($x, $ws, $r, '세부 분석 의견' . ($pf['model'] && $pf['model'] !== 'rule-based' ? ' (AI 초안, 엔지니어 검토)' : ''));
     foreach (explode("\n", $pf['text']) as $ln) { $ws->set($r, 1, $ln, $x->st->get(['size' => 9])); $ws->merges[] = "A$r:G$r"; $r++; }
 }
-function x_cmd_checks($x, $ctx) {
-    if (!has_cmd_checks($ctx)) return;
-    $eqs = $ctx['equipments']; $sp = $ctx['report']['type'] === 'special';
-    $ws = $x->sheet('점검항목');
-    $r = x_title($x, $ws, $sp ? '점검 항목 결과 (특별점검: 평시 + 상세)' : '점검 항목 결과 (정기점검: 평시)', '장비 방식(cDOT · 7-Mode)별 점검 명령어 리스트 기준 · 로그에 없는 명령어는 "미수집"', 4 + count($eqs));
-    $ws->widths = [1 => 8, 16, 40, 36]; foreach ($eqs as $i => $e) $ws->widths[5 + $i] = 44;
-    $base = null; foreach ($eqs as $e) if ($e['cmd_checks']) { $base = $e['cmd_checks']; break; }
-    $rows = [array_merge(['구분', '항목', '명령어', '확인 포인트'], array_map(function ($e) { return "#{$e['seq']} 결과"; }, $eqs))];
-    foreach ($base as $c) {
-        $row = [$c['kind'] === 'detail' ? '상세' : '평시', $c['group'], $c['cmd'], $c['point']];
-        foreach ($eqs as $e) { $v = '-'; foreach ($e['cmd_checks'] as $cc) if ($cc['id'] === $c['id']) { $v = (STATUS_TEXT[$cc['status']] ?? '미수집') . ' · ' . $cc['summary']; break; } $row[] = $v; }
-        $rows[] = $row;
-    }
-    x_table($x, $ws, $r, $rows, ['label_cols' => [0], 'tint' => function ($j, $v) { return $j >= 4 && is_string($v) ? (strpos($v, 'Critical') === 0 ? C_RED : (strpos($v, 'Warning') === 0 ? C_AMBER : (strpos($v, 'Normal') === 0 ? C_GREEN : null))) : null; }]);
-}
 function x_visual($x, $ctx) {
     $eqs = $ctx['equipments']; $n = count($eqs);
     $ws = $x->sheet('육안점검');
@@ -314,14 +322,17 @@ function x_workplan($x, $ctx) {
 }
 function build_xlsx($ctx, $path) {
     $x = new Xlsx(); $x->title = $ctx['report']['title'];
+    // 구성: 종합(요약·작업·서비스·육안) → 장비마다 자기 시트(+ 성능) → 마지막 시트에 최종 Comment·서명
     x_summary($x, $ctx);
     if ($ctx['report']['type'] === 'workplan') x_workplan($x, $ctx);
     x_service($x, $ctx);
     $SEC = $ctx['report']['sections'] ?? service_sections([]);
-    if ($SEC['system'] ?? false) foreach ($ctx['equipments'] as $e) x_system($x, $ctx, $e);
-    foreach ($ctx['equipments'] as $e) x_perf($x, $ctx, $e);
-    if ($SEC['checks'] ?? false) x_cmd_checks($x, $ctx);
     if ($SEC['visual'] ?? false) x_visual($x, $ctx);
+    foreach ($ctx['equipments'] as $e) {
+        if (($SEC['system'] ?? false) || ($SEC['checks'] ?? false)) x_system($x, $ctx, $e);
+        x_perf($x, $ctx, $e);
+    }
+    x_final($x, $ctx);
     $x->save($path);
 }
 /* 엑셀 '조치 방법' 칸: 단계 + 참고 문서 URL */

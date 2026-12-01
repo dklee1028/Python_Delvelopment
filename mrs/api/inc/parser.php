@@ -155,6 +155,79 @@ function log_serial($txt) {
     }
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
+/* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
+const PARSE_V = 2;
+const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?|[a-z0-9]+:[\w.\-]+)';
+/* 디스크 구성: 로그에 나온 RAID 구성표만 셉니다.
+   - 7-Mode: sysconfig -r / aggr status -r / vol status -r (Aggregate … RAID Disk 표, Spare disks, Broken disks, Partner disks)
+   - cDOT: storage aggregate show-status, storage aggregate show-spare-disks, storage disk show(Container Type)
+   OS(루트) 디스크는 로그에 루트 애그리거트 근거가 있을 때만 셉니다 (aggr status 의 'root' 옵션, vol status 의 루트 볼륨이 든 애그리거트,
+   cDOT has-mroot / Has Mroot Volume). 근거가 없으면 OS·데이터를 나누지 않고 빈칸, 애그리거트별 개수만 적습니다. */
+function disk_layout($txt) {
+    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $shared = []; $unas = []; $root = []; $rsrc = [];
+    $cur = null; $sect = ''; $rootVol = false; $mrootCol = null; $instAggr = null; $ds = []; $dsHdr = false;
+    foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
+        if (preg_match('/::\*?>|^\s*[\w.\-]+>\s/', $l)) { $sect = ''; $cur = null; $mrootCol = null; $dsHdr = false; }
+        if (preg_match('/show-spare-disks/i', $l)) { $sect = 'cspare'; continue; }
+        if (preg_match('/^\s*Aggregate:?\s+(\S+)\s+\((?:online|offline|restricted|failed|creating|mounting|unmounted|quiesc\w*|reverted|relocating|destroying|inconsistent|partial|unknown)\b/i', $l, $m)) { $cur = $m[1]; $sect = 'aggr'; continue; }
+        if (preg_match('/^\s*(?:Pool\d+\s+)?Spare disks\b/i', $l)) { $sect = 'spare'; $cur = null; continue; }
+        if (preg_match('/^\s*Broken disks\b/i', $l)) { $sect = 'broken'; $cur = null; continue; }
+        if (preg_match('/^\s*Partner disks\b/i', $l)) { $sect = 'partner'; $cur = null; continue; }
+        // 루트 근거
+        if (preg_match('/^\s*(\S+)\s+(?:online|offline|restricted)\s+raid\w*,\s*aggr\b.*\broot\b/i', $l, $m)) { $root[$m[1]] = 1; $rsrc['aggr status'] = 1; }
+        if (preg_match('/^\s*\S+\s+(?:online|offline|restricted)\s+raid\w*,\s*(?:flex|trad)\b.*\broot\b/i', $l)) $rootVol = true;
+        if ($rootVol && preg_match("/Containing aggregate:\s*'([^']+)'/i", $l, $m)) { $root[$m[1]] = 1; $rsrc['vol status'] = 1; $rootVol = false; }
+        if (preg_match('/^\s*aggregate\s+(.*)$/i', $l, $m) && preg_match('/\b(has-mroot|root)\b/i', $m[1])) { $cols = preg_split('/\s+/', trim($m[1])); $mrootCol = array_search('has-mroot', $cols, true); if ($mrootCol === false) $mrootCol = array_search('root', $cols, true); continue; }
+        if ($mrootCol !== null && $mrootCol !== false && preg_match('/^\s*(\S+)\s+(.*)$/', $l, $m) && !preg_match('/^-+$/', $m[1])) { $c = preg_split('/\s+/', trim($m[2])); if (strtolower($c[$mrootCol] ?? '') === 'true') { $root[$m[1]] = 1; $rsrc['has-mroot'] = 1; } }
+        if (preg_match('/^\s*Aggregate:\s*(\S+)\s*$/i', $l, $m)) $instAggr = $m[1];
+        if ($instAggr && preg_match('/^\s*Has Mroot Volume:\s*true/i', $l)) { $root[$instAggr] = 1; $rsrc['has-mroot'] = 1; }
+        // RAID 표의 줄
+        if (preg_match("/^\s*(dparity|parity|tparity|data|shared|spare|partner|failed|broken|admin removed|admin failed|bypassed|not responding)\s+($D)\s/i", $l, $m)) {
+            $role = strtolower($m[1]); $dev = $m[2];
+            if ($role === 'spare') $spare[$dev] = 1;
+            elseif ($role === 'partner') $partner[$dev] = 1;
+            elseif (in_array($role, ['failed', 'broken', 'admin removed', 'admin failed', 'bypassed', 'not responding'], true) || $sect === 'broken') $broken[$dev] = 1;
+            elseif ($cur !== null) { $agg[$cur][$dev] = 1; if ($role === 'shared') $shared[$dev] = 1; }
+            continue;
+        }
+        // cDOT show-spare-disks 표: "1.0.22  SAS  performance 10000 block 1.63TB 1.64TB zeroed"
+        if ($sect === 'cspare' && preg_match("/^\s*($D)\s+(?:SAS|BSAS|FSAS|MSATA|SATA|ATA|SSD|SSD-NVM|SSD-CAP|FCAL|LUN|VMDISK)\b/i", $l, $m)) { $spare[$m[1]] = 1; continue; }
+        // cDOT storage disk show 표 (Container Type 칸)
+        if (preg_match('/Container\s+Container/i', $l) || preg_match('/^\s*Disk\s+Size\s+Shelf\s+Bay\s+Type\s+Type\s+Name/i', $l)) { $dsHdr = true; continue; }
+        if ($dsHdr && preg_match("/^\s*($D)\s+\S+\s+(?:\d+|-)\s+(?:\d+|-)\s+\S+\s+(aggregate|spare|shared|broken|unassigned|remote|maintenance|unknown|labelmaint|foreign|unsupported)\b\s*(\S+)?/i", $l, $m)) $ds[$m[1]] = [strtolower($m[2]), $m[3] ?? ''];
+    }
+    $src = 'raid';
+    if (!$agg && !$spare && !$broken && $ds) { // RAID 표가 없으면 storage disk show 로
+        $src = 'disk show';
+        foreach ($ds as $dev => [$t, $n]) {
+            if ($t === 'aggregate') $agg[$n ?: '?'][$dev] = 1; elseif ($t === 'spare') $spare[$dev] = 1; elseif ($t === 'shared') $shared[$dev] = 1;
+            elseif ($t === 'broken') $broken[$dev] = 1; elseif ($t === 'unassigned') $unas[$dev] = 1; elseif ($t === 'remote') $partner[$dev] = 1;
+        }
+    }
+    if (!$agg && !$spare && !$broken && !$shared) return null;
+    $own = []; foreach ($agg as $a => $ds2) $own += $ds2; $own += $spare + $broken + $shared + $unas;
+    $aggN = []; foreach ($agg as $a => $ds2) $aggN[$a] = count($ds2);
+    $roots = array_values(array_intersect(array_keys($root), array_keys($aggN)));
+    $os = null; $data = null; $aggDisks = 0; foreach ($agg as $ds2) $aggDisks += count($ds2);
+    if ($roots && !$shared) { $os = 0; foreach ($roots as $r) $os += $aggN[$r]; $data = $aggDisks - $os; }
+    return ['source' => $src, 'total' => count($own), 'aggr_disks' => $aggDisks, 'aggrs' => $aggN, 'root_aggrs' => $roots, 'root_source' => implode(', ', array_keys($rsrc)),
+        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'shared' => count($shared), 'unassigned' => count($unas), 'partner' => count($partner)];
+}
+/* 부품 조회용 목록: 어댑터(slot 줄 + Part number / Model Name), 셸프(셸프 번호별 모델) */
+function parts_inventory($txt) {
+    $ad = []; $sh = []; $cur = null; $shName = null;
+    foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
+        if (preg_match('/^\s*slot\s+(\d+):\s*(.+?)\s*$/i', $l, $m)) { $cur = 'slot ' . $m[1] . '|' . mb_substr($m[2], 0, 100); $ad[$cur] = $ad[$cur] ?? ['slot' => 'slot ' . $m[1], 'desc' => mb_substr($m[2], 0, 100), 'pn' => '', 'model' => '']; continue; }
+        if (preg_match('/::\*?>|^\s*[\w.\-]+>\s/', $l)) $cur = null;
+        if ($cur && preg_match('/^\s*Part number:\s*(\d{3}-\d{5})/i', $l, $m) && !$ad[$cur]['pn']) $ad[$cur]['pn'] = $m[1];
+        if ($cur && preg_match('/^\s*Model Name:\s*(X[\w\-]+)/i', $l, $m) && !$ad[$cur]['model']) $ad[$cur]['model'] = $m[1];
+        if (preg_match('/^\s*Shelf\s+(\d+):\s+((?:DS|DE|NS|NX)[\w\-]+)/', $l, $m)) $sh[$m[1]] = $m[2]; // sysconfig -a
+        if (preg_match('/^\s*Shelf Name:\s*(\S+)/i', $l, $m)) $shName = $m[1];
+        if ($shName && preg_match('/^\s*Model:\s*((?:DS|DE|NS|NX)[\w\-]+)/i', $l, $m)) { $sh[$shName] = $m[1]; $shName = null; }
+        if (preg_match('/^\s*(\d+\.\d+)\s+\d+\s+\S+\s+((?:DS|DE|NS|NX)[\w\-]+)\s+(?:IOM|NSM)\S*/', $l, $m)) $sh[$m[1]] = $m[2]; // storage shelf show 표
+    }
+    return ['adapters' => array_values(array_filter($ad, function ($a) { return $a['pn'] !== '' || $a['model'] !== ''; })), 'shelves' => $sh];
+}
 function parse_text($txt) {
     $res = empty_parsed(); $sys = []; $ha = [];
     $res['lines'] = substr_count($txt, "\n") + 1;
@@ -267,6 +340,7 @@ function parse_text($txt) {
     elseif (preg_match('/^\s*[\w.\-]+\*?>\s/m', $txt)) { $res['cdot'] = cdot_eval($txt, '7mode'); $res['os_mode'] = '7mode'; $res['util'] = util_parse($txt, '7mode'); }
     $res['hw_hits'] = hw_scan($allLines);
     $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
+    $res['disk_layout'] = disk_layout($txt); $res['inv'] = parts_inventory($txt); $res['pv'] = PARSE_V;
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
     return $res;
 }
@@ -331,7 +405,12 @@ function merge_parsed($list) {
         if (!empty($p['asup'])) $out['asup'] = $p['asup'];
         if (!empty($p['fw'])) $out['fw'] = fw_merge($out['fw'] ?? null, (array)$p['fw']);
         if (!empty($p['access'])) $out['access'] = array_merge($out['access'] ?? [], array_filter($p['access']));
+        // 디스크 구성: 디스크를 가장 많이 센 로그 하나 (여러 로그를 더하지 않음 — 같은 디스크를 두 번 세지 않게)
+        if (!empty($p['disk_layout']) && (int)$p['disk_layout']['total'] >= (int)($out['disk_layout']['total'] ?? -1)) $out['disk_layout'] = $p['disk_layout'];
+        if (!empty($p['inv'])) { $out['inv']['adapters'] = array_values(array_merge($out['inv']['adapters'] ?? [], (array)($p['inv']['adapters'] ?? [])));
+            foreach ((array)($p['inv']['shelves'] ?? []) as $k => $v) $out['inv']['shelves'][$k] = $v; }
     }
+    if (!empty($out['inv']['adapters'])) { $u = []; foreach ($out['inv']['adapters'] as $a) $u[$a['slot'] . '|' . $a['desc']] = $a; $out['inv']['adapters'] = array_values($u); }
     $aggr = array_values($aggr); usort($aggr, function ($a, $b) { return [$b['pct'], $a['name']] <=> [$a['pct'], $b['name']]; });
     $vols = array_values($vols); usort($vols, function ($a, $b) { return $b['pct'] <=> $a['pct']; });
     usort($top, function ($a, $b) { return $b['count'] <=> $a['count']; });

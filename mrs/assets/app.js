@@ -996,10 +996,11 @@ function sendMail(R, reload) {
     <label class="f">참조(CC)</label><input type="text" id="cc" value="${esc(S.me.email || "")}">
     <label class="f">제목</label><input type="text" id="sj" value="[${esc(S.catalog?.company_name || "DATANEX")}] ${esc(R.title)} (${esc(R.inspection_date)})">
     <label class="f">본문</label><textarea id="bd" style="min-height:220px">안녕하세요, ${esc(R.customer_name)} 담당자님.\n\n${esc(R.title)}를 첨부와 같이 송부드립니다.\n검토 부탁드립니다.\n\n감사합니다.\n${esc(S.me.full_name || "")} ${esc(S.me.title || "")} 드림</textarea>
-    <label class="f">첨부</label>${R.files.map((f) => `<label class="file-row"><input type="checkbox" class="af" value="${f.id}" checked><div class="file-ico ${f.format}" style="width:30px;height:30px;font-size:9px">${f.format.toUpperCase()}</div><span class="grow">${esc(f.filename)}</span></label>`).join("")}
+    <label class="f">첨부 형식</label><div class="small muted" style="margin-bottom:4px">기본은 PDF 한 개만 보냅니다. 엑셀이나 PPT 가 필요하면 함께 골라 주세요.</div>${R.files.map((f, i) => `<label class="file-row"><input type="checkbox" class="af" value="${f.id}" ${(R.files.some((x) => x.format === "pdf") ? f.format === "pdf" : i === 0) ? "checked" : ""}><div class="file-ico ${f.format}" style="width:30px;height:30px;font-size:9px">${f.format.toUpperCase()}</div><span class="grow">${esc(f.filename)}</span></label>`).join("")}
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="go">보내기</button></div>`, "wide");
   $("#go", m).onclick = (e) => busy(e.target, async () => {
     const to = [...$$(".rc:checked", m).map((x) => x.value), ...$("#to-x", m).value.split(",").map((s) => s.trim()).filter(Boolean)];
+    if (R.files.length && !$$(".af:checked", m).length) throw new Error("첨부할 파일을 하나 이상 고르세요.");
     await api(`reports/${R.id}/send`, { method: "POST", body: { to, cc: $("#cc", m).value.split(",").map((s) => s.trim()).filter(Boolean), subject: $("#sj", m).value, message: $("#bd", m).value, file_ids: $$(".af:checked", m).map((x) => +x.value) } });
     m.remove(); await reload("메일이 발송되었습니다."); confetti();
   });
@@ -1596,15 +1597,37 @@ async function pageLogs(v, cid) {
   await load();
 }
 
+// 디스크 구성(로그 RAID 구성표) + 부품 DB 조회 결과. 로그·DB 에 없는 값은 빈칸
+function partsHtml(L, P, txt) {
+  const v = (x) => (x === null || x === undefined ? "" : esc(String(x)));
+  let h = "";
+  if (L && L.total) {
+    h += `<h4 style="margin:6px 0">디스크 구성</h4><div class="small" style="margin-bottom:6px"><b>${esc(txt || "")}</b></div>
+      <table class="t"><thead><tr><th>전체</th><th>OS(루트)</th><th>데이터</th><th>Hot Spare</th><th>고장</th><th>파티션 공유</th><th>미할당</th></tr></thead>
+      <tbody><tr><td>${v(L.total)}</td><td>${v(L.os)}</td><td>${v(L.data)}</td><td>${v(L.spare)}</td><td>${v(L.broken)}</td><td>${v(L.shared)}</td><td>${v(L.unassigned)}</td></tr></tbody></table>
+      <div class="small muted" style="margin-top:4px">애그리거트별: ${Object.entries(L.aggrs || {}).map(([k, n]) => `${esc(k)} ${n}개${(L.root_aggrs || []).includes(k) ? "(루트)" : ""}`).join(", ") || "-"}
+      ${L.os === null ? `<br>로그에 루트 애그리거트 근거가 없어 OS·데이터 개수는 비워 두었습니다. (7-Mode: aggr status / cDOT: storage aggregate show -fields has-mroot 출력이 있으면 셉니다)` : ` · 루트 근거: ${esc(L.root_source)}`}${L.partner ? ` · HA 상대 노드 디스크 ${L.partner}개 제외` : ""}</div>`;
+  } else h += `<div class="muted small">로그에 RAID 구성표(sysconfig -r · aggr status -r · storage aggregate show-status · storage disk show)가 없어 디스크 구성을 셀 수 없습니다.</div>`;
+  if (P && !P.db) h += `<div class="hint-box" style="margin-top:8px">부품 기준 자료(DB)가 아직 들어 있지 않습니다.</div>`;
+  if (P && P.disks?.length) h += `<h4 style="margin:12px 0 6px">디스크 부품 (부품 DB 조회)</h4><div style="overflow:auto"><table class="t"><thead><tr><th>모델 (로그)</th><th>파트넘버</th><th>종류</th><th>용량</th><th>RPM</th><th>인터페이스</th><th>펌웨어 (로그)</th><th>DB 펌웨어 목록</th><th>EOS</th></tr></thead><tbody>
+    ${P.disks.map((d) => `<tr><td class="mono small">${esc(d.model)}</td><td>${d.match ? esc(d.pn) + (d.match === "prefix" ? ` <span class="small muted">(${esc(d.prefix)} 기준)</span>` : "") : '<span class="muted">부품 DB에 없음</span>'}</td>
+      <td>${v(d.spec?.type)}</td><td>${v(d.spec?.capacity)}</td><td>${v(d.spec?.rpm)}</td><td>${v(d.spec?.iface)}</td><td class="mono small">${v(d.log_firmware)}</td><td class="mono small">${v(d.db_firmware)}</td><td>${v(d.spec?.eos)}</td></tr>`).join("")}</tbody></table></div>`;
+  if (P && P.shelves?.length) h += `<h4 style="margin:12px 0 6px">셸프</h4><table class="t"><thead><tr><th>모델 (로그)</th><th>대수</th><th>사양 (부품 DB)</th><th>드라이브 수</th><th>Rack Units</th><th>EOS</th></tr></thead><tbody>
+    ${P.shelves.map((x) => `<tr><td>${esc(x.log_model)}</td><td>${x.count}</td><td>${x.model ? esc(x.model) + (x.via ? ' <span class="small muted">(IOM12 = C 모델 사양표)</span>' : "") : '<span class="muted">부품 DB에 없음</span>'}</td><td>${v(x.drive_count)}</td><td>${v(x.rack_units)}</td><td>${v(x.eos)}</td></tr>`).join("")}</tbody></table>`;
+  if (P && P.adapters?.length) h += `<h4 style="margin:12px 0 6px">어댑터</h4><table class="t"><thead><tr><th>슬롯</th><th>로그 표시</th><th>파트넘버</th><th>설명 (부품 DB)</th><th>EOS</th></tr></thead><tbody>
+    ${P.adapters.map((x) => `<tr><td>${esc(x.slot)}</td><td class="small">${esc(x.desc)}</td><td class="mono small">${esc(x.pn)}${x.mfg_pn ? " / " + esc(x.mfg_pn) : ""}</td><td>${esc(x.descr)}</td><td>${v(x.eos)}</td></tr>`).join("")}</tbody></table>`;
+  return h;
+}
 async function logDetail(id) {
   const l = await api("logs/" + id);
   const p = l.parsed || {}; const a = l.analysis;
   const m = modal(`<h3>📄 ${esc(l.original_name)}</h3><div class="row">${ring(a.score, a.status, 70)}<div><div>${chip(a.status, a.status_label)}</div>
     <div class="small muted" style="margin-top:6px">모델 ${esc(p.system?.model || "-")} · OS ${esc(p.system?.os_version || "-")} · S/N ${esc(p.system?.serial || "-")}</div></div></div>
-    <div class="tabs" style="margin-top:14px"><button class="on" data-tab="f">진단</button><button data-tab="a">Aggregate</button><button data-tab="v">Volume</button><button data-tab="e">이벤트</button></div>
+    <div class="tabs" style="margin-top:14px"><button class="on" data-tab="f">진단</button><button data-tab="a">Aggregate</button><button data-tab="v">Volume</button><button data-tab="d">디스크·부품</button><button data-tab="e">이벤트</button></div>
     <div data-pane="f">${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b>${esc(f.title)}</b><div class="small muted">${esc(f.detail)}</div><div class="small">→ ${esc(f.recommendation)}</div>${guideHtml(f.guide)}</div></div>`).join("") || '<div class="ok-box">이상 없음</div>'}</div>
     <div data-pane="a" hidden><table class="t"><thead><tr><th>Aggr</th><th>Node</th><th>Total</th><th>Used%</th></tr></thead><tbody>${(p.aggregates || []).map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.node)}</td><td>${gb(g.total_gb)}</td><td>${g.pct}%</td></tr>`).join("")}</tbody></table></div>
     <div data-pane="v" hidden><table class="t"><thead><tr><th>Volume</th><th>Total</th><th>Used%</th><th>Inode%</th></tr></thead><tbody>${(p.volumes || []).map((g) => `<tr><td>${esc(g.name)}</td><td>${gb(g.total_gb)}</td><td>${g.pct}%</td><td>${g.inode_pct ?? "-"}</td></tr>`).join("")}</tbody></table></div>
+    <div data-pane="d" hidden>${partsHtml(p.disk_layout, l.parts, l.disk_layout_text)}</div>
     <div data-pane="e" hidden><table class="t"><thead><tr><th>Severity</th><th>Event</th><th>Count</th></tr></thead><tbody>${(p.events?.top || []).map((x) => `<tr><td>${esc(x.severity)}</td><td class="mono small">${esc(x.event)}</td><td>${x.count}</td></tr>`).join("")}</tbody></table></div>
     <div class="actions"><button class="btn" data-close>닫기</button></div>`, "wide");
   $$("[data-tab]", m).forEach((b) => b.onclick = () => { $$("[data-tab]", m).forEach((x) => x.classList.toggle("on", x === b)); $$("[data-pane]", m).forEach((pn) => pn.hidden = pn.dataset.pane !== b.dataset.tab); });

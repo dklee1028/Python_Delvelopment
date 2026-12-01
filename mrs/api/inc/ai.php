@@ -41,6 +41,8 @@ function ai_payload($type, $sub, $customer, $eqs, $extra) {
             'os_version_risk_list' => $a['os_risk'] ?? null, // 내장 OS 버전 위험 목록에서 이 버전에 해당하는 줄 (verified=false 는 근거 확인 필요)
             'aggregates' => array_map(function ($x) { return array_intersect_key($x, array_flip(['node', 'name', 'pct', 'total_gb', 'avail_gb'])); }, array_slice($p['aggregates'] ?? [], 0, 10)),
             'top_volumes' => array_map(function ($x) { return array_intersect_key($x, array_flip(['name', 'pct', 'inode_pct'])); }, array_slice($p['volumes'] ?? [], 0, 10)),
+            'disk_layout' => $p['disk_layout'] ?? null, // 로그 RAID 구성표에서 센 디스크 수 (os/data 가 null 이면 루트 근거 없음 — 짐작하지 말 것)
+            'disk_parts' => array_map(function ($d) { return ['model' => $d['model'], 'pn' => $d['pn'], 'match' => $d['match'], 'type' => $d['spec']['type'] ?? '', 'capacity' => $d['spec']['capacity'] ?? '', 'log_firmware' => $d['log_firmware'] ?? '', 'db_firmware' => $d['db_firmware'], 'eos' => $d['spec']['eos'] ?? '']; }, array_slice((array)($a['parts']['disks'] ?? []), 0, 8)),
             'failed_disks' => array_slice($p['disks']['failed'] ?? [], 0, 10), 'ha' => $p['ha'] ?? null, 'ports_down' => $p['ports_down'] ?? [], 'events' => $p['events'] ?? null,
             'performance_archive' => empty($e['perf']) ? null : ['period' => $e['perf']['period'], 'kpi' => $e['perf']['kpi'], 'analysis_text' => mb_substr($e['perf']['text'], 0, 3000),
                 'metrics' => array_map(function ($m) { return array_intersect_key($m, array_flip(['group', 'object', 'counter', 'unit', 'avg', 'p95', 'max'])); }, array_slice($e['perf']['metrics'], 0, 20))],

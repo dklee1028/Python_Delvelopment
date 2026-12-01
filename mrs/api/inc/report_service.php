@@ -50,7 +50,7 @@ function run_analysis($r, $keepAuto = true) {
                 ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=?$cw$ord", array_merge([$eq['id']], $rp));
             if ($lg) { $mine = [$lg]; $auto = true; }
         }
-        $parsed = merge_parsed(array_map(function ($lg) { return jd($lg['parsed'], []); }, $mine));
+        $parsed = merge_parsed(array_map('log_parsed', $mine));
         $parsed = filter_volumes($parsed, (string)($eq['exclude_vols'] ?? ''));
         // 성능 아카이브 세부 분석은 특별점검 보고서에만 넣습니다
         $perf = (int)($r['include_perf'] ?? 1) && $r['report_type'] === 'special' ? perf_for_equipment($eq['id'], $r['inspection_date'], $r['id']) : null;
@@ -62,6 +62,7 @@ function run_analysis($r, $keepAuto = true) {
         $extra = array_merge($perf['findings'] ?? [], util_findings($parsed['util'] ?? null), in_array($parsed['os_mode'] ?? '', ['cdot', '7mode'], true) ? cdot_findings((array)($parsed['cdot'] ?? []), $r['report_type'], $parsed['os_mode']) : []);
         $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
         $a['visual_hints'] = visual_hints($parsed, $a, $perf);
+        $a['parts'] = parts_enrich($parsed); // 로그에 나온 디스크·어댑터·셸프를 부품 기준 자료(DB)에서 조회
         $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf];
         $per[] = $a;
     }
@@ -90,12 +91,20 @@ function filter_volumes($p, $excl) {
 function cmd_check_rows($p, $type) {
     $mode = $p['os_mode'] ?? ''; if (!in_array($mode, ['cdot', '7mode'], true)) return [];
     $ck = (array)($p['cdot'] ?? []); $rows = [];
-    foreach (cdot_items_for($type === 'special' ? 'special' : 'regular', $mode) as $c) {
-        $r = $ck[$c['id']] ?? null;
-        $rows[] = ['id' => $c['id'], 'kind' => $c['kind'], 'group' => $c['group'], 'cmd' => $c['cmd'], 'point' => $c['point'],
-            'status' => $r ? $r['status'] : 'missing', 'summary' => $r ? $r['summary'] : '로그에 없음', 'excerpt' => $r['excerpt'] ?? []];
+    // 로그에 결과가 있는 명령어만 (전체 명령어 목록을 그대로 싣지 않음)
+    foreach (cdot_items_for($type === 'special' ? 'special' : 'regular', $mode) as $i => $c) {
+        $r = $ck[$c['id']] ?? null; if (!$r || ($r['status'] ?? '') === 'missing') continue;
+        $rows[] = ['id' => $c['id'], 'ord' => $i, 'kind' => $c['kind'], 'group' => $c['group'], 'cmd' => $c['cmd'], 'point' => $c['point'],
+            'status' => $r['status'], 'summary' => $r['summary'], 'excerpt' => $r['excerpt'] ?? []];
     }
     return $rows;
+}
+/* 여러 장비 표의 행 목록: 어느 한 장비라도 로그에 결과가 있는 명령어 (점검 목록 순서, 평시 다음 상세) */
+function cmd_check_base($eqs) {
+    $all = []; foreach ($eqs as $e) foreach ((array)($e['cmd_checks'] ?? []) as $c) if (!isset($all[$c['id']])) $all[$c['id']] = $c;
+    $all = array_values($all);
+    usort($all, function ($a, $b) { return [$a['kind'] === 'detail', $a['ord'] ?? 0] <=> [$b['kind'] === 'detail', $b['ord'] ?? 0]; });
+    return $all;
 }
 /* 등록된 서명 이미지 파일 경로 (없으면 null) */
 function user_sign_path($u) {
@@ -137,7 +146,8 @@ function build_context($r) {
         if (!$data) { $p = merge_parsed([]); $data = ['parsed' => $p, 'analysis' => analyze([], $p)]; }
         $seq = $i + 1;
         $eqs[] = ['id' => (int)$e['id'], 'seq' => $seq, 'label' => "System $seq (" . ($e['model'] ?: $e['name']) . ')', 'name' => $e['name'], 'vendor' => $e['vendor'] ?: '',
-            'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => $e['disk_info'] ?: '-',
+            'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => disk_layout_text($data['parsed']['disk_layout'] ?? null) ?: ($e['disk_info'] ?: '-'),
+            'disk_layout' => $data['parsed']['disk_layout'] ?? null, 'parts' => $data['analysis']['parts'] ?? null,
             'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
             'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
@@ -226,3 +236,15 @@ function service_rows($codes, $svc) {
 
 /* 보고서에 적는 OS 버전: 이 보고서에 쓴 로그의 'NetApp Release' 값만. 로그에 없으면 빈칸 (등록 정보·추정으로 채우지 않음) */
 function log_os($parsed) { return (string)(((array)($parsed['system'] ?? []))['os_version'] ?? ''); }
+
+/* 저장된 로그 분석 결과. 예전 형식(PARSE_V 이전)이고 원본이 남아 있으면 다시 읽어 저장 (OS·시리얼·디스크 구성 규칙 반영) */
+function log_parsed($lg) {
+    $p = jd($lg['parsed'] ?? '', []);
+    if ((int)($p['pv'] ?? 0) >= PARSE_V || empty($lg['id'])) return $p;
+    $row = one("SELECT stored_path, original_name, kind FROM mrs_log_file WHERE id=?", [(int)$lg['id']]);
+    if (!$row || ($row['kind'] ?? '') === 'etc' || ($row['stored_path'] ?? '') === '') return $p;
+    $f = data_dir() . '/' . $row['stored_path']; if (!is_file($f)) return $p;
+    try { $np = parse_file($row['original_name'] ?: basename($f), (string)file_get_contents($f)); } catch (Throwable $e) { return $p; }
+    q("UPDATE mrs_log_file SET parsed=? WHERE id=?", [je($np), (int)$lg['id']]);
+    return $np;
+}

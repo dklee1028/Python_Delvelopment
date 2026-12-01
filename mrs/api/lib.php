@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '17';
+const SCHEMA_V = '18';
 
 function cfg() {
     static $c = false;
@@ -114,6 +114,18 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_dept (id $pk, name VARCHAR(100) NOT NULL, sort_no INT NOT NULL DEFAULT 0, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_ignore_rule (id $pk, equipment_id INT, rule_key VARCHAR(300) NOT NULL, category VARCHAR(50), title VARCHAR(300), reason VARCHAR(500),
         created_by INT, created_at VARCHAR(19))$end";
+    // NetApp 부품 기준 자료 (Hardware Universe 엑셀 → parts_seed.json). 기준 파일이 바뀌면 통째로 다시 넣음
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_part_disk (id $pk, pn VARCHAR(100), type VARCHAR(60), capacity VARCHAR(40), physical VARCHAR(40), right_sized VARCHAR(40), encrypted VARCHAR(20), rpm VARCHAR(20),
+        checksum VARCHAR(20), iface VARCHAR(40), eoa VARCHAR(20), eos VARCHAR(20), standards VARCHAR(100), platforms TEXT, shelves TEXT)$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_part_disk_model (id $pk, model VARCHAR(100), prefix VARCHAR(30), pn VARCHAR(100), firmware VARCHAR(300), vendor_eos VARCHAR(40))$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_part_adapter (id $pk, pn VARCHAR(100), family VARCHAR(40), mfg_pn VARCHAR(40), descr VARCHAR(200), category VARCHAR(200), bus VARCHAR(40), plug VARCHAR(40),
+        optical VARCHAR(10), protocols VARCHAR(300), min_os TEXT, eoa VARCHAR(20), eos VARCHAR(20))$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_part_shelf (id $pk, model VARCHAR(60), specs TEXT)$end";
+    $t[] = "CREATE INDEX idx_part_dm_model ON mrs_part_disk_model (model)";
+    $t[] = "CREATE INDEX idx_part_dm_prefix ON mrs_part_disk_model (prefix)";
+    $t[] = "CREATE INDEX idx_part_disk_pn ON mrs_part_disk (pn)";
+    $t[] = "CREATE INDEX idx_part_ad_mfg ON mrs_part_adapter (mfg_pn)";
+    $t[] = "CREATE INDEX idx_part_ad_pn ON mrs_part_adapter (pn)";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_os_risk (id $pk, seed_key VARCHAR(60), component VARCHAR(10) NOT NULL DEFAULT 'os', match_pat VARCHAR(200), kind VARCHAR(10) NOT NULL, family VARCHAR(10) NOT NULL, ver_from VARCHAR(30), ver_to VARCHAR(30),
         full_end VARCHAR(10), limited_end VARCHAR(10), self_end VARCHAR(10), severity VARCHAR(10), title VARCHAR(300), detail TEXT, recommendation TEXT, source VARCHAR(500),
         verified INT NOT NULL DEFAULT 0, is_active INT NOT NULL DEFAULT 1, edited INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end"; // OS 버전 위험 목록
@@ -174,6 +186,8 @@ function install_schema($pdo, $driver) {
         }
     }
     if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록
+    // v17 → v18: NetApp 부품 기준 자료 표 (mrs_part_disk·disk_model·adapter·shelf) + 기준 자료 넣기
+    if (function_exists('parts_ready')) parts_ready();
     set_setting('schema_v', SCHEMA_V);
 }
 function ensure_schema() {

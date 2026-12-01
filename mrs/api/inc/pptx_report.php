@@ -115,7 +115,7 @@ const CK_MARK = ['normal' => '✔', 'warning' => '!', 'critical' => '✖', 'info
 function has_cmd_checks($ctx) { foreach ($ctx['equipments'] as $e) if (!empty($e['cmd_checks'])) return true; return false; }
 function p_cmd_checks($s, $ctx, $y, $sw, $from = 0, $lim = 99) {
     $m = M_(); $W = $sw - 2 * $m; $eqs = $ctx['equipments']; $n = count($eqs);
-    $base = null; foreach ($eqs as $e) if ($e['cmd_checks']) { $base = $e['cmd_checks']; break; }
+    $base = cmd_check_base($eqs);
     $items = array_slice($base, $from, $lim);
     $sp = $ctx['report']['type'] === 'special';
     $y = k_section($s, $m, $y, $W, $from ? '상세 점검 항목 결과 (특별점검 추가 항목)' : ($sp ? '평시 점검 항목 결과 (특별점검 = 평시 + 상세)' : '평시 점검 항목 결과 (정기점검)'));
@@ -142,7 +142,7 @@ function p_sign($s, $ctx, $y, $sw) {
         ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '고객확인', sign_cell(customer_signer($ctx))]];
     return k_table($s, M_(), $y, $sw - 2 * M_(), $rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.65)]);
 }
-function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의견 (Engineer's Opinion)") {
+function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의견 (Engineer's Opinion)", $final = true) {
     $W = $sw - 2 * M_();
     $y = k_section($s, M_(), $y, $W, $title);
     $st = $ctx['report']['overall_status'] ?: 'normal';
@@ -155,6 +155,7 @@ function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의
     $lines = (int)(($box - cm(0.3)) / cm(0.42));
     k_text($s, M_() + cm(0.35), $y + cm(0.15), $W - cm(0.5), $box - cm(0.2), fit_lines($ctx['diagnosis'], $lines, $chars), 8.5, false, C_INK, 'l', 't', 1.1);
     $y += $box + cm(0.25);
+    if (!$final) return $y;
     k_rect($s, M_(), $y, $W, cm(1.6), C_LIGHT);
     k_text($s, M_() + cm(0.3), $y + cm(0.1), cm(4), cm(0.5), '엔지니어 최종 Comment', 8.5, true, C_BLUE);
     k_text($s, M_() + cm(0.3), $y + cm(0.55), $W - cm(0.6), cm(1.0), fit_lines($ctx['final_comment'], 2, $chars), 8.5, false, C_INK);
@@ -162,7 +163,7 @@ function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의
     return p_sign($s, $ctx, $y, $sw);
 }
 /* 육안 점검(왼쪽) + 종합 진단 의견(오른쪽)을 나란히, 그 아래 최종 Comment·서명 — 여러 대 보고서의 마지막 부분을 한 덩어리로 */
-function p_result_side($s, $ctx, $y, $sw, $bottom) {
+function p_result_side($s, $ctx, $y, $sw, $bottom, $final = true) {
     $m = M_(); $W = $sw - 2 * $m; $eqs = $ctx['equipments']; $n = count($eqs);
     $y = k_section($s, $m, $y, $W, "육안 점검 및 종합 엔지니어 의견 (Inspection & Engineer's Opinion)");
     $lw = (int)($W * 0.42); $gap = cm(0.3); $rw = $W - $lw - $gap;
@@ -178,6 +179,7 @@ function p_result_side($s, $ctx, $y, $sw, $bottom) {
     k_rect($s, $rx, $y, cm(0.12), $box, STATUS_COLOR[$st]);
     k_text($s, $rx + cm(0.3), $y + cm(0.12), $rw - cm(0.45), $box - cm(0.2), fit_lines($ctx['diagnosis'], (int)(($box - cm(0.3)) / cm(0.4)), $chars), 8, false, C_INK, 'l', 't', 1.1);
     $y = max($vb, $y + $box) + cm(0.25);
+    if (!$final) return $y;
     k_rect($s, $m, $y, $W, cm(1.4), C_LIGHT);
     k_text($s, $m + cm(0.3), $y + cm(0.08), cm(5), cm(0.5), '엔지니어 최종 Comment', 8.5, true, C_BLUE);
     k_text($s, $m + cm(0.3), $y + cm(0.5), $W - cm(0.6), cm(0.9), fit_lines($ctx['final_comment'], 2, (int)($W / cm(0.3))), 8.5, false, C_INK);
@@ -289,7 +291,7 @@ function p_perf($s, $ctx, $e, $y, $sw, $rowsLim = 10, $textLines = 14) {
 /* 점검 매트릭스: cDOT 로그면 고객 점검 명령어 기준 결과표(평시 / 평시+상세), 아니면 기존 자동 매트릭스 */
 function flow_checks(&$F, $ctx, $sw) {
     if (!has_cmd_checks($ctx)) { flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_check_matrix($s, $ctx, $y, $sw); }); return; }
-    $base = null; foreach ($ctx['equipments'] as $e) if ($e['cmd_checks']) { $base = $e['cmd_checks']; break; }
+    $base = cmd_check_base($ctx['equipments']);
     $nb = count(array_filter($base, function ($c) { return $c['kind'] === 'base'; })); $nd = count($base) - $nb;
     flow_put($F, function ($s, $y) use ($ctx, $sw, $nb) { return p_cmd_checks($s, $ctx, $y, $sw, 0, $nb); });
     if ($nd) flow_put($F, function ($s, $y) use ($ctx, $sw, $nb, $nd) { return p_cmd_checks($s, $ctx, $y, $sw, $nb, $nd); });
@@ -303,6 +305,30 @@ function tag_findings($ctx) {
 
 /* ---------- 흐름 배치: 블록 높이를 미리 재서 남는 공간에 이어 붙이고, 모자랄 때만 새 페이지 ---------- */
 function measure_h($sw, $sh, $fn) { $tmp = new Pptx($sw, $sh); $s = $tmp->slide(); return $fn($s, 0); }
+/* 장비별 디스크 구성 (로그 RAID 구성표) + 디스크 부품 (부품 DB) */
+function p_disks($s, $ctx, $e, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m; $d = disk_report_rows($e);
+    if (!$d['layout'] && !$d['disks']) return $y;
+    $y = k_section($s, $m, $y, $W, '디스크 구성 및 부품 (Disk Configuration)');
+    if ($d['layout']) {
+        $y = k_table($s, $m, $y, $W, $d['layout'], ['size' => 7.5, 'row_h' => cm(0.48), 'align' => array_fill(0, 7, 'c')]) + cm(0.1);
+        $note = ($d['aggrs'] ? '애그리거트별: ' . $d['aggrs'] . "\n" : '') . $d['note'];
+        k_text($s, $m, $y, $W, cm(0.9), fit_lines($note, 3, (int)($W / cm(0.2))), 6.5, false, C_GREY); $y += cm(0.95);
+    }
+    if ($d['disks']) $y = k_table($s, $m, $y, $W, array_slice($d['disks'], 0, 6), ['col_w' => [2.0, 1.7, 0.8, 0.9, 0.6, 0.8, 1.0, 0.9], 'size' => 6.5, 'row_h' => cm(0.42)]) + cm(0.2);
+    return $y;
+}
+/* 마지막 장: 엔지니어 최종 Comment + 점검자·고객 서명 */
+function p_final($s, $ctx, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m; $chars = (int)($W / cm(0.30));
+    $y = k_section($s, $m, $y, $W, '엔지니어 최종 Comment');
+    $h = max(cm(3.0), min(cm(12), cm(0.45) * count(explode("\n", (string)$ctx['final_comment'])) + cm(1.0) + cm(0.45) * (int)(mb_strlen((string)$ctx['final_comment']) / max(1, $chars))));
+    k_rect($s, $m, $y, $W, $h, C_LIGHT);
+    k_text($s, $m + cm(0.3), $y + cm(0.2), $W - cm(0.6), $h - cm(0.3), fit_lines($ctx['final_comment'], (int)(($h - cm(0.3)) / cm(0.45)), $chars), 9, false, C_INK, 'l', 't', 1.15);
+    $y += $h + cm(0.5);
+    $y = k_section($s, $m, $y, $W, '점검자 확인 및 서명');
+    return p_sign($s, $ctx, $y, $sw);
+}
 function flow_new(&$F) {
     $s = $F['prs']->slide(); $F['pages'][] = $s; $F['s'] = $s;
     $F['y'] = p_page_header($s, $F['ctx'], $F['title'], $F['sw']);
@@ -360,25 +386,28 @@ function p_fleet_dash($s, $ctx, $y, $sw, $sh) {
     return $y + $ch + cm(0.3);
 }
 
+/* 구성: 1) 종합(고객·장비·요약·주요 이슈·육안·종합 의견) 2) 장비마다 새 장에서 그 장비만(1~2장) 3) 마지막 장에 최종 Comment·점검자 서명 */
 function build_inspection($ctx, $path) {
     $prs = new Pptx(A4_W, A4_H); $sw = A4_W; $sh = A4_H; $m = M_(); $W = $sw - 2 * $m;
     $variant = $ctx['report']['variant'];
     $title = str_replace(' 보고서', '', $ctx['report']['type_label']) . ' 보고서';
-    $F = ['prs' => $prs, 'pages' => [], 's' => null, 'y' => 0, 'bottom' => $sh - cm(1.25), 'sw' => $sw, 'sh' => $sh, 'ctx' => $ctx, 'title' => '스토리지 운영현황 (Storage Operation Status)'];
+    $F = ['prs' => $prs, 'pages' => [], 's' => null, 'y' => 0, 'bottom' => $sh - cm(1.25), 'sw' => $sw, 'sh' => $sh, 'ctx' => $ctx, 'title' => '종합 점검 결과 (Summary)'];
     $s = $prs->slide(); $F['pages'][] = $s; $F['s'] = $s;
     $F['y'] = p_header($s, $ctx, $title, 'Storage Service Report', $sw);
     $F['y'] = p_customer($s, $ctx, $F['y'], $sw);
     $eqs = $ctx['equipments']; $SEC = $ctx['report']['sections'] ?? service_sections([]);
+    // 1) 종합
     if ($variant === 'single') {
         $e = $eqs[0];
         $F['y'] = k_section($s, $m, $F['y'], $W, '점검 장비 정보 (Equipment Info)');
-        $F['y'] = k_table($s, $m, $F['y'], $W, [['Model', "{$e['vendor']} {$e['model']}" . ($e['ha_type'] ? " ({$e['ha_type']})" : ''), 'System S/N', $e['serial']], ['OS Ver', $e['os_version'], 'Disk Type', $e['disk_info']]],
+        $F['y'] = k_table($s, $m, $F['y'], $W, [['Model', "{$e['vendor']} {$e['model']}" . ($e['ha_type'] ? " ({$e['ha_type']})" : ''), 'System S/N', $e['serial']], ['OS Ver', $e['os_version'], 'Disk', $e['disk_info']]],
             ['col_w' => [1.2, 2.8, 1.2, 2.8], 'header' => false, 'label_cols' => [0, 2], 'size' => 8, 'row_h' => cm(0.55), 'align' => ['c', 'l', 'c', 'l']]) + cm(0.3);
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
-        if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_detail($s, $ctx, $e, $y, $sw, 8, 5, 5); });
-        if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 8); });
-        if (!empty($e['perf'])) { $F['title'] = '성능 세부 분석 (Performance)'; flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 14, 22); }); }
-        $F['title'] = '점검 결과 및 종합 의견';
+        if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); });
+        $op = "엔지니어 진단 의견 (Engineer's Opinion)";
+        $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw, $op) { return p_opinion($s, $ctx, $y, $sw, cm(200), $op, false); });
+        if ($F['y'] + min($need, cm(6.0)) > $F['bottom']) flow_new($F);
+        $F['y'] = p_opinion($F['s'], $ctx, $F['y'], $sw, cm(200), $op, false);
     } else {
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw, $variant === 'fleet');
         if ($variant === 'multi') {
@@ -387,30 +416,25 @@ function build_inspection($ctx, $path) {
         } else $F['y'] = p_fleet_dash($s, $ctx, $F['y'], $sw, $sh);
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_key_issues($s, $ctx, $y, $sw); });
-        if ($SEC['system'] ?? false) foreach ($eqs as $e) {
-            if ($variant === 'multi') flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_compact($s, $ctx, $e, $y, $sw, 6, 5); }, cm(0.1));
-            else flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_compact($s, $ctx, $e, $y, $sw); });
+        $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw) { return p_result_side($s, $ctx, $y, $sw, cm(200), false); });
+        if ($F['y'] + min($need, cm(9)) > $F['bottom']) flow_new($F);
+        $F['y'] = p_result_side($F['s'], $ctx, $F['y'], $sw, $F['bottom'], false);
+    }
+    // 2) 장비별: 장비마다 새 장
+    foreach ($eqs as $e) {
+        $F['title'] = "System {$e['seq']} · " . clip($e['name'], 30) . ' 점검 결과';
+        flow_new($F);
+        if ($SEC['system'] ?? false) {
+            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_detail($s, $ctx, $e, $y, $sw, 8, 6, 6); });
+            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); });
         }
-        if ($SEC['util'] ?? false) foreach ($eqs as $e) if (!empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 5); });
-        foreach ($eqs as $e) if (!empty($e['perf'])) { $F['title'] = '성능 세부 분석 (Performance)'; flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 8, 12); }); }
-        $F['title'] = '종합 점검 결과 (Summary)';
-        if ($SEC['checks'] ?? false) flow_checks($F, $ctx, $sw);
+        if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); });
+        if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
+        if (($SEC['checks'] ?? false)) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
     }
-    if ($variant !== 'single') {
-        $bt = $F['bottom'];
-        $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw) { return p_result_side($s, $ctx, $y, $sw, cm(200)); });
-        if ($F['y'] + min($need, cm(12)) > $F['bottom']) flow_new($F);
-        p_result_side($F['s'], $ctx, $F['y'], $sw, $bt);
-        foreach ($F['pages'] as $i => $p) k_footer($p, $sw, $sh, $ctx['company'], $i + 1, count($F['pages']));
-        $prs->save($path); return;
-    }
-    if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $eqs, $sw) { return p_visual_single($s, $ctx, $eqs[0], $y, $sw); });
-    if ($SEC['checks'] ?? false) flow_checks($F, $ctx, $sw);
-    $op = $variant === 'single' ? "엔지니어 진단 의견 (Engineer's Opinion)" : "종합 엔지니어 의견 (Comprehensive Engineer's Opinion)";
-    // 의견란은 남은 공간에 맞춰 늘거나 줄어듭니다. 최소 높이도 안 되면 새 페이지
-    $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw, $op) { return p_opinion($s, $ctx, $y, $sw, cm(200), $op); });
-    if ($F['y'] + min($need, cm(9.0)) > $F['bottom']) flow_new($F);
-    p_opinion($F['s'], $ctx, $F['y'], $sw, $F['bottom'], $op);
+    // 3) 마지막 장: 최종 Comment + 서명
+    $F['title'] = '점검 완료 확인'; flow_new($F);
+    p_final($F['s'], $ctx, $F['y'], $sw);
     foreach ($F['pages'] as $i => $p) k_footer($p, $sw, $sh, $ctx['company'], $i + 1, count($F['pages']));
     $prs->save($path);
 }

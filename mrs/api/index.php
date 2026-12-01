@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide', 'parts'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -788,7 +788,8 @@ function period_where($col, &$p) {
 /* 기본(최근 N개월) 보기인지: 진행 중 보고서는 날짜와 상관없이 보여 주려고 씀 */
 function period_is_default() { return g('period') !== 'all' && g('period') !== 'custom' && !is_ymd((string)g('date_from', '')) && !is_ymd((string)g('date_to', '')); }
 function log_get($id) { $l = one("SELECT * FROM mrs_log_file WHERE id=?", [$id]); if (!$l) fail('로그를 찾을 수 없습니다.', 404); return $l; }
-route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = jd($l['parsed'], []); $d['parsed'] = $p; $d['analysis'] = analyze([], $p); out($d); });
+route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p);
+    $d['parts'] = parts_enrich($p); $d['disk_layout_text'] = disk_layout_text($p['disk_layout'] ?? null); out($d); });
 route('PATCH', 'logs/(\d+)', function ($id) {
     need('log.upload'); $l = log_get($id); $eid = (int)g('equipment_id', 0) ?: null;
     if ($eid && !one("SELECT id FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $l['customer_id']])) fail('해당 고객의 장비가 아닙니다.');
@@ -1423,7 +1424,10 @@ route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
     $to = array_values(array_filter(array_map('trim', (array)($in['to'] ?? [])))); $cc = array_values(array_filter(array_map('trim', (array)($in['cc'] ?? []))));
     if (!$to) fail('받는 사람을 입력하세요.');
     $fids = array_map('intval', (array)($in['file_ids'] ?? []));
-    $files = array_values(array_filter(all("SELECT * FROM mrs_report_file WHERE report_id=?", [$id]), function ($f) use ($fids) { return !$fids || in_array((int)$f['id'], $fids, true); }));
+    // 첨부: 고른 파일만. 고르지 않으면 PDF 한 개(없으면 전체)
+    $all = all("SELECT * FROM mrs_report_file WHERE report_id=?", [$id]);
+    if ($fids) { $files = array_values(array_filter($all, function ($f) use ($fids) { return in_array((int)$f['id'], $fids, true); })); if ($all && !$files) fail('첨부할 파일을 다시 골라 주세요.'); }
+    else { $files = array_values(array_filter($all, function ($f) { return $f['file_format'] === 'pdf'; })) ?: $all; }
     $company = conf('company_name');
     $rev = (int)($r['revision'] ?? 0); $tag = $rev ? "[정정본 R{$rev}] " : '';
     $subject = s($in['subject'] ?? '', 300) ?: "[$company] {$tag}{$r['title']} ({$r['inspection_date']})";
