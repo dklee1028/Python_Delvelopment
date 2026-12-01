@@ -239,9 +239,12 @@ const SETTING_FIELDS = [
     'mail_from_name' => ['보내는 사람 이름', 'text', false, 'DATANEX'],
     'anthropic_key' => ['Anthropic API 키', 'password', true, ''],
     'ai_model' => ['Claude 모델', 'text', false, 'claude-opus-5-5'],
+    'ai_speed' => ['AI 응답 속도', 'select', false, 'fast'],
+    'ai_time_limit' => ['AI 진단 조언 제한 시간(초)', 'number', false, '20'],
     'legacy_table' => ['기존 고객 테이블', 'text', false, 'pms_customers'],
 ];
 const SETTING_OPTIONS = [
+    'ai_speed' => ['fast' => '빠른 모드 (같은 모델·출력 최대 2.5배 빠름·토큰 단가 2배)', 'standard' => '표준 속도'],
     'mail_method' => ['smtp' => '일반 SMTP (아이디·비밀번호)', 'php' => '호스팅 서버 메일 (카페24 등 · 설정 불필요)', 'm365' => 'Microsoft 365 (OAuth · Graph API)'],
     'smtp_security' => ['starttls' => 'STARTTLS (보통 587)', 'ssl' => 'SSL/TLS (보통 465)', 'none' => '사용 안 함 (보통 25)'],
 ];
