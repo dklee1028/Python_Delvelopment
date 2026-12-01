@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS mrs_report (id INT AUTO_INCREMENT PRIMARY KEY, report
 CREATE TABLE IF NOT EXISTS mrs_report_equipment (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_log (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, log_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mrs_report_log_used (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, log_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_file (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -104,6 +105,8 @@ CREATE INDEX ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, 
 CREATE UNIQUE INDEX ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id);
 
 CREATE UNIQUE INDEX ux_mrs_rep_log ON mrs_report_log (report_id, log_id);
+CREATE UNIQUE INDEX ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id);
+CREATE INDEX ix_mrs_rep_lused_l ON mrs_report_log_used (log_id);
 
 CREATE INDEX ix_mrs_rfile_r ON mrs_report_file (report_id);
 

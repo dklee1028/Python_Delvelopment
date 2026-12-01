@@ -71,6 +71,7 @@ function run_analysis($r, $keepAuto = true) {
     }
     $st = $per ? overall_status($per) : 'normal';
     upd('mrs_report', ['analysis' => je($out), 'overall_status' => $st, 'updated_at' => now()], $r['id']);
+    report_used_logs_sync((int)$r['id'], $out); // 보관함 '보고서 사용' 칸: 이 보고서에 실제로 쓴 로그
     return $out;
 }
 

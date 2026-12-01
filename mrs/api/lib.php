@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '18';
+const SCHEMA_V = '19';
 
 function cfg() {
     static $c = false;
@@ -106,6 +106,7 @@ function schema_sql($driver) {
         created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_equipment (id $pk, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1)$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log_used (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end"; // 보고서 분석에 실제로 쓴 로그 (직접 고른 것 + 자동으로 고른 것)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_file (id $pk, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_mail_log (id $pk, report_id INT NOT NULL, recipients TEXT, cc TEXT, subject VARCHAR(300), status VARCHAR(20), error TEXT,
@@ -140,7 +141,7 @@ function schema_sql($driver) {
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
-        'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)',
+        'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
         'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
@@ -186,6 +187,10 @@ function install_schema($pdo, $driver) {
         }
     }
     if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록
+    // v18 → v19: 보고서에 실제로 쓴 로그 (mrs_report_log_used). 이미 만든 보고서는 분석 결과(analysis 의 장비별 log_ids)로 한 번 채움
+    if ((int)get_setting('schema_v', '0') < 19 && has_table('mrs_report') && !val("SELECT COUNT(*) FROM mrs_report_log_used")) {
+        foreach (all("SELECT id FROM mrs_report") as $rr) report_used_logs_sync((int)$rr['id'], jd((string)val("SELECT analysis FROM mrs_report WHERE id=?", [$rr['id']]), []));
+    }
     // v17 → v18: NetApp 부품 기준 자료 표 (mrs_part_disk·disk_model·adapter·shelf) + 기준 자료 넣기
     if (function_exists('parts_ready')) parts_ready();
     set_setting('schema_v', SCHEMA_V);
@@ -296,4 +301,20 @@ function protect_dir($d) {
     if (!is_dir($d)) @mkdir($d, 0755, true);
     if (!is_file("$d/.htaccess")) @file_put_contents("$d/.htaccess", "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n");
     if (!is_file("$d/index.html")) @file_put_contents("$d/index.html", '');
+}
+
+/* 보고서 분석에 실제로 쓴 로그를 mrs_report_log_used 에 맞춰 둠 ($analysis = 장비별 분석 결과, 각 항목의 log_ids) */
+function report_used_logs_sync($rid, $analysis) {
+    $ids = [];
+    foreach ((array)$analysis as $x) foreach ((array)($x['log_ids'] ?? []) as $l) if ((int)$l > 0) $ids[(int)$l] = true;
+    q("DELETE FROM mrs_report_log_used WHERE report_id=?", [$rid]);
+    foreach (array_keys($ids) as $l) ins('mrs_report_log_used', ['report_id' => (int)$rid, 'log_id' => $l]);
+}
+/* 로그별로 실제로 쓴 보고서 목록 [log_id => [{id, no, date}...]] */
+function log_used_in($ids) {
+    $ids = array_values(array_filter(array_map('intval', (array)$ids))); if (!$ids) return [];
+    $m = [];
+    foreach (all("SELECT u.log_id, r.id, r.report_no, r.inspection_date FROM mrs_report_log_used u JOIN mrs_report r ON r.id=u.report_id WHERE u.log_id IN (" . implode(',', $ids) . ") ORDER BY r.inspection_date, r.id") as $r)
+        $m[(int)$r['log_id']][] = ['id' => (int)$r['id'], 'no' => $r['report_no'], 'date' => substr((string)$r['inspection_date'], 0, 10)];
+    return $m;
 }

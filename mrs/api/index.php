@@ -753,7 +753,7 @@ function serial_check($ser, $eq) {
     return ['log_serial' => $ser, 'equipment_id' => (int)$eq['id'], 'equipment' => $eq['name'], 'equipment_serial' => $eq['serial'],
         'match' => $m ? ['equipment_id' => (int)$m['id'], 'equipment' => $m['name'], 'serial' => $m['serial'], 'customer_id' => (int)$m['customer_id'], 'customer' => $m['cname'], 'other_customer' => (int)$m['customer_id'] !== (int)$eq['customer_id']] : null];
 }
-/* 고객 로그 목록 (past: [로그 초기화]로 지난 점검이 된 로그, used_report: 초기화한 보고서) */
+/* 고객 로그 목록 (past: [로그 초기화]로 지난 점검이 된 로그, used_report: 초기화한 보고서, used_in: 이 로그를 실제로 분석에 쓴 보고서) */
 route('GET', 'customers/(\d+)/logs', function ($cid) {
     need('customer.view'); $sql = "SELECT l.*, r.report_no used_report_no FROM mrs_log_file l LEFT JOIN mrs_report r ON r.id=l.used_report_id WHERE l.customer_id=?"; $p = [$cid];
     if (!g('disposed')) $sql .= " AND (l.equipment_id IS NULL OR l.equipment_id NOT IN (SELECT id FROM mrs_equipment WHERE disposed_at IS NOT NULL))";
@@ -761,7 +761,8 @@ route('GET', 'customers/(\d+)/logs', function ($cid) {
     if (g('state') === 'cur') $sql .= ' AND l.used_report_id IS NULL'; elseif (g('state') === 'past') $sql .= ' AND l.used_report_id IS NOT NULL';
     $sql .= period_where('l.collected_at', $p);
     $names = eq_names($cid);
-    out(array_map(function ($l) use ($names) { return log_out($l, $names); }, all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT 500", $p)));
+    $rows = all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT 500", $p); $used = log_used_in(array_column($rows, 'id'));
+    out(array_map(function ($l) use ($names, $used) { return log_out($l, $names) + ['used_in' => $used[(int)$l['id']] ?? []]; }, $rows));
 });
 /* 전체 고객의 최근 로그 (대시보드 '보관 로그' 카드) */
 route('GET', 'logs-recent', function () {
@@ -823,7 +824,7 @@ route('POST', 'customers/(\d+)/logs/delete', function ($cid) use ($in) {
     elseif ($scope === 'past') $w = ' AND l.used_report_id IS NOT NULL';
     else { $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (!$ids) fail('삭제할 로그를 고르세요.'); $w = ' AND l.id IN (' . implode(',', array_slice($ids, 0, 1000)) . ')'; }
     $rows = all("SELECT l.id, l.stored_path FROM mrs_log_file l WHERE l.customer_id=?$w", $p);
-    foreach ($rows as $l) { if ($l['stored_path'] !== '') @unlink(data_dir() . '/' . $l['stored_path']); q("DELETE FROM mrs_report_log WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_log_file WHERE id=?", [$l['id']]); }
+    foreach ($rows as $l) { if ($l['stored_path'] !== '') @unlink(data_dir() . '/' . $l['stored_path']); q("DELETE FROM mrs_report_log WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_report_log_used WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_log_file WHERE id=?", [$l['id']]); }
     audit('log.delete_bulk', $c['name'], ($scope ?: 'selected') . ' ' . count($rows) . '건');
     out(['deleted' => count($rows)]);
 });
@@ -839,7 +840,7 @@ route('POST', 'customers/(\d+)/logs/archive', function ($cid) use ($in) {
 });
 route('DELETE', 'logs/(\d+)', function ($id) {
     need('log.delete'); $l = log_get($id); @unlink(data_dir() . '/' . $l['stored_path']);
-    q("DELETE FROM mrs_report_log WHERE log_id=?", [$id]); q("DELETE FROM mrs_log_file WHERE id=?", [$id]); audit('log.delete', $l['original_name']); out(['ok' => true]);
+    q("DELETE FROM mrs_report_log WHERE log_id=?", [$id]); q("DELETE FROM mrs_report_log_used WHERE log_id=?", [$id]); q("DELETE FROM mrs_log_file WHERE id=?", [$id]); audit('log.delete', $l['original_name']); out(['ok' => true]);
 });
 
 /* ===== 성능 아카이브 (perf_archive.7z) ===== */
@@ -1457,7 +1458,7 @@ route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
 route('DELETE', 'reports/(\d+)', function ($id) {
     need('report.delete'); $r = report_get($id);
     rrmdir(data_dir() . '/reports/' . preg_replace('/[^A-Za-z0-9\-]/', '', $r['report_no']));
-    foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_mail_log'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
+    foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_report_log_used', 'mrs_mail_log'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
     foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=0 WHERE used_report_id=?", [$id]); // 이 보고서로 초기화한 로그는 지난 점검으로 남김
     q("DELETE FROM mrs_report WHERE id=?", [$id]); audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
 });
