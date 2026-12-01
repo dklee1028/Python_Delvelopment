@@ -236,7 +236,7 @@ function disk_report_rows($e) {
     $o['aggrs'] = implode(', ', array_map(function ($k, $v) use ($L) { return $k . ' ' . $v . '개' . (in_array($k, (array)($L['os_aggrs'] ?? []), true) ? '(OS)' : ''); }, array_keys((array)$L['aggrs']), (array)$L['aggrs']));
     $adp = $L['adp'] ?? '';
     $src = $L['source'] === 'disk show' ? 'storage disk show' : 'RAID 구성표(vol status -r / sysconfig -r)';
-    $rule = !$adp ? 'ADP 아님: aggr0 디스크 = OS, 나머지 RAID 그룹 디스크 = 데이터, spare = Hot Spare'
+    $rule = !$adp ? 'ADP 아님: aggr0·root_aggr 디스크 = OS, 나머지 RAID 그룹 디스크 = 데이터, spare = Hot Spare'
         : ($adp === 'rdd' ? 'ADP(P1·P2·P3, SSD·NVMe): 파티션 표시 디스크 = 데이터, spare = Hot Spare. OS 는 데이터 디스크 파티션에 함께 있음'
             : 'ADP(P1·P2, SAS·NL-SAS): 파티션 표시 디스크 = 데이터, spare = Hot Spare. OS 는 데이터 디스크 파티션에 함께 있음');
     $miss = array_values(array_filter($rows, function ($r) { return !empty($r['missing']); }));

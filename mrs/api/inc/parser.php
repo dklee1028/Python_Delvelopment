@@ -118,7 +118,7 @@ function parse_header_tables($lines, &$res, &$aggrSeen, &$volSeen) {
                 $res['aggregates'][] = ['node' => $v['node'] ?? '', 'name' => $name, 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a, 'pct' => $pct, 'state' => $v['state'] ?? ''];
             } else {
                 $svm = $v['svm'] ?? ($v['node'] ?? ''); $name = $v['vol']; $key = $svm . '/' . $name;
-                if (isset($volSeen[$key]) || isset($volSeen[$name])) continue; $volSeen[$key] = 1;
+                if (isset($volSeen[$key]) || isset($volSeen[$name])) continue; $volSeen[$key] = 1; $volSeen['#' . $name] = 1; // '#이름': df 출력(/vol/이름)과 같은 볼륨이 두 번 들어가지 않게
                 $res['volumes'][] = ['node' => $svm, 'name' => $name, 'aggr' => $v['aggr'] ?? '', 'state' => $v['state'] ?? '', 'type' => strtoupper($v['type'] ?? ''), 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a,
                     'pct' => $pct, 'inode_pct' => null, 'protocol' => ''];
             }
@@ -165,10 +165,12 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 7;
+const PARSE_V = 9;
+/* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
+function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
-   - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0 에 할당된 디스크 = OS, 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
+   - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0·root_aggr(루트 애그리거트) 에 할당된 디스크 = OS (root_aggr 은 OS — 이동구 2026-12-01), 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
    - ADP (SAS·NL-SAS, P1·P2): P1·P2 로 표시된 디스크 = 데이터 (물리 디스크 단위로 셈), spare 로 표시된 디스크 = Hot Spare
    - ADP (SSD·NVMe, P1·P2·P3): P1·P2·P3 로 표시된 디스크 = 데이터, spare = Hot Spare
    ADP 는 OS 가 데이터 디스크의 파티션에 함께 있어 OS 디스크 개수를 따로 두지 않습니다(null). HA 상대 노드(partner) 디스크는 셈하지 않습니다. */
@@ -260,7 +262,7 @@ function disk_layout_one($txt) {
     $osAggrs = []; $os = null; $data = count($inAgg);
     if (!$adp) {
         $os = 0; $osDisks = [];
-        foreach ($agg as $a => $ds2) if (preg_match('/^aggr0/i', $a)) { $osAggrs[] = $a; $osDisks += $ds2; }
+        foreach ($agg as $a => $ds2) if (is_os_aggr_name($a)) { $osAggrs[] = $a; $osDisks += $ds2; }
         $os = count($osDisks); $data = count(array_diff_key($inAgg, $osDisks));
     }
     $own = $inAgg + $spare + $broken + $unas;
@@ -332,7 +334,7 @@ function parse_text($txt) {
         if (preg_match("/^(\S+)\s+(\S+)\s+(\S+)\s+(online|offline|restricted)\s+(RW|DP|LS|TMP)\s+($S)\s+($S)\s+(\d+)%/i", $line, $m)) {
             $key = $m[1] . '/' . $m[2];
             if (!isset($volSeen[$key])) {
-                $volSeen[$key] = 1; $t = to_gb($m[6]); $a = to_gb($m[7]);
+                $volSeen[$key] = 1; $volSeen['#' . $m[2]] = 1; $t = to_gb($m[6]); $a = to_gb($m[7]);
                 $res['volumes'][] = ['node' => $m[1], 'name' => $m[2], 'aggr' => $m[3], 'state' => $m[4], 'total_gb' => $t, 'used_gb' => max($t - $a, 0), 'avail_gb' => $a,
                     'pct' => (int)$m[8], 'inode_pct' => $inode[$m[2]] ?? null, 'protocol' => ''];
             }
@@ -348,7 +350,7 @@ function parse_text($txt) {
             $t = $conv($m7[2]); $u = $conv($m7[3]); $a = $conv($m7[4]); $pct = (int)$m7[5];
             if (strpos($name, '/vol/') === 0) {
                 $p = explode('/', trim($name, '/')); $vn = end($p);
-                if (!isset($volSeen[$vn])) {
+                if (!isset($volSeen[$vn]) && !isset($volSeen['#' . $vn])) {
                     $volSeen[$vn] = 1;
                     $res['volumes'][] = ['node' => $sys['hostname'] ?? '', 'name' => $vn, 'aggr' => '', 'state' => '', 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a,
                         'pct' => $pct, 'inode_pct' => $inode[$vn] ?? null, 'protocol' => ''];

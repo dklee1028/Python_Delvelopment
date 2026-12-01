@@ -1270,7 +1270,7 @@ function report_apply($rid, $in, $isNew) {
     if ($tid && !one("SELECT id FROM mrs_report_template WHERE id=?", [$tid])) fail('양식을 찾을 수 없습니다.');
     $sub = s($in['work_subtype'] ?? '', 30); $plan = (array)($in['plan'] ?? []);
     if ($type === 'workplan') {
-        $sub = $sub ?: 'etc'; $ds = default_steps();
+        $sub = isset(WORK_SUBTYPES[$sub]) ? $sub : 'etc'; $ds = default_steps(); // 모르는 종류는 기타 작업으로
         if (empty($plan['steps'])) $plan['steps'] = $ds[$sub] ?? $ds['etc'];
         if (!isset($plan['rollback'])) $plan['rollback'] = DEFAULT_ROLLBACK[$sub] ?? '';
         if (!isset($plan['location'])) $plan['location'] = $cust['site'] ?: $cust['address'];
@@ -1322,6 +1322,7 @@ route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
     out(['form_tables' => fb_extra_tables($sp, $x)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
+    $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);
     need('report.edit'); $r = report_get($id); run_analysis($r); $ctx = build_context($r);
     // 서비스 코드별 중점과 엔지니어가 적은 작업 내역을 AI 에 함께 전달
     $svc = [];
@@ -1329,11 +1330,13 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     foreach ($ctx['report']['service'] as $sv) foreach ($sv['rows'] as [$k, $v]) if ($v !== '(미입력)') $svc[] = "{$sv['code']} {$k}: $v";
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) // 고객 계약상 외부 AI 사용 금지
         $res = ['text' => ai_rule_based($ctx['equipments'], $r['report_type']), 'model' => 'rule-based', 'fallback' => true, 'note' => '이 고객은 "AI 사용 안 함"으로 설정되어 있어 외부로 보내지 않고 규칙 기반 초안을 만들었습니다.'];
-    else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)));
+    else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)), $t0);
     $d = ['ai_advice' => $res['text'], 'ai_model' => mb_substr($res['model'], 0, 60), 'ai_generated_at' => now(), 'diagnosis_reviewed' => 0, 'updated_at' => now(), 'ai_chat' => '[]']; // 새 조언이면 대화도 새로
     if (b($in['replace_diagnosis'] ?? true) || !$r['diagnosis']) $d['diagnosis'] = $res['text'];
-    upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], $res['fallback'] ? $res['model'] . ' (외부 전송 없음)' : $res['model'] . ' · Claude 전송 (가린 이름 ' . ($res['masked'] ?? 0) . '개)');
-    $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; out($o);
+    $secs = round(microtime(true) - $t0, 1); $m = $res['meta'] ?? null; // 걸린 시간을 감사 로그에 남겨 실제 속도를 확인할 수 있게
+    upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], ($res['fallback'] ? $res['model'] . (!empty($res['timeout']) ? ' (제한 시간 초과 → 규칙 기반)' : ' (외부 전송 없음)') : $res['model'] . ' · Claude 전송 (가린 이름 ' . ($res['masked'] ?? 0) . '개)')
+        . " · 전체 {$secs}초" . ($m ? " (Claude {$m['secs']}초 · {$m['speed']} · 입력 {$m['in']}/출력 {$m['out']} 토큰)" : ''));
+    $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; $o['ai_seconds'] = $secs; out($o);
 });
 route('PUT', 'reports/(\d+)/diagnosis', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); $txt = (string)($in['diagnosis'] ?? ''); $rev = b($in['reviewed'] ?? false);

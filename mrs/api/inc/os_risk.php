@@ -74,7 +74,11 @@ function os_family($ver, $mode = '') {
 }
 function os_risk_rows() {
     static $rows = null;
-    if ($rows === null) $rows = has_table('mrs_os_risk') ? all("SELECT * FROM mrs_os_risk WHERE is_active=1 ORDER BY component, kind, family, id") : [];
+    if ($rows === null) {
+        // 새로 설치한 경우 install.php 에는 이 파일이 없어 기본 목록이 안 들어감 → 처음 쓸 때 한 번 넣음 (관리자가 지운 뒤에는 다시 넣지 않음)
+        if (has_table('mrs_os_risk') && !get_setting('os_risk_seeded') && !val("SELECT COUNT(*) FROM mrs_os_risk")) { os_risk_seed_sync(); set_setting('os_risk_seeded', '1'); }
+        $rows = has_table('mrs_os_risk') ? all("SELECT * FROM mrs_os_risk WHERE is_active=1 ORDER BY component, kind, family, id") : [];
+    }
     return $rows;
 }
 /* 장비 버전에 해당하는 위험 → 진단 항목 목록 + AI 에 넘길 근거 */
