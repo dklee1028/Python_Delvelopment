@@ -799,8 +799,9 @@ async function pageReport(v, id) {
     $("#del-r") && ($("#del-r").onclick = async () => { if (await confirmBox("보고서와 생성된 파일을 삭제할까요?")) { try { await api("reports/" + id, { method: "DELETE" }); toast("삭제되었습니다.", "ok"); location.hash = "#/reports"; } catch (e) { toast(e.message, "err"); } } });
     $("#edit-meta") && ($("#edit-meta").onclick = () => editReportMeta(R, reload));
     $("#ai-btn") && ($("#ai-btn").onclick = (e) => busy(e.target, async () => {
-      const r = await api(`reports/${id}/ai-advice`, { method: "POST", body: { notes: $("#ai-notes").value, replace_diagnosis: true } });
-      if (r.ai_note) toast(r.ai_note); await reload("AI 조언이 도착했습니다. 검토 후 확정해 주세요.");
+      const b = e.target, t0 = Date.now(), tick = setInterval(() => { b.innerHTML = `<span class="spin"></span> AI 진단 중… ${Math.floor((Date.now() - t0) / 1000)}초`; }, 500);
+      let r; try { r = await api(`reports/${id}/ai-advice`, { method: "POST", body: { notes: $("#ai-notes").value, replace_diagnosis: true } }); } finally { clearInterval(tick); }
+      if (r.ai_note) toast(r.ai_note); await reload(`AI 조언이 도착했습니다 (${r.ai_seconds ?? "?"}초). 검토 후 확정해 주세요.`);
     }));
     $("#ac-go") && ($("#ac-go").onclick = (e) => busy(e.target, async () => {
       const q = $("#ac-in").value.trim(); if (!q) throw new Error("AI 에게 할 말을 적어 주세요.");
@@ -2149,7 +2150,7 @@ async function pageSettings(v) {
     ["메일 발송", ["mail_method", "mail_from", "mail_from_name"]],
     ["일반 SMTP", ["smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_password"]],
     ["Microsoft 365 (OAuth)", ["m365_tenant", "m365_client_id", "m365_client_secret"]],
-    ["Claude AI", ["anthropic_key", "ai_model"]],
+    ["Claude AI", ["anthropic_key", "ai_model", "ai_speed", "ai_time_limit"]],
     ["기존 고객 DB 연동", ["legacy_table"]],
   ];
   const by = Object.fromEntries(d.items.map((x) => [x.key, x]));
@@ -2165,7 +2166,7 @@ async function pageSettings(v) {
     "메일 발송": "카페24 등 웹호스팅은 외부 SMTP 포트(587·465)로 나가는 연결을 막는 경우가 많습니다(Connection refused). 그때는 발송 방식을 '호스팅 서버 메일'로 고르고 보내는 사람 주소만 넣으세요. 첨부파일도 그대로 보냅니다. 회사 Microsoft 365에서 \"보안 기본값\" 때문에 SMTP 로그인이 막히면(535 5.7.139) 발송 방식을 Microsoft 365로 바꾸세요. 이때 보내는 사람 주소는 실제 회사 메일함 주소여야 합니다.",
     "일반 SMTP": "보내는 사람 주소를 비우면 SMTP 계정 주소로 보냅니다. Gmail·네이버웍스 등은 앱 비밀번호가 필요할 수 있습니다.",
     "Microsoft 365 (OAuth)": "Azure 포털 → Microsoft Entra ID → 앱 등록에서 만든 앱의 값을 넣습니다. API 권한에 Microsoft Graph의 Mail.Send(애플리케이션 권한)를 추가하고 \"관리자 동의\"를 눌러야 합니다. 자세한 순서는 설치 안내서(README_설치안내.md)를 보세요.",
-    "Claude AI": "API 키는 Claude Console(platform.claude.com) → API Keys에서 발급합니다. 사용한 만큼 과금되며 결제 수단 등록이 필요합니다. 키가 없으면 규칙 기반 초안으로 대신 작성합니다.",
+    "Claude AI": "API 키는 Claude Console(platform.claude.com) → API Keys에서 발급합니다. 사용한 만큼 과금되며 결제 수단 등록이 필요합니다. 키가 없으면 규칙 기반 초안으로 대신 작성합니다. AI 진단 조언은 제한 시간(기본 20초) 안에 끝나지 않으면 규칙 기반 초안으로 바꿔 넣습니다. 걸린 시간은 감사 로그(report.ai)에 남습니다. 빠른 모드는 같은 모델을 더 빨리 돌리는 대신 토큰 단가가 2배입니다(보고서 1건에 약 100~200원).",
     "기존 고객 DB 연동": `PMS 파트관리시스템의 고객 테이블(기본 pms_customers)을 읽기 전용으로 불러옵니다. 현재 상태: ${d.legacy_ok ? '<b style="color:var(--green-t)">연결됨</b>' : '<b style="color:var(--red-t)">테이블 없음</b>'}`,
   };
   const chk = (ok, label) => `<span class="chip ${ok ? "" : "warning"}">${ok ? "✔" : "!"} ${label}</span>`;
