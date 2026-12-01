@@ -627,12 +627,39 @@ async function pageNew(v, arg) {
   draw();
 }
 
+// 폴더에서 고른 파일 중 숨김·시스템 파일은 뺌
+const skipFile = (f) => /^\.|^(thumbs\.db|desktop\.ini)$/i.test(f.name) || f.size === 0;
+// 끌어다 놓은 폴더 안 파일을 모두 꺼냄 (하위 폴더 포함)
+async function dropFiles(dt) {
+  const ents = [...(dt.items || [])].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (!ents.some((e) => e.isDirectory)) return [...dt.files];
+  const out = [];
+  const walk = async (e) => {
+    if (e.isFile) { const f = await new Promise((ok, no) => e.file(ok, no)).catch(() => null); if (f) out.push(f); return; }
+    const rd = e.createReader(); let batch;
+    do { batch = await new Promise((ok) => rd.readEntries(ok, () => ok([]))); for (const c of batch) await walk(c); } while (batch.length && out.length < 2000);
+  };
+  for (const e of ents) await walk(e);
+  return out.filter((f) => !skipFile(f));
+}
 function setupDrop(drop, input, onFiles) {
-  drop.onclick = () => input.click();
-  input.onchange = () => input.files.length && onFiles([...input.files]);
+  drop.onclick = (e) => { if (!e.target.closest("[data-dir]")) input.click(); };
+  input.onchange = () => { const fs = [...input.files]; input.value = ""; fs.length && onFiles(fs); };
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", (e) => e.dataTransfer.files.length && onFiles([...e.dataTransfer.files]));
+  drop.addEventListener("drop", async (e) => { const fs = await dropFiles(e.dataTransfer); if (fs.length) onFiles(fs); else toast("올릴 파일이 없습니다.", "err"); });
+  // 폴더 선택 버튼 (drop 안의 [data-dir] 버튼 + webkitdirectory 입력칸)
+  const dirBtn = $("[data-dir]", drop.parentElement), dirIn = $("input[webkitdirectory]", drop.parentElement);
+  if (dirBtn && dirIn) {
+    dirBtn.onclick = (e) => { e.stopPropagation(); dirIn.click(); };
+    dirIn.onchange = async () => {
+      const all = [...dirIn.files]; dirIn.value = ""; const fs = all.filter((f) => !skipFile(f));
+      if (!fs.length) return toast("폴더에 올릴 파일이 없습니다.", "err");
+      const dir = (fs[0].webkitRelativePath || "").split("/")[0] || "폴더";
+      if (fs.length > 1 && !(await confirmBox(`'${dir}' 폴더의 파일 ${fs.length}개${all.length > fs.length ? ` (숨김·빈 파일 ${all.length - fs.length}개 제외)` : ""}를 이 장비에 올릴까요?\n로그가 아닌 파일은 '기타 파일'로 보관만 합니다.`, "올리기"))) return;
+      onFiles(fs);
+    };
+  }
 }
 
 // 단계 번호: 단계 이름이 바뀌는 곳마다 1, 2, 3… 같은 단계 안에서는 1-1, 1-2 … (순서를 옮기면 바로 다시 매김)
@@ -1288,8 +1315,20 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
   const done = { logs: [], perf: [] };
   const fdLogs = (fs, at, nt, force) => { const fd = new FormData(); fs.forEach((f) => fd.append("files[]", f)); fd.append("equipment_id", eid); if (at) fd.append("collected_at", at); if (nt) fd.append("note", nt); if (force) fd.append("force_dup", "1"); return fd; };
   // 올리고, 같은 내용이 이미 있으면 파일마다 어떻게 할지 고르게 함 (그대로 / 이번 점검으로 다시 쓰기 / 새로 따로 보관 / 빼기)
+  // 폴더째 올릴 때 서버 한도(한 번에 파일 20개·전송 크기)를 넘지 않게 나눠 보냄. 중복 확인은 끝난 뒤 한 번에
+  const postLogs = async (fs, at, nt, force) => {
+    const parts = []; let cur = [], sz = 0;
+    for (const f of fs) { if (cur.length && (cur.length >= 10 || sz + f.size > 8 * 1048576)) { parts.push(cur); cur = []; sz = 0; } cur.push(f); sz += f.size; }
+    if (cur.length) parts.push(cur);
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (parts.length > 1) box.innerHTML = row(`${fs.length}개 파일`, `로그 분석 중… ${i + 1}/${parts.length} 묶음`);
+      out.push(...await api(`customers/${cid}/logs`, { method: "POST", form: fdLogs(parts[i], at, nt, force) }));
+    }
+    return out;
+  };
   const sendLogs = async (fs, at, nt) => {
-    const up = await api(`customers/${cid}/logs`, { method: "POST", form: fdLogs(fs, at, nt) });
+    const up = await postLogs(fs, at, nt);
     for (const l of up) if (l.serial_check) await serialCheck(l, l.serial_check);
     const d = up.filter((l) => l.duplicate); if (!d.length) return up;
     const ch = await dupDecide(d.map((l) => ({ file: l.duplicate, past: l.past, info: `${l.original_name} · ${l.past ? "지난 점검" + (l.used_report?.no ? " · " + l.used_report.no : "") : "이번 점검"} · 수집 ${dt(l.collected_at)}` })));
@@ -1298,7 +1337,7 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
       if (ch[i] === "new") { const f = fs.find((x) => x.name === l.duplicate); if (f) again.push(f); }
       else if (ch[i] === "reuse") { await api(`logs/${l.id}/reuse`, { method: "POST" }); l.past = false; out.push(l); }
       else if (ch[i] === "keep") out.push(l); }
-    if (again.length) { const up2 = await api(`customers/${cid}/logs`, { method: "POST", form: fdLogs(again, at, nt, true) }); for (const l of up2) if (l.serial_check) await serialCheck(l, l.serial_check); out.push(...up2); toast(`${again.length}개 파일을 새로 따로 보관했습니다.`, "ok"); }
+    if (again.length) { const up2 = await postLogs(again, at, nt, true); for (const l of up2) if (l.serial_check) await serialCheck(l, l.serial_check); out.push(...up2); toast(`${again.length}개 파일을 새로 따로 보관했습니다.`, "ok"); }
     if (ch.includes("reuse")) toast("고른 지난 점검 로그를 이번 점검으로 다시 씁니다.", "ok");
     return out;
   };
@@ -1310,7 +1349,7 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
     done.logs.push(...up); if (!up.some((l) => !l.duplicate)) continue; toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
   }
   if (logs.length) {
-    box.innerHTML = row(logs.map((f) => f.name).join(", "), "로그 분석 중…");
+    box.innerHTML = row(logs.length > 3 ? `${logs[0].name} 외 ${logs.length - 1}개` : logs.map((f) => f.name).join(", "), "로그 분석 중…");
     const up = await sendLogs(logs, collectedAt, note); done.logs.push(...up);
     if (up.length && !up.some((l) => l.serial_check)) toastWarnings(up[0]);
     const nl = up.filter((l) => !l.duplicate && !l.etc).length, ne = up.filter((l) => !l.duplicate && l.etc).length;
@@ -1414,7 +1453,8 @@ async function pageLogs(v, cid) {
   ${up ? `<div class="grid g2 pair" style="margin-top:14px"><div class="card"><h3>📥 파일 올리기</h3>
       <div class="grid g2"><div><label class="f" for="lu-e">장비</label><select id="lu-e">${eqs.filter((e) => !e.disposed).map((e) => `<option value="${e.id}" ${e.id === luEq ? "selected" : ""}>${esc(e.name)}${e.model ? ` (${esc(e.model)})` : ""}</option>`).join("") || "<option value=''>장비 없음</option>"}</select></div>
         <div><label class="f" for="lu-at">수집 시점</label><input type="datetime-local" id="lu-at" value="${nowLocal()}"></div></div>
-      <div class="drop" id="lu-drop" style="margin-top:10px;padding:14px"><b>📥 로그 · AutoSupport(body.7z) · perf_archive.7z · 기타 파일(사진·문서 등)</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 로그가 아닌 파일은 '기타 파일'로 보관만 하고 분석에는 쓰지 않습니다</div><input type="file" multiple hidden></div><div id="lu-st"></div></div>
+      <div class="drop" id="lu-drop" style="margin-top:10px;padding:14px"><b>📥 로그 · AutoSupport(body.7z) · perf_archive.7z · 기타 파일(사진·문서 등)</b><div class="small muted">파일이나 <b>폴더</b>를 여기로 끌어다 놓거나 클릭 · 로그가 아닌 파일은 '기타 파일'로 보관만 하고 분석에는 쓰지 않습니다</div>
+        <button type="button" class="btn sm" data-dir style="margin-top:8px">📁 폴더 선택해서 올리기</button><input type="file" multiple hidden></div><input type="file" webkitdirectory directory multiple hidden aria-label="올릴 폴더"><div id="lu-st"></div></div>
     <div class="card wz-box"><h3>${I.folder} 오프라인 수집함</h3><div id="lu-box"></div>
       <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" id="lu-bf">📂 .mrsbox 파일 열기</button><input type="file" id="lu-bff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${cid}">오프라인 수집 화면</a></div><div id="lu-bst"></div></div></div>` : ""}
   <div class="card" style="margin-top:14px"><div class="row" style="gap:8px"><h3 style="margin:0">장비별 보관 현황</h3>${eqEd ? '<button class="btn sm right" id="add-eq">＋ 장비 추가</button>' : ""}</div>${eqs.length ? `<div style="overflow:auto;margin-top:10px"><table class="t mlist arch-eq"><thead><tr><th>장비</th><th>이번 점검 로그</th><th>보관 로그</th><th>최근 로그</th><th>성능 아카이브</th><th>관리 IP</th>${eqEd ? "<th></th>" : ""}</tr></thead><tbody>
