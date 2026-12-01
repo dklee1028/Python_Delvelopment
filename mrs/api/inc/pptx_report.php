@@ -151,18 +151,26 @@ function p_sign($s, $ctx, $y, $sw) {
         ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '고객확인', sign_cell(customer_signer($ctx))]];
     return k_table($s, M_(), $y, $sw - 2 * M_(), $rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.65)]);
 }
+/* 의견 글 한 문단이 상자 폭에서 차지하는 줄 수 (글자 폭을 재서) */
+function op_lines($ln, $wemu, $sz = 8.5) { return max(1, (int)ceil(text_pt($ln, $sz) * 1.04 / max(10, $wemu / 12700 - 6))); }
+/* 의견 글을 $cap 줄까지 앞부분과 나머지로 (문단 단위, 첫 문단은 항상 앞부분에) */
+function op_split($text, $cap, $wemu) {
+    $ps = explode("\n", (string)$text); $used = 0;
+    foreach ($ps as $i => $ln) { $n = op_lines($ln, $wemu); if ($i > 0 && $used + $n > $cap) return [implode("\n", array_slice($ps, 0, $i)), implode("\n", array_slice($ps, $i))]; $used += $n; }
+    return [(string)$text, ''];
+}
 function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의견 (Engineer's Opinion)", $final = true) {
     $W = $sw - 2 * M_();
     $y = k_section($s, M_(), $y, $W, $title);
     $st = $ctx['report']['overall_status'] ?: 'normal';
     $chars = (int)($W / cm(0.30));
-    $need = 0; foreach (explode("\n", $ctx['diagnosis']) as $ln) $need += max(1, (int)ceil(mb_strlen($ln) / $chars));
+    $need = 0; foreach (explode("\n", $ctx['diagnosis']) as $ln) $need += op_lines($ln, $W - cm(0.5));
     $avail = max(cm(2.0), $bottom - $y - cm(4.3));
-    $box = $bottom < cm(100) ? $avail : max(cm(3.0), cm(0.42) * $need + cm(0.5)); // 마지막 페이지에서는 남은 공간을 의견란으로 채움
+    $box = $bottom < cm(100) ? $avail : max(cm(1.2), cm(0.42) * $need + cm(0.5)); // 마지막 페이지에서는 남은 공간을 의견란으로 채움
     k_rect($s, M_(), $y, $W, $box, C_WHITE, C_LINE);
     k_rect($s, M_(), $y, cm(0.15), $box, STATUS_COLOR[$st]);
     $lines = (int)(($box - cm(0.3)) / cm(0.42));
-    k_text($s, M_() + cm(0.35), $y + cm(0.15), $W - cm(0.5), $box - cm(0.2), fit_lines($ctx['diagnosis'], $lines, $chars), 8.5, false, C_INK, 'l', 't', 1.1);
+    k_text($s, M_() + cm(0.35), $y + cm(0.15), $W - cm(0.5), $box - cm(0.2), $bottom < cm(100) ? fit_lines($ctx['diagnosis'], $lines, $chars) : $ctx['diagnosis'], 8.5, false, C_INK, 'l', 't', 1.1);
     $y += $box + cm(0.25);
     if (!$final) return $y;
     k_rect($s, M_(), $y, $W, cm(1.6), C_LIGHT);
@@ -411,9 +419,17 @@ function build_inspection($ctx, $path) {
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); });
         $op = "엔지니어 진단 의견 (Engineer's Opinion)";
-        $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw, $op) { return p_opinion($s, $ctx, $y, $sw, cm(200), $op, false); });
-        if ($F['y'] + min($need, cm(6.0)) > $F['bottom']) flow_new($F);
-        $F['y'] = p_opinion($F['s'], $ctx, $F['y'], $sw, cm(200), $op, false);
+        // 진단 의견이 이 장에 다 안 들어가면 문단 단위로 다음 장에 이어서 (바닥글과 겹치지 않게)
+        $text = (string)$ctx['diagnosis']; $tw = $sw - 2 * M_() - cm(0.5); $first = true;
+        while (true) {
+            if ($F['bottom'] - $F['y'] < cm(4.0)) flow_new($F);
+            $cap = (int)floor(($F['bottom'] - $F['y'] - cm(0.95) - cm(0.75)) / cm(0.42));
+            [$part, $rest] = op_split($text, $cap, $tw);
+            $c = $ctx; $c['diagnosis'] = $part;
+            $F['y'] = p_opinion($F['s'], $c, $F['y'], $sw, cm(200), $first ? $op : $op . ' (계속)', false);
+            if ($rest === '') break;
+            flow_new($F); $text = $rest; $first = false;
+        }
     } else {
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw, $variant === 'fleet');
         if ($variant === 'multi') {
