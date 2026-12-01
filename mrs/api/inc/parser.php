@@ -165,10 +165,12 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 8;
+const PARSE_V = 9;
+/* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
+function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
-   - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0 에 할당된 디스크 = OS, 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
+   - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0·root_aggr(루트 애그리거트) 에 할당된 디스크 = OS (root_aggr 은 OS — 이동구 2026-12-01), 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
    - ADP (SAS·NL-SAS, P1·P2): P1·P2 로 표시된 디스크 = 데이터 (물리 디스크 단위로 셈), spare 로 표시된 디스크 = Hot Spare
    - ADP (SSD·NVMe, P1·P2·P3): P1·P2·P3 로 표시된 디스크 = 데이터, spare = Hot Spare
    ADP 는 OS 가 데이터 디스크의 파티션에 함께 있어 OS 디스크 개수를 따로 두지 않습니다(null). HA 상대 노드(partner) 디스크는 셈하지 않습니다. */
@@ -260,7 +262,7 @@ function disk_layout_one($txt) {
     $osAggrs = []; $os = null; $data = count($inAgg);
     if (!$adp) {
         $os = 0; $osDisks = [];
-        foreach ($agg as $a => $ds2) if (preg_match('/^aggr0/i', $a)) { $osAggrs[] = $a; $osDisks += $ds2; }
+        foreach ($agg as $a => $ds2) if (is_os_aggr_name($a)) { $osAggrs[] = $a; $osDisks += $ds2; }
         $os = count($osDisks); $data = count(array_diff_key($inAgg, $osDisks));
     }
     $own = $inAgg + $spare + $broken + $unas;

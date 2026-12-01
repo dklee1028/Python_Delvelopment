@@ -1270,7 +1270,7 @@ function report_apply($rid, $in, $isNew) {
     if ($tid && !one("SELECT id FROM mrs_report_template WHERE id=?", [$tid])) fail('양식을 찾을 수 없습니다.');
     $sub = s($in['work_subtype'] ?? '', 30); $plan = (array)($in['plan'] ?? []);
     if ($type === 'workplan') {
-        $sub = $sub ?: 'etc'; $ds = default_steps();
+        $sub = isset(WORK_SUBTYPES[$sub]) ? $sub : 'etc'; $ds = default_steps(); // 모르는 종류는 기타 작업으로
         if (empty($plan['steps'])) $plan['steps'] = $ds[$sub] ?? $ds['etc'];
         if (!isset($plan['rollback'])) $plan['rollback'] = DEFAULT_ROLLBACK[$sub] ?? '';
         if (!isset($plan['location'])) $plan['location'] = $cust['site'] ?: $cust['address'];

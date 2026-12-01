@@ -41,6 +41,10 @@ t('OS 3 (aggr0)', $L['os'] ?? null, 3);
 t('데이터 8', $L['data'] ?? null, 8);
 t('Hot Spare 1', $L['spare'] ?? null, 1);
 
+t('root_aggr 도 OS 애그리거트 (사용자 확인 2026-12-01)', is_os_aggr_name('root_aggr'), true);
+t('aggr0_노드 는 OS', is_os_aggr_name('aggr0_FAS2720_Main_01'), true);
+t('aggr1 은 데이터', is_os_aggr_name('aggr1'), false);
+
 echo "[4] 점검 판정: 표 열·-instance 필드 기준 (무관한 false/unknown 은 이상 아님)\n";
 $p = "c::*> cluster show\nNode                 Health  Eligibility   Epsilon\n-------------------- ------- ------------  ------------\nc-01      true    true          false\nc-02      true    true          false\n2 entries were displayed.\n\n";
 $r = cdot_eval($p); t('Epsilon=false 는 정상', $r['cluster']['status'] ?? null, 'normal');
