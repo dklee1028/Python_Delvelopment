@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS mrs_equipment (id INT AUTO_INCREMENT PRIMARY KEY, cus
 
 CREATE TABLE IF NOT EXISTS mrs_log_file (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed MEDIUMTEXT, note VARCHAR(500), uploaded_by INT,
-        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), kind VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), kind VARCHAR(10), collected_src VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_perf_archive (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, equipment_id INT NOT NULL, original_name VARCHAR(300), stored_path VARCHAR(600),
         size_bytes BIGINT NOT NULL DEFAULT 0, received_bytes BIGINT NOT NULL DEFAULT 0, upload_token VARCHAR(64), status VARCHAR(20) NOT NULL DEFAULT 'uploading',
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_template (id INT AUTO_INCREMENT PRIMARY KE
         stored_path VARCHAR(600), original_name VARCHAR(300), description TEXT, placeholders TEXT, is_active INT NOT NULL DEFAULT 1, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report (id INT AUTO_INCREMENT PRIMARY KEY, report_no VARCHAR(40) NOT NULL UNIQUE, customer_id INT NOT NULL, report_type VARCHAR(30), work_subtype VARCHAR(30),
-        template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), service_codes TEXT,
+        template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), inspection_src VARCHAR(10), service_codes TEXT,
         analysis MEDIUMTEXT, plan MEDIUMTEXT, ai_advice TEXT, ai_model VARCHAR(60), ai_generated_at VARCHAR(19), diagnosis TEXT, diagnosis_reviewed INT NOT NULL DEFAULT 0,
         visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), form_id INT, ai_chat TEXT, form_extra TEXT, created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
         created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS mrs_report (id INT AUTO_INCREMENT PRIMARY KEY, report
 CREATE TABLE IF NOT EXISTS mrs_report_equipment (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_log (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, log_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mrs_report_log_used (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, log_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_file (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -104,6 +105,8 @@ CREATE INDEX ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, 
 CREATE UNIQUE INDEX ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id);
 
 CREATE UNIQUE INDEX ux_mrs_rep_log ON mrs_report_log (report_id, log_id);
+CREATE UNIQUE INDEX ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id);
+CREATE INDEX ix_mrs_rep_lused_l ON mrs_report_log_used (log_id);
 
 CREATE INDEX ix_mrs_rfile_r ON mrs_report_file (report_id);
 

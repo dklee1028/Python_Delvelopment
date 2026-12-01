@@ -32,8 +32,9 @@ function p_customer($s, $ctx, $y, $sw) {
     $W = $sw - 2 * M_();
     $y = k_section($s, M_(), $y, $W, '고객 정보 (Customer Info)');
     $c = $ctx['customer'];
-    $rows = [['Customer', $c['name'], 'Date', $ctx['report']['date']],
-        ['Location', clip($c['site'] ?: $c['address'], 40), 'Contact', clip(implode(' / ', array_filter([$c['contact_name'], $c['contact_phone']])), 32)]];
+    $rows = [['Customer', $c['name'], '점검일', $ctx['report']['date']],
+        ['Location', clip($c['site'] ?: $c['address'], 40), '보고서 생성일', $ctx['report']['made']],
+        ['Contact', ['v' => clip(implode(' / ', array_filter([$c['contact_name'], $c['contact_phone']])), 60), 'span' => 3]]];
     if ($ctx['report']['service_codes']) {
         $codes = implode('  ', array_map(function ($x) use ($ctx) { return (in_array($x, $ctx['report']['service_codes'], true) ? '■ ' : '□ ') . $x; }, SERVICE_CODES));
         $rows[] = ['Service', ['v' => $codes, 'span' => 3]];

@@ -29,6 +29,12 @@ function consume_logs($r) {
     q("UPDATE mrs_perf_archive SET used_report_id=? WHERE used_report_id IS NULL AND customer_id=? AND id NOT IN ($kp)", [(int)$r['id'], (int)$r['customer_id']]);
 }
 /* 연결된 로그를 장비별로 병합·분석하여 analysis 에 저장 */
+/* 점검일 = 이 보고서에 실제로 쓴 로그의 수집 일자 (파일 내용이나 엔지니어가 넣은 수집 일시, 여러 개면 가장 늦은 날).
+   수집 일자를 확인한 로그가 없으면 비워 둡니다 (업로드 날짜·오늘 날짜로 채우지 않음) */
+function report_date_from_logs($rid) {
+    $d = (string)val("SELECT MAX(l.collected_at) FROM mrs_report_log_used u JOIN mrs_log_file l ON l.id=u.log_id WHERE u.report_id=? AND l.collected_src IS NOT NULL AND l.collected_src<>''", [$rid]);
+    upd('mrs_report', ['inspection_date' => $d !== '' ? substr($d, 0, 10) : '', 'inspection_src' => $d !== '' ? 'log' : ''], $rid);
+}
 function run_analysis($r, $keepAuto = true) {
     $links = report_eq_links($r['id']); $lids = report_log_ids($r['id']);
     $logs = $lids ? all('SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE id IN (' . implode(',', $lids) . ') ORDER BY collected_at') : [];
@@ -71,6 +77,8 @@ function run_analysis($r, $keepAuto = true) {
     }
     $st = $per ? overall_status($per) : 'normal';
     upd('mrs_report', ['analysis' => je($out), 'overall_status' => $st, 'updated_at' => now()], $r['id']);
+    report_used_logs_sync((int)$r['id'], $out); // 보관함 '보고서 사용' 칸: 이 보고서에 실제로 쓴 로그
+    if ($r['report_type'] !== 'workplan' && ($r['inspection_src'] ?? '') !== 'input') report_date_from_logs((int)$r['id']);
     return $out;
 }
 
@@ -161,7 +169,8 @@ function build_context($r) {
     if (!empty($plan['steps'])) $plan['steps'] = number_steps($plan['steps']);
     return [
         'report' => ['id' => (int)$r['id'], 'no' => report_no_disp($r), 'type' => $r['report_type'], 'type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'],
-            'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['inspection_date'] ?: today(),
+            'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['report_type'] === 'workplan' ? ($r['inspection_date'] ?: today()) : (string)$r['inspection_date'],
+            'made' => substr((string)($r['created_at'] ?: now()), 0, 10), // 보고서 생성일 (점검일과 따로)
             'variant' => $r['variant'], 'variant_label' => '', // 1대용·2~3대용·4대 이상용 같은 구분은 보고서에 표시하지 않음
             'overall_status' => $st, 'overall_label' => $judged ? (STATUS_LONG[$st] ?? '') : '판정 불가 (로그 없음)', 'judged' => $judged,
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
@@ -186,7 +195,7 @@ function generate_files($r, $final) {
     $dir = report_dir($r['report_no']);
     foreach (all("SELECT * FROM mrs_report_file WHERE report_id=?", [$r['id']]) as $f) @unlink(data_dir() . '/' . $f['stored_path']);
     q("DELETE FROM mrs_report_file WHERE report_id=?", [$r['id']]);
-    $date = str_replace('-', '', $ctx['report']['date']);
+    $date = str_replace('-', '', $ctx['report']['date'] ?: $ctx['report']['made']); // 점검일을 확인 못 했으면 파일 이름은 생성일로
     $wp = $r['report_type'] === 'workplan';
     $rev = (int)($r['revision'] ?? 0);
     $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'])) . ($rev ? "_정정{$rev}" : '') . ($final ? '' : '_검토본');

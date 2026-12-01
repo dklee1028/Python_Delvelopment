@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '18';
+const SCHEMA_V = '20';
 
 function cfg() {
     static $c = false;
@@ -89,7 +89,7 @@ function schema_sql($driver) {
         disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_log_file (id $pk, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed $T, note VARCHAR(500), uploaded_by INT,
-        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), kind VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), kind VARCHAR(10), collected_src VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 성능 아카이브(perf_archive.7z): 원본은 보관 기한(기본 90일)이 지나면 자동 삭제, 분석 요약은 남김
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_perf_archive (id $pk, customer_id INT NOT NULL, equipment_id INT NOT NULL, original_name VARCHAR(300), stored_path VARCHAR(600),
         size_bytes BIGINT NOT NULL DEFAULT 0, received_bytes BIGINT NOT NULL DEFAULT 0, upload_token VARCHAR(64), status VARCHAR(20) NOT NULL DEFAULT 'uploading',
@@ -100,12 +100,13 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_template (id $pk, name VARCHAR(200) NOT NULL, report_type VARCHAR(30), customer_id INT, file_format VARCHAR(10),
         stored_path VARCHAR(600), original_name VARCHAR(300), description TEXT, placeholders TEXT, is_active INT NOT NULL DEFAULT 1, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report (id $pk, report_no VARCHAR(40) NOT NULL UNIQUE, customer_id INT NOT NULL, report_type VARCHAR(30), work_subtype VARCHAR(30),
-        template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), service_codes TEXT,
+        template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), inspection_src VARCHAR(10), service_codes TEXT,
         analysis $T, plan $T, ai_advice TEXT, ai_model VARCHAR(60), ai_generated_at VARCHAR(19), diagnosis TEXT, diagnosis_reviewed INT NOT NULL DEFAULT 0,
         visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), form_id INT, ai_chat TEXT, form_extra TEXT, created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
         created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_equipment (id $pk, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1)$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log_used (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end"; // 보고서 분석에 실제로 쓴 로그 (직접 고른 것 + 자동으로 고른 것)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_file (id $pk, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_mail_log (id $pk, report_id INT NOT NULL, recipients TEXT, cc TEXT, subject VARCHAR(300), status VARCHAR(20), error TEXT,
@@ -140,7 +141,7 @@ function schema_sql($driver) {
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
-        'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)',
+        'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
         'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
@@ -166,6 +167,10 @@ function install_schema($pdo, $driver) {
     //          계약 종료 (mrs_customer.contract_ended_at, contract_end_note, raw_purged_at)
     $add = ['mrs_equipment' => ['disposed_at' => 'VARCHAR(19)', 'dispose_note' => 'VARCHAR(500)', 'exclude_vols' => 'VARCHAR(500)', 'mgmt_host' => 'VARCHAR(200)', 'access_info' => 'TEXT'], 'mrs_log_file' => ['status' => 'VARCHAR(20)', 'n_crit' => 'INT', 'n_warn' => 'INT', 'used_report_id' => 'INT', 'used_at' => 'VARCHAR(19)', 'kind' => 'VARCHAR(10)'], 'mrs_perf_archive' => ['used_report_id' => 'INT'],
         'mrs_user' => ['leader_id' => 'INT', 'dept_id' => 'INT', 'pw_due_at' => 'VARCHAR(19)', 'sign_file' => 'VARCHAR(120)'], 'mrs_report' => ['include_perf' => 'INT NOT NULL DEFAULT 1', 'revision' => 'INT NOT NULL DEFAULT 0', 'revision_note' => 'TEXT', 'approved_by' => 'INT', 'approved_at' => 'VARCHAR(19)', 'approval_reminded_at' => 'VARCHAR(19)', 'form_id' => 'INT', 'ai_chat' => 'TEXT', 'form_extra' => 'TEXT'], 'mrs_customer' => ['ai_off' => 'INT NOT NULL DEFAULT 0', 'inspect_cycle' => 'INT NOT NULL DEFAULT 0', 'contract_ended_at' => 'VARCHAR(19)', 'contract_end_note' => 'VARCHAR(500)', 'raw_purged_at' => 'VARCHAR(19)']];
+    // v19 → v20: 로그 수집 일시의 근거 (mrs_log_file.collected_src: putty·date·asup = 파일 내용, input = 엔지니어 입력, 빈칸 = 확인 안 됨),
+    //            보고서 점검일의 근거 (mrs_report.inspection_src: log = 로그 수집일자, input = 엔지니어 입력, 빈칸 = 확인 안 됨)
+    $add['mrs_log_file']['collected_src'] = 'VARCHAR(10)'; $add['mrs_report']['inspection_src'] = 'VARCHAR(10)';
+    $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
     foreach ($add as $tb => $cols) {
         if (!has_table($tb)) continue;
         $have = table_columns($tb);
@@ -186,6 +191,21 @@ function install_schema($pdo, $driver) {
         }
     }
     if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록
+    // v19 → v20: 이미 올린 로그는 보관 파일 내용에서 수집 일시를 다시 읽음 (30MB 이하, 처음 접속 때 최대 25초). 못 읽은 것은 업로드 때 입력한 값(input)으로 둠
+    if ($v20 && function_exists('log_time_detect') && function_exists('extract_text')) {
+        $t0 = microtime(true);
+        foreach (all("SELECT id, original_name, stored_path, size_bytes FROM mrs_log_file WHERE kind IS NULL AND stored_path<>'' ORDER BY id DESC") as $l) {
+            if (microtime(true) - $t0 > 25) break;
+            $f = data_dir() . '/' . $l['stored_path']; if ((int)$l['size_bytes'] > 30 * 1048576 || !is_file($f)) continue;
+            $lt = log_time_detect(extract_text($l['original_name'], (string)file_get_contents($f)));
+            if ($lt) q("UPDATE mrs_log_file SET collected_at=?, collected_src=? WHERE id=?", [$lt['at'], $lt['src'], $l['id']]);
+        }
+    }
+    if ($v20) { q("UPDATE mrs_log_file SET collected_src='input' WHERE collected_src IS NULL"); if (has_table('mrs_report')) q("UPDATE mrs_report SET inspection_src='input' WHERE inspection_src IS NULL"); }
+    // v18 → v19: 보고서에 실제로 쓴 로그 (mrs_report_log_used). 이미 만든 보고서는 분석 결과(analysis 의 장비별 log_ids)로 한 번 채움
+    if ((int)get_setting('schema_v', '0') < 19 && has_table('mrs_report') && !val("SELECT COUNT(*) FROM mrs_report_log_used")) {
+        foreach (all("SELECT id FROM mrs_report") as $rr) report_used_logs_sync((int)$rr['id'], jd((string)val("SELECT analysis FROM mrs_report WHERE id=?", [$rr['id']]), []));
+    }
     // v17 → v18: NetApp 부품 기준 자료 표 (mrs_part_disk·disk_model·adapter·shelf) + 기준 자료 넣기
     if (function_exists('parts_ready')) parts_ready();
     set_setting('schema_v', SCHEMA_V);
@@ -296,4 +316,20 @@ function protect_dir($d) {
     if (!is_dir($d)) @mkdir($d, 0755, true);
     if (!is_file("$d/.htaccess")) @file_put_contents("$d/.htaccess", "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n  Order allow,deny\n  Deny from all\n</IfModule>\n");
     if (!is_file("$d/index.html")) @file_put_contents("$d/index.html", '');
+}
+
+/* 보고서 분석에 실제로 쓴 로그를 mrs_report_log_used 에 맞춰 둠 ($analysis = 장비별 분석 결과, 각 항목의 log_ids) */
+function report_used_logs_sync($rid, $analysis) {
+    $ids = [];
+    foreach ((array)$analysis as $x) foreach ((array)($x['log_ids'] ?? []) as $l) if ((int)$l > 0) $ids[(int)$l] = true;
+    q("DELETE FROM mrs_report_log_used WHERE report_id=?", [$rid]);
+    foreach (array_keys($ids) as $l) ins('mrs_report_log_used', ['report_id' => (int)$rid, 'log_id' => $l]);
+}
+/* 로그별로 실제로 쓴 보고서 목록 [log_id => [{id, no, date}...]] */
+function log_used_in($ids) {
+    $ids = array_values(array_filter(array_map('intval', (array)$ids))); if (!$ids) return [];
+    $m = [];
+    foreach (all("SELECT u.log_id, r.id, r.report_no, r.inspection_date FROM mrs_report_log_used u JOIN mrs_report r ON r.id=u.report_id WHERE u.log_id IN (" . implode(',', $ids) . ") ORDER BY r.inspection_date, r.id") as $r)
+        $m[(int)$r['log_id']][] = ['id' => (int)$r['id'], 'no' => $r['report_no'], 'date' => substr((string)$r['inspection_date'], 0, 10)];
+    return $m;
 }
