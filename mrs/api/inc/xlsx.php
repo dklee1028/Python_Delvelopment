@@ -190,11 +190,10 @@ function x_summary($x, $ctx) {
     $r = x_section($x, $ws, $r, '장애 및 진단 의견 (엔지니어 검토 완료)');
     x_note($x, $ws, $r, $ctx['diagnosis']);
 }
-/* 마지막 시트: 엔지니어 최종 Comment + 점검자·고객 서명 */
-function x_final($x, $ctx) {
-    $ws = $x->sheet('점검 확인');
-    $r = x_title($x, $ws, '점검 완료 확인', "{$ctx['report']['type_label']} · No. {$ctx['report']['no']} · {$ctx['report']['date']}");
-    $ws->widths = [1 => 16, 20, 18, 24, 14, 14, 12, 12];
+/* 마지막 장비 시트 맨 아래: 엔지니어 최종 Comment + 점검자·고객 서명 (장비 시트가 없으면 요약 뒤 새 시트) */
+function x_final($x, $ctx, $ws = null, $r = 0) {
+    if (!$ws) { $ws = $x->sheet('점검 확인'); $r = x_title($x, $ws, '점검 완료 확인', "{$ctx['report']['type_label']} · No. {$ctx['report']['no']} · {$ctx['report']['date']}"); $ws->widths = [1 => 16, 20, 18, 24, 14, 14, 12, 12]; }
+    else $r += 1;
     $r = x_section($x, $ws, $r, '엔지니어 최종 Comment');
     $r = x_note($x, $ws, $r, $ctx['final_comment'], C_LIGHT);
     $r = x_section($x, $ws, $r, '점검자 확인 및 서명');
@@ -247,12 +246,13 @@ function x_system($x, $ctx, $e) {
         $r = x_table($x, $ws, $r, $rows, ['tint' => function ($j, $v) { return $j === 0 ? (in_array($v, ['EMERGENCY', 'ALERT'], true) ? C_RED : C_AMBER) : null; }]);
     }
     if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) {
-        $r = x_section($x, $ws, $r, '점검 항목 결과 (로그에 결과가 있는 명령어)');
-        $rows = [['구분', '항목', '명령어', '확인 포인트', '결과', '확인 내용']];
-        foreach ($e['cmd_checks'] as $c) $rows[] = [$c['kind'] === 'detail' ? '상세' : '평시', $c['group'], $c['cmd'], $c['point'], STATUS_TEXT[$c['status']] ?? '', $c['summary']];
-        $r = x_table($x, $ws, $r, $rows, ['status_col' => 4]);
+        $r = x_section($x, $ws, $r, '점검 항목 결과');
+        $rows = [['항목', '명령어', '확인 포인트', '결과', '확인 내용']];
+        foreach ($e['cmd_checks'] as $c) $rows[] = [$c['group'], $c['cmd'], $c['point'], STATUS_TEXT[$c['status']] ?? '', $c['summary']];
+        $r = x_table($x, $ws, $r, $rows, ['status_col' => 3]);
     }
-    if (!empty($e['parsed']['files'])) $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY]));
+    if (!empty($e['parsed']['files'])) { $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
+    return [$ws, $r];
 }
 function x_service($x, $ctx) {
     if (empty($ctx['report']['service'])) return;
@@ -320,17 +320,18 @@ function x_workplan($x, $ctx) {
 }
 function build_xlsx($ctx, $path) {
     $x = new Xlsx(); $x->title = $ctx['report']['title'];
-    // 구성: 종합(요약·작업·서비스·육안) → 장비마다 자기 시트(+ 성능) → 마지막 시트에 최종 Comment·서명
+    // 구성: 종합(요약·작업·서비스·육안) → 장비마다 자기 시트(+ 성능) → 마지막 장비 시트 맨 아래에 최종 Comment·서명
     x_summary($x, $ctx);
     if ($ctx['report']['type'] === 'workplan') x_workplan($x, $ctx);
     x_service($x, $ctx);
     $SEC = $ctx['report']['sections'] ?? service_sections([]);
     if ($SEC['visual'] ?? false) x_visual($x, $ctx);
+    $last = [null, 0];
     foreach ($ctx['equipments'] as $e) {
-        if (($SEC['system'] ?? false) || ($SEC['checks'] ?? false)) x_system($x, $ctx, $e);
+        if (($SEC['system'] ?? false) || ($SEC['checks'] ?? false)) $last = x_system($x, $ctx, $e);
         x_perf($x, $ctx, $e);
     }
-    x_final($x, $ctx);
+    x_final($x, $ctx, $last[0], $last[1]); // 마지막 장비 시트 맨 아래
     $x->save($path);
 }
 /* 엑셀 '조치 방법' 칸: 단계 + 참고 문서 URL */

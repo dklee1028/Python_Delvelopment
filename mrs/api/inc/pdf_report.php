@@ -201,15 +201,15 @@ function build_pdf_inspection($ctx, $path) {
             $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]);
         }
         if (!empty($S['checks']) && !empty($e['cmd_checks'])) {
-            $F->section($r['type'] === 'special' ? '점검 항목 결과 (평시 + 상세 · 로그에 있는 명령어)' : '점검 항목 결과 (평시 · 로그에 있는 명령어)');
+            $F->section('점검 항목 결과');
             $rows = [['구분', '항목', '명령어', '결과', '확인 내용']]; $last = '';
-            foreach ($e['cmd_checks'] as $c) { $rows[] = [($c['kind'] === 'detail' ? '상세 · ' : '') . ($c['group'] !== $last ? $c['group'] : ''), $c['point'], $c['cmd'], STATUS_TEXT[$c['status']] ?? '', $c['summary']]; $last = $c['group']; }
+            foreach ($e['cmd_checks'] as $c) { $rows[] = [($c['group'] !== $last ? $c['group'] : ''), $c['point'], $c['cmd'], STATUS_TEXT[$c['status']] ?? '', $c['summary']]; $last = $c['group']; }
             $F->table($rows, ['col_w' => [1.1, 2.0, 2.4, 0.8, 3.2], 'size' => 6.8, 'status_col' => 3, 'align' => ['l', 'l', 'l', 'c', 'l']]);
         }
         if (!empty($S['util']) && !empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 12); if ($un || $ui) { $F->section('시스템 사용률 (CPU · 디스크 · 네트워크)'); if ($un) $F->table($un, ['size' => 7.5, 'col_w' => [1.2, 1.4, 1.4, 1.8, 0.8]]); if ($ui) $F->table($ui, ['size' => 7.5, 'col_w' => [1.2, 1.4, 0.8, 1.0, 1.0, 0.8, 0.8]]); } }
     }
-    // 마지막 페이지: 최종 Comment + 점검자·고객 서명
-    $F->page();
+    // 마지막 장비 내용 바로 아래에 최종 Comment + 점검자·고객 서명 (자리가 모자라면 다음 페이지로)
+    $F->gap(6); $F->need(200);
     $F->section('엔지니어 최종 Comment'); $F->para($ctx['final_comment'], 9, C_INK, ['fill' => C_LIGHT]);
     $F->section('점검자 확인 및 서명'); $F->sign(); $F->footers();
     file_put_contents($path, $F->pdf->output());

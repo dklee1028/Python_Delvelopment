@@ -157,7 +157,7 @@ function build_context($r) {
     return [
         'report' => ['id' => (int)$r['id'], 'no' => report_no_disp($r), 'type' => $r['report_type'], 'type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'],
             'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['inspection_date'] ?: today(),
-            'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '', 'overall_status' => $st, 'overall_label' => STATUS_LONG[$st] ?? '',
+            'variant' => $r['variant'], 'variant_label' => '', // 1대용·2~3대용·4대 이상용 같은 구분은 보고서에 표시하지 않음 'overall_status' => $st, 'overall_label' => STATUS_LONG[$st] ?? '',
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
             'service' => service_rows(jd($r['service_codes'], []), (array)(jd($r['plan'], [])['service'] ?? []))],
         // 연락처는 회사 대표번호가 아니라 보고서 담당 엔지니어(사용자 등록 정보)의 연락처를 사용합니다.
@@ -183,7 +183,7 @@ function generate_files($r, $final) {
     $date = str_replace('-', '', $ctx['report']['date']);
     $wp = $r['report_type'] === 'workplan';
     $rev = (int)($r['revision'] ?? 0);
-    $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'] . '_' . $ctx['report']['variant_label'])) . ($rev ? "_정정{$rev}" : '') . ($final ? '' : '_검토본');
+    $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'])) . ($rev ? "_정정{$rev}" : '') . ($final ? '' : '_검토본');
     $made = []; $warn = [];
     build_pptx($ctx, "$dir/$stem.pptx"); $made[] = ['pptx', 'standard', "$stem.pptx"];
     build_xlsx($ctx, "$dir/$stem.xlsx"); $made[] = ['xlsx', 'standard', "$stem.xlsx"];

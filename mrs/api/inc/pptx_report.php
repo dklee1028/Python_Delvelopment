@@ -119,15 +119,15 @@ function p_cmd_checks($s, $ctx, $y, $sw, $from = 0, $lim = 99) {
     $base = cmd_check_base($eqs);
     $items = array_slice($base, $from, $lim);
     $sp = $ctx['report']['type'] === 'special';
-    $y = k_section($s, $m, $y, $W, $from ? '상세 점검 항목 결과 (특별점검 추가 항목)' : ($sp ? '평시 점검 항목 결과 (특별점검 = 평시 + 상세)' : '평시 점검 항목 결과 (정기점검)'));
+    $y = k_section($s, $m, $y, $W, $from ? '점검 항목 결과 (계속)' : '점검 항목 결과');
     if ($n === 1) {
         $rows = [['구분', '항목', '명령어', '결과', '확인 내용']]; $last = '';
-        foreach ($items as $c) { $rows[] = [($c['kind'] === 'detail' ? '상세 · ' : '') . ($c['group'] !== $last ? $c['group'] : ''), clip($c['point'], 30), clip($c['cmd'], 34), STATUS_TEXT[$c['status']] ?? '미수집', clip($c['summary'], 46)]; $last = $c['group']; }
+        foreach ($items as $c) { $rows[] = [($c['group'] !== $last ? $c['group'] : ''), clip($c['point'], 30), clip($c['cmd'], 34), STATUS_TEXT[$c['status']] ?? '미수집', clip($c['summary'], 46)]; $last = $c['group']; }
         return k_table($s, $m, $y, $W, $rows, ['col_w' => [1.3, 2.2, 2.4, 0.8, 3.1], 'size' => 6.5, 'row_h' => cm(0.4), 'status_col' => 3, 'align' => ['l', 'l', 'l', 'c', 'l']]) + cm(0.3);
     }
     $rows = [array_merge(['구분', '항목 (명령어)'], array_map(function ($e) { return '#' . $e['seq']; }, $eqs), ['확인 포인트'])]; $last = '';
     foreach ($items as $i => $c) {
-        $r = [($c['kind'] === 'detail' ? '상세·' : '') . ($c['group'] !== $last ? $c['group'] : ''), clip($c['cmd'], 36)]; $last = $c['group'];
+        $r = [($c['group'] !== $last ? $c['group'] : ''), clip($c['cmd'], 36)]; $last = $c['group'];
         foreach ($eqs as $e) { $x = null; foreach ($e['cmd_checks'] as $cc) if ($cc['id'] === $c['id']) { $x = $cc; break; } $r[] = CK_MARK[$x['status'] ?? 'missing']; }
         $r[] = clip($c['point'], 34); $rows[] = $r;
     }
@@ -318,7 +318,7 @@ function p_disks($s, $ctx, $e, $y, $sw) {
     }
     return $y;
 }
-/* 마지막 장: 엔지니어 최종 Comment + 점검자·고객 서명 */
+/* 마지막 장비 내용 아래: 엔지니어 최종 Comment + 점검자·고객 서명 */
 function p_final($s, $ctx, $y, $sw) {
     $m = M_(); $W = $sw - 2 * $m; $chars = (int)($W / cm(0.30));
     $y = k_section($s, $m, $y, $W, '엔지니어 최종 Comment');
@@ -432,9 +432,8 @@ function build_inspection($ctx, $path) {
         if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
         if (($SEC['checks'] ?? false)) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
     }
-    // 3) 마지막 장: 최종 Comment + 서명
-    $F['title'] = '점검 완료 확인'; flow_new($F);
-    p_final($F['s'], $ctx, $F['y'], $sw);
+    // 3) 마지막 장비 내용 바로 아래에 최종 Comment + 서명 (자리가 모자라면 다음 장으로 이어짐)
+    flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_final($s, $ctx, $y + cm(0.2), $sw); });
     foreach ($F['pages'] as $i => $p) k_footer($p, $sw, $sh, $ctx['company'], $i + 1, count($F['pages']));
     $prs->save($path);
 }
