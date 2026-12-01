@@ -119,41 +119,29 @@ function parts_for_findings($f, $p, $disks) {
     unset($x);
     return $f;
 }
-/* 디스크 구성 한 줄 (보고서 장비 표의 'Disk' 칸). 로그에서 확인한 값만, 없으면 '' */
+/* 디스크 구성 한 줄 (보고서 장비 표의 'Disk' 칸). 로그에서 센 값만 */
 function disk_layout_text($L) {
     if (!$L || empty($L['total'])) return '';
-    $s = "전체 {$L['total']}개";
     $bits = [];
-    if ($L['os'] !== null) $bits[] = "OS(루트) {$L['os']}"; if ($L['data'] !== null) $bits[] = "데이터 {$L['data']}";
-    if ($L['os'] === null && !empty($L['aggr_disks'])) $bits[] = "애그리거트 {$L['aggr_disks']}";
-    if (!empty($L['shared'])) $bits[] = "파티션 공유 {$L['shared']}";
-    $bits[] = "Hot Spare {$L['spare']}";
+    if ($L['os'] !== null) $bits[] = "OS {$L['os']}";
+    $bits[] = "데이터 {$L['data']}"; $bits[] = "Hot Spare {$L['spare']}";
     if (!empty($L['broken'])) $bits[] = "고장 {$L['broken']}";
-    if (!empty($L['unassigned'])) $bits[] = "미할당 {$L['unassigned']}";
-    return $s . ' (' . implode(' · ', $bits) . ')';
+    return "전체 {$L['total']}개 (" . implode(' · ', $bits) . ')' . (!empty($L['adp']) ? ' · ADP' : '');
 }
-
-/* 보고서 표 재료 (PDF·엑셀·PPT 공통): 디스크 구성 + 디스크 부품 정보만. 값이 없으면 빈칸 */
+/* 보고서 표 재료 (PDF·엑셀·PPT 공통): 디스크 구성 한 표 (개수 + 파트넘버·용량). 값이 없으면 빈칸 */
 function disk_report_rows($e) {
-    $L = $e['disk_layout'] ?? null; $P = (array)($e['parts'] ?? []); $o = ['layout' => null, 'aggrs' => '', 'note' => '', 'disks' => null];
-    if ($L && !empty($L['total'])) {
-        $n = function ($v) { return $v === null ? '' : (string)$v; };
-        $o['layout'] = [['전체 디스크', 'OS(루트)', '데이터', 'Hot Spare', '고장', '파티션 공유', '미할당'],
-            [(string)$L['total'], $n($L['os']), $n($L['data']), (string)$L['spare'], (string)$L['broken'], (string)$L['shared'], (string)$L['unassigned']]];
-        $o['aggrs'] = implode(', ', array_map(function ($k, $v) use ($L) { return $k . ' ' . $v . '개' . (in_array($k, (array)$L['root_aggrs'], true) ? '(루트)' : ''); }, array_keys((array)$L['aggrs']), (array)$L['aggrs']));
-        $src = $L['source'] === 'disk show' ? 'storage disk show' : 'RAID 구성표(sysconfig -r / aggr status -r / storage aggregate show-status)';
-        $o['note'] = "근거: 로그의 $src" . ($L['os'] !== null ? " · 루트 애그리거트 근거: {$L['root_source']}"
-            : (!empty($L['shared']) ? ' · 루트·데이터 파티션 공유(ADP) 디스크라 OS·데이터 개수를 디스크 단위로 나눌 수 없어 비워 둠'
-                : ' · 로그에 루트 애그리거트 근거(aggr status / storage aggregate show -fields has-mroot)가 없어 OS·데이터 개수는 비워 둠'))
-            . (!empty($L['partner']) ? " · HA 상대 노드 디스크 {$L['partner']}개는 제외" : '');
-    }
-    if (!empty($P['disks'])) {
-        $o['disks'] = [['디스크 모델 (로그)', '파트넘버 (부품 DB)', '종류', '용량', 'RPM', '인터페이스']];
-        foreach ($P['disks'] as $d) {
-            $sp = (array)($d['spec'] ?? []);
-            $pn = $d['match'] === '' ? '부품 DB에 없음' : $d['pn'] . ($d['match'] === 'prefix' ? " ({$d['prefix']} 기준)" : '');
-            $o['disks'][] = [$d['model'], $pn, $sp['type'] ?? '', $sp['capacity'] ?? '', $sp['rpm'] ?? '', $sp['iface'] ?? ''];
-        }
-    }
+    $L = $e['disk_layout'] ?? null; $P = (array)($e['parts'] ?? []); $o = ['layout' => null, 'aggrs' => '', 'note' => ''];
+    if (!$L || empty($L['total'])) return $o;
+    $pn = []; $cap = [];
+    foreach ((array)($P['disks'] ?? []) as $d) if ($d['match'] !== '') { $pn[$d['pn']] = 1; if (($c = $d['spec']['capacity'] ?? '') !== '') $cap[$c] = 1; }
+    $adp = $L['adp'] ?? '';
+    $o['layout'] = [['전체 디스크', 'OS', '데이터', 'Hot Spare', '고장', '파트넘버', '용량'],
+        [(string)$L['total'], $L['os'] === null ? '' : (string)$L['os'], (string)$L['data'], (string)$L['spare'], (string)$L['broken'], implode(', ', array_keys($pn)), implode(', ', array_keys($cap))]];
+    $o['aggrs'] = implode(', ', array_map(function ($k, $v) use ($L) { return $k . ' ' . $v . '개' . (in_array($k, (array)($L['os_aggrs'] ?? []), true) ? '(OS)' : ''); }, array_keys((array)$L['aggrs']), (array)$L['aggrs']));
+    $src = $L['source'] === 'disk show' ? 'storage disk show' : 'RAID 구성표(vol status -r / sysconfig -r)';
+    $rule = !$adp ? 'ADP 아님: aggr0 디스크 = OS, 나머지 RAID 그룹 디스크 = 데이터, spare = Hot Spare'
+        : ($adp === 'rdd' ? 'ADP(P1·P2·P3, SSD·NVMe): 파티션 표시 디스크 = 데이터, spare = Hot Spare. OS 는 데이터 디스크 파티션에 함께 있음'
+            : 'ADP(P1·P2, SAS·NL-SAS): 파티션 표시 디스크 = 데이터, spare = Hot Spare. OS 는 데이터 디스크 파티션에 함께 있음');
+    $o['note'] = "근거: 로그의 $src · $rule" . (!empty($L['partner']) ? " · HA 상대 노드 디스크 {$L['partner']}개는 제외" : '') . ($pn ? ' · 파트넘버·용량: 내부 부품 DB' : '');
     return $o;
 }
