@@ -1606,7 +1606,7 @@ async function pageLogs(v, cid) {
   const eqLogs = async (id) => {
     const box = $(`[data-eqlogs="${id}"] .eq-logs-in`, v); if (!box) return;
     box.innerHTML = '<div class="small muted">불러오는 중…</div>';
-    let ls = []; try { ls = await api(`customers/${cid}/logs?equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
+    let ls = []; try { ls = await api(`customers/${cid}/logs?period=all&equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
     const nm = eqName[id] || "";
     box.innerHTML = ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
       <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 일시</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">

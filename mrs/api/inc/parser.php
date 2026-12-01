@@ -165,9 +165,10 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 9;
+const PARSE_V = 10; // 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
-function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
+// aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
+function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
    - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0·root_aggr(루트 애그리거트) 에 할당된 디스크 = OS (root_aggr 은 OS — 이동구 2026-12-01), 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
@@ -195,10 +196,13 @@ function disk_model_map($txt) {
         if (preg_match("/^\s*Disk:\s*($D)\s*$/", $l, $m)) { $cur = $m[1]; $n = 0; continue; }
         if ($cur !== null && ++$n > 20) $cur = null;
         if ($cur !== null && preg_match('/^\s*Model:\s*(\S+)/', $l, $m)) { $o[disk_loc($cur)] = $m[1]; $cur = null; continue; }
-        if (preg_match("/^\s*($D)\s*:\s*NETAPP\s+(\S+)/", $l, $m) || preg_match("/^\s*($D)\s*:\s*\S+\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m) || preg_match("/^\s*($D)\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m)) $o[disk_loc($m[1])] = $m[2];
+        // 모델 값은 디스크 모델 모양일 때만 (화면 출력이 섞여 '02.51: NETAPP  edia: Ethernet…' 처럼 깨진 줄은 버림)
+        if ((preg_match("/^\s*($D)\s*:\s*NETAPP\s+(\S+)/", $l, $m) || preg_match("/^\s*($D)\s*:\s*\S+\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m) || preg_match("/^\s*($D)\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m))
+            && disk_model_ok($m[2])) $o[disk_loc($m[1])] = $m[2];
     }
     return $o;
 }
+function disk_model_ok($m) { return (bool)preg_match('/^(?=[\w\-.]*\d)[A-Z0-9][\w\-.]{4,39}$/i', (string)$m); }
 /* 노드 이름 => 시스템 시리얼 (system node show -instance 블록, system node show 표). 없으면 빈 배열 */
 function log_serial_nodes($txt) {
     $o = []; $node = null; $i0 = 0; $txt = log_clean($txt);
@@ -213,21 +217,26 @@ function log_serial_nodes($txt) {
     return $o;
 }
 function disk_layout_one($txt) {
-    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0;
+    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0; $hyb = []; $pAdp = []; $pPool = [];
     $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = []; $info = []; $loc = []; $dty = [];
     $phys = function ($d) { return preg_replace('/P\d$/', '', $d); };
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
         if (preg_match('/::\*?>|^\s*[\w.\-]+>\s/', $l)) { $sect = ''; $cur = null; $dsHdr = false; }
         if (preg_match('/show-spare-disks/i', $l)) { $sect = 'cspare'; continue; }
         if (preg_match('/^\s*Aggregate:?\s+(\S+)\s+\(((?:online|offline|restricted|failed|creating|mounting|unmounted|quiesc\w*|reverted|relocating|destroying|inconsistent|partial|unknown)\b[^)]*)\)/i', $l, $m)) {
-            $cur = $m[1]; $sect = 'aggr'; $st = array_map('trim', explode(',', $m[2])); $info[$cur] = ['state' => $st[0], 'raid' => $st[1] ?? '']; continue; }
+            $cur = $m[1]; $sect = 'aggr'; $st = array_map('trim', explode(',', $m[2])); $info[$cur] = ['state' => $st[0], 'raid' => $st[1] ?? ''];
+            $hyb[$cur] = (bool)preg_match('/\bhybrid\b/i', $m[2]); continue; } // hybrid = Flash Pool (SSD 스토리지 풀 파티션은 ADP 가 아님)
         if (preg_match('/^\s*(?:Pool\d+\s+)?Spare disks\b/i', $l)) { $sect = 'spare'; $cur = null; continue; }
         if (preg_match('/^\s*Broken disks\b/i', $l)) { $sect = 'broken'; $cur = null; continue; }
         if (preg_match('/^\s*Partner disks\b/i', $l)) { $sect = 'partner'; $cur = null; continue; }
         // RAID 표의 줄: 역할  Device  HA SHELF BAY CHAN Pool Type RPM ...
         if (preg_match("/^\s*(dparity|parity|tparity|data|shared|spare|partner|failed|broken|admin removed|admin failed|bypassed|not responding)\s+($D)\s+(.*)$/i", $l, $m)) {
             $role = strtolower($m[1]); $dev = $m[2];
-            if (preg_match('/P(\d)$/', $dev, $pm)) $maxP = max($maxP, (int)$pm[1]);
+            // 파티션(P1~P4): 일반 애그리거트(루트·데이터)에 쓰이면 ADP, hybrid(Flash Pool) 애그리거트의 SSD 파티션이면 스토리지 풀
+            if (preg_match('/P(\d)$/', $dev, $pm) && !in_array($role, ['partner'], true) && $sect !== 'partner') {
+                if ($cur !== null && !empty($hyb[$cur])) $pPool[$phys($dev)] = 1;
+                elseif ($cur !== null) { $maxP = max($maxP, (int)$pm[1]); $pAdp[$phys($dev)] = 1; }
+            }
             if (preg_match('/\b(SSD(?:-NVM|-CAP)?|NVMe|SAS|BSAS|FSAS|MSATA|SATA|ATA|FCAL)\b/i', $m[3], $tm)) $types[strtoupper($tm[1])] = 1;
             $q = preg_match('/^\s*\S+\s+(\d+)\s+(\d+)\s/', $m[3], $q) ? $q : [null, null, null];
             $loc[$phys($dev)] = disk_loc($phys($dev), $q[1], $q[2]);
@@ -255,7 +264,8 @@ function disk_layout_one($txt) {
         }
     }
     if (!$agg && !$spare && !$broken) return null;
-    $adp = $maxP >= 2 ? ($maxP >= 3 ? 'rdd' : 'rd') : '';
+    // ADP = 루트·데이터 애그리거트 디스크가 파티션(P1·P2, P1·P2·P3)으로 나뉨. 가장 큰 파티션 번호 3 이상 = root-data-data
+    $adp = $maxP >= 1 ? ($maxP >= 3 ? 'rdd' : 'rd') : '';
     $inAgg = []; foreach ($agg as $ds2) $inAgg += $ds2;
     $spare = array_diff_key($spare, $inAgg); // ADP 에서 파티션 일부만 spare 인 디스크는 데이터 디스크로 이미 셈
     $aggN = []; foreach ($agg as $a => $ds2) $aggN[$a] = count($ds2);
@@ -269,14 +279,15 @@ function disk_layout_one($txt) {
     // 디스크별 자리(셸프.베이)와 RAID 표의 종류|물리 MB: 보고서에서 파트넘버별로 OS·데이터·스페어를 나눠 셈
     $osSet = (!$adp && isset($osDisks)) ? $osDisks : [];
     $k = function ($set) use ($loc) { $o = []; foreach (array_keys($set) as $d) $o[] = $loc[$d] ?? disk_loc($d); return $o; };
-    $dk = ['o' => $k($osSet), 'd' => $k(array_diff_key($inAgg, $osSet)), 'h' => $k($spare), 'b' => $k($broken)];
+    $dk = ['o' => $k($osSet), 'd' => $k(array_diff_key($inAgg, $osSet)), 'h' => $k($spare), 'b' => $k($broken),
+        'p' => $k(array_intersect_key($pAdp, $own)), 'sp' => $k(array_diff_key(array_intersect_key($pPool, $own), $pAdp))]; // 파티션 디스크 자리: ADP / SSD 스토리지 풀
     $dt = []; foreach ($dty as $d => $t) $dt[$loc[$d] ?? disk_loc($d)] = $t;
     foreach ($aggN as $a => $n) $info[$a] = ($info[$a] ?? ['state' => '', 'raid' => '']) + ['disks' => $n];
     // 이 노드와 HA 상대 노드 이름 (sysconfig -a 'System ID: … (이름); partner ID: … (이름)' 또는 AutoSupport 머리글)
     $node = preg_match('/System ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     $pnode = preg_match('/partner ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-partner-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     return ['source' => $src, 'node' => $node, 'partner_node' => $pnode, 'aggr_info' => $info, 'adp' => $adp, 'types' => array_keys($types), 'total' => count($own), 'aggrs' => $aggN, 'os_aggrs' => $osAggrs,
-        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'dk' => $dk, 'dt' => $dt];
+        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'pool' => count($dk['sp']), 'dk' => $dk, 'dt' => $dt];
 }
 /* 부품 조회용 목록: 어댑터(slot 줄 + Part number / Model Name), 셸프(셸프 번호별 모델) */
 function parts_inventory($txt) {

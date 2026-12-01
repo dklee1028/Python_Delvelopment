@@ -763,7 +763,7 @@ route('GET', 'customers/(\d+)/logs', function ($cid) {
     if (!g('disposed')) $sql .= " AND (l.equipment_id IS NULL OR l.equipment_id NOT IN (SELECT id FROM mrs_equipment WHERE disposed_at IS NOT NULL))";
     if ($e = (int)g('equipment_id', 0)) { $sql .= " AND l.equipment_id=?"; $p[] = $e; }
     if (g('state') === 'cur') $sql .= ' AND l.used_report_id IS NULL'; elseif (g('state') === 'past') $sql .= ' AND l.used_report_id IS NOT NULL';
-    $sql .= period_where('l.collected_at', $p);
+    $sql .= log_period_where($p);
     $names = eq_names($cid);
     $rows = all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT 500", $p); $used = log_used_in(array_column($rows, 'id'));
     out(array_map(function ($l) use ($names, $used) { return log_out($l, $names) + ['used_in' => $used[(int)$l['id']] ?? []]; }, $rows));
@@ -771,7 +771,7 @@ route('GET', 'customers/(\d+)/logs', function ($cid) {
 /* 전체 고객의 최근 로그 (대시보드 '보관 로그' 카드) */
 route('GET', 'logs-recent', function () {
     need('customer.view'); log_stat_fill();
-    $lim = max(1, min(1000, (int)g('limit', 300))); $p = []; $w = period_where('l.collected_at', $p);
+    $lim = max(1, min(1000, (int)g('limit', 300))); $p = []; $w = log_period_where($p);
     out(array_map(function ($l) { return ['id' => (int)$l['id'], 'customer_id' => (int)$l['customer_id'], 'customer_name' => $l['customer_name'] ?? '', 'equipment_name' => $l['equipment_name'] ?? '',
         'original_name' => $l['original_name'], 'collected_at' => substr($l['collected_at'], 0, 16), 'status' => $l['status'] ?: 'normal']; },
         all("SELECT l.id, l.customer_id, l.original_name, l.collected_at, l.status, c.name customer_name, e.name equipment_name FROM mrs_log_file l
@@ -789,6 +789,14 @@ function period_where($col, &$p) {
     if (is_ymd($f)) { $w .= " AND $col>=?"; $p[] = substr($f, 0, 10); }
     if (is_ymd($t)) { $w .= " AND $col<?"; $p[] = date('Y-m-d', strtotime(substr($t, 0, 10) . ' +1 day')); }
     return $w;
+}
+/* 로그 목록 기간: 수집 일자(파일 안 날짜) 또는 올린 날짜가 기간 안이면 보여 줌. 기본 보기(최근 3개월)에서는 아직 초기화 안 한 '이번 점검' 로그를 날짜와 상관없이 항상 보여 줌.
+   (수집 일자가 오래된 로그 — 예: 2024년에 받아 둔 로그를 이번에 올림 — 가 보관함에서 안 보이던 문제) */
+function log_period_where(&$p) {
+    $pa = []; $wa = period_where('l.collected_at', $pa); if ($wa === '') return '';
+    $pb = []; $wb = period_where('l.created_at', $pb);
+    $or = '(' . substr($wa, 5) . ') OR (' . substr($wb, 5) . ')' . (period_is_default() ? ' OR l.used_report_id IS NULL' : '');
+    array_push($p, ...$pa, ...$pb); return " AND ($or)";
 }
 /* 기본(최근 N개월) 보기인지: 진행 중 보고서는 날짜와 상관없이 보여 주려고 씀 */
 function period_is_default() { return g('period') !== 'all' && g('period') !== 'custom' && !is_ymd((string)g('date_from', '')) && !is_ymd((string)g('date_to', '')); }
