@@ -1149,7 +1149,7 @@ function report_detail($rid) {
     $r = report_get($rid); $d = report_brief($r); $an = jd($r['analysis'], []); $eqs = [];
     foreach (report_eq_links($rid) as $i => $e) {
         $a = $an[(string)$e['id']] ?? []; $p = $a['parsed'] ?? [];
-        $eqs[] = ['id' => (int)$e['id'], 'seq' => $i + 1, 'name' => $e['name'], 'model' => $e['model'], 'serial' => $e['serial'], 'os_version' => $e['os_version'], 'analysis' => $a['analysis'] ?? null,
+        $eqs[] = ['id' => (int)$e['id'], 'seq' => $i + 1, 'name' => $e['name'], 'model' => $e['model'], 'serial' => $e['serial'], 'os_version' => log_os($p), 'analysis' => $a['analysis'] ?? null,
             'log_ids' => $a['log_ids'] ?? [], 'aggregates' => array_slice($p['aggregates'] ?? [], 0, 12), 'volumes' => array_slice($p['volumes'] ?? [], 0, 12), 'events' => $p['events'] ?? null,
             'ha' => $p['ha'] ?? null, 'ports_down' => $p['ports_down'] ?? [], 'failed_disks' => $p['disks']['failed'] ?? [], 'spare' => $p['disks']['spare'] ?? 0,
             'visual_hints' => (object)($a['analysis']['visual_hints'] ?? []), 'os_mode' => $p['os_mode'] ?? '',

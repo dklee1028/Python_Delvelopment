@@ -55,10 +55,12 @@ function run_analysis($r, $keepAuto = true) {
         // 성능 아카이브 세부 분석은 특별점검 보고서에만 넣습니다
         $perf = (int)($r['include_perf'] ?? 1) && $r['report_type'] === 'special' ? perf_for_equipment($eq['id'], $r['inspection_date'], $r['id']) : null;
         $sys = (array)$parsed['system']; $fill = [];
-        foreach (['model' => 'model', 'serial' => 'serial', 'os_version' => 'os_version'] as $col => $k) if (!$eq[$col] && !empty($sys[$k])) { $fill[$col] = mb_substr($sys[$k], 0, 100); $eq[$col] = $sys[$k]; }
+        foreach (['model' => 'model', 'serial' => 'serial'] as $col => $k) if (!$eq[$col] && !empty($sys[$k])) { $fill[$col] = mb_substr($sys[$k], 0, 100); $eq[$col] = $sys[$k]; }
+        $osv = mb_substr((string)($sys['os_version'] ?? ''), 0, 100); // OS 버전은 로그(NetApp Release) 값이 있으면 그 값으로 갱신
+        if ($osv !== '' && $osv !== (string)$eq['os_version']) { $fill['os_version'] = $osv; $eq['os_version'] = $osv; }
         if ($fill) upd('mrs_equipment', $fill + ['updated_at' => now()], $eq['id']);
         $extra = array_merge($perf['findings'] ?? [], util_findings($parsed['util'] ?? null), in_array($parsed['os_mode'] ?? '', ['cdot', '7mode'], true) ? cdot_findings((array)($parsed['cdot'] ?? []), $r['report_type'], $parsed['os_mode']) : []);
-        $a = analyze(['model' => $eq['model'], 'os_version' => $eq['os_version'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
+        $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
         $a['visual_hints'] = visual_hints($parsed, $a, $perf);
         $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf];
         $per[] = $a;
@@ -135,9 +137,9 @@ function build_context($r) {
         if (!$data) { $p = merge_parsed([]); $data = ['parsed' => $p, 'analysis' => analyze([], $p)]; }
         $seq = $i + 1;
         $eqs[] = ['id' => (int)$e['id'], 'seq' => $seq, 'label' => "System $seq (" . ($e['model'] ?: $e['name']) . ')', 'name' => $e['name'], 'vendor' => $e['vendor'] ?: '',
-            'model' => $e['model'] ?: '-', 'serial' => $e['serial'] ?: '-', 'os_version' => $e['os_version'] ?: '-', 'disk_info' => $e['disk_info'] ?: '-',
+            'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => $e['disk_info'] ?: '-',
             'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
-            'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], $e['os_version'] ?: '')];
+            'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
     if (!empty($plan['steps'])) $plan['steps'] = number_steps($plan['steps']);
@@ -221,3 +223,6 @@ function service_rows($codes, $svc) {
     }
     return $out;
 }
+
+/* 보고서에 적는 OS 버전: 이 보고서에 쓴 로그의 'NetApp Release' 값만. 로그에 없으면 빈칸 (등록 정보·추정으로 채우지 않음) */
+function log_os($parsed) { return (string)(((array)($parsed['system'] ?? []))['os_version'] ?? ''); }

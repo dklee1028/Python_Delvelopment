@@ -58,7 +58,7 @@ function analyze($eq, $p, $extra = []) {
         $names(['emergency', 'alert']), '해당 이벤트의 원인 분석 및 조치가 필요합니다.');
     if (!empty($ev['error'])) $add('warning', '시스템 로그', "ERROR 이벤트 {$ev['error']}건", $names(['error']), '반복 발생 이벤트를 중심으로 원인을 확인하십시오.');
     $sys = (array)($p['system'] ?? []);
-    $ver = ($sys['os_version'] ?? '') ?: ($eq['os_version'] ?? '');
+    $ver = (string)($sys['os_version'] ?? ''); // 로그의 NetApp Release 값만. 없으면 버전 판단을 하지 않음
     // OS 버전 위험 목록(지원 종료일·알려진 위험)과 대조. 목록에 없는 버전이면 예전 기준(9.8 미만·7-Mode)으로만 봄
     $os = os_risk_match($ver, (string)($p['os_mode'] ?? ''));
     foreach ($os['findings'] as $x) $f[] = $x;
@@ -132,7 +132,7 @@ function visual_hints($p, $an, $perf = null) {
     }
     $ha = (array)($p['ha'] ?? []);
     if (array_key_exists('takeover_possible', $ha) && $ha['takeover_possible'] === false) $add('controller', 'HA Takeover 불가', [$kHa]);
-    foreach ($p['volumes'] ?? [] as $v) if ($v['pct'] >= 95 || ($v['state'] ?? 'online') !== 'online') { $off = ($v['state'] ?? 'online') !== 'online'; $add('volume', "볼륨 {$v['name']} " . ($off ? $v['state'] : "{$v['pct']}%"), $off ? $csrc('volstate') : [$kHot]); break; }
+    foreach ($p['volumes'] ?? [] as $v) if ($v['pct'] >= 95 || !in_array($v['state'] ?? '', ['', 'online'], true)) { $off = !in_array($v['state'] ?? '', ['', 'online'], true); $add('volume', "볼륨 {$v['name']} " . ($off ? $v['state'] : "{$v['pct']}%"), $off ? $csrc('volstate') : [$kHot]); break; }
     foreach ($perf['findings'] ?? [] as $x) if (preg_match('/Spare|디스크/u', $x['title'])) $add('hdd', '성능 아카이브: ' . $x['title'], [finding_key($x)]);
     return $h;
 }

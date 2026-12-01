@@ -111,23 +111,59 @@ function parse_header_tables($lines, &$res, &$aggrSeen, &$volSeen) {
             if ($isA) {
                 $name = $v['aggr']; if (strpos($name, '/.snapshot') !== false || strpos($name, '/') !== false) continue;
                 if (isset($aggrSeen[$name])) continue; $aggrSeen[$name] = 1;
-                $res['aggregates'][] = ['node' => $v['node'] ?? '', 'name' => $name, 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a, 'pct' => $pct, 'state' => $v['state'] ?? 'online'];
+                $res['aggregates'][] = ['node' => $v['node'] ?? '', 'name' => $name, 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a, 'pct' => $pct, 'state' => $v['state'] ?? ''];
             } else {
                 $svm = $v['svm'] ?? ($v['node'] ?? ''); $name = $v['vol']; $key = $svm . '/' . $name;
                 if (isset($volSeen[$key]) || isset($volSeen[$name])) continue; $volSeen[$key] = 1;
-                $res['volumes'][] = ['node' => $svm, 'name' => $name, 'aggr' => $v['aggr'] ?? '', 'state' => $v['state'] ?? 'online', 'type' => strtoupper($v['type'] ?? ''), 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a,
+                $res['volumes'][] = ['node' => $svm, 'name' => $name, 'aggr' => $v['aggr'] ?? '', 'state' => $v['state'] ?? '', 'type' => strtoupper($v['type'] ?? ''), 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a,
                     'pct' => $pct, 'inode_pct' => null, 'protocol' => ''];
             }
         }
     }
 }
+/* OS 버전: 로그의 sysconfig -a(-v) 또는 version 출력에서 줄 맨 앞 'NetApp Release <버전>' 옆의 값만 씁니다.
+   (아주 오래된 7-Mode 는 같은 자리에 'Data ONTAP Release <버전>'으로 나옵니다.) 추정하지 않으며, 없으면 빈칸.
+   HA 두 노드의 버전이 다르면 둘 다 적습니다. */
+function log_os_version($txt) {
+    if (!preg_match_all('/^[ \t]*(?:NetApp|Data\s+ONTAP)\s+Release\s+([0-9][\w.]*)(\s+7-Mode)?\s*:/mi', $txt, $mm, PREG_SET_ORDER)) return '';
+    $v = []; foreach ($mm as $m) { $x = $m[1] . (!empty($m[2]) ? ' 7-Mode' : ''); $v[$x] = 1; }
+    return implode(' / ', array_slice(array_keys($v), 0, 2));
+}
+/* 시스템 시리얼: 정해진 자리에서만 읽습니다. HA 두 노드면 ' / ' 로 둘 다 (최대 2개). 없으면 빈칸.
+   1) sysconfig -a: 'System Serial Number: 941426000232 (fas2240a)'
+   2) system node show -instance: 'Node:' 와 'Model:' 이 있는 블록 안의 'Serial Number:' (셸프 DS…·디스크 X… 블록 제외)
+   3) system node show -fields serialnumber 표 */
+function log_serial($txt) {
+    $out = [];
+    if (preg_match_all('/^[ \t]*System\s+Serial\s+Number\s*[:=]\s*([A-Za-z0-9][\w-]*)/mi', $txt, $mm)) foreach ($mm[1] as $v) $out[$v] = 1;
+    if (!$out) {
+        $L = preg_split('/\r\n|\n|\r/', $txt); $node = null; $model = null;
+        foreach ($L as $i => $l) {
+            if (preg_match('/^\s*Node\s*:\s*(\S+)/i', $l)) { $node = $i; $model = null; continue; }
+            if ($node !== null && $i - $node > 25) $node = null;
+            if (preg_match('/^\s*(?:Shelf|Disk|Adapter|Module|FRU|Slot|Port|Component)\b/i', $l)) $node = null;
+            if ($node !== null && preg_match('/^\s*Model\s*:\s*(\S+)/i', $l, $m)) $model = preg_match('/^(DS\d|X\d)/i', $m[1]) ? null : $m[1];
+            if ($node !== null && $model && preg_match('/^\s*Serial\s+Number\s*:\s*([A-Za-z0-9][\w-]*)/i', $l, $m)) { $out[$m[1]] = 1; $node = null; }
+        }
+    }
+    if (!$out && preg_match('/^\s*node\s+serialnumber\s*$/mi', $txt, $h, PREG_OFFSET_CAPTURE)) {
+        foreach (array_slice(preg_split('/\r\n|\n|\r/', substr($txt, $h[0][1])), 1, 40) as $l) {
+            if (preg_match('/^\s*-{3,}/', $l)) continue;
+            if (!preg_match('/^\s*(\S+)\s+([A-Za-z0-9][\w-]*)\s*$/', $l, $m) || preg_match('/entries were displayed|::>/i', $l)) break;
+            $out[$m[2]] = 1;
+        }
+    }
+    return implode(' / ', array_slice(array_keys($out), 0, 2));
+}
 function parse_text($txt) {
     $res = empty_parsed(); $sys = []; $ha = [];
     $res['lines'] = substr_count($txt, "\n") + 1;
     $S = P_SIZE; $D = P_DISK;
-    if (preg_match('/NetApp Release\s+([0-9][\w.]*)(\s+7-Mode)?/i', $txt, $m)) $sys['os_version'] = $m[1] . (!empty($m[2]) ? ' 7-Mode' : '');
-    if (preg_match('/^\s*(?:System\s+)?Model(?:\s+Name)?\s*[:=]\s*(\S+)/im', $txt, $m)) $sys['model'] = $m[1];
-    if (preg_match_all('/^\s*(?:System\s+)?Serial\s+Number\s*[:=]\s*(\S+)/im', $txt, $m)) $sys['serial'] = implode(' / ', array_slice(array_values(array_unique($m[1])), 0, 2));
+    $osv = log_os_version($txt); if ($osv !== '') $sys['os_version'] = $osv;
+    // 모델: 'Model Name:'(sysconfig) > 'System Model:' > 'Model:'(system node show). 셸프(DS…)·디스크 모델은 쓰지 않음
+    foreach (['/^\s*Model\s+Name\s*[:=]\s*(\S+)/im', '/^\s*System\s+Model\s*[:=]\s*(\S+)/im', '/^\s*Model\s*[:=]\s*((?!DS\d|X\d)\S+)/im'] as $rx)
+        if (preg_match($rx, $txt, $m)) { $sys['model'] = $m[1]; break; }
+    $sn = log_serial($txt); if ($sn !== '') $sys['serial'] = $sn;
     if (preg_match('/^\s*(?:Hostname|Node(?:\s+Name)?)\s*[:=]\s*(\S+)/im', $txt, $m)) $sys['hostname'] = $m[1];
     if (preg_match('/^\s*(?:State|autosupport\.enable)\s*[:=]?\s*(enable|on|disable|off)/im', $txt, $m)) $res['autosupport'] = in_array(strtolower($m[1]), ['enable', 'on'], true);
 
@@ -178,12 +214,12 @@ function parse_text($txt) {
                 $p = explode('/', trim($name, '/')); $vn = end($p);
                 if (!isset($volSeen[$vn])) {
                     $volSeen[$vn] = 1;
-                    $res['volumes'][] = ['node' => $sys['hostname'] ?? '', 'name' => $vn, 'aggr' => '', 'state' => 'online', 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a,
+                    $res['volumes'][] = ['node' => $sys['hostname'] ?? '', 'name' => $vn, 'aggr' => '', 'state' => '', 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a,
                         'pct' => $pct, 'inode_pct' => $inode[$vn] ?? null, 'protocol' => ''];
                 }
             } elseif ((strpos($section, '-a') !== false || strpos($section, 'aggr') !== false || strpos($name, 'aggr') === 0) && !isset($aggrSeen[$name])) {
                 $aggrSeen[$name] = 1;
-                $res['aggregates'][] = ['node' => $sys['hostname'] ?? '', 'name' => $name, 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a, 'pct' => $pct, 'state' => 'online'];
+                $res['aggregates'][] = ['node' => $sys['hostname'] ?? '', 'name' => $name, 'total_gb' => $t, 'used_gb' => $u, 'avail_gb' => $a, 'pct' => $pct, 'state' => ''];
             }
             continue;
         }
@@ -245,7 +281,7 @@ function asup_apply(&$res, $txt) {
     if (!empty($h['serial-num'])) $sys['serial'] = $h['serial-num']; // HA 상대 시리얼이 섞이지 않게 이 장비 시리얼만
     if (!empty($h['hostname'])) $sys['hostname'] = $h['hostname'];
     if (!empty($h['model-name'])) $sys['model'] = $h['model-name'];
-    if (!empty($h['os-version']) && preg_match('/NetApp Release\s+([0-9][\w.]*)(\s+7-Mode)?/i', $h['os-version'], $v)) $sys['os_version'] = $v[1] . (!empty($v[2]) ? ' 7-Mode' : '');
+    if (!empty($h['os-version']) && preg_match('/^\s*(?:NetApp|Data\s+ONTAP)\s+Release\s+([0-9][\w.]*)(\s+7-Mode)?/i', $h['os-version'], $v)) $sys['os_version'] = $v[1] . (!empty($v[2]) ? ' 7-Mode' : '');
     $res['system'] = $sys;
     if (isset($h['clustered'])) $res['os_mode'] = strtolower($h['clustered']) === 'true' ? 'cdot' : '7mode';
     $res['autosupport'] = true;
