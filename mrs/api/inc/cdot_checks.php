@@ -189,7 +189,7 @@ function cdot_findings($checks, $type, $mode = 'cdot') {
     $f = []; $skip = $mode === '7mode' ? ['df', 'dfa', 'messages', 'cf', 'failed', 'sysstat'] : ['aggr', 'df', 'dfa', 'event', 'failover', 'broken', 'asup', 'periodic', 'sysstat'];
     foreach (cdot_items_for($type, $mode) as $c) {
         $r = $checks[$c['id']] ?? null; if (!$r || !in_array($r['status'], ['warning', 'critical'], true) || in_array($c['id'], $skip, true)) continue;
-        $f[] = ['severity' => $r['status'], 'category' => $c['group'], 'title' => $c['point'] . ' – ' . mb_substr($r['summary'], 0, 60), 'detail' => '명령어: ' . $c['cmd'],
+        $f[] = ['severity' => $r['status'], 'category' => $c['group'], 'check' => $c['id'], 'title' => $c['point'] . ' – ' . mb_substr($r['summary'], 0, 60), 'detail' => '명령어: ' . $c['cmd'],
             'recommendation' => $c['kind'] === 'detail' ? '상세 점검 결과를 바탕으로 원인 확인 및 조치 계획을 수립하십시오.' : '해당 항목을 확인하고 필요한 조치를 진행하십시오.'];
     }
     return $f;

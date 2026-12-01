@@ -19,6 +19,10 @@ function ignore_rules_for($eid) {
     if (!has_table('mrs_ignore_rule')) return [];
     return all("SELECT id, equipment_id, rule_key, title, reason FROM mrs_ignore_rule WHERE equipment_id IS NULL" . ($eid ? " OR equipment_id=?" : ''), $eid ? [(int)$eid] : []);
 }
+/* 로그 자체에서 나오는 추가 진단 (사용률·점검 명령어). 화면(로그 요약)과 보고서가 같은 입력으로 판정하도록 한 곳에서 만듭니다 */
+function log_extra_findings($p, $type = 'regular') {
+    return array_merge(util_findings($p['util'] ?? null), in_array($p['os_mode'] ?? '', ['cdot', '7mode'], true) ? cdot_findings((array)($p['cdot'] ?? []), $type, $p['os_mode']) : []);
+}
 function analyze($eq, $p, $extra = []) {
     $f = array_values((array)$extra); // 성능 아카이브 판정 등 외부 진단
     $add = function ($sev, $cat, $title, $detail, $rec) use (&$f) { $f[] = ['severity' => $sev, 'category' => $cat, 'title' => $title, 'detail' => $detail, 'recommendation' => $rec]; };
@@ -78,11 +82,12 @@ function analyze($eq, $p, $extra = []) {
     $cnt = ['critical' => 0, 'warning' => 0, 'info' => 0];
     foreach ($f as $x) $cnt[$x['severity']]++;
     // 점검 항목이 많아져도 점수가 0으로 몰리지 않도록 감점에 상한을 둡니다 (위험 최대 70, 주의 최대 30)
-    $score = max(0, 100 - ($cnt['critical'] ? min(70, 30 + 10 * ($cnt['critical'] - 1)) : 0) - min(30, $cnt['warning'] * 6));
-    $status = $cnt['critical'] ? 'critical' : ($cnt['warning'] ? 'warning' : 'normal');
+    // 판정·점수는 영역별 신호등(health_eval)으로 계산합니다. 로그에서 확인한 영역만 평가하고, 확인하지 못한 영역은 판정에서 뺍니다
+    $health = health_eval($p, $f);
+    $score = $health['score']; $status = $health['status'];
     $total = 0; $used = 0;
     foreach ($p['aggregates'] ?? [] as $a) if (!is_root_aggr($a['name'])) { $total += $a['total_gb']; $used += $a['used_gb']; }
-    return ['os_risk' => ['version' => $os['version'] ?? $ver, 'family' => $os['family'] ?? '', 'facts' => $os['facts'], 'firmware_rules' => $fwr['facts'], 'firmware_inventory' => $fwr['inventory'], 'list_updated' => substr(get_setting('os_risk_updated', ''), 0, 10)], 'findings' => $f, 'ignored' => $ign, 'score' => $score, 'status' => $status, 'status_label' => STATUS_LONG[$status],
+    return ['os_risk' => ['version' => $os['version'] ?? $ver, 'family' => $os['family'] ?? '', 'facts' => $os['facts'], 'firmware_rules' => $fwr['facts'], 'firmware_inventory' => $fwr['inventory'], 'list_updated' => substr(get_setting('os_risk_updated', ''), 0, 10)], 'findings' => $f, 'ignored' => $ign, 'score' => $score, 'status' => $status, 'status_label' => $health['judged'] ? STATUS_LONG[$status] : '판정 불가 (로그 없음)', 'health' => $health,
         'capacity' => ['total_gb' => $total, 'used_gb' => $used, 'pct' => $total ? (int)round($used / $total * 100) : 0], 'counts' => $cnt];
 }
 /* 로그에서 찾은 이상 중 육안으로도 보이는 것 → 육안 점검 항목 자동 '비정상' 제안 (엔지니어가 최종 확인) */
@@ -136,7 +141,82 @@ function visual_hints($p, $an, $perf = null) {
     foreach ($perf['findings'] ?? [] as $x) if (preg_match('/Spare|디스크/u', $x['title'])) $add('hdd', '성능 아카이브: ' . $x['title'], [finding_key($x)]);
     return $h;
 }
+/* ===== 장비 헬스: 영역별 신호등 + 판정 기준 =====
+   - 영역마다 로그에 그 영역의 점검 결과(명령어 출력·용량 표 등)가 있을 때만 평가합니다. 없으면 '미확인'으로 두고 판정·점수에서 뺍니다 (추정하지 않음).
+   - 영역 판정 = 그 영역 진단 중 가장 높은 등급 (위험 > 주의 > 정상). '참고'와 '무시' 설정 항목은 판정에 넣지 않습니다.
+   - 장비 판정 = 평가한 영역 중 가장 나쁜 영역. 보고서 종합 판정 = 판정한 장비 중 가장 나쁜 장비.
+   - 건강 점수 = 평가한 영역 중 정상 1점, 주의 0.5점, 위험 0점의 평균 × 100 (영역 수가 달라도 비교 가능) */
+const HEALTH_DOMAINS = [
+    'ha' => ['컨트롤러·HA', ['HA 상태', 'HA 상세', 'HA(클러스터) 상태', '노드 상태', '클러스터 연결', 'HA'], '노드 Health·Takeover 가능', 'Takeover 경고·파트너 연결 지연', '노드 Health 이상·Takeover 불가'],
+    'hw' => ['하드웨어', ['하드웨어 상태', '쉘프·경로', '코어 덤프', '하드웨어'], '센서·헬스 알림·SP 정상, 경로 이중화', '센서 경고·SP 이상·단일 경로', '부품 고장(전원·팬·배터리 등)·패닉 덤프'],
+    'disk' => ['디스크·RAID', ['디스크', '디스크 상세', '디스크·RAID', '디스크 오류 상세', 'RAID·스크럽'], '고장 디스크 0, 스페어 확보', '스페어 미확인·오류 누적', '고장(Failed/Broken) 디스크 1개 이상'],
+    'cap' => ['용량', ['Aggregate·볼륨', '사용량', '스냅샷', '용량'], 'Aggregate 85% 미만, 볼륨 90% 미만', 'Aggregate 85~94%, 볼륨 90% 이상, Inode 85% 이상', 'Aggregate 95% 이상·오프라인 볼륨'],
+    'net' => ['네트워크·SAN', ['네트워크', '네트워크 오류', 'SVM', 'FC/SAN', 'FC/iSCSI SAN', '프로토콜'], '사용 포트·LIF Up, 오류 없음', 'Down 포트·Home 아닌 LIF·오류 증가', '서비스 LIF·SAN 경로 중단'],
+    'dp' => ['데이터 보호', ['복제'], '복제 정상·지연 없음', '복제 지연(Lag)·비정상 관계', '복제 중단'],
+    'log' => ['이벤트 로그', ['이벤트 로그', '시스템 로그'], 'EMERGENCY/ALERT/ERROR 없음', 'ERROR 이벤트', 'EMERGENCY·ALERT 이벤트, Panic'],
+    'os' => ['OS·펌웨어', ['버전·클러스터', '버전·시스템 정보', 'AutoSupport', '시간·라이선스', '구성 점검', '펌웨어/OS', 'OS 버전', 'SP 펌웨어', '디스크 펌웨어', '인터페이스 펌웨어', '시스템'], '지원 기간 내 OS·펌웨어, AutoSupport 켜짐', '정식 지원 종료·권장 미만 펌웨어·AutoSupport 꺼짐', '모든 지원 종료·알려진 위험 버전'],
+    'perf' => ['성능', ['성능'], 'CPU·디스크·네트워크 사용률 60% 미만', '60~79%', '80% 이상'],
+];
+const HEALTH_CHECK_DOMAIN = ['cluster' => 'ha', 'ping' => 'ha', 'ring' => 'ha', 'sp' => 'hw', 'coredump' => 'hw', 'asupdoit' => '', 'asupinvoke' => '']; // 그룹 이름만으로는 영역이 어긋나는 점검 명령어 ('' = 판정 영역 없음)
+function health_domain_of($cat, $check = '') {
+    if ($check !== '' && array_key_exists($check, HEALTH_CHECK_DOMAIN)) return HEALTH_CHECK_DOMAIN[$check] ?: null;
+    if ($cat === '전체 덤프') return null;
+    foreach (HEALTH_DOMAINS as $k => $d) if (in_array($cat, $d[1], true)) return $k;
+    return 'os'; // 알 수 없는 구분은 구성(OS·펌웨어)으로
+}
+function health_eval($p, $findings) {
+    $ev = []; // 로그에서 그 영역을 확인했는지 (근거)
+    $CK = checks_for_mode(($p['os_mode'] ?? '') === '7mode' ? '7mode' : 'cdot'); $grp = array_column($CK, 'group', 'id');
+    foreach ((array)($p['cdot'] ?? []) as $id => $r) if (($r['status'] ?? 'missing') !== 'missing' && isset($grp[$id]) && ($k = health_domain_of($grp[$id], $id))) $ev[$k] = true;
+    if (!empty($p['aggregates']) || !empty($p['volumes'])) $ev['cap'] = true;
+    if ((int)(($p['disk_layout'] ?? [])['total'] ?? 0) > 0 || !empty($p['disks']['failed'])) $ev['disk'] = true;
+    if (array_key_exists('takeover_possible', (array)($p['ha'] ?? []))) $ev['ha'] = true;
+    $e = (array)($p['events'] ?? []); if (!empty($e['top']) || (int)($e['emergency'] ?? 0) + (int)($e['alert'] ?? 0) + (int)($e['error'] ?? 0) + (int)($e['panic'] ?? 0) > 0) $ev['log'] = true;
+    if ((string)(((array)($p['system'] ?? []))['os_version'] ?? '') !== '' || ($p['autosupport'] ?? null) !== null) $ev['os'] = true;
+    if (!empty($p['ports_down'])) $ev['net'] = true;
+    if (!empty($p['util'])) $ev['perf'] = true;
+    $st = []; $why = [];
+    foreach ($findings as $x) {
+        if (!in_array($x['severity'] ?? '', ['warning', 'critical'], true)) continue;
+        $k = health_domain_of($x['category'] ?? '', (string)($x['check'] ?? '')) ?: 'os'; $ev[$k] = true;
+        if (($st[$k] ?? '') !== 'critical') { if (($st[$k] ?? '') !== $x['severity']) $why[$k] = $x['title']; $st[$k] = $x['severity']; }
+    }
+    $dom = []; $n = 0; $pt = 0.0; $worst = 'normal';
+    foreach (HEALTH_DOMAINS as $k => $d) {
+        if (empty($ev[$k])) { $dom[] = ['key' => $k, 'label' => $d[0], 'status' => 'na', 'note' => '로그에 없음']; continue; }
+        $s = $st[$k] ?? 'normal'; $n++; $pt += $s === 'normal' ? 1 : ($s === 'warning' ? 0.5 : 0);
+        if ($s === 'critical' || ($s === 'warning' && $worst === 'normal')) $worst = $s;
+        $dom[] = ['key' => $k, 'label' => $d[0], 'status' => $s, 'note' => $s === 'normal' ? '이상 없음' : mb_substr((string)($why[$k] ?? ''), 0, 60)];
+    }
+    return ['domains' => $dom, 'evaluated' => $n, 'judged' => $n > 0, 'score' => $n ? (int)round($pt / $n * 100) : null, 'status' => $worst];
+}
+/* 보고서에 싣는 판정 기준표: [영역, 정상, 주의, 위험] */
+function health_criteria_rows() {
+    $r = [['점검 영역', '정상', '주의', '위험']];
+    foreach (HEALTH_DOMAINS as $d) $r[] = [$d[0], $d[2], $d[3], $d[4]];
+    return $r;
+}
+const HEALTH_RULE_TEXT = '판정 방법: 로그에서 확인한 영역만 평가(로그에 없는 영역은 "–" 미확인, 판정 제외) · 장비 판정 = 가장 나쁜 영역 · 종합 판정 = 가장 나쁜 장비 · 건강 점수 = 평가 영역 평균(정상 100, 주의 50, 위험 0)';
+/* 보고서 첫 장 '종합 판정 및 장비 헬스'에 쓰는 값 (PPT·PDF·엑셀 공통) */
+function health_board($ctx) {
+    $eqs = $ctx['equipments']; $rows = []; $cnt = ['critical' => 0, 'warning' => 0, 'normal' => 0, 'na' => 0]; $notes = [];
+    foreach ($eqs as $e) {
+        $a = $e['analysis']; $h = $a['health'] ?? health_eval($e['parsed'] ?? [], $a['findings'] ?? []);
+        $st = $h['judged'] ? $a['status'] : 'na'; $cnt[$st]++;
+        $rows[] = ['seq' => $e['seq'], 'name' => $e['name'], 'model' => $e['model'], 'status' => $st, 'score' => $h['score'], 'domains' => array_column($h['domains'], 'status', 'key')];
+        foreach ($h['domains'] as $d) if (in_array($d['status'], ['critical', 'warning'], true)) $notes[] = [$d['status'], $d['label'], $e['seq'], $d['note']];
+    }
+    usort($notes, function ($a, $b) { return [$a[0] !== 'critical', $a[2]] <=> [$b[0] !== 'critical', $b[2]]; });
+    $r = $ctx['report']; $judged = $r['judged'] ?? true;
+    return ['status' => $judged ? ($r['overall_status'] ?: 'normal') : 'na', 'word' => $judged ? (['normal' => '정상', 'warning' => '요주의', 'critical' => '위험'][$r['overall_status'] ?: 'normal']) : '판정 불가',
+        'counts' => $cnt, 'rows' => $rows, 'labels' => array_column(HEALTH_DOMAINS, 0), 'keys' => array_keys(HEALTH_DOMAINS), 'notes' => $notes,
+        'summary' => '장비 ' . count($eqs) . '대 · 위험 ' . $cnt['critical'] . ' · 주의 ' . $cnt['warning'] . ' · 정상 ' . $cnt['normal'] . ($cnt['na'] ? ' · 판정 불가 ' . $cnt['na'] : '')];
+}
+const HEALTH_MARK = ['normal' => '●', 'warning' => '▲', 'critical' => '■', 'na' => '–'];
+const HEALTH_WORD = ['normal' => '정상', 'warning' => '주의', 'critical' => '위험', 'na' => '미확인'];
+
 function overall_status($per) {
+    $per = array_values(array_filter($per, function ($a) { return !isset($a['health']) || !empty($a['health']['judged']); })); // 로그가 없어 판정 못 한 장비는 빼고
     $st = array_column($per, 'status');
     return in_array('critical', $st, true) ? 'critical' : (in_array('warning', $st, true) ? 'warning' : 'normal');
 }

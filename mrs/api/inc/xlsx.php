@@ -154,6 +154,7 @@ function x_table($x, $ws, $r, $rows, $o = []) {
             if (!$head && $o['tint'] && ($t = ($o['tint'])($j, $v))) { $st['color'] = $t; $st['bold'] = true; }
             if ($h) $st['h'] = $h;
             if ($rs > 1 || $cont) $st['v'] = 'center';
+            if (!$head && is_array($row[array_keys($row)[$j]] ?? null)) { $cv = $row[array_keys($row)[$j]]; foreach (['fill', 'color', 'bold'] as $k) if (isset($cv[$k])) $st[$k] = $cv[$k]; } // 칸마다 지정한 바탕·글자색 (헬스 신호등)
             $ws->set($r + $i, $j + 1, $v, $x->st->get($st));
         }
     }
@@ -186,15 +187,52 @@ function x_summary($x, $ctx) {
     foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16;
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
+    $r = x_health($x, $ws, $r, $ctx);
     if (count($ctx['equipments']) >= 2) {
-        $r = x_section($x, $ws, $r, '장비별 Data 용량 사용률 / Health Score');
-        $s0 = $r; $rows = [['System', 'Data 사용률(%)', 'Health Score', '판정']];
-        foreach ($ctx['equipments'] as $e) $rows[] = ['#' . $e['seq'] . ' ' . $e['model'], $e['analysis']['capacity']['pct'], $e['analysis']['score'], STATUS_TEXT[$e['analysis']['status']]];
+        $r = x_section($x, $ws, $r, '장비별 Data 용량 사용률 / 건강 점수');
+        $s0 = $r; $rows = [['System', 'Data 사용률(%)', '건강 점수', '판정']];
+        foreach ($ctx['equipments'] as $e) $rows[] = ['#' . $e['seq'] . ' ' . $e['model'], $e['analysis']['capacity']['pct'], $e['analysis']['score'] ?? '-', !empty($e['analysis']['health']['judged']) || !isset($e['analysis']['health']) ? STATUS_TEXT[$e['analysis']['status']] : '판정 불가'];
         $r = x_table($x, $ws, $r, $rows, ['status_col' => 3]);
         $ws->cf[] = ['B' . ($s0 + 1) . ':C' . ($s0 + count($rows) - 1), 'databar'];
     }
     $r = x_section($x, $ws, $r, '장애 및 진단 의견 (엔지니어 검토 완료)');
     x_note($x, $ws, $r, $ctx['diagnosis']);
+}
+/* 종합 판정 및 장비 헬스 (요약 시트): 판정 줄 + 확인이 필요한 영역 + 장비 × 영역 신호등 + 판정 기준 */
+const X_SOFT = ['critical' => 'F6E4E1', 'warning' => 'F6EEDC', 'normal' => 'E2F0E8', 'na' => 'FFFFFF'];
+function x_hcolor($st) { return $st === 'na' ? C_GREY : STATUS_COLOR[$st]; }
+function x_health($x, $ws, $r, $ctx) {
+    $B = health_board($ctx); $st = $B['status']; $nc = 3 + count($B['keys']);
+    for ($c = 9; $c <= $nc; $c++) $ws->widths[$c] = $ws->widths[$c] ?? 12;
+    $r = x_section($x, $ws, $r, '종합 판정 및 장비 헬스 (Health Overview)');
+    $ws->merges[] = "A$r:B$r"; $ws->merges[] = "C$r:" . col_letter($nc) . $r;
+    $big = $x->st->get(['size' => 16, 'bold' => true, 'color' => x_hcolor($st), 'fill' => X_SOFT[$st] === 'FFFFFF' ? C_PALE : X_SOFT[$st], 'h' => 'center', 'border' => true]);
+    $ws->set($r, 1, '종합 판정: ' . $B['word'], $big); $ws->set($r, 2, null, $big);
+    $sm = $x->st->get(['size' => 10, 'color' => C_INK, 'fill' => C_PALE, 'indent' => 1, 'border' => true]);
+    for ($c = 3; $c <= $nc; $c++) $ws->set($r, $c, $c === 3 ? $B['summary'] : null, $sm);
+    $ws->heights[$r] = 30; $r++;
+    $multi = count($ctx['equipments']) > 1;
+    foreach (array_slice($B['notes'], 0, 8) as [$sv, $lab, $seq, $note]) {
+        $ws->merges[] = "A$r:" . col_letter($nc) . $r;
+        $ws->set($r, 1, HEALTH_MARK[$sv] . ' ' . HEALTH_WORD[$sv] . ' · ' . $lab . ($multi ? " (#$seq)" : '') . ($note !== '' ? ' — ' . $note : ''), $x->st->get(['size' => 9.5, 'color' => x_hcolor($sv), 'indent' => 1])); $r++;
+    }
+    $r++;
+    $rows = [array_merge(['장비', '판정', '점수'], $B['labels'])];
+    foreach ($B['rows'] as $row) {
+        $c = ['#' . $row['seq'] . ' ' . $row['name'], ['v' => HEALTH_WORD[$row['status']], 'color' => x_hcolor($row['status']), 'bold' => true], $row['score'] ?? '-'];
+        foreach ($B['keys'] as $k) { $v = $row['domains'][$k] ?? 'na'; $c[] = ['v' => HEALTH_MARK[$v] . ' ' . HEALTH_WORD[$v], 'color' => x_hcolor($v), 'fill' => X_SOFT[$v], 'bold' => !in_array($v, ['na', 'normal'], true)]; }
+        $rows[] = $c;
+    }
+    $r = x_table($x, $ws, $r, $rows) - 1;
+    $ws->merges[] = "A$r:" . col_letter($nc) . $r;
+    $ws->set($r, 1, "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 30; $r += 2;
+    $r = x_section($x, $ws, $r, '판정 기준 (Health Criteria)');
+    $cr = health_criteria_rows(); $rows = [];
+    foreach ($cr as $i => $c) $rows[] = $i === 0 ? ['점검 영역', ['v' => '● 정상', 'color' => C_GREEN], '', '', ['v' => '▲ 주의', 'color' => C_AMBER], '', '', ['v' => '■ 위험', 'color' => C_RED]] : [$c[0], $c[1], '', '', $c[2], '', '', $c[3]];
+    foreach ($rows as $i => $_) { $rr = $r + $i; $ws->merges[] = "B$rr:D$rr"; $ws->merges[] = "E$rr:G$rr"; $ws->merges[] = "H$rr:" . col_letter($nc) . $rr; }
+    $rows = array_map(function ($row) use ($nc) { return array_pad($row, $nc, ''); }, $rows);
+    for ($i = 1; $i < count($rows); $i++) $ws->heights[$r + $i] = 30; // 합친 칸은 높이가 저절로 늘지 않음
+    return x_table($x, $ws, $r, $rows, ['label_cols' => [0]]);
 }
 /* 마지막 장비 시트 맨 아래: 엔지니어 최종 Comment + 점검자·고객 서명 (장비 시트가 없으면 요약 뒤 새 시트) */
 function x_final($x, $ctx, $ws = null, $r = 0) {

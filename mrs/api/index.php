@@ -512,7 +512,7 @@ function log_stat_fill($where = '1=1', $p = []) {
     static $rules = [];
     foreach (all("SELECT id, equipment_id, parsed FROM mrs_log_file WHERE status IS NULL AND kind IS NULL AND $where LIMIT 300", $p) as $l) {
         $e = (int)$l['equipment_id']; if (!isset($rules[$e])) $rules[$e] = ignore_rules_for($e);
-        $pa = jd($l['parsed'], []); $a = $pa ? analyze(['ignore' => $rules[$e]], $pa) : ['status' => 'normal', 'findings' => []]; $c = ['critical' => 0, 'warning' => 0];
+        $pa = jd($l['parsed'], []); $a = $pa ? analyze(['ignore' => $rules[$e]], $pa, log_extra_findings($pa)) : ['status' => 'normal', 'findings' => []]; $c = ['critical' => 0, 'warning' => 0];
         foreach ($a['findings'] as $f) if (isset($c[$f['severity']])) $c[$f['severity']]++;
         upd('mrs_log_file', ['status' => $a['status'], 'n_crit' => $c['critical'], 'n_warn' => $c['warning']], $l['id']);
     }
@@ -682,7 +682,7 @@ route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
 
 /* ===== 로그 (드래그&드롭 업로드 · 장비별/시점별 보관) ===== */
 function log_out($lg, $names = []) {
-    $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p) : null; $sys = (array)($p['system'] ?? []);
+    $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p, log_extra_findings($p)) : null; $sys = (array)($p['system'] ?? []);
     return ['id' => (int)$lg['id'], 'customer_id' => (int)$lg['customer_id'], 'equipment_id' => $lg['equipment_id'] === null ? null : (int)$lg['equipment_id'],
         'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'uploaded_at' => substr($lg['created_at'], 0, 16),
         'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'raw_purge_at' => !empty($lg['used_at']) && ($lg['stored_path'] ?? '') !== '' ? date('Y-m-d', strtotime($lg['used_at'] . ' +1 year')) : null, 'raw_gone' => ($lg['stored_path'] ?? '') === '',
@@ -788,7 +788,7 @@ function period_where($col, &$p) {
 /* 기본(최근 N개월) 보기인지: 진행 중 보고서는 날짜와 상관없이 보여 주려고 씀 */
 function period_is_default() { return g('period') !== 'all' && g('period') !== 'custom' && !is_ymd((string)g('date_from', '')) && !is_ymd((string)g('date_to', '')); }
 function log_get($id) { $l = one("SELECT * FROM mrs_log_file WHERE id=?", [$id]); if (!$l) fail('로그를 찾을 수 없습니다.', 404); return $l; }
-route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p);
+route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p, log_extra_findings($p));
     out($d); });
 route('PATCH', 'logs/(\d+)', function ($id) {
     need('log.upload'); $l = log_get($id); $eid = (int)g('equipment_id', 0) ?: null;

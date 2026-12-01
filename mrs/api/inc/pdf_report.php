@@ -62,7 +62,9 @@ class PdfFlow {
             foreach ($ws as $i => $w) {
                 $v = $r[$i] ?? ''; $al = is_array($v) ? ($v['align'] ?? null) : null; $mg = is_array($v) ? ['rs' => (int)($v['rs'] ?? 1), 'cont' => !empty($v['cont']), 'last' => !empty($v['last'])] : null; $v = is_array($v) ? ($v['v'] ?? '') : $v;
                 $bold = $isHead || in_array($i, $o['label_cols'], true);
-                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al, $mg];
+                $cf = is_array($r[$i] ?? '') ? [$r[$i]['fill'] ?? null, $r[$i]['color'] ?? null] : [null, null];
+                if (is_array($r[$i] ?? '') && !empty($r[$i]['bold'])) $bold = true;
+                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al, $mg, $cf];
             }
             return $cells;
         };
@@ -85,8 +87,9 @@ class PdfFlow {
                     foreach ($ls as $k => $ln) $p->text($x + $pad, $this->y + $pad + $off + $k * $lh + ($lh - $sz) / 2, $ln, $sz, $bold, $color, $al, $w - 2 * $pad);
                     $x += $w; continue;
                 }
+                $cf = $cells[$i][6] ?? [null, null]; if (!$isHead && $cf[0]) $fill = $cf[0]; // 칸마다 지정한 바탕·글자색 (헬스 신호등)
                 $p->rect($x, $this->y, $w, $h, $fill, C_LINE, 0.5);
-                $color = C_INK;
+                $color = !$isHead && $cf[1] ? $cf[1] : C_INK;
                 if (!$isHead && $o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
                 if (!$isHead && $o['tint']) { $t = call_user_func($o['tint'], 0, $i, $raw); if ($t) { $color = $t; $bold = true; } }
                 $al = $isHead ? 'c' : ($cal ?: ($o['align'][$i] ?? 'l'));
@@ -179,15 +182,56 @@ function pdf_disks($F, $e) {
         $F->para($d['note'], 7, C_GREY_T);
     }
 }
+/* 종합 판정 및 장비 헬스: 판정 카드 + 확인이 필요한 영역 + 장비 × 영역 신호등 표 */
+const PDF_SOFT = ['critical' => 'F6E4E1', 'warning' => 'F6EEDC', 'normal' => 'E2F0E8', 'na' => 'FFFFFF'];
+function pdf_hcolor($st) { return $st === 'na' ? C_GREY_T : (STATUS_TEXT_COLOR[$st] ?? C_INK); }
+function pdf_health($F) {
+    $B = health_board($F->ctx); $st = $B['status']; $p = $F->pdf;
+    $F->section('종합 판정 및 장비 헬스 (Health Overview)'); $F->need(80);
+    $cw = 130; $h = 74; $y = $F->y; $m = $F->m;
+    $p->rect($m, $y, $cw, $h, $st === 'na' ? C_PALE : PDF_SOFT[$st]); $p->rect($m, $y + 6, 3, $h - 12, pdf_hcolor($st));
+    $p->text($m + 12, $y + 8, '종합 판정', 8, true, C_GREY_T);
+    $p->text($m + 12, $y + 22, $B['word'], 22, true, pdf_hcolor($st));
+    $p->text($m + 12, $y + 52, $p->fit($B['summary'], $cw - 18, 7, false, 6)[0], $p->fit($B['summary'], $cw - 18, 7, false, 6)[1], false, C_INK);
+    $nx = $m + $cw + 8; $nw = $F->W - $cw - 8; $multi = count($F->ctx['equipments']) > 1;
+    $p->rect($nx, $y, $nw, $h, C_PALE, C_LINE); $p->text($nx + 9, $y + 7, '확인이 필요한 영역', 8, true, C_NAVY);
+    $L = [];
+    foreach (array_slice($B['notes'], 0, 5) as [$sv, $lab, $seq, $note]) $L[] = [$sv, HEALTH_MARK[$sv] . ' ' . HEALTH_WORD[$sv] . ' · ' . $lab . ($multi ? " (#$seq)" : '') . ($note !== '' ? ' — ' . $note : '')];
+    if (count($B['notes']) > 5) $L[] = ['na', '… 외 ' . (count($B['notes']) - 5) . '건 (장비별 페이지 참조)'];
+    if (!$L) $L[] = ['normal', $st === 'na' ? '판정할 로그가 없습니다. 장비 로그를 넣으면 판정합니다.' : '로그로 확인한 모든 영역이 정상입니다.'];
+    foreach ($L as $i => [$sv, $ln]) $p->text($nx + 9, $y + 20 + $i * 10, $p->fit($ln, $nw - 18, 7.5)[0], 7.5, false, $sv === 'na' ? C_GREY_T : ($sv === 'normal' ? C_INK : pdf_hcolor($sv)));
+    $F->y += $h + 8;
+    $rows = [array_merge(['장비', '판정', '점수'], $B['labels'])];
+    foreach ($B['rows'] as $r) {
+        $c = ['#' . $r['seq'] . ' ' . $r['name'], ['v' => HEALTH_WORD[$r['status']], 'color' => pdf_hcolor($r['status']), 'bold' => true], $r['score'] === null ? '-' : (string)$r['score']];
+        foreach ($B['keys'] as $k) { $v = $r['domains'][$k] ?? 'na'; $c[] = ['v' => HEALTH_MARK[$v] . ' ' . HEALTH_WORD[$v], 'color' => pdf_hcolor($v), 'fill' => PDF_SOFT[$v], 'bold' => !in_array($v, ['na', 'normal'], true)]; }
+        $rows[] = $c;
+    }
+    $F->table($rows, ['col_w' => array_merge([2.2, 0.9, 0.7], array_fill(0, count($B['keys']), 1.05)), 'size' => 6.5, 'zebra' => false, 'align' => array_merge(['l'], array_fill(0, count($B['keys']) + 2, 'c'))]);
+    $F->y -= 6; $F->para("● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 6.5, C_GREY_T);
+}
+function pdf_health_criteria($F) {
+    $F->section('판정 기준 (Health Criteria)');
+    $rows = health_criteria_rows();
+    $rows[0] = ['점검 영역', ['v' => '● 정상', 'color' => C_GREEN_T], ['v' => '▲ 주의', 'color' => C_AMBER_T], ['v' => '■ 위험', 'color' => C_RED_T]];
+    $F->table($rows, ['col_w' => [1.3, 2.6, 2.6, 2.6], 'size' => 6.8, 'label_cols' => [0], 'align' => ['c', 'l', 'l', 'l']]);
+}
+/* 장비 페이지: 영역별 신호등 한 줄 */
+function pdf_domain_chips($F, $e) {
+    $h = $e['analysis']['health'] ?? null; if (!$h) return; $p = $F->pdf; $F->need(34);
+    $n = count($h['domains']); $g = 4; $w = ($F->W - $g * ($n - 1)) / $n;
+    foreach ($h['domains'] as $i => $d) {
+        $st = $d['status']; $x = $F->m + $i * ($w + $g);
+        $p->rect($x, $F->y, $w, 26, PDF_SOFT[$st] === 'FFFFFF' ? C_PALE : PDF_SOFT[$st], $st === 'na' ? C_LINE : null);
+        $p->text($x, $F->y + 4, $p->fit($d['label'], $w - 4, 6.5, true, 5)[0], 6.5, true, $st === 'na' ? C_GREY_T : C_NAVY, 'c', $w);
+        $p->text($x, $F->y + 14, HEALTH_MARK[$st] . ' ' . HEALTH_WORD[$st], 7, true, pdf_hcolor($st), 'c', $w);
+    }
+    $F->y += 34;
+}
 /* 구성: 1) 종합(판정·고객·장비·범위·육안·서비스·진단 의견) 2) 장비마다 새 페이지에서 그 장비 내용만 3) 마지막 페이지에 최종 Comment·점검자 서명 */
 function build_pdf_inspection($ctx, $path) {
     $F = new PdfFlow($ctx); $F->page(true); $r = $ctx['report']; $st = $r['overall_status'] ?: 'normal';
-    // 종합 판정 띠
-    $p = $F->pdf; $p->rect($F->m, $F->y, $F->W, 34, C_PALE, C_LINE); $p->rect($F->m, $F->y, 4, 34, STATUS_TEXT_COLOR[$st] ?? C_BLUE);
-    $p->text($F->m + 14, $F->y + 7, '종합 판정', 8, false, C_GREY_T); $p->text($F->m + 14, $F->y + 17, $r['overall_label'] ?: '-', 11, true, STATUS_TEXT_COLOR[$st] ?? C_NAVY);
-    $p->text($F->m, $F->y + 12, $p->fit($r['variant_label'] ? $r['type_label'] . ' · ' . $r['variant_label'] : $r['type_label'], $F->W * 0.6, 9)[0], 9, false, C_INK, 'r', $F->W - 12);
-    $F->y += 46;
-    pdf_customer($F); pdf_equipment_list($F);
+    pdf_customer($F); pdf_equipment_list($F); pdf_health($F); pdf_health_criteria($F);
     $S = $r['sections'];
     $F->section('점검 범위 (Scope)'); $F->table($ctx['scope'], ['col_w' => [1.4, 6.6], 'header' => false, 'label_cols' => [0], 'size' => 8.5]);
     $eqs = $ctx['equipments'];
@@ -208,16 +252,17 @@ function build_pdf_inspection($ctx, $path) {
         $p->rect($F->m, $F->y, $F->W, 24, C_LIGHT);
         [$bt, $bs] = $p->fit("System {$e['seq']}  |  " . trim("{$e['vendor']} {$e['model']}") . "  (S/N: {$e['serial']})", $F->W - 130, 10, true, 8);
         $p->text($F->m + 10, $F->y + 7 + (10 - $bs) / 2, $bt, $bs, true, C_NAVY);
-        $p->text($F->m, $F->y + 7, (STATUS_TEXT[$a['status']] ?? '') . ' · ' . ($a['score'] ?? '-') . '점', 9, true, STATUS_TEXT_COLOR[$a['status']] ?? C_NAVY, 'r', $F->W - 10);
+        $p->text($F->m, $F->y + 7, !empty($a['health']['judged']) ? (STATUS_TEXT[$a['status']] ?? '') . ' · ' . $a['score'] . '점' : '판정 불가 (로그 없음)', 9, true, !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_NAVY) : C_GREY_T, 'r', $F->W - 10);
         $F->y += 30;
         $F->table([['시스템명', $e['name'], 'OS 버전 (로그)', $e['os_version'] !== '' ? $e['os_version'] : '']], ['col_w' => [1.0, 3.0, 1.2, 2.8], 'header' => false, 'label_cols' => [0, 2], 'size' => 8]);
         if (!empty($S['system'])) {
             $failed = count($pa['disks']['failed'] ?? []); $L = $e['disk_layout'] ?? null;
-            $F->kpis([[($a['score'] ?? '-') . '', 'Health Score', STATUS_TEXT_COLOR[$a['status']] ?? C_BLUE],
+            $F->kpis([[($a['score'] ?? '-') . '', '건강 점수', !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_BLUE) : C_GREY_T],
                 [$cap['total_gb'] ? $cap['pct'] . '%' : '-', '데이터 용량 사용률', ($cap['pct'] ?? 0) >= 95 ? C_RED_T : (($cap['pct'] ?? 0) >= 85 ? C_AMBER_T : C_BLUE)],
                 [(string)$a['counts']['critical'], 'Critical 진단', $a['counts']['critical'] ? C_RED_T : C_GREEN_T],
                 [(string)$a['counts']['warning'], 'Warning 진단', $a['counts']['warning'] ? C_AMBER_T : C_GREEN_T],
                 [(string)$failed, 'Failed Disk · Spare ' . ($L ? $L['spare'] : ($pa['disks']['spare'] ?? 0)), $failed ? C_RED_T : C_GREEN_T]]);
+            pdf_domain_chips($F, $e);
             pdf_disks($F, $e);
             $F->section('Aggregate 현황'); $F->table(p_aggr_rows($e, 12), ['col_w' => [1.3, 1.8, 1.0, 1.0, 0.8, 1.0], 'size' => 7.5, 'align' => ['l', 'l', 'r', 'r', 'r', 'r']]);
             if (count($eqs) > 1 || $r['type'] === 'special') { $F->section('볼륨 현황 (사용률 상위)'); $F->table(p_vol_rows($e, 10), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7.5, 'status_col' => 6, 'align' => ['l', 'l', 'r', 'r', 'r', 'r', 'c']]); }
