@@ -51,7 +51,7 @@ class PdfFlow {
     }
     /* 표. $rows[0] 이 머리줄(header=true). 칸 내용은 자동 줄바꿈, 페이지가 넘으면 머리줄을 다시 그립니다 */
     function table($rows, $o = []) {
-        $o += ['col_w' => null, 'header' => true, 'size' => 8, 'align' => [], 'label_cols' => [], 'status_col' => null, 'tint' => null];
+        $o += ['col_w' => null, 'header' => true, 'size' => 8, 'align' => [], 'label_cols' => [], 'status_col' => null, 'tint' => null, 'zebra' => true];
         $p = $this->pdf; $n = 0; foreach ($rows as $r) $n = max($n, count($r));
         $cw = $o['col_w'] ?: array_fill(0, $n, 1); $tot = array_sum($cw); $ws = array_map(function ($v) use ($tot) { return $this->W * $v / $tot; }, $cw);
         $sz = $o['size']; $lh = $sz * 1.45; $pad = 4;
@@ -60,17 +60,31 @@ class PdfFlow {
             $nc = count($r); if ($nc < count($ws)) { $ws = array_slice($ws, 0, $nc - 1) + [$nc - 1 => array_sum(array_slice($ws, $nc - 1))]; } // 칸이 모자라면 마지막 칸을 끝까지 합칩니다
             $cells = [];
             foreach ($ws as $i => $w) {
-                $v = $r[$i] ?? ''; $al = is_array($v) ? ($v['align'] ?? null) : null; $v = is_array($v) ? ($v['v'] ?? '') : $v;
+                $v = $r[$i] ?? ''; $al = is_array($v) ? ($v['align'] ?? null) : null; $mg = is_array($v) ? ['rs' => (int)($v['rs'] ?? 1), 'cont' => !empty($v['cont']), 'last' => !empty($v['last'])] : null; $v = is_array($v) ? ($v['v'] ?? '') : $v;
                 $bold = $isHead || in_array($i, $o['label_cols'], true);
-                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al];
+                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al, $mg];
             }
             return $cells;
         };
         /* 한 행의 [$from, $from+$cnt) 줄만 그립니다 — 한 페이지보다 긴 행은 나눠서 이어 그립니다 */
-        $paint = function ($cells, $isHead, $zebra, $from, $cnt) use ($p, $sz, $lh, $pad, $o) {
+        $paint = function ($cells, $isHead, $zebra, $from, $cnt, $spanH = []) use ($p, $sz, $lh, $pad, $o) {
             $h = $cnt * $lh + 2 * $pad - 1; $x = $this->m;
             foreach ($cells as $i => [$ls, $bold, $raw, $w, $cal]) {
+                $mg = $cells[$i][5] ?? null;
                 $fill = $isHead ? C_HEAD : (in_array($i, $o['label_cols'], true) ? C_LIGHT : ($zebra ? C_ZEBRA : null));
+                if ($mg && ($mg['cont'] || $mg['rs'] > 1)) { // 여러 행을 합친 칸: 합친 안쪽 가로선은 그리지 않음
+                    if ($fill) $p->rect($x, $this->y, $w, $h, $fill);
+                    $y0 = $this->y; $y1 = $this->y + $h;
+                    $p->line($x, $y0, $x, $y1, C_LINE); $p->line($x + $w, $y0, $x + $w, $y1, C_LINE);
+                    if (!$mg['cont']) $p->line($x, $y0, $x + $w, $y0, C_LINE);
+                    if ($mg['cont'] && $mg['last']) $p->line($x, $y1, $x + $w, $y1, C_LINE);
+                    if ($mg['cont']) { $x += $w; continue; }
+                    $al = $cal ?: ($o['align'][$i] ?? 'l'); $off = max(0, (($spanH[$i] ?? $h) - count($ls) * $lh - 2 * $pad) / 2); // 합친 높이의 가운데
+                    $color = C_INK;
+                    if ($o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
+                    foreach ($ls as $k => $ln) $p->text($x + $pad, $this->y + $pad + $off + $k * $lh + ($lh - $sz) / 2, $ln, $sz, $bold, $color, $al, $w - 2 * $pad);
+                    $x += $w; continue;
+                }
                 $p->rect($x, $this->y, $w, $h, $fill, C_LINE, 0.5);
                 $color = C_INK;
                 if (!$isHead && $o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
@@ -89,14 +103,17 @@ class PdfFlow {
         $this->need(($hc ? max(1, $headLines) * $lh + 2 * $pad : 0) + $lh + 2 * $pad + 4);
         $drawHead();
         $fresh = $this->bottom - $this->top - ($hc ? max(1, $headLines) * $lh + 2 * $pad : 0); // 새 페이지에서 쓸 수 있는 높이
+        $all = array_values($rows);
         foreach ($rows as $k => $r) {
             $cells = $lay($r, false); $n = $lines($cells);
+            // 합친 칸: 합쳐지는 행들의 높이 합 (글자를 가운데에)
+            $spanH = []; foreach ($cells as $ci => $c) if (($c[5]['rs'] ?? 1) > 1) { $t = 0; for ($j = $k; $j < $k + $c[5]['rs'] && isset($all[$j]); $j++) $t += $lines($lay($all[$j], false)) * $lh + 2 * $pad - 1; $spanH[$ci] = $t; }
             $from = 0;
             if ($n > $room() && $n * $lh + 2 * $pad <= $fresh) { $this->page(); $drawHead(); } // 다음 장에 통째로 들어가면 넘김
             while ($from < $n) {
                 $cnt = min($n - $from, $room());
                 if ($cnt < 1) { $this->page(); $drawHead(); if ($room() < 1) { $hc = null; $this->page(); } continue; } // 머리줄만으로 한 장이 차면 머리줄 반복을 멈춤
-                $paint($cells, false, $k % 2 === 1, $from, $cnt); $from += $cnt;
+                $paint($cells, false, $o['zebra'] && $k % 2 === 1, $from, $cnt, $spanH); $from += $cnt;
                 if ($from < $n) { $this->page(); $drawHead(); }
             }
         }
@@ -142,16 +159,15 @@ function pdf_customer($F) {
 }
 function pdf_equipment_list($F) {
     $F->section('점검 장비 정보 (Equipment Info)');
-    $rows = [['No.', 'System', 'Model', 'S/N', 'OS', 'Disk', '판정']];
-    foreach ($F->ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial_cell'] ?? $e['serial'], $e['os_version'], $e['disk_cell'] ?? $e['disk_info'], STATUS_TEXT[$e['analysis']['status']] ?? '-'];
+    $rows = array_merge([['No.', 'System', 'Model', 'S/N', 'OS', 'Disk', '판정']], equip_rows($F->ctx['equipments']));
     $p = $F->pdf;
     // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭. 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
     for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) {
-        $cw = []; for ($c = 0; $c < 7; $c++) { $w = 0; foreach ($rows as $i => $r) foreach (explode("\n", (string)$r[$c]) as $ln) $w = max($w, $p->width($ln, $sz, $i === 0)); $cw[$c] = $w + 2 * 4 + 2; }
+        $cw = []; for ($c = 0; $c < 7; $c++) { $w = 0; foreach ($rows as $i => $r) foreach (explode("\n", cell_v($r[$c])) as $ln) $w = max($w, $p->width($ln, $sz, $i === 0)); $cw[$c] = $w + 2 * 4 + 2; }
         if (array_sum($cw) <= $F->W) break;
     }
     $cw[5] += max(0, $F->W - array_sum($cw));
-    $F->table($rows, ['col_w' => array_values($cw), 'size' => $sz, 'status_col' => 6, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
+    $F->table($rows, ['col_w' => array_values($cw), 'size' => $sz, 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
 }
 /* 디스크 구성·부품 (로그 + 부품 DB) */
 function pdf_disks($F, $e) {

@@ -238,7 +238,9 @@ function k_table($s, $x, $y, $w, $rows, $o = []) {
             $al = is_array($cell) && isset($cell['align']) ? $cell['align'] : ($o['align'][$c] ?? 'c');
             $ps = ''; foreach (explode("\n", $v) as $ln) $ps .= para_xml($ln === '' ? ' ' : $ln, $size, $bold, $color, $al, 1.0);
             $bd = ''; foreach (['lnL', 'lnR', 'lnT', 'lnB'] as $e) $bd .= '<a:' . $e . ' w="6350" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="' . C_LINE . '"/></a:solidFill></a:' . $e . '>';
-            $tcs .= '<a:tc' . ($sp > 1 ? ' gridSpan="' . $sp . '"' : '') . '><a:txBody><a:bodyPr/><a:lstStyle/>' . $ps . '</a:txBody><a:tcPr marL="43200" marR="43200" marT="10800" marB="10800" anchor="ctr">'
+            if (is_array($cell) && !empty($cell['cont'])) { $tcs .= '<a:tc vMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR" sz="' . (int)($size * 100) . '"/></a:p></a:txBody><a:tcPr/></a:tc>'; continue; } // 위 칸에 합쳐짐
+            $rs = is_array($cell) ? (int)($cell['rs'] ?? 1) : 1;
+            $tcs .= '<a:tc' . ($sp > 1 ? ' gridSpan="' . $sp . '"' : '') . ($rs > 1 ? ' rowSpan="' . $rs . '"' : '') . '><a:txBody><a:bodyPr/><a:lstStyle/>' . $ps . '</a:txBody><a:tcPr marL="43200" marR="43200" marT="10800" marB="10800" anchor="ctr">'
                 . $bd . '<a:solidFill><a:srgbClr val="' . $fill . '"/></a:solidFill></a:tcPr></a:tc>';
             for ($k = 1; $k < $sp; $k++) $tcs .= '<a:tc hMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR" sz="' . (int)($size * 100) . '"/></a:p></a:txBody><a:tcPr/></a:tc>';
         }

@@ -156,16 +156,46 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 4;
+const PARSE_V = 5;
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
    - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0 에 할당된 디스크 = OS, 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
    - ADP (SAS·NL-SAS, P1·P2): P1·P2 로 표시된 디스크 = 데이터 (물리 디스크 단위로 셈), spare 로 표시된 디스크 = Hot Spare
    - ADP (SSD·NVMe, P1·P2·P3): P1·P2·P3 로 표시된 디스크 = 데이터, spare = Hot Spare
    ADP 는 OS 가 데이터 디스크의 파티션에 함께 있어 OS 디스크 개수를 따로 두지 않습니다(null). HA 상대 노드(partner) 디스크는 셈하지 않습니다. */
+/* 디스크 자리 열쇠: 셸프.베이 (RAID 표의 SHELF·BAY 칸, 또는 장치 이름 0b.06.0 / 1.6.0 의 뒤 두 자리). 모델 표와 RAID 표를 잇는 데 씀 */
+function disk_loc($dev, $shelf = null, $bay = null) {
+    if ($shelf !== null && $bay !== null && ctype_digit((string)$shelf) && ctype_digit((string)$bay)) return (int)$shelf . '.' . (int)$bay;
+    $p = explode('.', preg_replace('/(?:L\d+)?(?:P\d)?$/', '', (string)$dev));
+    if (count($p) === 3 && ctype_digit($p[1]) && ctype_digit($p[2])) return (int)$p[1] . '.' . (int)$p[2];
+    if (count($p) === 2 && ctype_digit($p[0]) && ctype_digit($p[1])) return (int)$p[0] . '.' . (int)$p[1]; // sysconfig -a 어댑터 아래 '00.1 : NETAPP …'
+    return (string)$dev;
+}
+/* 디스크마다 모델 (셸프.베이 => 모델): disk show -instance 의 Disk:/Model:, disk show 모델 표, 7-Mode sysconfig -a 의 '0a.00.1 : NETAPP X…' */
+function disk_model_map($txt) {
+    $D = DISK_DEV; $o = []; $cur = null; $n = 0;
+    foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
+        if (preg_match("/^\s*Disk:\s*($D)\s*$/", $l, $m)) { $cur = $m[1]; $n = 0; continue; }
+        if ($cur !== null && ++$n > 20) $cur = null;
+        if ($cur !== null && preg_match('/^\s*Model:\s*(\S+)/', $l, $m)) { $o[disk_loc($cur)] = $m[1]; $cur = null; continue; }
+        if (preg_match("/^\s*($D)\s*:\s*NETAPP\s+(\S+)/", $l, $m) || preg_match("/^\s*($D)\s+(X\d{3,}[A-Z]?_\S+)/", $l, $m)) $o[disk_loc($m[1])] = $m[2];
+    }
+    return $o;
+}
+/* 노드 이름 => 시스템 시리얼 (system node show -instance 블록, system node show 표). 없으면 빈 배열 */
+function log_serial_nodes($txt) {
+    $o = []; $node = null; $i0 = 0;
+    foreach (preg_split('/\r\n|\n|\r/', $txt) as $i => $l) {
+        if (preg_match('/^\s*Node\s*:\s*(\S+)\s*$/i', $l, $m)) { $node = $m[1]; $i0 = $i; continue; }
+        if ($node !== null && ($i - $i0 > 25 || preg_match('/^\s*(?:Shelf|Disk|Adapter|Module|FRU|Slot|Port|Component)\b/i', $l))) $node = null;
+        if ($node !== null && preg_match('/^\s*Serial\s+Number\s*:\s*(\d{9,})\s*$/i', $l, $m)) { $o[$node] = $o[$node] ?? $m[1]; $node = null; }
+        if (preg_match('/^(\S+)\s+\d+\s+(\d{9,})\s+\S+\s+(?:ok|false|true)\b/i', $l, $m)) $o[$m[1]] = $o[$m[1]] ?? $m[2];
+    }
+    return $o;
+}
 function disk_layout_one($txt) {
     $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0;
-    $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = []; $info = [];
+    $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = []; $info = []; $loc = []; $dty = [];
     $phys = function ($d) { return preg_replace('/P\d$/', '', $d); };
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
         if (preg_match('/::\*?>|^\s*[\w.\-]+>\s/', $l)) { $sect = ''; $cur = null; $dsHdr = false; }
@@ -180,6 +210,9 @@ function disk_layout_one($txt) {
             $role = strtolower($m[1]); $dev = $m[2];
             if (preg_match('/P(\d)$/', $dev, $pm)) $maxP = max($maxP, (int)$pm[1]);
             if (preg_match('/\b(SSD(?:-NVM|-CAP)?|NVMe|SAS|BSAS|FSAS|MSATA|SATA|ATA|FCAL)\b/i', $m[3], $tm)) $types[strtoupper($tm[1])] = 1;
+            $q = preg_match('/^\s*\S+\s+(\d+)\s+(\d+)\s/', $m[3], $q) ? $q : [null, null, null];
+            $loc[$phys($dev)] = disk_loc($phys($dev), $q[1], $q[2]);
+            $dty[$phys($dev)] = trim(strtoupper($tm[1] ?? '') . '|' . (preg_match('/(\d+)\/\d+\s*$/', $m[3], $sz) ? $sz[1] : ''), '|');
             if ($role === 'partner' || $sect === 'partner') $partner[$phys($dev)] = 1;
             elseif ($role === 'spare') $spare[$phys($dev)] = 1;
             elseif (in_array($role, ['failed', 'broken', 'admin removed', 'admin failed', 'bypassed', 'not responding'], true) || $sect === 'broken') $broken[$phys($dev)] = 1;
@@ -214,12 +247,17 @@ function disk_layout_one($txt) {
         $os = count($osDisks); $data = count(array_diff_key($inAgg, $osDisks));
     }
     $own = $inAgg + $spare + $broken + $unas;
+    // 디스크별 자리(셸프.베이)와 RAID 표의 종류|물리 MB: 보고서에서 파트넘버별로 OS·데이터·스페어를 나눠 셈
+    $osSet = (!$adp && isset($osDisks)) ? $osDisks : [];
+    $k = function ($set) use ($loc) { $o = []; foreach (array_keys($set) as $d) $o[] = $loc[$d] ?? disk_loc($d); return $o; };
+    $dk = ['o' => $k($osSet), 'd' => $k(array_diff_key($inAgg, $osSet)), 'h' => $k($spare), 'b' => $k($broken)];
+    $dt = []; foreach ($dty as $d => $t) $dt[$loc[$d] ?? disk_loc($d)] = $t;
     foreach ($aggN as $a => $n) $info[$a] = ($info[$a] ?? ['state' => '', 'raid' => '']) + ['disks' => $n];
     // 이 노드와 HA 상대 노드 이름 (sysconfig -a 'System ID: … (이름); partner ID: … (이름)' 또는 AutoSupport 머리글)
     $node = preg_match('/System ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     $pnode = preg_match('/partner ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-partner-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     return ['source' => $src, 'node' => $node, 'partner_node' => $pnode, 'aggr_info' => $info, 'adp' => $adp, 'types' => array_keys($types), 'total' => count($own), 'aggrs' => $aggN, 'os_aggrs' => $osAggrs,
-        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner)];
+        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'dk' => $dk, 'dt' => $dt];
 }
 /* 부품 조회용 목록: 어댑터(slot 줄 + Part number / Model Name), 셸프(셸프 번호별 모델) */
 function parts_inventory($txt) {
@@ -349,6 +387,7 @@ function parse_text($txt) {
     $res['hw_hits'] = hw_scan($allLines);
     $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
     $res['disk_nodes'] = disk_layout_nodes($txt); $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); $res['inv'] = parts_inventory($txt); $res['pv'] = PARSE_V;
+    $res['disk_models_at'] = disk_model_map($txt); $res['serial_nodes'] = log_serial_nodes($txt);
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
     return $res;
 }
@@ -416,7 +455,7 @@ function disk_layout_combine($Ls) {
     $out = ['source' => $Ls[0]['source'], 'adp' => '', 'types' => [], 'aggrs' => [], 'os_aggrs' => [], 'aggr_info' => [], 'unassigned' => 0, 'partner' => 0];
     foreach ($Ls as $L) {
         $known[strtolower($L['node'] ?? '')] = 1;
-        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? ''];
+        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? '', 'dk' => $L['dk'] ?? null, 'dt' => $L['dt'] ?? null];
         foreach (['total', 'data', 'spare', 'broken'] as $k) $sum[$k] += (int)$L[$k];
         if ($L['os'] === null) $osNull = true; else $sum['os'] += $L['os'];
         if (!empty($L['adp'])) $out['adp'] = $L['adp'] === 'rdd' || $out['adp'] === 'rdd' ? 'rdd' : 'rd';
@@ -459,6 +498,7 @@ function merge_parsed($list) {
         if (!empty($p['access'])) $out['access'] = array_merge($out['access'] ?? [], array_filter($p['access']));
         // 디스크 구성: 노드마다 디스크를 가장 많이 센 로그 하나 (같은 디스크를 두 번 세지 않게), 노드끼리는 줄을 나눠 합침
         foreach ((array)($p['disk_nodes'] ?? []) as $L) { $nk = strtolower((string)($L['node'] ?? '')) ?: '#'; if ((int)$L['total'] >= (int)($layouts[$nk]['total'] ?? -1)) $layouts[$nk] = $L; }
+        foreach (['disk_models_at', 'serial_nodes'] as $k) foreach ((array)($p[$k] ?? []) as $a => $v) $out[$k][$a] = $out[$k][$a] ?? $v;
         if (!empty($p['inv'])) { $out['inv']['adapters'] = array_values(array_merge($out['inv']['adapters'] ?? [], (array)($p['inv']['adapters'] ?? [])));
             foreach ((array)($p['inv']['shelves'] ?? []) as $k => $v) $out['inv']['shelves'][$k] = $v; }
     }

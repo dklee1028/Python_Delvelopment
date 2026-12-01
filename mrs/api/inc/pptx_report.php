@@ -42,17 +42,16 @@ function p_customer($s, $ctx, $y, $sw) {
 }
 function p_equipment_list($s, $ctx, $y, $sw, $compact = false) {
     $y = k_section($s, M_(), $y, $sw - 2 * M_(), '점검 장비 정보 (Equipment Info)');
-    $rows = [['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status']];
-    foreach ($ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial_cell'] ?? $e['serial'], $e['os_version'], $e['disk_cell'] ?? $e['disk_info'], STATUS_TEXT[$e['analysis']['status']]];
+    $rows = array_merge([['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status']], equip_rows($ctx['equipments']));
     $W = $sw - 2 * M_();
     // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭(EMU). 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
     for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) { $cw = []; for ($c = 0; $c < 7; $c++) $cw[$c] = p_col_need($rows, $c, $sz); if (array_sum($cw) <= $W) break; }
     $cw[5] += max(0, $W - array_sum($cw));
-    return k_table($s, M_(), $y, $W, $rows, ['col_w' => array_values($cw), 'size' => $sz, 'row_h' => cm(0.5), 'status_col' => 6, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]) + cm(0.35);
+    return k_table($s, M_(), $y, $W, $rows, ['col_w' => array_values($cw), 'size' => $sz, 'row_h' => cm(0.5), 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]) + cm(0.35);
 }
 /* 표 칸의 가장 긴 줄이 한 줄에 들어가는 폭 (EMU): 글자 폭 + 칸 안쪽 여백 */
 function p_col_need($rows, $c, $sz) {
-    $w = 0; foreach ($rows as $r) foreach (explode("\n", (string)($r[$c] ?? '')) as $ln) $w = max($w, text_pt($ln, $sz));
+    $w = 0; foreach ($rows as $r) foreach (explode("\n", cell_v($r[$c] ?? '')) as $ln) $w = max($w, text_pt($ln, $sz));
     return (int)(($w * 1.04 + 10) * 12700);
 }
 function p_aggr_rows($e, $lim) {
@@ -408,10 +407,7 @@ function build_inspection($ctx, $path) {
     // 1) 종합
     if ($variant === 'single') {
         $e = $eqs[0];
-        $F['y'] = k_section($s, $m, $F['y'], $W, '점검 장비 정보 (Equipment Info)');
-        $er = [['Model', "{$e['vendor']} {$e['model']}" . ($e['ha_type'] ? " ({$e['ha_type']})" : ''), 'System S/N', $e['serial_cell'] ?? $e['serial']], ['OS Ver', $e['os_version'], 'Disk', $e['disk_cell'] ?? $e['disk_info']]];
-        $c0 = p_col_need($er, 0, 7.5); $c2 = p_col_need($er, 2, 7.5); $c3 = p_col_need($er, 3, 7.5); // S/N·Disk 는 한 줄씩 다 들어가게
-        $F['y'] = k_table($s, $m, $F['y'], $W, $er, ['col_w' => [$c0, max(cm(3), $W - $c0 - $c2 - $c3), $c2, $c3], 'header' => false, 'label_cols' => [0, 2], 'size' => 7.5, 'row_h' => cm(0.55), 'align' => ['c', 'l', 'c', 'l']]) + cm(0.3);
+        $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw) - cm(0.05);
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); });
         $op = "엔지니어 진단 의견 (Engineer's Opinion)";

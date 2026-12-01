@@ -137,27 +137,83 @@ function disk_layout_text($L) {
     foreach ($rows as $r) $out[] = (count($rows) > 1 ? ($r['node'] !== '' ? $r['node'] : (!empty($r['missing']) ? 'HA 상대 노드' : '이 노드')) . ' ' : '전체 ') . (!empty($r['missing']) ? "{$r['total']}개 (파트너 디스크, 구분은 이 노드 로그 필요)" : $one($r));
     return implode(' / ', $out) . (!empty($L['adp']) ? ' · ADP' : '');
 }
-/* 장비 정보 표의 'Disk' 칸: 노드마다 한 줄(노드 이름 없이, 컨트롤러 순서 = 노드 이름 순). 한 줄에 전체·OS·데이터·Hot Spare·파트넘버·용량 */
-function disk_cell_lines($L, $P = null) {
+/* 장비 정보 표의 'Disk' 칸 재료: 노드마다(노드 이름 순, 로그가 없는 상대 노드는 뒤) 줄 묶음.
+   한 줄 = 디스크 종류 하나: 'X336A-R6(4000GB) 107개 : 3(OS)+101(D)+3(H)'. 종류가 여럿이면 줄을 더함.
+   종류는 디스크 자리(셸프.베이)의 모델 → 부품 DB 파트넘버·용량. 모델을 모르면 RAID 표의 종류·물리 크기로만 적음 */
+function disk_cell_nodes($L, $map = []) {
     if (!$L || empty($L['total'])) return [];
     $rows = $L['rows'] ?? [$L];
     $own = array_values(array_filter($rows, function ($r) { return empty($r['missing']); }));
     usort($own, function ($a, $b) { return strnatcasecmp((string)($a['node'] ?? ''), (string)($b['node'] ?? '')); });
     $rows = array_merge($own, array_values(array_filter($rows, function ($r) { return !empty($r['missing']); })));
-    $pn = [];
-    foreach ((array)($P['disks'] ?? []) as $d) if ($d['match'] !== '') foreach (explode(', ', $d['pn']) as $x) $pn[$x] = $pn[$x] ?? (string)($d['spec']['capacity'] ?? '');
-    ksort($pn);
-    $pt = implode(', ', array_map(function ($k, $v) { return trim("$k $v"); }, array_keys($pn), $pn));
+    $map = (array)$map; $lab = [];
+    $label = function ($key, $dt) use ($map, &$lab) {
+        $m = (string)($map[$key] ?? '');
+        if ($m !== '') {
+            if (!isset($lab[$m])) { $d = parts_disk($m); $cap = str_replace(' ', '', (string)($d['spec']['capacity'] ?? ''));
+                $lab[$m] = $d['pn'] !== '' ? str_replace(', ', '/', $d['pn']) . ($cap !== '' ? "($cap)" : '') : $m; }
+            return $lab[$m];
+        }
+        $t = explode('|', (string)($dt[$key] ?? ''));
+        return trim(($t[0] ?? '') . (!empty($t[1]) ? '(' . round($t[1] / 1048576, 2) . 'TB)' : '')) ?: '디스크';
+    };
     $out = [];
     foreach ($rows as $r) {
-        if (!empty($r['missing'])) { $out[] = "전체 {$r['total']} · 구분은 파트너 노드 로그 필요"; continue; }
-        $b = ["전체 {$r['total']}"]; if ($r['os'] !== null) $b[] = "OS {$r['os']}"; $b[] = "데이터 {$r['data']}"; $b[] = "Hot Spare {$r['spare']}";
-        if (!empty($r['broken'])) $b[] = "고장 {$r['broken']}";
-        if ($pt !== '') $b[] = $pt;
-        $out[] = implode(' · ', $b);
+        if (!empty($r['missing'])) { $out[] = ['node' => $r['node'] ?? '', 'missing' => true, 'lines' => ["{$r['total']}개 : 구분은 파트너 노드 로그 필요"]]; continue; }
+        $g = [];
+        if (!empty($r['dk'])) foreach (['o', 'd', 'h', 'b'] as $role) foreach ((array)$r['dk'][$role] as $key) { $x = $label($key, (array)($r['dt'] ?? [])); $g[$x] = $g[$x] ?? ['o' => 0, 'd' => 0, 'h' => 0, 'b' => 0]; $g[$x][$role]++; }
+        else $g['디스크'] = ['o' => (int)$r['os'], 'd' => (int)$r['data'], 'h' => (int)$r['spare'], 'b' => (int)$r['broken']];
+        uasort($g, function ($a, $b) { return array_sum($b) <=> array_sum($a); });
+        $ln = [];
+        foreach ($g as $x => $c) {
+            $p = []; if ($r['os'] !== null) $p[] = "{$c['o']}(OS)"; $p[] = "{$c['d']}(D)"; $p[] = "{$c['h']}(H)"; if ($c['b']) $p[] = "{$c['b']}(고장)";
+            $ln[] = ($x === '디스크' ? '' : "$x ") . array_sum($c) . '개 : ' . implode('+', $p);
+        }
+        $out[] = ['node' => $r['node'] ?? '', 'lines' => $ln];
     }
     return $out;
 }
+/* 장비 정보 표의 S/N·OS·Disk 칸을 컨트롤러마다 한 줄(표의 행)로: [['sn','os','disk','span'], …].
+   디스크 종류가 여럿인 노드는 그만큼 줄을 더하고, 그 노드의 S/N·OS 칸은 그 줄들을 합친 한 칸(span). span 0 = 위 칸에 합쳐짐 */
+function equip_cells($parsed, $serial, $os, $diskInfo) {
+    $nodes = disk_cell_nodes($parsed['disk_layout'] ?? null, $parsed['disk_models_at'] ?? []);
+    $sn = array_values(array_filter(array_map('trim', explode('/', (string)$serial)), 'strlen'));
+    $ov = array_values(array_filter(array_map('trim', explode('/', (string)$os)), 'strlen'));
+    $byNode = (array)($parsed['serial_nodes'] ?? []);
+    if (!$nodes) {
+        if (count($sn) < 2) return [['sn' => (string)$serial, 'os' => (string)$os, 'disk' => (string)$diskInfo, 'span' => 1]];
+        $o = []; foreach ($sn as $i => $v) $o[] = ['sn' => 'C#' . ($i + 1) . ': ' . $v, 'os' => count($ov) === 1 ? $ov[0] : ($ov[$i] ?? ''), 'disk' => $i === 0 ? (string)$diskInfo : '', 'span' => 1];
+        return $o;
+    }
+    $multi = count($nodes) > 1 || count($sn) > 1; $o = [];
+    foreach ($nodes as $i => $n) {
+        $s = $byNode[$n['node']] ?? ($sn[$i] ?? '');
+        $ln = $n['lines'] ?: [''];
+        foreach ($ln as $k => $d) $o[] = ['sn' => $k ? '' : ($multi ? 'C#' . ($i + 1) . ': ' : '') . $s, 'os' => $k ? '' : (count($ov) > 1 ? ($ov[$i] ?? '') : (empty($n['missing']) ? ($ov[0] ?? '') : '')), 'disk' => $d, 'span' => $k ? 0 : count($ln)];
+    }
+    return $o;
+}
+/* 보고서 '점검 장비 정보' 표의 행 (PDF·PPT·엑셀 공통). 장비 하나 = 컨트롤러 줄 수만큼의 행.
+   No·System·Model·판정 칸은 그 행들을 합친 한 칸 (['v', 'rs' => 행 수]), 합쳐진 아래 칸은 ['cont' => true, 'last' => 그 칸의 마지막 행] */
+function equip_rows($eqs, $score = false) {
+    $rows = [];
+    foreach ($eqs as $e) {
+        $sub = $e['cells']; $n = count($sub);
+        $one = [$e['seq'], $e['name'], $e['model']]; $tail = [STATUS_TEXT[$e['analysis']['status']] ?? '-']; if ($score) $tail[] = $e['analysis']['score'];
+        $merge = function ($v, $i, $span, $end) { return $span > 0 ? ['v' => (string)$v, 'rs' => $span] : ['v' => '', 'cont' => true, 'last' => $end]; };
+        foreach ($sub as $i => $c) {
+            // 이 줄이 속한 노드 칸의 마지막 줄인가
+            $end = !isset($sub[$i + 1]) || $sub[$i + 1]['span'] > 0;
+            $r = [];
+            foreach ($one as $v) $r[] = $merge($v, $i, $i === 0 ? $n : 0, $i === $n - 1);
+            $r[] = $merge($c['sn'], $i, $c['span'], $end); $r[] = $merge($c['os'], $i, $c['span'], $end); $r[] = (string)$c['disk'];
+            foreach ($tail as $v) $r[] = $merge($v, $i, $i === 0 ? $n : 0, $i === $n - 1);
+            $rows[] = $r;
+        }
+    }
+    return $rows;
+}
+function cell_v($c) { return is_array($c) ? (string)($c['v'] ?? '') : (string)$c; }
 /* 장비 정보 표의 S/N 칸: 시리얼이 둘이면 C#1, C#2 두 줄 */
 function serial_cell($serial) {
     $sn = array_values(array_filter(array_map('trim', explode('/', (string)$serial)), 'strlen'));

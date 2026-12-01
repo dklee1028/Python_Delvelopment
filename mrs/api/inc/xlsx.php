@@ -142,7 +142,9 @@ function x_table($x, $ws, $r, $rows, $o = []) {
     $o += ['header' => true, 'label_cols' => [], 'status_col' => null, 'tint' => null];
     foreach ($rows as $i => $row) {
         foreach (array_values($row) as $j => $v) {
-            $h = null; if (is_array($v)) { $h = ['l' => 'left', 'c' => 'center', 'r' => 'right'][$v['align'] ?? ''] ?? null; $v = $v['v'] ?? ''; } // 칸별 정렬 (서명 칸 등)
+            $h = null; $rs = 1; $cont = false;
+            if (is_array($v)) { $h = ['l' => 'left', 'c' => 'center', 'r' => 'right'][$v['align'] ?? ''] ?? null; $rs = (int)($v['rs'] ?? 1); $cont = !empty($v['cont']); $v = $cont ? null : ($v['v'] ?? ''); } // 칸별 정렬 (서명 칸 등), 여러 행 합친 칸
+            if ($rs > 1) $ws->merges[] = col_letter($j + 1) . ($r + $i) . ':' . col_letter($j + 1) . ($r + $i + $rs - 1);
             $head = $o['header'] && $i === 0;
             $long = is_string($v) && mb_strlen($v) >= 25;
             $st = ['size' => 9.5, 'border' => true, 'wrap' => true, 'h' => ($head || !$long) ? 'center' : null];
@@ -151,6 +153,7 @@ function x_table($x, $ws, $r, $rows, $o = []) {
             if (!$head && $o['status_col'] === $j && ($t = status_tint($v))) { $st['color'] = $t; $st['bold'] = true; }
             if (!$head && $o['tint'] && ($t = ($o['tint'])($j, $v))) { $st['color'] = $t; $st['bold'] = true; }
             if ($h) $st['h'] = $h;
+            if ($rs > 1 || $cont) $st['v'] = 'center';
             $ws->set($r + $i, $j + 1, $v, $x->st->get($st));
         }
     }
@@ -176,12 +179,11 @@ function x_summary($x, $ctx) {
         ['판정', $ctx['report']['overall_label'], '보고서 유형', $ctx['report']['type_label'] . ($ctx['report']['subtype_label'] ? ' · ' . $ctx['report']['subtype_label'] : '')],
     ], ['header' => false, 'label_cols' => [0, 2], 'status_col' => 1]);
     $r = x_section($x, $ws, $r, '점검 장비 정보 (Equipment Info)');
-    $start = $r; $rows = [['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status', 'Health']];
-    foreach ($ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial_cell'] ?? $e['serial'], $e['os_version'], $e['disk_cell'] ?? $e['disk_info'], STATUS_TEXT[$e['analysis']['status']], $e['analysis']['score']];
+    $start = $r; $rows = array_merge([['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status', 'Health']], equip_rows($ctx['equipments'], true));
     // S/N(D)·Disk(F) 칸: 가장 긴 줄이 한 줄에 다 들어가는 폭, 줄 수만큼 행 높이
-    $xw = function ($c) use ($rows) { $w = 0; foreach ($rows as $rw) foreach (explode("\n", (string)$rw[$c]) as $ln) { $t = 0; foreach (preg_split('//u', $ln, -1, PREG_SPLIT_NO_EMPTY) as $ch) $t += mb_ord($ch) > 0x2E80 ? 1.8 : 1.0; $w = max($w, $t); } return $w + 3; };
-    $ws->widths[4] = max($ws->widths[4], $xw(3)); $ws->widths[6] = max($ws->widths[6], $xw(5));
-    foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16 * max(1, substr_count((string)$rw[3], "\n") + 1, substr_count((string)$rw[5], "\n") + 1);
+    $xw = function ($c) use ($rows) { $w = 0; foreach ($rows as $rw) foreach (explode("\n", cell_v($rw[$c])) as $ln) { $t = 0; foreach (preg_split('//u', $ln, -1, PREG_SPLIT_NO_EMPTY) as $ch) $t += mb_ord($ch) > 0x2E80 ? 1.8 : 1.0; $w = max($w, $t); } return $w + 3; };
+    $ws->widths[4] = max($ws->widths[4], $xw(3)); $ws->widths[5] = max($ws->widths[5], $xw(4)); $ws->widths[6] = max($ws->widths[6], $xw(5));
+    foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16;
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
     if (count($ctx['equipments']) >= 2) {
