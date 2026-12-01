@@ -137,6 +137,33 @@ function disk_layout_text($L) {
     foreach ($rows as $r) $out[] = (count($rows) > 1 ? ($r['node'] !== '' ? $r['node'] : (!empty($r['missing']) ? 'HA 상대 노드' : '이 노드')) . ' ' : '전체 ') . (!empty($r['missing']) ? "{$r['total']}개 (파트너 디스크, 구분은 이 노드 로그 필요)" : $one($r));
     return implode(' / ', $out) . (!empty($L['adp']) ? ' · ADP' : '');
 }
+/* 장비 정보 표의 'Disk' 칸: 노드마다 한 줄(노드 이름 없이, 컨트롤러 순서 = 노드 이름 순). 한 줄에 전체·OS·데이터·Hot Spare·파트넘버·용량 */
+function disk_cell_lines($L, $P = null) {
+    if (!$L || empty($L['total'])) return [];
+    $rows = $L['rows'] ?? [$L];
+    $own = array_values(array_filter($rows, function ($r) { return empty($r['missing']); }));
+    usort($own, function ($a, $b) { return strnatcasecmp((string)($a['node'] ?? ''), (string)($b['node'] ?? '')); });
+    $rows = array_merge($own, array_values(array_filter($rows, function ($r) { return !empty($r['missing']); })));
+    $pn = [];
+    foreach ((array)($P['disks'] ?? []) as $d) if ($d['match'] !== '') foreach (explode(', ', $d['pn']) as $x) $pn[$x] = $pn[$x] ?? (string)($d['spec']['capacity'] ?? '');
+    ksort($pn);
+    $pt = implode(', ', array_map(function ($k, $v) { return trim("$k $v"); }, array_keys($pn), $pn));
+    $out = [];
+    foreach ($rows as $r) {
+        if (!empty($r['missing'])) { $out[] = "전체 {$r['total']} · 구분은 파트너 노드 로그 필요"; continue; }
+        $b = ["전체 {$r['total']}"]; if ($r['os'] !== null) $b[] = "OS {$r['os']}"; $b[] = "데이터 {$r['data']}"; $b[] = "Hot Spare {$r['spare']}";
+        if (!empty($r['broken'])) $b[] = "고장 {$r['broken']}";
+        if ($pt !== '') $b[] = $pt;
+        $out[] = implode(' · ', $b);
+    }
+    return $out;
+}
+/* 장비 정보 표의 S/N 칸: 시리얼이 둘이면 C#1, C#2 두 줄 */
+function serial_cell($serial) {
+    $sn = array_values(array_filter(array_map('trim', explode('/', (string)$serial)), 'strlen'));
+    if (count($sn) < 2) return (string)$serial;
+    return implode("\n", array_map(function ($v, $i) { return 'C#' . ($i + 1) . ': ' . $v; }, $sn, array_keys($sn)));
+}
 /* 보고서 표 재료 (PDF·엑셀·PPT 공통): 디스크 구성 한 표 — 노드마다 한 줄 (개수) + 파트넘버·용량(종류마다 한 줄씩 같은 칸). 값이 없으면 빈칸 */
 function disk_report_rows($e) {
     $L = $e['disk_layout'] ?? null; $P = (array)($e['parts'] ?? []); $o = ['layout' => null, 'aggrs' => '', 'note' => ''];

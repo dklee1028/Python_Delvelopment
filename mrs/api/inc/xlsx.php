@@ -177,7 +177,11 @@ function x_summary($x, $ctx) {
     ], ['header' => false, 'label_cols' => [0, 2], 'status_col' => 1]);
     $r = x_section($x, $ws, $r, '점검 장비 정보 (Equipment Info)');
     $start = $r; $rows = [['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status', 'Health']];
-    foreach ($ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial'], $e['os_version'], $e['disk_info'], STATUS_TEXT[$e['analysis']['status']], $e['analysis']['score']];
+    foreach ($ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial_cell'] ?? $e['serial'], $e['os_version'], $e['disk_cell'] ?? $e['disk_info'], STATUS_TEXT[$e['analysis']['status']], $e['analysis']['score']];
+    // S/N(D)·Disk(F) 칸: 가장 긴 줄이 한 줄에 다 들어가는 폭, 줄 수만큼 행 높이
+    $xw = function ($c) use ($rows) { $w = 0; foreach ($rows as $rw) foreach (explode("\n", (string)$rw[$c]) as $ln) { $t = 0; foreach (preg_split('//u', $ln, -1, PREG_SPLIT_NO_EMPTY) as $ch) $t += mb_ord($ch) > 0x2E80 ? 1.8 : 1.0; $w = max($w, $t); } return $w + 3; };
+    $ws->widths[4] = max($ws->widths[4], $xw(3)); $ws->widths[6] = max($ws->widths[6], $xw(5));
+    foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16 * max(1, substr_count((string)$rw[3], "\n") + 1, substr_count((string)$rw[5], "\n") + 1);
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
     if (count($ctx['equipments']) >= 2) {

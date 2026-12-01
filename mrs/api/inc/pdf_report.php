@@ -143,8 +143,15 @@ function pdf_customer($F) {
 function pdf_equipment_list($F) {
     $F->section('점검 장비 정보 (Equipment Info)');
     $rows = [['No.', 'System', 'Model', 'S/N', 'OS', 'Disk', '판정']];
-    foreach ($F->ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial'], $e['os_version'], $e['disk_info'], STATUS_TEXT[$e['analysis']['status']] ?? '-'];
-    $F->table($rows, ['col_w' => [0.5, 1.6, 1.6, 2.4, 1.2, 1.4, 1.0], 'size' => 7.5, 'status_col' => 6, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
+    foreach ($F->ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], $e['serial_cell'] ?? $e['serial'], $e['os_version'], $e['disk_cell'] ?? $e['disk_info'], STATUS_TEXT[$e['analysis']['status']] ?? '-'];
+    $p = $F->pdf;
+    // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭. 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
+    for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) {
+        $cw = []; for ($c = 0; $c < 7; $c++) { $w = 0; foreach ($rows as $i => $r) foreach (explode("\n", (string)$r[$c]) as $ln) $w = max($w, $p->width($ln, $sz, $i === 0)); $cw[$c] = $w + 2 * 4 + 2; }
+        if (array_sum($cw) <= $F->W) break;
+    }
+    $cw[5] += max(0, $F->W - array_sum($cw));
+    $F->table($rows, ['col_w' => array_values($cw), 'size' => $sz, 'status_col' => 6, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
 }
 /* 디스크 구성·부품 (로그 + 부품 DB) */
 function pdf_disks($F, $e) {
