@@ -662,3 +662,30 @@ table.t th { color: var(--muted); }
 .arch-eq tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
 @keyframes mrs-flash { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 45%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
 .card.flash { animation: mrs-flash 1.2s ease-out; }
+/* 육안 점검: 장비가 많아도 모두 보이게 (첫 열 고정 + 옆으로 넘기기 + 장비 이동 버튼) */
+.vis-wrap { overflow-x: auto; max-width: 100%; }
+.vis .seg { flex-wrap: nowrap; } .vis .seg button { white-space: nowrap; }
+.vis td .vis-cell { min-width: 168px; }
+.vis .auto-note { display: block; max-width: 190px; margin: 4px auto 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vis.many th:first-child, .vis.many td:first-child { position: sticky; left: 0; z-index: 2; background: var(--card); box-shadow: 1px 0 0 var(--line); min-width: 120px; }
+.vis-nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.vis-nav .vis-cnt { font-size: 11px; color: var(--muted); } .vis-nav .vis-cnt.done { color: var(--green-t, var(--green)); font-weight: 600; }
+@keyframes mrs-col { from { background: color-mix(in srgb, var(--blue) 18%, transparent); } to { background: transparent; } }
+.vis th.flash-col { animation: mrs-col 1.2s ease-out; }
+/* 육안 점검 표 옆으로 넘기기: ◀ ▶ 버튼, 끌기, 가장자리 그림자, 보이는 막대 */
+.vis-box { position: relative; }
+.vis-wrap { scrollbar-width: auto; scrollbar-color: var(--muted) var(--line); padding-bottom: 4px; }
+.vis-wrap::-webkit-scrollbar { height: 12px; } .vis-wrap::-webkit-scrollbar-track { background: var(--line); border-radius: 6px; }
+.vis-wrap::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 6px; border: 2px solid var(--line); }
+.vis-wrap.sh-r { box-shadow: inset -14px 0 12px -12px rgba(0,0,0,.35); } .vis-wrap.sh-l.sh-r { box-shadow: inset -14px 0 12px -12px rgba(0,0,0,.35), inset 14px 0 12px -12px rgba(0,0,0,.25); }
+.vis-wrap.sh-l:not(.sh-r) { box-shadow: inset 14px 0 12px -12px rgba(0,0,0,.25); }
+.vis-wrap:has(table.many) { cursor: grab; } .vis-wrap.dragging { cursor: grabbing; user-select: none; }
+.vis-wrap.dragging * { cursor: grabbing !important; }
+.vis-wrap:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.vis-arrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 4; width: 36px; height: 56px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink, inherit); font-size: 16px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); opacity: .92; }
+.vis-arrow.l { left: 124px; } .vis-arrow.r { right: 4px; }
+.vis-arrow:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--blue) 10%, var(--card)); }
+.vis-arrow:disabled { opacity: .25; cursor: default; }
+.vis-pos:not([hidden]) { display: block; text-align: right; font-size: 11px; color: var(--muted); margin: -4px 0 4px; }
+@media (max-width: 600px) { .vis-arrow { width: 30px; height: 46px; font-size: 14px; } .vis-arrow.l { left: 112px; } }

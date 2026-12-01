@@ -756,8 +756,10 @@ async function pageReport(v, id) {
     <div class="card" style="margin-top:22px"><h3>⑤ 육안 점검 최종 선택 · 엔지니어 최종 Comment <span class="chip critical">필수</span></h3>
       ${R.status === "draft" ? '<div class="muted">보고서(검토본)를 먼저 생성하면 최종 확정 단계가 열립니다.</div>' : `
       ${nAuto() ? `<div class="hint-box" style="margin-bottom:10px">${I.info} 로그에서 이상이 보인 항목 ${nAuto()}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
-      <div style="overflow:auto"><table class="vis"><thead><tr><th>점검 항목</th>${R.equipments.map((e) => `<th>#${e.seq} ${esc(e.name)}${editable ? `<div style="margin-top:4px"><button class="btn sm allok" data-allok="${e.id}">✓ 전체 정상</button></div>` : ""}</th>`).join("")}</tr></thead>
-      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="vis-cell"><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<span class="small auto-note" title="로그 자동 · ${esc(auto[e.id][k])}">로그 자동 · ${esc(String(auto[e.id][k]))}</span>` : ""}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      ${R.equipments.length > 3 ? `<div class="vis-nav" id="vis-nav"><span class="small muted">장비 ${R.equipments.length}대 · ◀ ▶ 버튼, 표를 옆으로 끌기, 아래 막대로 넘기거나 장비를 눌러 이동</span>${R.equipments.map((e) => `<button class="btn sm" data-visgo="${e.id}">#${e.seq} ${esc(e.name)} <span class="vis-cnt" data-viscnt="${e.id}"></span></button>`).join("")}</div>` : ""}
+      <div class="vis-box" id="vis-box"><button type="button" class="vis-arrow l" data-visstep="-1" aria-label="이전 장비 보기" hidden>◀</button><button type="button" class="vis-arrow r" data-visstep="1" aria-label="다음 장비 보기" hidden>▶</button><span class="vis-pos" id="vis-pos" hidden></span>
+      <div class="vis-wrap" id="vis-wrap" tabindex="0" aria-label="육안 점검 표 (좌우 화살표 키로 넘기기)"><table class="vis ${R.equipments.length > 3 ? "many" : ""}"><thead><tr><th>점검 항목</th>${R.equipments.map((e) => `<th data-visth="${e.id}">#${e.seq} ${esc(e.name)}${editable ? `<div style="margin-top:4px"><button class="btn sm allok" data-allok="${e.id}">✓ 전체 정상</button></div>` : ""}</th>`).join("")}</tr></thead>
+      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="vis-cell"><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<span class="small auto-note" title="로그 자동 · ${esc(auto[e.id][k])}">로그 자동 · ${esc(String(auto[e.id][k]))}</span>` : ""}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div></div>
       <label class="f">엔지니어 최종 Comment <span class="req">*</span></label><textarea id="final" placeholder="점검/작업 결과를 정리하는 최종 의견을 입력하세요.">${esc(R.final_comment)}</textarea>
       ${R.missing.length ? `<div class="missing" style="margin-top:10px">완료 전 필요한 항목: ${R.missing.map(esc).join(" · ")}</div>` : '<div class="ok-box" style="margin-top:10px">모든 필수 항목이 입력되었습니다.</div>'}
       ${editable ? `<div class="row" style="margin-top:12px"><button class="btn primary right" id="fin-btn">${I.ok} 최종 확정 · 최종본 생성</button></div>` : ""}`}
@@ -834,12 +836,45 @@ async function pageReport(v, id) {
       toast("서비스 작업 내역을 저장했습니다. 보고서를 다시 생성하면 반영됩니다.", "ok");
     }));
     if ($("#planbox")) { planEditor($("#planbox"), R.plan); $("#plan-save").onclick = (e) => busy(e.target, async () => { await api(`reports/${id}/plan`, { method: "PUT", body: { plan: R.plan } }); toast("저장되었습니다. 보고서를 다시 생성하면 반영됩니다.", "ok"); }); }
+    // 장비가 많을 때: 장비별 입력 개수 표시, 누르면 그 장비 열로 이동 (첫 열 '점검 항목'은 고정)
+    const visCnt = () => $$("[data-viscnt]", v).forEach((c) => { const id = c.dataset.viscnt, n = C.visual_items.filter(([k]) => (vis[id] || {})[k]).length; c.textContent = `${n}/${C.visual_items.length}`; c.classList.toggle("done", n === C.visual_items.length); });
+    $$("[data-visgo]", v).forEach((b) => b.onclick = () => { const w = $("#vis-wrap"), th = $(`[data-visth="${b.dataset.visgo}"]`, v), first = $("table.vis th", v);
+      if (w && th) w.scrollTo({ left: th.offsetLeft - first.offsetWidth - 8, behavior: "smooth" }); th && th.classList.remove("flash-col"); void th?.offsetWidth; th && th.classList.add("flash-col"); });
+    visCnt();
+    // 옆으로 넘기기: ◀ ▶ 버튼(장비 한 칸씩), 마우스로 끌기, 키보드 ← →, 지금 보는 장비 번호 표시
+    const vw = $("#vis-wrap", v);
+    if (vw) {
+            const ths = $$("[data-visth]", v), first = $("table.vis th", v);
+      const upd = () => {
+        const over = vw.scrollWidth > vw.clientWidth + 2, x = vw.scrollLeft, max = vw.scrollWidth - vw.clientWidth;
+        $$("[data-visstep]", v).forEach((b) => { b.hidden = !over; b.disabled = +b.dataset.visstep < 0 ? x <= 2 : x >= max - 2; });
+        vw.classList.toggle("sh-l", over && x > 2); vw.classList.toggle("sh-r", over && x < max - 2);
+        const pos = $("#vis-pos", v); pos.hidden = !over;
+        if (over) { const l = x + first.offsetWidth, r = x + vw.clientWidth, seen = ths.map((t, i) => [i, t]).filter(([, t]) => t.offsetLeft + t.offsetWidth / 2 >= l && t.offsetLeft + t.offsetWidth / 2 <= r).map(([i]) => i + 1);
+          pos.textContent = seen.length ? `${seen[0]}${seen.length > 1 ? "–" + seen[seen.length - 1] : ""} / ${ths.length}대 보는 중` : ""; }
+      };
+      const step = (d) => { const x = vw.scrollLeft, at = ths.map((t) => t.offsetLeft - first.offsetWidth), t = d > 0 ? at.find((o) => o > x + 4) : [...at].reverse().find((o) => o < x - 4);
+        vw.scrollTo({ left: t == null ? (d > 0 ? vw.scrollWidth : 0) : Math.max(0, t), behavior: "smooth" }); };
+      $$("[data-visstep]", v).forEach((b) => b.onclick = () => step(+b.dataset.visstep));
+      vw.addEventListener("scroll", upd, { passive: true }); window.addEventListener("resize", upd); upd();
+      vw.addEventListener("keydown", (e) => { if (e.target !== vw) return; if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1); } });
+      // 마우스로 끌어서 넘기기 (버튼을 누를 때는 끌기로 보지 않음)
+      let drag = null;
+      vw.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" || e.button !== 0 || vw.scrollWidth <= vw.clientWidth) return; drag = { x: e.clientX, l: vw.scrollLeft, moved: false }; });
+      vw.addEventListener("pointermove", (e) => { if (!drag) return; const dx = e.clientX - drag.x; if (!drag.moved && Math.abs(dx) < 6) return;
+        if (!drag.moved) { drag.moved = true; vw.classList.add("dragging"); try { vw.setPointerCapture(e.pointerId); } catch (_) {} }
+        vw.scrollLeft = drag.l - dx; });
+      const end = () => { if (drag && drag.moved) { vw.classList.remove("dragging"); const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; vw.addEventListener("click", stop, { capture: true, once: true }); setTimeout(() => vw.removeEventListener("click", stop, true), 0); } drag = null; };
+      vw.addEventListener("pointerup", end); vw.addEventListener("pointercancel", end);
+      // 세로 휠을 돌려도, Shift+휠로 옆으로 넘기기
+      vw.addEventListener("wheel", (e) => { if (e.shiftKey && !e.deltaX && vw.scrollWidth > vw.clientWidth) { e.preventDefault(); vw.scrollLeft += e.deltaY; } }, { passive: false });
+    }
     $$(".seg button[data-eq]", v).forEach((b) => b.onclick = () => {
       (vis[b.dataset.eq] = vis[b.dataset.eq] || {})[b.dataset.k] = b.dataset.v;
-      $$(`.seg button[data-eq="${b.dataset.eq}"][data-k="${b.dataset.k}"]`, v).forEach((x) => x.classList.toggle("on", x === b));
+      $$(`.seg button[data-eq="${b.dataset.eq}"][data-k="${b.dataset.k}"]`, v).forEach((x) => x.classList.toggle("on", x === b)); visCnt();
     });
     $$("[data-allok]", v).forEach((b) => b.onclick = () => { const e = b.dataset.allok; vis[e] = vis[e] || {}; C.visual_items.forEach(([k]) => { if (!vis[e][k]) vis[e][k] = "정상"; });
-      $$(`.seg button[data-eq="${e}"]`, v).forEach((x) => x.classList.toggle("on", vis[e][x.dataset.k] === x.dataset.v)); });
+      $$(`.seg button[data-eq="${e}"]`, v).forEach((x) => x.classList.toggle("on", vis[e][x.dataset.k] === x.dataset.v)); visCnt(); });
     $("#fin-btn") && ($("#fin-btn").onclick = (e) => busy(e.target, async () => {
       const f = await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
       await reload(f.approval?.pending && !f.approval.can_approve ? "최종본이 완성되었습니다. 위험 판정이라 팀장 승인 뒤에 보낼 수 있습니다." : "최종본이 완성되었습니다!"); confetti(); toastWarnings(f);
