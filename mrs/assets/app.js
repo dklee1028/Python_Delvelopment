@@ -1478,7 +1478,11 @@ async function pageLogs(v, cid) {
   const up = can("log.upload"), del = can("log.delete"), eqEd = can("equipment.edit"); const eqs = c.equipment; const eqName = Object.fromEntries(eqs.map((e) => [e.id, e.name]));
   S.logTab = S.logTab || "all";
   // 파일 올리기 장비: 고객마다 마지막에 고른 장비를 기억 (올린 뒤 화면을 다시 그려도 그대로)
-  S.luEq = S.luEq || {}; const luEq = eqs.some((e) => e.id === S.luEq[cid] && !e.disposed) ? S.luEq[cid] : (eqs.find((e) => !e.disposed) || {}).id;
+  // 브라우저를 새로 열어도 유지되게 이 PC에도 저장 (저장이 막혀 있으면 이번 화면에서만 기억)
+  if (!S.luEq) { S.luEq = {}; try { S.luEq = JSON.parse(localStorage.getItem("mrs_luEq") || "{}") || {}; } catch (_) {} }
+  S.luOpen = S.luOpen || {};
+  const luEq = eqs.some((e) => e.id === +S.luEq[cid] && !e.disposed) ? +S.luEq[cid] : (eqs.find((e) => !e.disposed) || {}).id;
+  const eqCols = 6 + (eqEd ? 1 : 0);
   v.innerHTML = `<div class="card"><div class="row" style="gap:8px"><select id="lc" style="max-width:280px" aria-label="고객">${custs.map((x) => `<option value="${x.id}" ${x.id === cid ? "selected" : ""}>${x.my_role === "main" ? "[정] " : "[부] "}${esc(x.name)}</option>`).join("")}</select>
     <select id="le" style="max-width:220px" aria-label="장비"><option value="">전체 장비</option>${eqs.map((e) => `<option value="${e.id}">${esc(e.name)}${e.model ? ` (${esc(e.model)})` : ""}</option>`).join("")}</select>
     ${periodHtml("log")}<label class="small row" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label>
@@ -1493,12 +1497,13 @@ async function pageLogs(v, cid) {
     <div class="card wz-box"><h3>${I.folder} 오프라인 수집함</h3><div id="lu-box"></div>
       <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" id="lu-bf">📂 .mrsbox 파일 열기</button><input type="file" id="lu-bff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${cid}">오프라인 수집 화면</a></div><div id="lu-bst"></div></div></div>` : ""}
   <div class="card" style="margin-top:14px"><div class="row" style="gap:8px"><h3 style="margin:0">장비별 보관 현황</h3>${eqEd ? '<button class="btn sm right" id="add-eq">＋ 장비 추가</button>' : ""}</div>${eqs.length ? `<div style="overflow:auto;margin-top:10px"><table class="t mlist arch-eq"><thead><tr><th>장비</th><th>이번 점검 로그</th><th>보관 로그</th><th>최근 로그</th><th>성능 아카이브</th><th>관리 IP</th>${eqEd ? "<th></th>" : ""}</tr></thead><tbody>
-    ${eqs.map((e) => `<tr class="${e.disposed ? "is-off" : up ? "click" : ""}${e.id === luEq ? " picked" : ""}" ${!e.disposed && up ? `data-eqrow="${e.id}" title="눌러서 파일 올리기 장비로 고르기"` : ""}><td><b>${esc(e.name)}</b>${e.disposed ? ' <span class="chip gray">파기</span>' : ""}<div class="small muted">${esc(e.model || "-")} · S/N ${esc(e.serial || "-")}</div></td>
+    ${eqs.map((e) => `<tr class="click${e.disposed ? " is-off" : ""}${e.id === luEq ? " picked" : ""}${S.luOpen[cid] === e.id ? " open" : ""}" data-eqrow="${e.id}" title="${!e.disposed && up ? "눌러서 파일 올리기 장비로 고르고, 이 장비에 올린 로그 보기" : "눌러서 이 장비에 올린 로그 보기"}"><td><b>${esc(e.name)}</b>${e.disposed ? ' <span class="chip gray">파기</span>' : ""}<div class="small muted">${esc(e.model || "-")} · S/N ${esc(e.serial || "-")}</div></td>
       <td data-l="이번 점검">${e.n_cur_logs ? `<span class="chip sent">${e.n_cur_logs}건 준비됨</span>` : '<span class="small muted">없음</span>'}</td>
       <td class="small" data-l="보관 로그">${e.n_logs ? `${e.n_logs}건${e.n_logs > e.n_cur_logs ? ` <span class="muted">(지난 점검 ${e.n_logs - e.n_cur_logs})</span>` : ""}` : '<span class="muted">-</span>'}</td>
       <td class="small" data-l="최근 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">-</span>'}</td>
       <td class="small" data-l="성능">${e.last_perf ? perfLine(e.last_perf) : '<span class="muted">-</span>'}</td>
-      <td class="small mono" data-l="관리 IP">${esc(e.mgmt_host || (e.access || {}).cluster_mgmt || "-")}</td>${eqEd ? `<td style="white-space:nowrap">${e.disposed ? `<button class="btn sm" data-lrs="${e.id}">복원</button>` : `<button class="btn sm" data-led="${e.id}">수정</button><button class="btn sm danger" data-lrm="${e.id}">삭제</button>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<div class="empty" style="margin-top:10px">장비가 없습니다.${eqEd ? " [＋ 장비 추가]로 등록하세요." : ""}</div>`}</div>
+      <td class="small mono" data-l="관리 IP">${esc(e.mgmt_host || (e.access || {}).cluster_mgmt || "-")}</td>${eqEd ? `<td style="white-space:nowrap">${e.disposed ? `<button class="btn sm" data-lrs="${e.id}">복원</button>` : `<button class="btn sm" data-led="${e.id}">수정</button><button class="btn sm danger" data-lrm="${e.id}">삭제</button>`}</td>` : ""}</tr>
+      <tr class="eq-logs" data-eqlogs="${e.id}" ${S.luOpen[cid] === e.id ? "" : "hidden"}><td colspan="${eqCols}"><div class="eq-logs-in"></div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty" style="margin-top:10px">장비가 없습니다.${eqEd ? " [＋ 장비 추가]로 등록하세요." : ""}</div>`}</div>
   <div class="card" style="margin-top:14px"><div class="row" style="gap:8px"><h3 style="margin:0">로그 보관함</h3><div class="tabs arch-tabs" role="tablist">${[["all", "전체"], ["cur", "이번 점검"], ["past", "지난 점검"]].map(([k, l]) => `<button role="tab" data-lt="${k}" class="${S.logTab === k ? "on" : ""}" aria-selected="${S.logTab === k}">${l}</button>`).join("")}</div></div><div id="tl" style="margin-top:10px"></div></div>
   <div class="card" style="margin-top:14px"><h3>📈 성능 아카이브 (perf_archive)</h3><div id="pl"></div></div>`;
   $("#lc").onchange = () => location.hash = "#/logs/" + $("#lc").value;
@@ -1560,16 +1565,42 @@ async function pageLogs(v, cid) {
     $$("[data-lrs]", v).forEach((b) => b.onclick = async () => { try { await api(`equipment/${b.dataset.lrs}/restore`, { method: "POST" }); toast("복원했습니다.", "ok"); again(); } catch (e) { toast(e.message, "err"); } });
   }
   $("#shw-d").onchange = () => { S.showDisposed = $("#shw-d").checked; route(); };
-  if (up && $("#lu-e")) {
-    const pickEq = (id, fromRow) => {
-      if (!eqs.some((e) => e.id === id && !e.disposed)) return;
-      S.luEq[cid] = id; $("#lu-e").value = String(id);
-      $$("[data-eqrow]", v).forEach((tr) => tr.classList.toggle("picked", +tr.dataset.eqrow === id));
-      if (fromRow) { const card = $("#lu-drop").closest(".card"); card.scrollIntoView({ behavior: "smooth", block: "nearest" }); card.classList.toggle("flash", false); void card.offsetWidth; card.classList.add("flash"); }
-    };
-    $("#lu-e").onchange = () => pickEq(+$("#lu-e").value);
-    $$("[data-eqrow]", v).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("a, button, select, input")) pickEq(+tr.dataset.eqrow, true); });
-  }
+  // 장비별 보관 현황 줄 아래: 그 장비에 올린 로그 목록 (상세·내려받기·삭제)
+  const eqLogs = async (id) => {
+    const box = $(`[data-eqlogs="${id}"] .eq-logs-in`, v); if (!box) return;
+    box.innerHTML = '<div class="small muted">불러오는 중…</div>';
+    let ls = []; try { ls = await api(`customers/${cid}/logs?equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
+    const nm = eqName[id] || "";
+    box.innerHTML = ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
+      <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 시점</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">
+        <td class="small nowrap" data-l="수집 시점">${esc(l.collected_at.replace("T", " ").slice(0, 16))}</td>
+        <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
+        <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td>
+        <td data-l="보고서">${!l.past ? '<span class="chip sent">이번 점검</span>' : `<span class="chip gray">지난 점검${l.used_report ? " · " + esc(l.used_report.no || "") : ""}</span>`}</td>
+        <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`;
+    $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
+    $$("[data-elr]", box).forEach((b) => b.onclick = async () => {
+      if (!(await confirmBox("이 로그를 삭제할까요?\n\n이미 만든 보고서 파일(PPT·엑셀·PDF)은 그대로 남습니다. 삭제한 로그는 되살릴 수 없습니다."))) return;
+      await busy(b, async () => { await api("logs/" + b.dataset.elr, { method: "DELETE" }); toast("삭제했습니다.", "ok"); await pageLogs(v, cid); });
+    });
+  };
+  const openEq = (id) => {
+    S.luOpen[cid] = S.luOpen[cid] === id ? null : id;
+    $$("[data-eqlogs]", v).forEach((tr) => { tr.hidden = +tr.dataset.eqlogs !== S.luOpen[cid]; });
+    $$("[data-eqrow]", v).forEach((tr) => tr.classList.toggle("open", +tr.dataset.eqrow === S.luOpen[cid]));
+    if (S.luOpen[cid]) eqLogs(S.luOpen[cid]);
+  };
+  const pickEq = (id) => {
+    if (!up || !$("#lu-e") || !eqs.some((e) => e.id === id && !e.disposed)) return;
+    S.luEq[cid] = id; try { localStorage.setItem("mrs_luEq", JSON.stringify(S.luEq)); } catch (_) {}
+    $("#lu-e").value = String(id);
+    $$("[data-eqrow]", v).forEach((tr) => tr.classList.toggle("picked", +tr.dataset.eqrow === id));
+    const card = $("#lu-drop").closest(".card"); card.classList.toggle("flash", false); void card.offsetWidth; card.classList.add("flash");
+  };
+  if (up && $("#lu-e")) $("#lu-e").onchange = () => pickEq(+$("#lu-e").value);
+  $$("[data-eqrow]", v).forEach((tr) => tr.onclick = (e) => { if (e.target.closest("a, button, select, input")) return; pickEq(+tr.dataset.eqrow); openEq(+tr.dataset.eqrow); });
+  if (S.luOpen[cid] && eqs.some((e) => e.id === S.luOpen[cid])) eqLogs(S.luOpen[cid]);
   if (up) {
     const refresh = async () => { const st = $("#lu-st").innerHTML; await pageLogs(v, cid); if (st && $("#lu-st")) $("#lu-st").innerHTML = ""; };
     if ($("#lu-drop")) setupDrop($("#lu-drop"), $("#lu-drop input"), async (files) => {

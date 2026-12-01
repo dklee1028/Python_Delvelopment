@@ -689,3 +689,12 @@ table.t th { color: var(--muted); }
 .vis-arrow:disabled { opacity: .25; cursor: default; }
 .vis-pos:not([hidden]) { display: block; text-align: right; font-size: 11px; color: var(--muted); margin: -4px 0 4px; }
 @media (max-width: 600px) { .vis-arrow { width: 30px; height: 46px; font-size: 14px; } .vis-arrow.l { left: 112px; } }
+
+/* ── 장비별 보관 현황: 장비 줄을 누르면 아래에 그 장비 로그 목록 ── */
+.arch-eq tr.open td { background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.arch-eq tr.eq-logs > td { background: var(--bg, #f6f8fb); padding: 10px 12px 12px; border-top: 0; }
+.arch-eq tr.eq-logs[hidden] { display: none; }
+.arch-eq .eq-log-t { background: var(--card, #fff); }
+.arch-eq .eq-log-t td { vertical-align: middle; }
+.arch-eq .eq-log-t tr.is-past td { opacity: .75; }
+@media (max-width: 720px) { .arch-eq tr.eq-logs > td { display: block; padding: 8px; } .arch-eq tr.eq-logs > td::before { content: none; } }
