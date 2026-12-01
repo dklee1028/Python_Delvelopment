@@ -789,7 +789,7 @@ function period_where($col, &$p) {
 function period_is_default() { return g('period') !== 'all' && g('period') !== 'custom' && !is_ymd((string)g('date_from', '')) && !is_ymd((string)g('date_to', '')); }
 function log_get($id) { $l = one("SELECT * FROM mrs_log_file WHERE id=?", [$id]); if (!$l) fail('로그를 찾을 수 없습니다.', 404); return $l; }
 route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p);
-    $d['parts'] = parts_enrich($p); $d['disk_layout_text'] = disk_layout_text($p['disk_layout'] ?? null); out($d); });
+    out($d); });
 route('PATCH', 'logs/(\d+)', function ($id) {
     need('log.upload'); $l = log_get($id); $eid = (int)g('equipment_id', 0) ?: null;
     if ($eid && !one("SELECT id FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $l['customer_id']])) fail('해당 고객의 장비가 아닙니다.');

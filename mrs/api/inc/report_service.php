@@ -62,7 +62,8 @@ function run_analysis($r, $keepAuto = true) {
         $extra = array_merge($perf['findings'] ?? [], util_findings($parsed['util'] ?? null), in_array($parsed['os_mode'] ?? '', ['cdot', '7mode'], true) ? cdot_findings((array)($parsed['cdot'] ?? []), $r['report_type'], $parsed['os_mode']) : []);
         $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
         $a['visual_hints'] = visual_hints($parsed, $a, $perf);
-        $a['parts'] = parts_enrich($parsed); // 로그에 나온 디스크·어댑터·셸프를 부품 기준 자료(DB)에서 조회
+        $a['parts'] = parts_enrich($parsed); // 로그에 나온 디스크 모델을 부품 기준 자료(DB)에서 조회 (보고서 디스크 정보)
+        $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']); // 장애·이상 진단에 관련 부품 P/N (AI 진단이 조치 방법에 씀)
         $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf];
         $per[] = $a;
     }

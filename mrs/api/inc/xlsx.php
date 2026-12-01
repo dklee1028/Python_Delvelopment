@@ -214,9 +214,7 @@ function x_system($x, $ctx, $e) {
         if ($d['aggrs']) { $ws->set($r, 1, '애그리거트별: ' . $d['aggrs'], $x->st->get(['size' => 9])); $r++; }
         $ws->set($r, 1, $d['note'], $x->st->get(['size' => 8, 'color' => C_GREY])); $r += 2;
     }
-    if ($d['disks']) { $r = x_section($x, $ws, $r, '디스크 부품 정보 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['disks']); }
-    if ($d['shelves']) { $r = x_section($x, $ws, $r, '셸프 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['shelves']); }
-    if ($d['adapters']) { $r = x_section($x, $ws, $r, '어댑터 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['adapters']); }
+    if ($d['disks']) { $r = x_section($x, $ws, $r, '디스크 정보 (부품 DB 조회)'); $r = x_table($x, $ws, $r, $d['disks']); }
     $r = x_section($x, $ws, $r, 'Aggregate 현황'); $a0 = $r;
     $rows = [['Node', 'Aggr Name', 'Total(GB)', 'Used(GB)', 'Used(%)', 'Avail(GB)', 'State']];
     foreach ($e['parsed']['aggregates'] ?? [] as $a) $rows[] = [$a['node'] ?? '', $a['name'], round($a['total_gb'], 1), round($a['used_gb'], 1), (int)$a['pct'], round($a['avail_gb'], 1), $a['state'] ?? ''];

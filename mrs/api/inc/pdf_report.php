@@ -155,9 +155,7 @@ function pdf_disks($F, $e) {
         if ($d['aggrs']) $F->table([['애그리거트별', $d['aggrs']]], ['col_w' => [1.2, 6.8], 'header' => false, 'label_cols' => [0], 'size' => 7.5]);
         $F->para($d['note'], 7, C_GREY_T);
     }
-    if ($d['disks']) { $F->section('디스크 부품 정보 (부품 DB 조회)'); $F->table($d['disks'], ['col_w' => [2.0, 1.6, 0.8, 0.9, 0.6, 0.8, 1.0, 0.9], 'size' => 7, 'align' => ['l', 'l', 'c', 'c', 'c', 'c', 'l', 'c']]); }
-    if ($d['shelves']) { $F->section('셸프 (부품 DB 조회)'); $F->table($d['shelves'], ['col_w' => [1.4, 0.6, 2.6, 0.9, 0.9, 0.9], 'size' => 7, 'align' => ['l', 'c', 'l', 'c', 'c', 'c']]); }
-    if ($d['adapters']) { $F->section('어댑터 (부품 DB 조회)'); $F->table(array_slice($d['adapters'], 0, 13), ['col_w' => [0.7, 2.8, 1.6, 2.2, 0.8], 'size' => 7]); }
+    if ($d['disks']) { $F->section('디스크 정보 (부품 DB 조회)'); $F->table($d['disks'], ['col_w' => [2.2, 2.0, 0.9, 1.0, 0.8, 1.1], 'size' => 7.5, 'align' => ['l', 'l', 'c', 'c', 'c', 'c']]); }
 }
 /* 구성: 1) 종합(판정·고객·장비·범위·육안·서비스·진단 의견) 2) 장비마다 새 페이지에서 그 장비 내용만 3) 마지막 페이지에 최종 Comment·점검자 서명 */
 function build_pdf_inspection($ctx, $path) {

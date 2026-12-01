@@ -78,15 +78,46 @@ function parts_shelf($model) {
     $sp = []; foreach ((array)jd($r['specs'], []) as $x) $sp[$x[1]] = $x[2];
     return ['model' => $r['model'], 'via' => $via, 'drive_count' => $sp['Drive Count'] ?? '', 'rack_units' => $sp['Rack Units'] ?? '', 'eoa' => $sp['EOA'] ?? '', 'eos' => $sp['EOS'] ?? '', 'specs' => $sp];
 }
-/* 분석 결과에 붙일 부품 정보: 로그에 나온 디스크 모델·어댑터·셸프만 */
+/* 분석 결과에 붙일 부품 정보: 로그에 나온 디스크 모델만 (셸프·어댑터는 보고서에 넣지 않고 '부품 조회'에서 찾아봄) */
 function parts_enrich($p) {
-    $o = ['disks' => [], 'adapters' => [], 'shelves' => [], 'db' => parts_ready() && has_table('mrs_part_disk') ? (int)val("SELECT COUNT(*) FROM mrs_part_disk") > 0 : false];
-    foreach ((array)($p['fw']['disks'] ?? []) as $model => $fws) { $d = parts_disk($model); $d['log_firmware'] = implode(', ', array_keys((array)$fws)); $o['disks'][] = $d; }
-    foreach ((array)($p['inv']['adapters'] ?? []) as $a) { $x = parts_adapter($a['pn'] ?? '', $a['model'] ?? ''); if ($x) $o['adapters'][] = ['slot' => $a['slot'], 'desc' => $a['desc'], 'log_pn' => $a['pn'] ?? '', 'log_model' => $a['model'] ?? ''] + $x; }
-    $seen = [];
-    foreach ((array)($p['inv']['shelves'] ?? []) as $id => $model) $seen[$model][] = $id;
-    foreach ($seen as $model => $ids) { $x = parts_shelf($model); $o['shelves'][] = ['log_model' => $model, 'count' => count($ids), 'ids' => implode(', ', array_slice($ids, 0, 30))] + ($x ?: ['model' => '', 'via' => '', 'drive_count' => '', 'rack_units' => '', 'eoa' => '', 'eos' => '']); }
+    $o = ['disks' => [], 'db' => parts_ready() && has_table('mrs_part_disk') ? (int)val("SELECT COUNT(*) FROM mrs_part_disk") > 0 : false];
+    foreach ((array)($p['fw']['disks'] ?? []) as $model => $fws) $o['disks'][] = parts_disk($model);
     return $o;
+}
+/* 진단(장애·이상)마다 관련 부품을 내부 부품 DB 에서 조회해 findings[].parts 로 붙임 → AI 진단·규칙 초안이 [조치 방법]에 씀.
+   로그에 나온 장치만 조회하고, 로그에 없는 것은 짐작하지 않음 (예: 고장 디스크 줄에 모델이 없으면 '이 장비의 디스크 모델'로 밝혀 적음) */
+function parts_for_findings($f, $p, $disks) {
+    if (!parts_ready()) return $f;
+    // 디스크: 파트넘버별로 묶어 한 줄 (로그의 모델 이름들을 함께)
+    $g = []; foreach ((array)$disks as $d) if ($d['match'] !== '') { $sp = (array)$d['spec'];
+        $k = "P/N {$d['pn']}" . (($x = implode(', ', array_filter([$sp['type'] ?? '', $sp['capacity'] ?? '', ($sp['rpm'] ?? '') ? $sp['rpm'] . ' RPM' : '', $sp['iface'] ?? '']))) ? " ($x)" : '');
+        $g[$k][] = $d['model']; }
+    $dl = []; foreach ($g as $k => $ms) $dl[] = "디스크 $k – 로그 모델 " . implode(', ', array_slice($ms, 0, 4)) . (count($ms) > 4 ? ' 외 ' . (count($ms) - 4) . '개' : '');
+    $sl = null;
+    $shelves = function () use ($p) { $o = []; $c = array_count_values((array)($p['inv']['shelves'] ?? []));
+        foreach ($c as $m => $n) { $x = parts_shelf($m); $o[] = "셸프 $m {$n}대" . ($x ? " → 사양 {$x['model']}" . ($x['via'] ? ' (IOM12 = C 모델 사양표)' : '') . ($x['eos'] ? ", EOS {$x['eos']}" : '') : ' (부품 DB에 없음)'); }
+        return array_slice($o, 0, 6); };
+    // 어댑터: 진단 내용에 나온 포트(예: e3a, 3a, 9c)의 슬롯 번호와 같은 슬롯의 카드만. 0번(온보드)·포트가 안 나오면 붙이지 않음
+    $adapters = function ($text) use ($p) { $o = []; $slots = [];
+        if (preg_match_all('/(?<![\w.])e?([1-9]\d?)([a-z])(?![\w.])/i', $text, $mm, PREG_SET_ORDER)) foreach ($mm as $m) $slots['slot ' . (int)$m[1]] = 1;
+        if (!$slots) return [];
+        foreach ((array)($p['inv']['adapters'] ?? []) as $a) { if (!isset($slots[$a['slot']])) continue; $x = parts_adapter($a['pn'] ?? '', $a['model'] ?? '');
+            $o[$a['slot']] = "{$a['slot']} 카드 → " . ($x ? "P/N {$x['pn']}" . ($x['mfg_pn'] ? " ({$x['mfg_pn']})" : '') . ($x['descr'] ? ", {$x['descr']}" : '') : '부품 DB에 없음'); }
+        return array_values($o); };
+    foreach ($f as &$x) {
+        if (($x['severity'] ?? '') === 'info') continue;
+        $t = ($x['category'] ?? '') . ' ' . ($x['title'] ?? '');
+        if (preg_match('/펌웨어|firmware|OS 버전/iu', $t)) continue; // 펌웨어·OS 는 교체 부품이 아님
+        $parts = []; $note = '';
+        if (preg_match('/디스크|disk|broken|failed|spare/iu', $t) && $dl) {
+            $parts = $dl;
+            if (preg_match('/failed|broken|고장/iu', $t)) $note = '고장 디스크 자체의 모델은 로그 줄에 없어 이 장비에서 확인된 디스크 모델을 적었습니다. 교체 전 고장 디스크 모델을 확인하세요.';
+        } elseif (preg_match('/셸프|쉘프|shelf|IOM|ACP|PSU|전원/iu', $t)) $parts = $sl ?? ($sl = $shelves());
+        elseif (preg_match('/어댑터|adapter|HBA|SFP|FC|SAN|포트|port/iu', $t)) $parts = $adapters(($x['title'] ?? '') . ' ' . ($x['detail'] ?? ''));
+        if ($parts) $x['parts'] = ['source' => '내부 부품 DB (NetApp Hardware Universe 기준)', 'items' => $parts] + ($note ? ['note' => $note] : []);
+    }
+    unset($x);
+    return $f;
 }
 /* 디스크 구성 한 줄 (보고서 장비 표의 'Disk' 칸). 로그에서 확인한 값만, 없으면 '' */
 function disk_layout_text($L) {
@@ -102,9 +133,9 @@ function disk_layout_text($L) {
     return $s . ' (' . implode(' · ', $bits) . ')';
 }
 
-/* 보고서 표 재료 (PDF·엑셀·PPT 공통). 값이 없으면 빈칸 */
+/* 보고서 표 재료 (PDF·엑셀·PPT 공통): 디스크 구성 + 디스크 부품 정보만. 값이 없으면 빈칸 */
 function disk_report_rows($e) {
-    $L = $e['disk_layout'] ?? null; $P = (array)($e['parts'] ?? []); $o = ['layout' => null, 'aggrs' => '', 'note' => '', 'disks' => null, 'shelves' => null, 'adapters' => null];
+    $L = $e['disk_layout'] ?? null; $P = (array)($e['parts'] ?? []); $o = ['layout' => null, 'aggrs' => '', 'note' => '', 'disks' => null];
     if ($L && !empty($L['total'])) {
         $n = function ($v) { return $v === null ? '' : (string)$v; };
         $o['layout'] = [['전체 디스크', 'OS(루트)', '데이터', 'Hot Spare', '고장', '파티션 공유', '미할당'],
@@ -117,20 +148,12 @@ function disk_report_rows($e) {
             . (!empty($L['partner']) ? " · HA 상대 노드 디스크 {$L['partner']}개는 제외" : '');
     }
     if (!empty($P['disks'])) {
-        $o['disks'] = [['디스크 모델 (로그)', '파트넘버 (부품 DB)', '종류', '용량', 'RPM', '인터페이스', '펌웨어 (로그)', 'EOS']];
+        $o['disks'] = [['디스크 모델 (로그)', '파트넘버 (부품 DB)', '종류', '용량', 'RPM', '인터페이스']];
         foreach ($P['disks'] as $d) {
             $sp = (array)($d['spec'] ?? []);
             $pn = $d['match'] === '' ? '부품 DB에 없음' : $d['pn'] . ($d['match'] === 'prefix' ? " ({$d['prefix']} 기준)" : '');
-            $o['disks'][] = [$d['model'], $pn, $sp['type'] ?? '', $sp['capacity'] ?? '', $sp['rpm'] ?? '', $sp['iface'] ?? '', $d['log_firmware'] ?? '', $sp['eos'] ?? ''];
+            $o['disks'][] = [$d['model'], $pn, $sp['type'] ?? '', $sp['capacity'] ?? '', $sp['rpm'] ?? '', $sp['iface'] ?? ''];
         }
-    }
-    if (!empty($P['shelves'])) {
-        $o['shelves'] = [['셸프 모델 (로그)', '대수', '사양 (부품 DB)', '드라이브 수', 'Rack Units', 'EOS']];
-        foreach ($P['shelves'] as $s) $o['shelves'][] = [$s['log_model'], (string)$s['count'], $s['model'] ? $s['model'] . ($s['via'] ? ' (IOM12 = C 모델 사양표)' : '') : '부품 DB에 없음', $s['drive_count'], $s['rack_units'], $s['eos']];
-    }
-    if (!empty($P['adapters'])) {
-        $o['adapters'] = [['슬롯', '로그 표시', '파트넘버', '설명 (부품 DB)', 'EOS']];
-        foreach ($P['adapters'] as $a) $o['adapters'][] = [$a['slot'], $a['desc'], trim($a['pn'] . ($a['mfg_pn'] ? " / {$a['mfg_pn']}" : '')), $a['descr'], $a['eos']];
     }
     return $o;
 }

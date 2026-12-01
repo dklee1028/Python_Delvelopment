@@ -309,13 +309,13 @@ function measure_h($sw, $sh, $fn) { $tmp = new Pptx($sw, $sh); $s = $tmp->slide(
 function p_disks($s, $ctx, $e, $y, $sw) {
     $m = M_(); $W = $sw - 2 * $m; $d = disk_report_rows($e);
     if (!$d['layout'] && !$d['disks']) return $y;
-    $y = k_section($s, $m, $y, $W, '디스크 구성 및 부품 (Disk Configuration)');
+    $y = k_section($s, $m, $y, $W, '디스크 구성 (Disk Configuration)');
     if ($d['layout']) {
         $y = k_table($s, $m, $y, $W, $d['layout'], ['size' => 7.5, 'row_h' => cm(0.48), 'align' => array_fill(0, 7, 'c')]) + cm(0.1);
         $note = ($d['aggrs'] ? '애그리거트별: ' . $d['aggrs'] . "\n" : '') . $d['note'];
         k_text($s, $m, $y, $W, cm(0.9), fit_lines($note, 3, (int)($W / cm(0.2))), 6.5, false, C_GREY); $y += cm(0.95);
     }
-    if ($d['disks']) $y = k_table($s, $m, $y, $W, array_slice($d['disks'], 0, 6), ['col_w' => [2.0, 1.7, 0.8, 0.9, 0.6, 0.8, 1.0, 0.9], 'size' => 6.5, 'row_h' => cm(0.42)]) + cm(0.2);
+    if ($d['disks']) $y = k_table($s, $m, $y, $W, array_slice($d['disks'], 0, 6), ['col_w' => [2.2, 2.0, 0.9, 1.0, 0.8, 1.1], 'size' => 6.5, 'row_h' => cm(0.42)]) + cm(0.2);
     return $y;
 }
 /* 마지막 장: 엔지니어 최종 Comment + 점검자·고객 서명 */
