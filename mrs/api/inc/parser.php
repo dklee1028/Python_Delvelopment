@@ -411,7 +411,47 @@ function parse_text($txt) {
     if (count($res['serial_nodes']) === 1 && count((array)$res['disk_nodes']) === 1 && (string)($res['disk_nodes'][0]['node'] ?? '') === '') {
         $res['disk_nodes'][0]['node'] = (string)array_keys($res['serial_nodes'])[0]; $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); }
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
+    $res['log_time'] = log_time_detect($txt); // 수집 일시 (파일 안 PuTTY 헤더·date 출력·AutoSupport 생성 시각)
     return $res;
+}
+/* 로그 내용에서 수집 일시 찾기. 순서: ① PuTTY 로그 헤더 ② date 명령 출력(7-Mode date, cDOT date / cluster date show / system date show)
+   ③ AutoSupport 생성 시각(X-Netapp-asup-generated-on). version 출력의 빌드 날짜 같은 다른 날짜는 쓰지 않습니다.
+   PC·장비가 적은 시각을 그대로 기록합니다 (시간대 변환을 하지 않아 날짜가 하루 밀리지 않음). 못 찾으면 null (추정하지 않음) */
+function log_time_detect($txt) {
+    $mk = function ($y, $mo, $d, $h, $i, $s) {
+        $y = (int)$y; $mo = (int)$mo; $d = (int)$d; $h = (int)$h; $i = (int)$i; $s = (int)$s;
+        if ($y < 2000 || $y > 2100 || !checkdate($mo, $d, $y) || $h > 23 || $i > 59 || $s > 59) return null;
+        return sprintf('%04d-%02d-%02d %02d:%02d:%02d', $y, $mo, $d, $h, $i, $s);
+    };
+    $mon = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6, 'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
+    // 날짜 문구 하나를 읽음: "Tue Nov  3 10:00:12 KST 2026" / "11/3/2026 10:00:12 +09:00" / "2026-11-03 10:00:12"
+    $one = function ($l) use ($mk, $mon) {
+        if (preg_match('/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w*,?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+(\d{1,2}),?\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s+[A-Z][A-Za-z0-9+:\-]{1,9})?\s+(\d{4})\b/i', $l, $m))
+            return $mk($m[6], $mon[strtolower(substr($m[1], 0, 3))], $m[2], $m[3], $m[4], $m[5]);
+        if (preg_match('/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w*,?\s+(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/i', $l, $m))
+            return $mk($m[3], $mon[strtolower(substr($m[2], 0, 3))], $m[1], $m[4], $m[5], $m[6]);
+        if (preg_match('/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/', $l, $m)) return $mk($m[3], $m[1], $m[2], $m[4], $m[5], $m[6]);
+        if (preg_match('/\b(\d{4})[-.\/](\d{2})[-.\/](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/', $l, $m)) return $mk($m[1], $m[2], $m[3], $m[4], $m[5], $m[6]);
+        return null;
+    };
+    // ① PuTTY: "=~=~=~=~=~=~=~=~=~=~=~= PuTTY log 2026.11.03 10:00:12 =~=~=~=~=~=~=~=~=~=~=~=" (여러 번 이어 붙인 로그는 마지막 것)
+    if (preg_match_all('/PuTTY log (\d{4})\.(\d{2})\.(\d{2}) (\d{2}):(\d{2}):(\d{2})/', $txt, $m, PREG_SET_ORDER)) {
+        $x = end($m); $at = $mk($x[1], $x[2], $x[3], $x[4], $x[5], $x[6]); if ($at) return ['at' => $at, 'src' => 'putty'];
+    }
+    // ② date 명령: 프롬프트 줄 바로 아래 (다음 프롬프트 전까지) 에서 날짜를 찾음
+    $lines = preg_split('/\r?\n/', $txt); $n = count($lines);
+    $prompt = '/^\s*(?:[\w.\-]+::\*?>|[\w.\-]+\*?>)\s*(.*)$/';
+    for ($i = 0; $i < $n; $i++) {
+        if (!preg_match($prompt, $lines[$i], $pm)) continue;
+        if (!preg_match('/^(?:run\s+(?:-node\s+)?\S+\s+)?(?:date|cluster\s+date\s+show|system\s+date\s+show|system\s+node\s+date\s+show)\b/i', trim($pm[1]))) continue;
+        for ($j = $i + 1; $j < min($n, $i + 12); $j++) {
+            if (preg_match($prompt, $lines[$j])) break;
+            $at = $one($lines[$j]); if ($at) return ['at' => $at, 'src' => 'date'];
+        }
+    }
+    // ③ AutoSupport 생성 시각
+    if (preg_match('/^X-Netapp-asup-generated-on:\s*(.+)$/mi', $txt, $m) && ($at = $one($m[1]))) return ['at' => $at, 'src' => 'asup'];
+    return null;
 }
 /* AutoSupport 묶음(브라우저에서 body.7z 를 풀어 만든 텍스트): 헤더의 장비 정보를 우선 사용 */
 function asup_header($txt) {

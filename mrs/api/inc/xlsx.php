@@ -175,8 +175,9 @@ function x_summary($x, $ctx) {
     $c = $ctx['customer'];
     $r = x_section($x, $ws, $r, '고객 정보 (Customer Info)');
     $r = x_table($x, $ws, $r, [
-        ['Customer', $c['name'], 'Date', $ctx['report']['date']],
-        ['Location', $c['site'] ?: $c['address'], 'Contact', implode(' / ', array_filter([$c['contact_name'], $c['contact_phone'], $c['contact_email']]))],
+        ['Customer', $c['name'], '점검일', $ctx['report']['date']],
+        ['Location', $c['site'] ?: $c['address'], '보고서 생성일', $ctx['report']['made']],
+        ['Contact', implode(' / ', array_filter([$c['contact_name'], $c['contact_phone'], $c['contact_email']])), '보고서 번호', $ctx['report']['no']],
         ['판정', $ctx['report']['overall_label'], '보고서 유형', $ctx['report']['type_label'] . ($ctx['report']['subtype_label'] ? ' · ' . $ctx['report']['subtype_label'] : '')],
     ], ['header' => false, 'label_cols' => [0, 2], 'status_col' => 1]);
     $r = x_section($x, $ws, $r, '점검 장비 정보 (Equipment Info)');

@@ -684,7 +684,7 @@ route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
 function log_out($lg, $names = []) {
     $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p, log_extra_findings($p)) : null; $sys = (array)($p['system'] ?? []);
     return ['id' => (int)$lg['id'], 'customer_id' => (int)$lg['customer_id'], 'equipment_id' => $lg['equipment_id'] === null ? null : (int)$lg['equipment_id'],
-        'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'uploaded_at' => substr($lg['created_at'], 0, 16),
+        'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'collected_src' => (string)($lg['collected_src'] ?? ''), 'collected_known' => (string)($lg['collected_src'] ?? '') !== '', 'uploaded_at' => substr($lg['created_at'], 0, 16),
         'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'raw_purge_at' => !empty($lg['used_at']) && ($lg['stored_path'] ?? '') !== '' ? date('Y-m-d', strtotime($lg['used_at'] . ' +1 year')) : null, 'raw_gone' => ($lg['stored_path'] ?? '') === '',
         'used_report' => !empty($lg['used_report_id']) ? ['id' => (int)$lg['used_report_id'], 'no' => $lg['used_report_no'] ?? ''] : null,
         'original_name' => $lg['original_name'], 'size_bytes' => (int)$lg['size_bytes'], 'note' => $lg['note'] ?: '', 'etc' => ($lg['kind'] ?? '') === 'etc',
@@ -709,7 +709,8 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     $eqRow = one("SELECT * FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $cid]);
     if (!$eqRow) fail('해당 고객의 장비가 아닙니다.');
     if ($eqRow['disposed_at']) fail('파기된 장비에는 로그를 올릴 수 없습니다.');
-    $ts = strtotime((string)($_POST['collected_at'] ?? '')) ?: time(); $when = date('Y-m-d H:i:s', $ts);
+    // 수집 일시: 파일 내용(PuTTY 헤더·date 출력·AutoSupport)이 우선. 없으면 엔지니어가 넣은 값, 그것도 없으면 '확인 안 됨'(빈 근거)으로 둠
+    $inAt = trim((string)($_POST['collected_at'] ?? '')); $inTs = $inAt !== '' ? strtotime($inAt) : false; $ts = time();
     $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = []; $dup = []; $force = b($_POST['force_dup'] ?? false);
     protect_dir(data_dir() . '/logs');
     foreach ($files as $f) {
@@ -727,12 +728,15 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
         // 로그 시리얼이 고른 장비와 다르면: 같은 시리얼을 가진 다른 장비(다른 고객 포함)를 찾아 옮기기를 권하고, 없으면 시리얼 갱신을 권합니다
         $ser = explode(' / ', $sys['serial'] ?? '')[0]; $sc = $etc ? null : serial_check($ser, $eqRow);
         if (!$eqRow['serial'] && $ser) { upd('mrs_equipment', ['serial' => mb_substr($sys['serial'], 0, 200), 'updated_at' => now()], $eid); $eqRow['serial'] = $sys['serial']; } // 비어 있으면 로그 값으로 채움
+        $lt = $etc ? null : ($parsed['log_time'] ?? null);
+        if ($lt) { $when = $lt['at']; $src = $lt['src']; } elseif ($inTs) { $when = date('Y-m-d H:i:s', $inTs); $src = 'input'; } else { $when = now(); $src = ''; }
+        if (!$lt && !$etc) $warn[] = "{$f['name']}: 파일 내용에서 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 찾지 못했습니다." . ($src ? ' 입력한 수집 일시로 기록했습니다.' : ' 보관함에서 수집 일자를 직접 넣어 주세요.');
         $rel = "logs/c$cid/" . ($target ? "e$target" : 'unassigned') . '/' . date('Ymd_His', $ts);
         $dir = data_dir() . '/' . $rel; if (!is_dir($dir)) mkdir($dir, 0755, true);
         $name = safe_name($f['name']); $k = 1; $base = $name;
         while (is_file("$dir/$name")) $name = pathinfo($base, PATHINFO_FILENAME) . '_' . (++$k) . (pathinfo($base, PATHINFO_EXTENSION) ? '.' . pathinfo($base, PATHINFO_EXTENSION) : '');
         if (!move_uploaded_file($f['tmp_name'], "$dir/$name") && !rename($f['tmp_name'], "$dir/$name")) fail('파일을 저장할 수 없습니다. data 폴더 쓰기 권한을 확인하세요.', 500);
-        $ids[] = ins('mrs_log_file', ['customer_id' => (int)$cid, 'equipment_id' => $target, 'collected_at' => $when, 'original_name' => mb_substr($f['name'], 0, 300), 'stored_path' => "$rel/$name",
+        $ids[] = ins('mrs_log_file', ['customer_id' => (int)$cid, 'equipment_id' => $target, 'collected_at' => $when, 'collected_src' => $src, 'original_name' => mb_substr($f['name'], 0, 300), 'stored_path' => "$rel/$name",
             'size_bytes' => strlen($data), 'sha256' => hash('sha256', $data), 'parsed' => $etc ? '' : je($parsed), 'kind' => $etc ? 'etc' : null, 'status' => $etc ? 'etc' : null, 'note' => $note, 'uploaded_by' => me()['id'], 'created_at' => now(), 'updated_at' => now()]);
         if (!$etc) log_stat_fill('id=?', [end($ids)]);
         if ($sc) { $chk[end($ids)] = $sc + ['file' => $f['name']]; $warn[] = "{$f['name']}: 로그 시리얼($ser)이 고른 장비 '{$eqRow['name']}'의 시리얼과 다릅니다."; }
@@ -795,6 +799,14 @@ route('PATCH', 'logs/(\d+)', function ($id) {
     need('log.upload'); $l = log_get($id); $eid = (int)g('equipment_id', 0) ?: null;
     if ($eid && !one("SELECT id FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $l['customer_id']])) fail('해당 고객의 장비가 아닙니다.');
     upd('mrs_log_file', ['equipment_id' => $eid, 'updated_at' => now()], $id); out(log_out(log_get($id), eq_names($l['customer_id'])));
+});
+/* 로그 수집 일시를 엔지니어가 직접 넣음 (파일 안에 날짜가 없을 때). 이 로그를 쓴 보고서의 점검일도 다시 맞춤 */
+route('POST', 'logs/(\d+)/collected', function ($id) use ($in) {
+    need('log.upload'); $l = log_get($id); $at = trim(s($in['collected_at'] ?? '', 30)); $ts = $at !== '' ? strtotime($at) : false;
+    if (!$ts) fail('수집 일시를 넣어 주세요.');
+    q("UPDATE mrs_log_file SET collected_at=?, collected_src='input', updated_at=? WHERE id=?", [date('Y-m-d H:i:s', $ts), now(), $id]);
+    foreach (all("SELECT r.id FROM mrs_report_log_used u JOIN mrs_report r ON r.id=u.report_id WHERE u.log_id=? AND r.report_type<>'workplan' AND COALESCE(r.inspection_src,'')<>'input'", [$id]) as $r) report_date_from_logs((int)$r['id']);
+    audit('log.collected', $l['original_name'], date('Y-m-d H:i', $ts)); out(['ok' => true]);
 });
 /* 지난 점검 로그를 다시 이번 점검 로그로 (같은 파일을 다시 넣었을 때) */
 route('POST', 'logs/(\d+)/reuse', function ($id) {
@@ -1129,7 +1141,7 @@ route('GET', 'catalog', function () {
 });
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 /* 목록용 열: 큰 열(analysis·plan 등)은 빼고, 고객명과 장비 수는 같은 쿼리에서 함께 가져옵니다 */
-const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date,
+const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at,
     r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count";
 function report_list($where, $p = [], $tail = '') { return array_map('report_brief', all("SELECT " . REPORT_LIST_COLS . " FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE $where $tail", $p)); }
 function report_brief($r) {
@@ -1138,7 +1150,7 @@ function report_brief($r) {
         'report_type' => $r['report_type'], 'report_type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'work_subtype' => $r['work_subtype'] ?: '',
         'work_subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '',
         'status' => $r['status'], 'status_label' => STATUS_KO[$r['status']] ?? $r['status'], 'overall_status' => $r['overall_status'] ?: '', 'overall_label' => STATUS_LONG[$r['overall_status'] ?: 'normal'] ?? '',
-        'inspection_date' => $r['inspection_date'], 'equipment_count' => (int)(array_key_exists('eq_count', $r) ? $r['eq_count'] : val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']])),
+        'inspection_date' => (string)$r['inspection_date'], 'inspection_src' => (string)($r['inspection_src'] ?? ''), 'created_date' => substr((string)($r['created_at'] ?? ''), 0, 10), 'equipment_count' => (int)(array_key_exists('eq_count', $r) ? $r['eq_count'] : val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']])),
         'engineer_id' => $r['engineer_id'] ? (int)$r['engineer_id'] : null, 'engineer_name' => user_name($r['engineer_id']), 'created_by_name' => user_name($r['created_by']),
         'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null];
 }
@@ -1277,7 +1289,9 @@ function report_apply($rid, $in, $isNew) {
         if (!isset($plan['location'])) $plan['location'] = $cust['site'] ?: $cust['address'];
     }
     $label = $type === 'workplan' ? (WORK_SUBTYPES[$sub] ?? '') . ' 작업계획서' : REPORT_TYPES[$type];
-    $d = ['customer_id' => (int)$cust['id'], 'report_type' => $type, 'work_subtype' => $sub, 'template_id' => $tid, 'inspection_date' => s($in['inspection_date'] ?? '', 20) ?: today(),
+    // 점검일: 정기·특별점검은 엔지니어가 넣지 않으면 로그 수집일자로 (run_analysis 뒤 report_date_from_logs). 작업계획서는 작성일
+    $idate = s($in['inspection_date'] ?? '', 20); $iauto = $type !== 'workplan' && (b($in['inspection_auto'] ?? false) || $idate === '');
+    $d = ['customer_id' => (int)$cust['id'], 'report_type' => $type, 'work_subtype' => $sub, 'template_id' => $tid, 'inspection_date' => $iauto ? '' : ($idate ?: today()), 'inspection_src' => $iauto ? '' : 'input',
         'service_codes' => je(array_values(array_intersect((array)($in['service_codes'] ?? []), SERVICE_CODES))), 'plan' => je((object)$plan), 'variant' => variant_for(count($eids)),
         'title' => s($in['title'] ?? '', 300) ?: "{$cust['name']} $label", 'include_perf' => b($in['include_perf'] ?? true) ? 1 : 0, 'updated_at' => now()];
     if (!empty($in['engineer_id']) && one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [(int)$in['engineer_id']])) $d['engineer_id'] = (int)$in['engineer_id'];

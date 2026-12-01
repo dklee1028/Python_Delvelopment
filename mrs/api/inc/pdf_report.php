@@ -156,8 +156,8 @@ function pdf_find_rows($e) { // PPT 와 달리 잘라 내지 않고 전체 문�
 function pdf_customer($F) {
     $c = $F->ctx['customer']; $r = $F->ctx['report'];
     $F->section('고객 정보 (Customer Info)');
-    $rows = [['고객명', $c['name'], '점검일', $r['date']], ['위치', $c['site'] ?: $c['address'] ?: '-', '고객 담당', implode(' / ', array_filter([$c['contact_name'], $c['contact_phone']])) ?: '-']];
-    if ($r['service_codes']) $rows[] = ['서비스', implode('  ', array_map(function ($x) use ($r) { return (in_array($x, $r['service_codes'], true) ? '■ ' : '□ ') . $x; }, SERVICE_CODES)), '보고서 번호', $r['no']];
+    $rows = [['고객명', $c['name'], '점검일', $r['date']], ['위치', $c['site'] ?: $c['address'] ?: '-', '보고서 생성일', $r['made']], ['고객 담당', implode(' / ', array_filter([$c['contact_name'], $c['contact_phone']])) ?: '-', '보고서 번호', $r['no']]];
+    if ($r['service_codes']) $rows[] = ['서비스', implode('  ', array_map(function ($x) use ($r) { return (in_array($x, $r['service_codes'], true) ? '■ ' : '□ ') . $x; }, SERVICE_CODES)), '', ''];
     $F->table($rows, ['col_w' => [1.2, 3.2, 1.2, 2.4], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
 }
 function pdf_equipment_list($F) {

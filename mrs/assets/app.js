@@ -537,15 +537,15 @@ async function pageNew(v, arg) {
       const ageDays = (l) => Math.floor((Date.now() - new Date(l.collected_at.replace(" ", "T"))) / 864e5), OLD = 31; // 수집한 지 31일 이상 된 이번 점검 로그는 '오래된 로그'
       if (!W.eqInit) { W.eqInit = true; W.eq = [...new Set([...W.eq, ...logs.filter((l) => ageDays(l) < OLD).map((l) => l.equipment_id).filter((id) => eqs.some((e) => e.id === id))])]; } // 최근 이번 점검 로그가 있는 장비는 미리 체크
       let box = []; try { box = (await OFF.list()).filter((it) => it.cid === W.customer.id); } catch (_) {}
-      W.ct = W.ct || nowLocal();
+      W.ct = W.ct || ""; // 수집 일시는 파일 내용에서 읽음. 파일에 날짜가 없을 때만 이 값을 씀
       const unassigned = logs.filter((l) => !l.equipment_id);
       const logRow = (l) => `<label class="file-row"><input type="checkbox" data-l="${l.id}" data-le="${l.equipment_id}" ${W.logs.includes(l.id) ? "checked" : ""}><div class="grow"><b class="small">${esc(l.original_name)}</b>${l.past ? ` <span class="chip gray">지난 점검${(l.used_in || []).length ? " · " + esc(l.used_in.map((r) => r.no).join(", ")) + "에 씀" : ""}</span>` : ageDays(l) >= OLD ? ` <span class="chip warning" title="초기화하지 않은 채 남은 로그입니다. 이번 점검에 맞는지 확인하세요">오래된 로그 · ${ageDays(l)}일 전</span>` : ""}
-        <div class="small muted">수집 ${dt(l.collected_at)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}
+        <div class="small muted">수집 ${colAt(l)} ${colEditBtn(l)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}
         ${!l.past && arch ? `<button class="btn sm ghost" data-lx="${l.id}" title="이번 보고서에 쓰지 않게 지난 점검 로그로 옮깁니다. 파일은 보관함에 남고 아래 🗂 지난 점검 로그에서 다시 고를 수 있습니다">빼기</button>` : ""}${can("log.delete") ? `<button class="btn sm ghost danger" data-ldel="${l.id}" title="보관함에서 이 로그 파일을 지웁니다" aria-label="${esc(l.original_name)} 파일 삭제">🗑</button>` : ""}</label>`;
       const curOf = (eid) => logs.filter((l) => l.equipment_id === eid), arch = W.customer.can_archive_logs;
       const curAll = logs.filter((l) => l.equipment_id && eqs.some((e) => e.id === l.equipment_id));
       z.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:10px"><span id="vt"></span><span class="right"></span>
-          <label class="small muted">로그 수집 시점</label><input type="datetime-local" id="ct" style="max-width:220px" value="${esc(W.ct)}">
+          <label class="small muted" for="ct" title="수집 일시는 파일 안의 PuTTY 헤더·date 출력·AutoSupport 시각에서 읽습니다. 파일에 날짜가 없을 때만 이 값을 씁니다">파일에 날짜가 없을 때 수집 일시</label><input type="datetime-local" id="ct" style="max-width:220px" value="${esc(W.ct)}">
           <button class="btn sm" data-cmd="${W.type === "special" ? "special" : "regular"}" data-mode="${eqMode(eqs.find((e) => W.eq.includes(e.id)) || eqs[0])}">📋 점검 명령어</button>${can("equipment.edit") ? '<button class="btn sm" id="add-eq">＋ 장비 추가</button>' : ""}</div>
         <p class="small muted" style="margin:10px 0 0">① 점검할 장비에 체크 → ② <b>그 장비 칸에</b> 로그 파일(.txt .log .zip .gz)·AutoSupport·perf_archive.7z 를 끌어다 놓거나, 아래 <b>오프라인 수집함</b>에서 가져오세요. 로그를 고르지 않은 장비는 이번 점검 로그 중 가장 최근 것을 자동으로 씁니다.
           지난 점검 로그로 만들려면 장비 칸 아래 <b>🗂 지난 점검 로그</b>에서 고르세요. 보고서를 만든 뒤 보고서 화면의 <b>[🔄 로그 초기화]</b>를 누르면 다음 점검은 빈 칸에서 시작합니다.
@@ -587,6 +587,7 @@ async function pageNew(v, arg) {
         if (!(await confirmBox(`'${l?.original_name || ""}' 파일을 보관함에서 지울까요?\n\n지우면 되돌릴 수 없습니다. 보관만 하고 이번 보고서에서 빼려면 [빼기]를 쓰세요.`, "파일 삭제"))) return;
         await busy(b, async () => { try { await api("logs/" + id, { method: "DELETE" }); W.logs = W.logs.filter((x) => x !== id); toast("로그 파일을 지웠습니다.", "ok"); draw(); } catch (err) { toast(err.message, "err"); } }); });
       $("#ct").onchange = () => { W.ct = $("#ct").value; };
+      bindColEdit(z, logs.concat(past), () => draw());
       $("#ipf").onchange = () => { W.include_perf = $("#ipf").checked; };
       bindCmd(z);
       $("#add-eq") && ($("#add-eq").onclick = () => equipmentForm(W.customer.id, null, async () => { W.customer = await api("customers/" + W.customer.id); draw(); }));
@@ -619,7 +620,7 @@ async function pageNew(v, arg) {
     } else if (W.step === 4) {
       if (W.type === "workplan" && !W.plan.steps) W.plan = { steps: JSON.parse(JSON.stringify(C.default_steps[W.subtype] || C.default_steps.etc)), rollback: C.default_rollback[W.subtype] || "", schedule: "", purpose: "", target: "", workers: [{ company: "", name: S.me.full_name, role: "작업 책임", phone: S.me.phone, email: S.me.email }] };
       z.innerHTML = `<div class="card"><h3>기본 정보</h3><div class="grid g3">
-        <div><label class="f">${W.type === "workplan" ? "작성일" : "점검일"}</label><input type="date" id="dt" value="${W.date}"></div>
+        <div><label class="f">${W.type === "workplan" ? "작성일" : "점검일 <span class=\"small muted\">(비우면 로그 수집일자)</span>"}</label><input type="date" id="dt" value="${W.type === "workplan" ? W.date : (W.idate || "")}">${W.type === "workplan" ? "" : '<div class="small muted" style="margin-top:4px">로그 파일 안의 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 점검일로 씁니다. 보고서 생성일은 따로 기록됩니다.</div>'}</div>
         <div style="grid-column:span 2"><label class="f">보고서 제목 (비우면 자동)</label><input type="text" id="ti" placeholder="${esc(W.customer.name)} ${W.type === "workplan" ? esc(C.work_subtypes[W.subtype]) + " 작업계획서" : esc(C.report_types[W.type])}"></div></div>
         ${W.type !== "workplan" ? `<label class="f">Service Code</label><div class="row">${C.service_codes.map((s) => `<label class="chip ${W.codes.includes(s) ? "" : "gray"}" style="cursor:pointer"><input type="checkbox" data-sc="${s}" ${W.codes.includes(s) ? "checked" : ""} hidden>${s}${C.service_profile?.[s] ? ` <span class="small" style="opacity:.75">${esc(C.service_profile[s].label)}</span>` : ""}</label>`).join("")}</div>
           <div class="small muted" style="margin-top:6px">${svcHint(W.codes)}</div>` : ""}
@@ -633,9 +634,9 @@ async function pageNew(v, arg) {
       if (W.step === 2 && W.type === "custom" && !W.template_id) return toast("고객 양식을 선택하세요.", "err");
       if (W.step === 3 && !W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err");
       if (W.step === 4) {
-        W.date = $("#dt").value;
+        if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value;
         const body = { customer_id: W.customer.id, report_type: W.type, work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti").value.trim(),
-          inspection_date: W.date, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf };
+          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf };
         return busy(e.target, async () => { const r = await api("reports", { method: "POST", body }); toast("로그 분석 완료! 이제 AI 진단 조언을 받아 보세요.", "ok"); location.hash = "#/report/" + r.id; });
       }
       W.step++; draw();
@@ -644,6 +645,19 @@ async function pageNew(v, arg) {
   draw();
 }
 
+// 로그 수집 일시: 파일 내용(PuTTY 헤더·date 출력·AutoSupport) 또는 엔지니어 입력. 확인 안 된 것은 날짜를 보여 주지 않음 (추정 금지)
+const COL_SRC = { putty: "PuTTY 헤더", date: "date 출력", asup: "AutoSupport", input: "직접 입력" };
+const colAt = (l) => l.collected_known ? `${esc(l.collected_at.replace("T", " ").slice(0, 16))} <span class="muted" title="수집 일시 근거">· ${esc(COL_SRC[l.collected_src] || l.collected_src)}</span>` : '<span class="chip warning">수집일자 미확인</span>';
+const colEditBtn = (l) => !l.etc && can("log.upload") ? `<button class="btn sm ghost" data-cat="${l.id}" title="수집 일시를 직접 넣습니다">${l.collected_known ? "✏️" : "입력"}</button>` : "";
+function bindColEdit(root, logs, done) {
+  $$("[data-cat]", root).forEach((b) => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const l = logs.find((x) => x.id === +b.dataset.cat); if (!l) return;
+    const m = modal(`<h3>수집 일시 넣기</h3><p class="small"><b>${esc(l.original_name)}</b></p>
+      <p class="small muted">${l.collected_known ? `지금 값: ${esc(l.collected_at.replace("T", " ").slice(0, 16))} (${esc(COL_SRC[l.collected_src] || "")})` : "파일 내용(PuTTY 헤더·date 출력·AutoSupport 시각)에서 수집 일자를 찾지 못한 로그입니다."} 장비에서 로그를 받은 날짜·시각을 넣으세요. 이 로그를 쓴 보고서의 점검일도 이 날짜로 맞춰집니다.</p>
+      <input type="datetime-local" id="cat-v" value="${l.collected_known ? esc(l.collected_at.replace(" ", "T").slice(0, 16)) : ""}">
+      <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="cat-ok">저장</button></div>`);
+    $("#cat-ok", m).onclick = (ev) => busy(ev.target, async () => { const v = $("#cat-v", m).value; if (!v) return toast("수집 일시를 넣어 주세요.", "err");
+      try { await api(`logs/${l.id}/collected`, { method: "POST", body: { collected_at: v.replace("T", " ") } }); m.remove(); toast("수집 일시를 저장했습니다.", "ok"); done(); } catch (err) { toast(err.message, "err"); } }); });
+}
 // 폴더에서 고른 파일 중 숨김·시스템 파일은 뺌
 const skipFile = (f) => /^\.|^(thumbs\.db|desktop\.ini)$/i.test(f.name) || f.size === 0;
 // 끌어다 놓은 폴더 안 파일을 모두 꺼냄 (하위 폴더 포함)
@@ -736,7 +750,7 @@ async function pageReport(v, id) {
       ${R.revision ? `<div class="hint-box" style="margin-top:8px">${I.info}<span><b>정정 사유</b> · ${esc(R.revision_note || "-")}</span></div>` : ""}
       ${R.form ? `<div class="hint-box" style="margin-top:8px">${I.info}<span><b>고객 점검양식</b> · ${esc(R.form.name)}${R.form.deleted ? " (삭제된 양식)" : ""} — 보고서를 만들면 표준 보고서와 함께 이 양식으로도 PPT·엑셀·PDF 가 만들어집니다.</span></div>` : ""}
       <div class="row small" style="margin-top:6px">${chip(R.status, R.status_label)} ${chip(R.overall_status || "normal", R.overall_label)} <span class="chip">${esc(R.report_type_label)}${R.work_subtype_label ? " · " + esc(R.work_subtype_label) : ""}</span>
-      <span class="chip">📐 ${R.equipment_count}대</span><span class="muted">${esc(R.customer_name)} · ${esc(R.inspection_date)}</span></div></div>
+      <span class="chip">📐 ${R.equipment_count}대</span><span class="muted">${esc(R.customer_name)} · ${R.report_type === "workplan" ? `작성일 ${esc(R.inspection_date)}` : R.inspection_date ? `점검일 ${esc(R.inspection_date)} <span title="점검일 근거">(${R.inspection_src === "log" ? "로그 수집일자" : "직접 입력"})</span>` : '<span class="chip warning" title="쓴 로그에서 수집 일자를 확인하지 못했습니다. 보관함에서 로그 수집 일시를 넣거나 [정보 수정]에서 점검일을 넣으세요">점검일 미확인</span>'} · 보고서 생성일 ${esc(R.created_date || "")}</span></div></div>
       ${editable ? '<button class="btn" id="edit-meta">✏️ 정보 수정</button>' : ""}${R.can_reopen ? '<button class="btn" id="reopen-r">정정본 만들기</button>' : ""}${can("report.delete") ? '<button class="btn danger" id="del-r">삭제</button>' : ""}</div>
       <div class="flow" style="margin-top:18px">${flow.map((f, i) => `<div class="n ${i < stage ? "done" : i === stage ? "cur" : ""}"><i>${i < stage ? "✓" : i + 1}</i>${f}</div>`).join("")}</div></div>
 
@@ -989,7 +1003,7 @@ async function editReportMeta(R, reload) {
   const tpls = await api("templates?customer_id=" + R.customer_id);
   const C = S.catalog;
   const m = modal(`<h3>보고서 정보 수정</h3>
-    <div class="grid g2"><div><label class="f">제목</label><input type="text" id="m-ti" value="${esc(R.title)}"></div><div><label class="f">점검/작성일</label><input type="date" id="m-dt" value="${esc(R.inspection_date)}"></div>
+    <div class="grid g2"><div><label class="f">제목</label><input type="text" id="m-ti" value="${esc(R.title)}"></div><div><label class="f">${R.report_type === "workplan" ? "작성일" : "점검일"}</label><input type="date" id="m-dt" value="${esc(R.inspection_date)}">${R.report_type === "workplan" ? "" : `<label class="row small" style="gap:6px;margin-top:4px"><input type="checkbox" id="m-dta" ${R.inspection_src !== "input" ? "checked" : ""}> 로그 수집일자로 (직접 넣으려면 해제)</label>`}</div>
     <div><label class="f">보고서 종류</label><select id="m-ty">${Object.entries(C.report_types).map(([k, l]) => `<option value="${k}" ${k === R.report_type ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div><label class="f">작업 유형</label><select id="m-st"><option value="">-</option>${Object.entries(C.work_subtypes).map(([k, l]) => `<option value="${k}" ${k === R.work_subtype ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div><label class="f">담당 엔지니어 <span class="small muted">(보고서 연락처)</span></label><select id="m-en">${(C.engineers || []).map((u) => `<option value="${u.id}" ${u.id === R.engineer_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
@@ -1001,7 +1015,7 @@ async function editReportMeta(R, reload) {
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="m-save">저장 · 재분석</button></div>`, "wide");
   $("#m-save", m).onclick = (e) => busy(e.target, async () => {
     await api("reports/" + R.id, { method: "PUT", body: { customer_id: R.customer_id, report_type: $("#m-ty", m).value, work_subtype: $("#m-st", m).value, template_id: +$("#m-tp", m).value || null,
-      title: $("#m-ti", m).value, inspection_date: $("#m-dt", m).value, equipment_ids: $$(".m-eq:checked", m).map((x) => +x.value), log_ids: $$(".m-lg:checked", m).map((x) => +x.value),
+      title: $("#m-ti", m).value, inspection_date: $("#m-dta", m)?.checked ? "" : $("#m-dt", m).value, inspection_auto: !!$("#m-dta", m)?.checked, equipment_ids: $$(".m-eq:checked", m).map((x) => +x.value), log_ids: $$(".m-lg:checked", m).map((x) => +x.value),
       service_codes: R.service_codes, plan: R.plan, engineer_id: +$("#m-en", m).value || null, include_perf: $("#m-pf", m).checked } });
     m.remove(); await reload("수정되었습니다.");
   });
@@ -1510,7 +1524,7 @@ async function pageLogs(v, cid) {
       보고서 화면에서 <b>[🔄 로그 초기화]</b>를 누르면 이 고객의 로그가 모두 <span class="chip gray">지난 점검</span>으로 넘어가고, 다음 보고서는 새로 넣은 로그만 자동으로 씁니다. 지난 점검 로그도 새 보고서 3단계에서 골라 쓸 수 있습니다.</p></div>
   ${up ? `<div class="grid g2 pair" style="margin-top:14px"><div class="card"><h3>📥 파일 올리기</h3>
       <div class="grid g2"><div><label class="f" for="lu-e">장비</label><select id="lu-e">${eqs.filter((e) => !e.disposed).map((e) => `<option value="${e.id}" ${e.id === luEq ? "selected" : ""}>${esc(e.name)}${e.model ? ` (${esc(e.model)})` : ""}</option>`).join("") || "<option value=''>장비 없음</option>"}</select></div>
-        <div><label class="f" for="lu-at">수집 시점</label><input type="datetime-local" id="lu-at" value="${nowLocal()}"></div></div>
+        <div><label class="f" for="lu-at">파일에 날짜가 없을 때 수집 일시</label><input type="datetime-local" id="lu-at" value="" title="수집 일시는 파일 안의 PuTTY 헤더·date 출력·AutoSupport 시각에서 읽습니다. 파일에 날짜가 없을 때만 이 값을 씁니다"></div></div>
       <div class="drop" id="lu-drop" style="margin-top:10px;padding:14px"><b>📥 로그 · AutoSupport(body.7z) · perf_archive.7z · 기타 파일(사진·문서 등)</b><div class="small muted">파일이나 <b>폴더</b>를 여기로 끌어다 놓거나 클릭 · 로그가 아닌 파일은 '기타 파일'로 보관만 하고 분석에는 쓰지 않습니다</div>
         <button type="button" class="btn sm" data-dir style="margin-top:8px">📁 폴더 선택해서 올리기</button><input type="file" multiple hidden></div><input type="file" webkitdirectory directory multiple hidden aria-label="올릴 폴더"><div id="lu-st"></div></div>
     <div class="card wz-box"><h3>${I.folder} 오프라인 수집함</h3><div id="lu-box"></div>
@@ -1540,17 +1554,17 @@ async function pageLogs(v, cid) {
     const nPast = logs.filter((l) => l.past).length, nCur = logs.length - nPast;
     $$("[data-lt]", v).forEach((b) => { const n = { all: logs.length, cur: nCur, past: nPast }[b.dataset.lt]; b.innerHTML = `${{ all: "전체", cur: "이번 점검", past: "지난 점검" }[b.dataset.lt]} <span class="n">${n}</span>`; });
     const shown = logs.filter((l) => S.logTab === "all" || (S.logTab === "past") === l.past);
-    const byMon = {}; shown.forEach((l) => (byMon[l.collected_at.slice(0, 7)] = byMon[l.collected_at.slice(0, 7)] || []).push(l));
+    const byMon = {}; shown.forEach((l) => { const k = l.collected_known ? l.collected_at.slice(0, 7) : "?"; (byMon[k] = byMon[k] || []).push(l); }); // 수집 일자 기준 월별, 미확인은 맨 앞 따로
     // 보고서 사용: 이 로그를 실제로 분석에 쓴 보고서 (초기화한 보고서가 아님) + 이번/지난 점검 상태
     const usedLinks = (l) => (l.used_in || []).map((r) => `<a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join(" ");
     const useCell = (l) => `${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? ` ${usedLinks(l)}` : ' <span class="small muted">보고서에 안 씀</span>'}`;
     const arch = c.can_archive_logs;
     $("#tl").innerHTML = ((del || arch) && shown.length ? `<div class="row arch-bulk" style="gap:6px"><label class="small row" style="gap:6px"><input type="checkbox" id="lg-all"> 보이는 ${shown.length}건 모두 고르기</label>
       ${arch ? '<button class="btn sm" id="lg-arch" disabled title="지우지 않고 지난 점검으로 보관">고른 로그를 지난 점검으로</button><button class="btn sm ghost" id="lg-unarch" disabled>고른 로그를 이번 점검으로</button>' : ""}${del ? `<button class="btn sm danger" id="lg-del" disabled>고른 로그 삭제</button>${nPast ? `<button class="btn sm ghost danger" id="lg-del-past">지난 점검 로그 모두 삭제</button>` : ""}<button class="btn sm ghost danger right" id="lg-del-all">이 고객 로그 모두 삭제</button>` : ""}</div>` : "")
-      + (shown.length ? `<div style="overflow:auto"><table class="t mlist arch-log"><thead><tr>${del || arch ? '<th class="ck"></th>' : ""}<th>수집 시점</th><th>장비</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>
-      ${Object.entries(byMon).map(([m, ls]) => `<tr class="grp"><td colspan="${del || arch ? 7 : 6}">${del || arch ? `<label class="row" style="display:inline-flex;gap:6px;cursor:pointer"><input type="checkbox" data-lmon="${m}" aria-label="${esc(m.replace("-", "년 "))}월 로그 모두 고르기">` : ""}${esc(m.replace("-", "년 "))}월 <span class="muted">· ${ls.length}건</span>${del || arch ? "</label>" : ""}</td></tr>
+      + (shown.length ? `<div style="overflow:auto"><table class="t mlist arch-log"><thead><tr>${del || arch ? '<th class="ck"></th>' : ""}<th>수집 일시</th><th>장비</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>
+      ${Object.entries(byMon).sort(([a], [b]) => a === "?" ? -1 : b === "?" ? 1 : b.localeCompare(a)).map(([m, ls]) => `<tr class="grp"><td colspan="${del || arch ? 7 : 6}">${del || arch ? `<label class="row" style="display:inline-flex;gap:6px;cursor:pointer"><input type="checkbox" data-lmon="${m}" aria-label="${m === "?" ? "수집일자 미확인" : esc(m.replace("-", "년 ")) + "월"} 로그 모두 고르기">` : ""}${m === "?" ? '수집일자 미확인 <span class="small muted">(파일에 날짜가 없음 · [입력]으로 넣어 주세요)</span>' : esc(m.replace("-", "년 ")) + "월"} <span class="muted">· ${ls.length}건</span>${del || arch ? "</label>" : ""}</td></tr>
       ${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">${del || arch ? `<td class="ck"><input type="checkbox" data-lsel="${l.id}" data-mon="${m}" data-past="${l.past ? 1 : 0}" aria-label="${esc(l.original_name)} 고르기"></td>` : ""}
-        <td class="small nowrap" data-l="수집 시점">${esc(l.collected_at.replace("T", " ").slice(0, 16))}</td>
+        <td class="small nowrap" data-l="수집 일시">${l.etc ? esc(l.collected_at.replace("T", " ").slice(0, 16)) : colAt(l)} ${colEditBtn(l)}</td>
         <td class="small" data-l="장비">${l.equipment_name ? esc(l.equipment_name) : up ? `<select class="small" data-as="${l.id}" aria-label="장비 지정"><option value="">장비 지정…</option>${eqs.filter((e) => !e.disposed).map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>` : '<span style="color:var(--red-t)">장비 미지정</span>'}</td>
         <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.etc ? "" : ` · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}${l.summary.failed_disks ? " · ❗Failed Disk " + l.summary.failed_disks : ""}`}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
         <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td><td data-l="보고서">${useCell(l)}${l.raw_purge_at ? `<div class="small muted">원본 삭제 예정 ${esc(l.raw_purge_at)}</div>` : l.raw_gone ? '<div class="small muted">원본 삭제됨 (분석 결과만)</div>' : ""}</td>
@@ -1574,6 +1588,7 @@ async function pageLogs(v, cid) {
     $("#lg-del-past") && ($("#lg-del-past").onclick = (e) => bulk({ scope: "past" }, "초기화한 지난 점검 로그를 모두 삭제할까요? (기간·장비 조건과 상관없이 이 고객 전체)" + warn, e.target));
     $("#lg-del-all") && ($("#lg-del-all").onclick = (e) => bulk({ scope: "all" }, "이 고객의 로그를 모두 삭제할까요? (기간·장비 조건과 상관없이 이 고객의 모든 로그)" + warn, e.target));
     $$("[data-view]", v).forEach((b) => b.onclick = () => logDetail(+b.dataset.view));
+    bindColEdit($("#tl"), logs, load);
     $$("[data-as]", v).forEach((s) => s.onchange = async () => { if (!s.value) return; await api(`logs/${s.dataset.as}?equipment_id=${s.value}`, { method: "PATCH" }); toast("장비가 지정되었습니다.", "ok"); load(); });
     $$("[data-rm]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("이 로그를 삭제할까요?" + warn)) { await api("logs/" + b.dataset.rm, { method: "DELETE" }); toast("삭제했습니다.", "ok"); route(); } });
   };
@@ -1594,14 +1609,15 @@ async function pageLogs(v, cid) {
     let ls = []; try { ls = await api(`customers/${cid}/logs?equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
     const nm = eqName[id] || "";
     box.innerHTML = ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
-      <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 시점</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">
-        <td class="small nowrap" data-l="수집 시점">${esc(l.collected_at.replace("T", " ").slice(0, 16))}</td>
+      <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 일시</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">
+        <td class="small nowrap" data-l="수집 일시">${l.etc ? esc(l.collected_at.replace("T", " ").slice(0, 16)) : colAt(l)} ${colEditBtn(l)}</td>
         <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
         <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td>
         <td data-l="보고서">${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? (l.used_in || []).map((r) => ` <a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join("") : ' <span class="small muted">보고서에 안 씀</span>'}</td>
         <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
       : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`;
     $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
+    bindColEdit(box, ls, () => eqLogs(id));
     $$("[data-elr]", box).forEach((b) => b.onclick = async () => {
       if (!(await confirmBox("이 로그를 삭제할까요?\n\n이미 만든 보고서 파일(PPT·엑셀·PDF)은 그대로 남습니다. 삭제한 로그는 되살릴 수 없습니다."))) return;
       await busy(b, async () => { await api("logs/" + b.dataset.elr, { method: "DELETE" }); toast("삭제했습니다.", "ok"); await pageLogs(v, cid); });

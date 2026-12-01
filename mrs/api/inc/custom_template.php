@@ -4,7 +4,7 @@
 function placeholder_help() {
     return [
         'customer_name' => '고객명', 'customer_address' => '고객 주소', 'customer_site' => '설치 위치', 'contact_name' => '고객 담당자', 'contact_phone' => '담당자 연락처',
-        'contact_email' => '담당자 이메일', 'report_no' => '보고서 번호', 'report_title' => '보고서 제목', 'report_type' => '보고서 종류', 'inspection_date' => '점검/작업일',
+        'contact_email' => '담당자 이메일', 'report_no' => '보고서 번호', 'report_title' => '보고서 제목', 'report_type' => '보고서 종류', 'report_made_date' => '보고서 생성일', 'inspection_date' => '점검/작업일',
         'overall_status' => '종합 판정', 'health_score_avg' => '평균 건강 점수', 'diagnosis' => '장애 및 진단 의견(엔지니어 확정본)', 'final_comment' => '엔지니어 최종 Comment',
         'engineer_name' => '엔지니어', 'engineer_title' => '직급', 'engineer_phone' => '엔지니어 연락처', 'engineer_email' => '엔지니어 이메일', 'company_name' => '서비스 회사명',
         'company_address' => '서비스 회사 주소', 'equipment_count' => '장비 수', 'equipment_list' => '장비 목록(줄바꿈)', 'plan_schedule' => '작업 일정', 'plan_purpose' => '작업 목적',
@@ -16,7 +16,7 @@ function tpl_values($ctx) {
     $c = $ctx['customer']; $r = $ctx['report']; $eng = $ctx['engineer']; $plan = $ctx['plan'] ?? []; $eqs = $ctx['equipments'];
     $v = [
         'customer_name' => $c['name'], 'customer_address' => $c['address'], 'customer_site' => $c['site'], 'contact_name' => $c['contact_name'], 'contact_phone' => $c['contact_phone'],
-        'contact_email' => $c['contact_email'], 'report_no' => $r['no'], 'report_title' => $r['title'], 'report_type' => $r['type_label'], 'inspection_date' => $r['date'],
+        'contact_email' => $c['contact_email'], 'report_no' => $r['no'], 'report_title' => $r['title'], 'report_type' => $r['type_label'], 'report_made_date' => $r['made'], 'inspection_date' => $r['date'],
         'overall_status' => $r['overall_label'], 'health_score_avg' => ($sc = array_filter(array_map(function ($e) { return $e['analysis']['score'] ?? null; }, $eqs), 'is_numeric')) ? (string)round(array_sum($sc) / count($sc)) : '',
         'diagnosis' => $ctx['diagnosis'], 'final_comment' => $ctx['final_comment'], 'engineer_name' => $eng['name'], 'engineer_title' => $eng['title'], 'engineer_phone' => $eng['phone'],
         'engineer_email' => $eng['email'], 'company_name' => $ctx['company']['name'], 'company_address' => $ctx['company']['address'], 'equipment_count' => (string)count($eqs),
