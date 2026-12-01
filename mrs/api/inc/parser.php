@@ -62,6 +62,10 @@ function extract_text($name, $data, $depth = 0) {
     $textExt = preg_match('/\.(txt|log|out|cfg|conf|csv|xml|json)$/', $l) || strpos(basename($l), '.') === false;
     if (!$textExt && strpos(substr($data, 0, 4096), "\0") !== false) return '';
     if (substr($data, 0, 3) === "\xEF\xBB\xBF") $data = substr($data, 3);
+    // UTF-16 (Windows PowerShell '>' 저장, 메모장 '유니코드' 저장 등): 글자 사이에 NUL 이 끼어 아무 값도 못 읽으므로 UTF-8 로 바꿈
+    $b2 = substr($data, 0, 2);
+    if ($b2 === "\xFF\xFE" || $b2 === "\xFE\xFF") $data = (string)@mb_convert_encoding(substr($data, 2), 'UTF-8', $b2 === "\xFF\xFE" ? 'UTF-16LE' : 'UTF-16BE');
+    elseif (strlen($data) > 64 && substr_count(substr($data, 0, 4096), "\0") > min(4096, strlen($data)) / 4) $data = (string)@mb_convert_encoding($data, 'UTF-8', $data[0] === "\0" ? 'UTF-16BE' : 'UTF-16LE');
     if (mb_check_encoding($data, 'UTF-8')) return $data;
     $c = @mb_convert_encoding($data, 'UTF-8', 'CP949');
     return $c !== false && $c !== '' ? $c : mb_convert_encoding($data, 'UTF-8', 'ISO-8859-1');
@@ -131,11 +135,16 @@ function log_os_version($txt) {
 }
 /* 시스템 시리얼: 정해진 자리에서만 읽습니다. HA 두 노드면 ' / ' 로 둘 다 (최대 2개). 없으면 빈칸.
    1) sysconfig -a: 'System Serial Number: 941426000232 (fas2240a)'
+      줄 앞에 시각·프롬프트·--More-- 찌꺼기가 붙어 있어도 읽습니다 (터미널 기록 방식에 따라 붙음)
    2) system node show -instance: 'Node:' 와 'Model:' 이 있는 블록 안의 'Serial Number:' (셸프 DS…·디스크 X… 블록 제외)
    3) system node show -fields serialnumber 표 */
+const SYS_SN_RX = '/(?:^|[^\w-])System[ \t]+Serial[ \t]+Number[ \t]*[:=][ \t]*([A-Za-z0-9][\w-]*)(?:[ \t]*\(([^)\s]+)\))?/mi';
+function log_clean($txt) { // 터미널 제어 문자(백스페이스·ESC 색 코드 등)는 지우고 읽음
+    return preg_replace(['/\x1B\[[0-9;?]*[A-Za-z]/', '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/'], '', $txt);
+}
 function log_serial($txt) {
-    $out = [];
-    if (preg_match_all('/^[ \t]*System\s+Serial\s+Number\s*[:=]\s*([A-Za-z0-9][\w-]*)/mi', $txt, $mm)) foreach ($mm[1] as $v) $out[$v] = 1;
+    $out = []; $txt = log_clean($txt);
+    if (preg_match_all(SYS_SN_RX, $txt, $mm)) foreach ($mm[1] as $v) $out[$v] = 1;
     if (!$out) {
         $L = preg_split('/\r\n|\n|\r/', $txt); $node = null; $model = null;
         foreach ($L as $i => $l) {
@@ -156,7 +165,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 5;
+const PARSE_V = 6;
 const DISK_DEV = '(?:[0-9][0-9a-z]*\.[0-9a-z]+(?:\.[0-9]+)?(?:L\d+)?(?:P\d)?|[a-z0-9]+:[\w.\-]+)'; // 끝의 P1·P2·P3 = ADP 파티션
 /* 디스크 구성 (사용자 기준, 2026-12-01). vol status -r / sysconfig -r / aggr status -r 의 RAID 구성표로 셉니다.
    - ADP 아님 (Device 에 P1·P2·P3 표시 없음): aggr0 에 할당된 디스크 = OS, 나머지 애그리거트 RAID 그룹 디스크 = 데이터, spare 로 표시된 디스크 = Hot Spare
@@ -184,7 +193,9 @@ function disk_model_map($txt) {
 }
 /* 노드 이름 => 시스템 시리얼 (system node show -instance 블록, system node show 표). 없으면 빈 배열 */
 function log_serial_nodes($txt) {
-    $o = []; $node = null; $i0 = 0;
+    $o = []; $node = null; $i0 = 0; $txt = log_clean($txt);
+    // sysconfig -a: 'System Serial Number: 시리얼 (노드 이름)'
+    if (preg_match_all(SYS_SN_RX, $txt, $mm, PREG_SET_ORDER)) foreach ($mm as $m) if (!empty($m[2])) $o[$m[2]] = $o[$m[2]] ?? $m[1];
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $i => $l) {
         if (preg_match('/^\s*Node\s*:\s*(\S+)\s*$/i', $l, $m)) { $node = $m[1]; $i0 = $i; continue; }
         if ($node !== null && ($i - $i0 > 25 || preg_match('/^\s*(?:Shelf|Disk|Adapter|Module|FRU|Slot|Port|Component)\b/i', $l))) $node = null;
@@ -388,6 +399,9 @@ function parse_text($txt) {
     $res['fw'] = fw_parse($txt); // SP·디스크·어댑터 펌웨어
     $res['disk_nodes'] = disk_layout_nodes($txt); $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); $res['inv'] = parts_inventory($txt); $res['pv'] = PARSE_V;
     $res['disk_models_at'] = disk_model_map($txt); $res['serial_nodes'] = log_serial_nodes($txt);
+    // 컨트롤러 하나만 담긴 로그(7-Mode 처럼 컨트롤러마다 따로 받은 로그): 디스크 구성 줄에 sysconfig 의 노드 이름을 붙여 두 로그를 합칠 때 컨트롤러별로 나뉘게 함
+    if (count($res['serial_nodes']) === 1 && count((array)$res['disk_nodes']) === 1 && (string)($res['disk_nodes'][0]['node'] ?? '') === '') {
+        $res['disk_nodes'][0]['node'] = (string)array_keys($res['serial_nodes'])[0]; $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); }
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
     return $res;
 }
@@ -469,15 +483,18 @@ function disk_layout_combine($Ls) {
     foreach ($Ls as $L) {
         $pn = (string)($L['partner_node'] ?? ''); $k = strtolower($pn);
         if (empty($L['partner']) || ($pn !== '' && isset($known[$k])) || isset($seen[$k])) continue;
+        if ($pn === '' && count($Ls) >= 2) continue; // 두 컨트롤러 로그가 다 있으면 상대 노드 줄을 따로 만들지 않음
         $seen[$k] = 1; $out['partner'] += (int)$L['partner'];
         $rows[] = ['node' => $pn, 'total' => (int)$L['partner'], 'os' => null, 'data' => null, 'spare' => null, 'broken' => null, 'adp' => '', 'missing' => true];
     }
     return $out + ['rows' => $rows, 'node' => count($Ls) === 1 ? ($Ls[0]['node'] ?? '') : '', 'total' => $sum['total'], 'os' => $osNull ? null : $sum['os'], 'data' => $sum['data'], 'spare' => $sum['spare'], 'broken' => $sum['broken']];
 }
 function merge_parsed($list) {
-    $out = empty_parsed(); $sys = []; $ha = []; $aggr = []; $vols = []; $failed = []; $top = []; $files = []; $layouts = [];
+    $out = empty_parsed(); $sys = []; $ha = []; $acc = []; $aggr = []; $vols = []; $failed = []; $top = []; $files = []; $layouts = [];
     foreach ($list as $p) {
         foreach ((array)($p['system'] ?? []) as $k => $v) if ($v) $sys[$k] = $v;
+        // 시리얼·OS 버전은 덮어쓰지 않고 모음 (컨트롤러마다 따로 받은 로그·AutoSupport 두 개를 한 장비에 쓰는 경우 C#1·C#2 둘 다)
+        foreach (['serial', 'os_version'] as $k) foreach (explode(' / ', (string)(((array)($p['system'] ?? []))[$k] ?? '')) as $v) if (trim($v) !== '') $acc[$k][trim($v)] = 1;
         foreach ($p['aggregates'] ?? [] as $a) $aggr[($a['node'] ?? '') . '|' . $a['name']] = $a;
         foreach ($p['volumes'] ?? [] as $v) $vols[($v['node'] ?? '') . '|' . $v['name']] = $v;
         foreach ($p['disks']['failed'] ?? [] as $d) $failed[$d['disk']] = $d;
@@ -510,6 +527,7 @@ function merge_parsed($list) {
     $aggr = array_values($aggr); usort($aggr, function ($a, $b) { return [$b['pct'], $a['name']] <=> [$a['pct'], $b['name']]; });
     $vols = array_values($vols); usort($vols, function ($a, $b) { return $b['pct'] <=> $a['pct']; });
     usort($top, function ($a, $b) { return $b['count'] <=> $a['count']; });
+    foreach ($acc as $k => $v) $sys[$k] = implode(' / ', array_slice(array_keys($v), 0, 2));
     $out['system'] = $sys ?: new stdClass(); $out['ha'] = $ha ?: new stdClass();
     $out['aggregates'] = $aggr; $out['volumes'] = $vols; $out['disks']['failed'] = array_values($failed);
     $out['events']['top'] = array_slice($top, 0, 12); $out['files'] = $files;
