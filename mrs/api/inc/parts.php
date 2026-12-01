@@ -9,26 +9,35 @@ function parts_ready() {
     if (!has_table('mrs_part_disk')) return false;
     $f = parts_seed_path(); if (!is_file($f)) return $done = true;
     $raw = file_get_contents($f); if (!preg_match('/"version"\s*:\s*"([0-9a-f]+)"/', substr($raw, 0, 200), $m)) return $done = true;
-    if (get_setting('parts_seed_v', '') !== $m[1] || !val("SELECT COUNT(*) FROM mrs_part_disk")) parts_sync(json_decode($raw, true) ?: []);
+    if (db()->inTransaction()) return true; // 다른 작업(보고서 저장 등) 도중에는 넣지 않고 다음 요청 때
+    if (get_setting('parts_seed_v', '') !== $m[1] || !val("SELECT COUNT(*) FROM mrs_part_disk")) {
+        try { parts_sync(json_decode($raw, true) ?: []); }
+        catch (Throwable $e) { error_log('MRS 부품 기준 자료 넣기 실패: ' . $e->getMessage()); set_setting('parts_seed_error', mb_substr($e->getMessage(), 0, 300)); } // 부품 자료가 없어도 나머지 기능은 그대로
+    }
     return $done = true;
 }
 /* 기준 자료를 표에 넣기 (전부 지우고 새로). 한 트랜잭션 */
 function parts_sync($seed) {
     if (empty($seed['version'])) return;
-    $pdo = db(); $pdo->beginTransaction();
+    $pdo = db(); $own = !$pdo->inTransaction(); if ($own) $pdo->beginTransaction(); // 이미 다른 작업의 트랜잭션 안이면 그 안에서
     try {
         foreach (['mrs_part_disk', 'mrs_part_disk_model', 'mrs_part_adapter', 'mrs_part_shelf'] as $t) $pdo->exec("DELETE FROM $t");
-        $put = function ($t, $cols, $rows) use ($pdo) {
+        // 칸 길이는 표 정의(lib.php)와 같게 잘라 넣음 — MariaDB 엄격 모드는 긴 값을 넣으면 오류(Data too long)로 멈춤
+        $W = ['pn' => 100, 'type' => 60, 'capacity' => 40, 'physical' => 40, 'right_sized' => 40, 'encrypted' => 20, 'rpm' => 20, 'checksum' => 20, 'iface' => 40, 'eoa' => 20, 'eos' => 20,
+            'standards' => 100, 'model' => 60, 'prefix' => 30, 'firmware' => 300, 'vendor_eos' => 40, 'family' => 40, 'mfg_pn' => 40, 'descr' => 200, 'category' => 200, 'bus' => 40,
+            'plug' => 40, 'optical' => 10, 'protocols' => 300];
+        $put = function ($t, $cols, $rows) use ($pdo, $W) {
             $st = $pdo->prepare("INSERT INTO $t (" . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')');
-            foreach ($rows as $r) $st->execute(array_map(function ($c) use ($r) { return mb_substr((string)($r[$c] ?? ''), 0, $c === 'specs' || $c === 'min_os' || $c === 'platforms' || $c === 'shelves' ? 20000 : 300); }, $cols));
+            foreach ($rows as $r) if (mb_strlen((string)($r['pn'] ?? $r['model'] ?? '')) <= 60 && mb_strlen((string)($r['mfg_pn'] ?? '')) <= 40) $st->execute( // 원본 엑셀의 각주·안내 문장 줄은 부품이 아니므로 뺌
+                array_map(function ($c) use ($r, $W) { return mb_substr((string)($r[$c] ?? ''), 0, $W[$c] ?? 15000); }, $cols));
         };
         $put('mrs_part_disk', ['pn', 'type', 'capacity', 'physical', 'right_sized', 'encrypted', 'rpm', 'checksum', 'iface', 'eoa', 'eos', 'standards', 'platforms', 'shelves'], $seed['disks'] ?? []);
         $put('mrs_part_disk_model', ['model', 'prefix', 'pn', 'firmware', 'vendor_eos'], $seed['disk_models'] ?? []);
         $put('mrs_part_adapter', ['pn', 'family', 'mfg_pn', 'descr', 'category', 'bus', 'plug', 'optical', 'protocols', 'min_os', 'eoa', 'eos'], $seed['adapters'] ?? []);
         $put('mrs_part_shelf', ['model', 'specs'], array_map(function ($s) { return ['model' => $s['model'], 'specs' => je($s['specs'])]; }, $seed['shelves'] ?? []));
-        $pdo->commit();
-    } catch (Throwable $e) { $pdo->rollBack(); throw $e; }
-    set_setting('parts_seed_v', $seed['version']); set_setting('parts_seed_at', now());
+        if ($own) $pdo->commit();
+    } catch (Throwable $e) { if ($own && $pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+    set_setting('parts_seed_v', $seed['version']); set_setting('parts_seed_at', now()); set_setting('parts_seed_error', '');
 }
 function parts_counts() {
     if (!parts_ready()) return null; $o = [];
