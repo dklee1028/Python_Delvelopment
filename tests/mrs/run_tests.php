@@ -44,6 +44,27 @@ t('Hot Spare 1', $L['spare'] ?? null, 1);
 t('root_aggr 도 OS 애그리거트 (사용자 확인 2026-12-01)', is_os_aggr_name('root_aggr'), true);
 t('aggr0_노드 는 OS', is_os_aggr_name('aggr0_FAS2720_Main_01'), true);
 t('aggr1 은 데이터', is_os_aggr_name('aggr1'), false);
+t('aggr01 은 데이터 (aggr0 뒤 숫자 — FAS2720 37(OS) 오류)', is_os_aggr_name('aggr01'), false);
+t('aggr0 은 OS', is_os_aggr_name('aggr0'), true);
+$aggr = function ($name, $rows, $st = 'online, raid_dp') { $o = "Aggregate $name ($st) (block checksums)\n  Plex /$name/plex0 (online, normal, active, pool0)\n    RAID group /$name/plex0/rg0 (normal, block checksums)\n\n" . raid_hdr() . "\n"; foreach ($rows as $r) $o .= raid_row($r[0], $r[1], $r[2], $r[3]) . "\n"; return $o . "\n"; };
+$spr = function ($devs) { $o = "Pool0 spare disks\n\n" . raid_hdr() . "\nSpare disks for block checksum\n"; foreach ($devs as $d) $o .= raid_row('spare  ', $d[0], $d[1], $d[2]) . "\n"; return $o; };
+// aggr01(데이터 34) + aggr0_x(OS 3) + spare 1 → 38개 : 3(OS)+34(D)+1(H)
+$rows = []; for ($b = 0; $b < 34; $b++) $rows[] = [$b < 2 ? 'parity ' : 'data   ', '0a.01.' . $b, 1, $b];
+$L = disk_layout_one("Node: A-01\n" . $aggr('aggr01', $rows) . $aggr('aggr0_A_01', [['dparity', '0b.00.1', 0, 1], ['parity ', '0b.00.3', 0, 3], ['data   ', '0b.00.5', 0, 5]]) . $spr([['0a.02.11', 2, 11]]));
+t('aggr01 34개는 데이터, aggr0 3개 OS', [$L['total'], $L['os'], $L['data'], $L['spare']], [38, 3, 34, 1]);
+
+echo "[3b] ADP: 루트·데이터 애그리거트가 파티션 → 데이터로 합산, OS 칸 없음, [ADP] 표시. Flash Pool SSD 파티션은 ADP 아님\n";
+$rows = []; for ($b = 0; $b < 10; $b++) $rows[] = [$b < 2 ? 'parity ' : 'data   ', '0a.00.' . $b . 'P1', 0, $b];
+$L = disk_layout_one($aggr('aggr0_A_01', [['dparity', '0a.00.0P2', 0, 0], ['parity ', '0a.00.2P2', 0, 2], ['data   ', '0a.00.4P2', 0, 4]]) . $aggr('aggr1', $rows) . $spr([['0a.00.11', 0, 11]]));
+t('ADP 판별 (P1·P2 = root-data)', $L['adp'], 'rd');
+t('ADP: OS 는 빈칸, 파티션 디스크 10개 = 데이터, 스페어 1', [$L['os'], $L['data'], $L['spare'], $L['total']], [null, 10, 1, 11]);
+$c = disk_cell_nodes(disk_layout_combine([$L]));
+t('ADP 표시', $c[0]['lines'][0] ?? '', 'FSAS(3.64TB) 11개 : 10(D)+1(H) [ADP]');
+$L = disk_layout_one($aggr('aggr0_A_01', [['dparity', '0a.00.0', 0, 0], ['parity ', '0a.00.1', 0, 1], ['data   ', '0a.00.2', 0, 2]])
+    . $aggr('aggr1', [['parity ', '0a.00.3', 0, 3], ['data   ', '0a.00.4', 0, 4], ['dparity', '0b.01.0P1', 1, 0], ['parity ', '0b.01.1P1', 1, 1]], 'online, mixed_raid_type, hybrid'));
+t('hybrid SSD 파티션(스토리지 풀)은 ADP 아님 → aggr0 3개 OS', [$L['adp'], $L['os'], $L['data'], $L['pool']], ['', 3, 4, 2]);
+t('깨진 화면 줄(edia:)은 디스크 모델로 안 씀', disk_model_map("slot 0: SAS Host Adapter 0a\n\t\t02.51: NETAPP  edia: Ethernet autoselect\n"), []);
+t('정상 모델 줄', disk_model_map("\t\t02.51: NETAPP   X376_STATE08TA07 NA00 7486.1GB\n"), ['2.51' => 'X376_STATE08TA07']);
 
 echo "[4] 점검 판정: 표 열·-instance 필드 기준 (무관한 false/unknown 은 이상 아님)\n";
 $p = "c::*> cluster show\nNode                 Health  Eligibility   Epsilon\n-------------------- ------- ------------  ------------\nc-01      true    true          false\nc-02      true    true          false\n2 entries were displayed.\n\n";

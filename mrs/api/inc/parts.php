@@ -160,15 +160,19 @@ function disk_cell_nodes($L, $map = []) {
     $out = [];
     foreach ($rows as $r) {
         if (!empty($r['missing'])) { $out[] = ['node' => $r['node'] ?? '', 'missing' => true, 'lines' => ["{$r['total']}개 : 구분은 파트너 노드 로그 필요"]]; continue; }
-        $g = [];
-        if (!empty($r['dk'])) foreach (['o', 'd', 'h', 'b'] as $role) foreach ((array)$r['dk'][$role] as $key) { $x = $label($key, (array)($r['dt'] ?? [])); $g[$x] = $g[$x] ?? ['o' => 0, 'd' => 0, 'h' => 0, 'b' => 0]; $g[$x][$role]++; }
-        else $g['디스크'] = ['o' => (int)$r['os'], 'd' => (int)$r['data'], 'h' => (int)$r['spare'], 'b' => (int)$r['broken']];
+        $g = []; $tag = [];
+        if (!empty($r['dk'])) {
+            foreach (['o', 'd', 'h', 'b'] as $role) foreach ((array)$r['dk'][$role] as $key) { $x = $label($key, (array)($r['dt'] ?? [])); $g[$x] = $g[$x] ?? ['o' => 0, 'd' => 0, 'h' => 0, 'b' => 0]; $g[$x][$role]++; }
+            // 파티션으로 나눈 디스크가 있는 종류 줄에 표시: ADP(루트·데이터 파티션) / 스토리지 풀(Flash Pool SSD 파티션, HA 두 노드가 나눠 씀)
+            foreach (['p' => 'ADP', 'sp' => '스토리지 풀'] as $pk => $t) foreach ((array)($r['dk'][$pk] ?? []) as $key) $tag[$label($key, (array)($r['dt'] ?? []))][$t] = 1;
+        } else $g['디스크'] = ['o' => (int)$r['os'], 'd' => (int)$r['data'], 'h' => (int)$r['spare'], 'b' => (int)$r['broken']];
+        if (!empty($r['adp']) && !$tag) foreach (array_keys($g) as $x) $tag[$x]['ADP'] = 1; // 예전 분석 결과(파티션 자리 정보 없음)
         uasort($g, function ($a, $b) { return array_sum($b) <=> array_sum($a); });
         $ln = [];
         foreach ($g as $x => $c) {
             // OS 0개면 (OS) 항목은 아예 적지 않음 (예: 20개 : 18(D)+2(H))
             $p = []; if ($r['os'] !== null && $c['o']) $p[] = "{$c['o']}(OS)"; $p[] = "{$c['d']}(D)"; $p[] = "{$c['h']}(H)"; if ($c['b']) $p[] = "{$c['b']}(고장)";
-            $ln[] = ($x === '디스크' ? '' : "$x ") . array_sum($c) . '개 : ' . implode('+', $p);
+            $ln[] = ($x === '디스크' ? '' : "$x ") . array_sum($c) . '개 : ' . implode('+', $p) . (!empty($tag[$x]) ? ' [' . implode('·', array_keys($tag[$x])) . ']' : '');
         }
         $out[] = ['node' => $r['node'] ?? '', 'lines' => $ln];
     }
