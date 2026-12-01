@@ -61,7 +61,7 @@ function run_analysis($r, $keepAuto = true) {
         $osv = mb_substr((string)($sys['os_version'] ?? ''), 0, 100); // OS 버전은 로그(NetApp Release) 값이 있으면 그 값으로 갱신
         if ($osv !== '' && $osv !== (string)$eq['os_version']) { $fill['os_version'] = $osv; $eq['os_version'] = $osv; }
         if ($fill) upd('mrs_equipment', $fill + ['updated_at' => now()], $eq['id']);
-        $extra = array_merge($perf['findings'] ?? [], util_findings($parsed['util'] ?? null), in_array($parsed['os_mode'] ?? '', ['cdot', '7mode'], true) ? cdot_findings((array)($parsed['cdot'] ?? []), $r['report_type'], $parsed['os_mode']) : []);
+        $extra = array_merge($perf['findings'] ?? [], log_extra_findings($parsed, $r['report_type']));
         $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
         $a['visual_hints'] = visual_hints($parsed, $a, $perf);
         $a['parts'] = parts_enrich($parsed); // 로그에 나온 디스크 모델을 부품 기준 자료(DB)에서 조회 (보고서 디스크 정보)
@@ -156,11 +156,14 @@ function build_context($r) {
             'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
+    $judged = count(array_filter($eqs, function ($e) { return !empty($e['analysis']['health']['judged']) || !isset($e['analysis']['health']); }));
+    if ($eqs && !$judged) $st = 'normal';
     if (!empty($plan['steps'])) $plan['steps'] = number_steps($plan['steps']);
     return [
         'report' => ['id' => (int)$r['id'], 'no' => report_no_disp($r), 'type' => $r['report_type'], 'type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'],
             'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['inspection_date'] ?: today(),
-            'variant' => $r['variant'], 'variant_label' => '', // 1대용·2~3대용·4대 이상용 같은 구분은 보고서에 표시하지 않음 'overall_status' => $st, 'overall_label' => STATUS_LONG[$st] ?? '',
+            'variant' => $r['variant'], 'variant_label' => '', // 1대용·2~3대용·4대 이상용 같은 구분은 보고서에 표시하지 않음
+            'overall_status' => $st, 'overall_label' => $judged ? (STATUS_LONG[$st] ?? '') : '판정 불가 (로그 없음)', 'judged' => $judged,
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
             'service' => service_rows(jd($r['service_codes'], []), (array)(jd($r['plan'], [])['service'] ?? []))],
         // 연락처는 회사 대표번호가 아니라 보고서 담당 엔지니어(사용자 등록 정보)의 연락처를 사용합니다.

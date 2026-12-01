@@ -9,13 +9,13 @@
 const CDOT_CHECKS = [
     // ───── 평시 ─────
     ['id' => 'image', 'kind' => 'base', 'group' => '버전·클러스터', 'cmd' => 'cluster image show', 'match' => '/^(cl(uster)?\s+im(age)?\s+show|version)\b/', 'point' => 'ONTAP 버전 및 노드별 이미지 일치 여부', 'rule' => 'custom', 'fn' => 'ck_image', 'visual' => 'partner_fw'],
-    ['id' => 'cluster', 'kind' => 'base', 'group' => '버전·클러스터', 'cmd' => 'cluster show', 'match' => '/^cl(uster)?\s+show\s*$/', 'point' => '노드 Health=true, Eligibility=true', 'rule' => 'bad', 'bad' => '/\bfalse\b/i', 'sev' => 'critical', 'what' => 'Health/Eligibility false 노드', 'visual' => 'controller'],
-    ['id' => 'node', 'kind' => 'base', 'group' => '노드 상태', 'cmd' => 'system node show -instance', 'match' => '/^sys(tem)?\s+node\s+show\b/', 'point' => '노드별 Health, Uptime, 모델', 'rule' => 'bad', 'bad' => '/^\s*(Health|Node Health)\s*:\s*false|^\S+\s+\S+\s+false\b/im', 'sev' => 'critical', 'what' => 'Health false 노드', 'visual' => 'controller'],
+    ['id' => 'cluster', 'kind' => 'base', 'group' => '버전·클러스터', 'cmd' => 'cluster show', 'match' => '/^cl(uster)?\s+show\s*$/', 'point' => '노드 Health=true, Eligibility=true', 'rule' => 'bad', 'bad' => '/^\s*\S+\s+(false|\S+\s+false)\b/i', 'bad_inst' => '/^\s*(Health|Eligibility)\s*:\s*false\b/i', 'sev' => 'critical', 'what' => 'Health/Eligibility false 노드', 'visual' => 'controller'],
+    ['id' => 'node', 'kind' => 'base', 'group' => '노드 상태', 'cmd' => 'system node show -instance', 'match' => '/^sys(tem)?\s+node\s+show\b/', 'point' => '노드별 Health, Uptime, 모델', 'rule' => 'bad', 'bad' => '/^\s*\S+\s+(false|\S+\s+false)\b/i', 'bad_inst' => '/^\s*(Health|Node Health|Eligibility)\s*:\s*false\b/i', 'sev' => 'critical', 'what' => 'Health false 노드', 'visual' => 'controller'],
     ['id' => 'failover', 'kind' => 'base', 'group' => 'HA 상태', 'cmd' => 'storage failover show -instance', 'match' => '/^sto(rage)?\s+fa(ilover)?\s+show(\s+-ins(tance)?)?\s*$/', 'point' => "Takeover Possible=true, 'Connected to partner'", 'rule' => 'custom', 'fn' => 'ck_failover', 'visual' => 'controller'],
     ['id' => 'health', 'kind' => 'base', 'group' => '하드웨어 상태', 'cmd' => 'system health status show', 'match' => '/^sys(tem)?\s+he(alth)?\s+st(atus)?\s+show/', 'point' => "전체 Health 'ok'", 'rule' => 'bad', 'bad' => '/\b(degraded|failed|critical)\b/i', 'sev' => 'warning', 'what' => 'Health 비정상'],
     ['id' => 'alert', 'kind' => 'base', 'group' => '하드웨어 상태', 'cmd' => 'system health alert show', 'match' => '/^((sys(tem)?\s+)?he(alth)?\s+)?ale(rt)?\s+show/', 'point' => '활성 헬스 알림 (없어야 정상)', 'rule' => 'custom', 'fn' => 'ck_alert'],
     ['id' => 'sensor', 'kind' => 'base', 'group' => '하드웨어 상태', 'cmd' => 'system node environment sensors show', 'match' => '/^sys(tem)?\s+node\s+en(vironment)?\s+se(nsors)?\s+show/', 'point' => '전체 센서 수집 후 비정상 상태 확인', 'rule' => 'bad', 'bad' => '/\b(fault|failed|crit-(high|low)|warn-(high|low)|critical|bad|not[- ]present)\b/i', 'sev' => 'warning', 'what' => '비정상 센서'],
-    ['id' => 'sp', 'kind' => 'base', 'group' => '하드웨어 상태', 'cmd' => 'system service-processor show -instance', 'match' => '/^((sys(tem)?\s+)?service-processor|sp)\s+show/', 'point' => 'SP/BMC 상태·IP·펌웨어', 'rule' => 'bad', 'bad' => '/\b(offline|degraded|unknown|failed)\b/i', 'sev' => 'warning', 'what' => 'SP 비정상', 'visual' => 'controller'],
+    ['id' => 'sp', 'kind' => 'base', 'group' => '하드웨어 상태', 'cmd' => 'system service-processor show -instance', 'match' => '/^((sys(tem)?\s+)?service-processor|sp)\s+show/', 'point' => 'SP/BMC 상태·IP·펌웨어', 'rule' => 'bad', 'bad' => '/^\s*\S+\s+\S+\s+(offline|degraded|unknown|failed|sp-daemon-offline|online-limited)\b/i', 'bad_inst' => '/^\s*Status\s*:\s*(?!online\s*$)\S+/i', 'sev' => 'warning', 'what' => 'SP 비정상', 'visual' => 'controller'],
     ['id' => 'broken', 'kind' => 'base', 'group' => '디스크', 'cmd' => 'storage disk show -broken', 'match' => '/disk\s+show\s+-broken/', 'point' => '고장 디스크 (없어야 정상)', 'rule' => 'empty_ok', 'sev' => 'critical', 'what' => '고장 디스크', 'visual' => 'hdd'],
     ['id' => 'spare', 'kind' => 'base', 'group' => '디스크', 'cmd' => 'storage disk show -spare', 'match' => '/(show-spare-disks|disk\s+show\s+-spare|-container-type\s+spare)/', 'point' => '노드별 스페어 디스크 수량·용량', 'rule' => 'custom', 'fn' => 'ck_spare', 'visual' => 'hdd'],
     ['id' => 'unassigned', 'kind' => 'base', 'group' => '디스크', 'cmd' => 'run -node * disk show -n', 'match' => '/(container-type\s+unassigned|disk\s+show\s+-n\b)/', 'point' => '미할당 디스크', 'rule' => 'bad', 'bad' => '/^\s*\S*\d+[a-z]?\.\d+\.\d+\S*\s+.*(not owned|unassigned)|^\s*\d\.\d+\.\d+\s/im', 'sev' => 'warning', 'what' => '미할당 디스크', 'visual' => 'hdd'],
@@ -25,16 +25,16 @@ const CDOT_CHECKS = [
     ['id' => 'df', 'kind' => 'base', 'group' => '사용량', 'cmd' => 'df -h', 'match' => '/^df(\s+-h)?\s*$/', 'point' => '볼륨 사용률 (85% 주의, 95% 위험)', 'rule' => 'custom', 'fn' => 'ck_pct', 'visual' => 'volume'],
     ['id' => 'dfa', 'kind' => 'base', 'group' => '사용량', 'cmd' => 'df -A -h', 'match' => '/^df\s+-a/i', 'point' => 'Aggregate 사용률', 'rule' => 'custom', 'fn' => 'ck_pct'],
     ['id' => 'dfi', 'kind' => 'base', 'group' => '사용량', 'cmd' => 'df -i', 'match' => '/^df\s+-i/', 'point' => 'inode 사용률', 'rule' => 'custom', 'fn' => 'ck_pct'],
-    ['id' => 'lif', 'kind' => 'base', 'group' => '네트워크', 'cmd' => 'network interface show', 'match' => '/^net(work)?\s+in(t|terface)?\s+show/', 'point' => 'LIF 상태·Home 여부', 'rule' => 'bad', 'bad' => '/\s(down)\/|\/down\s|\s(down)\s|\sfalse\s*$/i', 'sev' => 'warning', 'what' => 'Down 또는 Home 아닌 LIF', 'visual' => 'cable'],
-    ['id' => 'port', 'kind' => 'base', 'group' => '네트워크', 'cmd' => 'network port show', 'match' => '/^net(work)?\s+port\s+show\s*$/', 'point' => '포트 link up/down, 속도, MTU', 'rule' => 'bad', 'bad' => '/\s(down)\s/i', 'sev' => 'warning', 'what' => 'Down 포트', 'visual' => 'cable'],
+    ['id' => 'lif', 'kind' => 'base', 'group' => '네트워크', 'cmd' => 'network interface show', 'match' => '/^net(work)?\s+in(t|terface)?\s+show/', 'point' => 'LIF 상태·Home 여부', 'rule' => 'bad', 'bad' => '/\sup\/down\s|\sfalse\s*$/i', 'bad_inst' => '/^\s*Is Home\s*:\s*false\b/i', 'sev' => 'warning', 'what' => 'Down 또는 Home 아닌 LIF', 'visual' => 'cable'],
+    ['id' => 'port', 'kind' => 'base', 'group' => '네트워크', 'cmd' => 'network port show', 'match' => '/^net(work)?\s+port\s+show\s*$/', 'point' => '포트 link up/down, 속도, MTU', 'rule' => 'bad', 'bad' => '/^\s*\S+\s+.*\s(down)\s/i', 'bad_inst' => '/^\s*Link\s*:\s*down\b/i', 'sev' => 'warning', 'what' => 'Down 포트', 'visual' => 'cable'],
     ['id' => 'vserver', 'kind' => 'base', 'group' => 'SVM', 'cmd' => 'vserver show', 'match' => '/^vserver\s+show\s*$/', 'point' => 'SVM running 상태', 'rule' => 'bad', 'bad' => '/\s(stopped|stopping|starting)\s/i', 'sev' => 'warning', 'what' => 'running 아닌 SVM'],
     ['id' => 'fcp', 'kind' => 'base', 'group' => 'FC/SAN', 'cmd' => 'network fcp adapter show / lun show', 'match' => '/(fcp\s+adapter\s+show|^lun\s+show)/', 'point' => 'FC 어댑터 상태, LUN online', 'rule' => 'bad', 'bad' => '/\s(offline|down|link-not-connected|nvfail)\s/i', 'sev' => 'warning', 'what' => 'offline 어댑터/LUN', 'visual' => 'sfp'],
     ['id' => 'igroup', 'kind' => 'base', 'group' => 'FC/SAN', 'cmd' => 'igroup show -instance', 'match' => '/^(lun\s+)?igroup\s+show/', 'point' => '클라이언트(Initiator) 로그인 상태', 'rule' => 'bad', 'bad' => '/\(not logged in\)/i', 'sev' => 'warning', 'what' => '로그인 안 된 Initiator'],
     ['id' => 'event', 'kind' => 'base', 'group' => '이벤트 로그', 'cmd' => 'event log show -severity <=ERROR', 'match' => '/^event\s+log\s+show/', 'point' => 'EMERGENCY/ALERT/ERROR 이벤트', 'rule' => 'custom', 'fn' => 'ck_event', 'visual' => 'syslog'],
     ['id' => 'snapshot', 'kind' => 'base', 'group' => '스냅샷', 'cmd' => 'volume snapshot show', 'match' => '/^(vol(ume)?\s+)?snap(shot)?\s+show/', 'point' => '볼륨별 스냅샷 현황', 'rule' => 'info', 'what' => '스냅샷'],
-    ['id' => 'snapmirror', 'kind' => 'base', 'group' => '복제', 'cmd' => 'snapmirror show', 'match' => '/^snapmirror\s+show(\s+-healthy\s+\S+|\s+-ins(tance)?)?\s*$/', 'point' => '비정상 SnapMirror 관계, Lag Time', 'rule' => 'bad', 'bad' => '/\sfalse(\s|$)|\b(broken-off|quiesced)\b|^\s*Healthy:\s*false/im', 'sev' => 'critical', 'what' => '비정상 SnapMirror'],
+    ['id' => 'snapmirror', 'kind' => 'base', 'group' => '복제', 'cmd' => 'snapmirror show', 'match' => '/^snapmirror\s+show(\s+-healthy\s+\S+|\s+-ins(tance)?)?\s*$/', 'point' => '비정상 SnapMirror 관계, Lag Time', 'rule' => 'bad', 'bad' => '/\sfalse\s*$|\b(broken-off|quiesced)\b/i', 'bad_inst' => '/^\s*Healthy\s*:\s*false\b|^\s*Mirror State\s*:\s*(broken-off|quiesced)\b/i', 'sev' => 'critical', 'what' => '비정상 SnapMirror'],
     ['id' => 'smhist', 'kind' => 'base', 'group' => '복제', 'cmd' => 'snapmirror show-history', 'match' => '/^snapmirror\s+show-history/', 'point' => 'SnapMirror 전송 이력', 'rule' => 'bad', 'bad' => '/\b(failure|failed|abort)/i', 'sev' => 'warning', 'what' => '실패한 전송'],
-    ['id' => 'asup', 'kind' => 'base', 'group' => 'AutoSupport', 'cmd' => 'system node autosupport show', 'match' => '/autosupport\s+show(\s+-ins(tance)?)?\s*$/', 'point' => 'AutoSupport 활성화·전송 설정', 'rule' => 'bad', 'bad' => '/\b(disable|false)\b/i', 'sev' => 'warning', 'what' => 'AutoSupport 비활성'],
+    ['id' => 'asup', 'kind' => 'base', 'group' => 'AutoSupport', 'cmd' => 'system node autosupport show', 'match' => '/autosupport\s+show(\s+-ins(tance)?)?\s*$/', 'point' => 'AutoSupport 활성화·전송 설정', 'rule' => 'bad', 'bad' => '/\bdisable\b/i', 'bad_inst' => '/^\s*State\s*:\s*disable\b/i', 'sev' => 'warning', 'what' => 'AutoSupport 비활성'],
     ['id' => 'asuphist', 'kind' => 'base', 'group' => 'AutoSupport', 'cmd' => 'system node autosupport history show', 'match' => '/autosupport\s+history\s+show/', 'point' => '최근 전송 성공/실패 이력', 'rule' => 'bad', 'bad' => '/(transmission-failed|collection-failed)/i', 'sev' => 'warning', 'what' => '전송/수집 실패'],
     ['id' => 'date', 'kind' => 'base', 'group' => '시간·라이선스', 'cmd' => 'cluster date show / system license show', 'match' => '/(cluster\s+date\s+show|license\s+show)/', 'point' => '노드 간 시간 동기화, 라이선스', 'rule' => 'bad', 'bad' => '/\b(expired|unlicensed|evaluation)\b/i', 'sev' => 'warning', 'what' => '만료/평가판 라이선스'],
     // ───── 상세 (특별점검) ─────
@@ -46,7 +46,7 @@ const CDOT_CHECKS = [
     ['id' => 'qosperf', 'kind' => 'detail', 'group' => '성능', 'cmd' => 'qos statistics volume performance show', 'match' => '/qos\s+statistics\s+(volume\s+)?performance\s+show/', 'point' => '볼륨별 IOPS·지연 TOP', 'rule' => 'custom', 'fn' => 'ck_latency'],
     ['id' => 'qoslat', 'kind' => 'detail', 'group' => '성능', 'cmd' => 'qos statistics volume latency show', 'match' => '/qos\s+statistics\s+(volume\s+)?latency\s+show/', 'point' => '볼륨별 지연 구간 (네트워크/디스크 등)', 'rule' => 'custom', 'fn' => 'ck_latency'],
     ['id' => 'sysstat', 'kind' => 'detail', 'group' => '성능', 'cmd' => 'system node run -node <노드> sysstat -x 1', 'match' => '/sysstat\s+-x/', 'point' => '노드 단위 실시간 성능', 'rule' => 'custom', 'fn' => 'ck_cpu'],
-    ['id' => 'ring', 'kind' => 'detail', 'group' => '클러스터 연결', 'cmd' => 'set d → cluster ring show', 'match' => '/cluster\s+ring\s+show/', 'point' => '클러스터 RDB 링 상태', 'rule' => 'bad', 'bad' => '/\b(offline|unknown|false)\b/i', 'sev' => 'warning', 'what' => '비정상 링'],
+    ['id' => 'ring', 'kind' => 'detail', 'group' => '클러스터 연결', 'cmd' => 'set d → cluster ring show', 'match' => '/cluster\s+ring\s+show/', 'point' => '클러스터 RDB 링 상태', 'rule' => 'bad', 'bad' => '/\b(offline|unknown)\b/i', 'sev' => 'warning', 'what' => '비정상 링'],
     ['id' => 'ping', 'kind' => 'detail', 'group' => '클러스터 연결', 'cmd' => 'cluster ping-cluster -node <노드>', 'match' => '/ping-cluster/', 'point' => '클러스터 인터커넥트 통신', 'rule' => 'bad', 'bad' => '/\b(fail(ed|ure)?|unreachable|not reachable|timed out)\b/i', 'sev' => 'critical', 'what' => '통신 실패 경로', 'visual' => 'cable'],
     ['id' => 'raid', 'kind' => 'detail', 'group' => 'RAID·스크럽', 'cmd' => 'storage aggregate show -fields raidstatus', 'match' => '/raidstatus/', 'point' => 'RAID degraded/reconstruct 여부', 'rule' => 'bad', 'bad' => '/\b(degraded|reconstruct|partial|failed)\b/i', 'sev' => 'critical', 'what' => 'RAID 비정상', 'visual' => 'logical'],
     ['id' => 'scrub', 'kind' => 'detail', 'group' => 'RAID·스크럽', 'cmd' => 'storage aggregate scrub -aggregate <aggr> -action status', 'match' => '/scrub/', 'point' => '스크럽 상태', 'rule' => 'info', 'what' => '스크럽'],
@@ -86,6 +86,17 @@ function ck_rows($lines) {
     if (!$any) $rows = array_values(array_filter($lines, function ($l) { return trim($l) !== '' && !preg_match('/^(Warning|Info|Error):/i', trim($l)); }));
     return $rows;
 }
+/* -instance 형식(필드: 값)이면 bad_inst 로 필드 값만, 표 형식이면 bad 로 데이터 행만 봅니다.
+   -instance 의 'Is VIP LIF: false', 'Part Number: unknown' 같은 무관한 필드가 이상으로 잡히던 문제 방지 */
+function ck_is_instance($lines) {
+    $f = 0; $n = 0; foreach ($lines as $l) { if (trim($l) === '') continue; $n++; if (preg_match('/^\s*[A-Za-z(][\w \/().,\-]*:\s/', $l)) $f++; }
+    return $n > 0 && $f >= 3 && $f * 2 >= $n;
+}
+function ck_bad_hits($c, $L) {
+    if (ck_noentry($L)) return [];
+    if (ck_is_instance($L)) return empty($c['bad_inst']) ? [] : array_values(preg_grep($c['bad_inst'], $L));
+    return array_values(preg_grep($c['bad'], ck_rows($L)));
+}
 function ck_noentry($lines) { return (bool)preg_grep('/There are no entries matching|no entries|no matching/i', $lines); }
 
 function ck_image($lines) {
@@ -101,10 +112,17 @@ function ck_alert($lines) {
     return $n ? ['warning', "활성 알림 {$n}건" . ($why ? ': ' . mb_substr(trim(preg_replace('/\s+/', ' ', explode(':', reset($why), 2)[1])), 0, 60) : '')] : ['normal', '활성 알림 없음'];
 }
 function ck_failover($lines) {
-    $t = implode("\n", $lines);
-    if (preg_match('/Takeover Possible\s*:\s*false|\s(false)\s+(Waiting|Partner|Connected|In takeover)/i', $t)) return ['critical', 'Takeover 불가 노드 있음'];
-    if (preg_match('/(not connected|waiting for|takeover in progress|in takeover|giveback)/i', $t)) return ['warning', '파트너 연결/상태 확인 필요'];
-    return preg_match('/(true|Connected to)/i', $t) ? ['normal', 'Takeover 가능, 파트너 연결'] : ['info', '출력 확인'];
+    // -instance 는 필드(Takeover Possible / State Description), 표는 행마다 Possible 열(true/false)과 상태 설명을 봅니다. 필드 이름(Giveback 등)만으로 판정하지 않습니다.
+    $t = implode("\n", $lines); $bad = []; $warn = [];
+    if (preg_match_all('/^\s*Takeover Possible\s*:\s*(\S+)/im', $t, $m)) {
+        foreach ($m[1] as $v) if (strtolower($v) === 'false') $bad[] = 'Takeover Possible=false';
+        if (preg_match_all('/^\s*State Description\s*:\s*(.+)$/im', $t, $d)) foreach ($d[1] as $v) if (!preg_match('/^Connected to\b/i', trim($v))) $warn[] = trim($v);
+    } else foreach (ck_rows($lines) as $l) {
+        if (preg_match('/\s(true|false)\s+(.+)$/i', $l, $m)) { if (strtolower($m[1]) === 'false') $bad[] = trim($m[2]); elseif (!preg_match('/^Connected to\b/i', trim($m[2]))) $warn[] = trim($m[2]); }
+    }
+    if ($bad) return ['critical', 'Takeover 불가: ' . mb_substr($bad[0], 0, 60)];
+    if ($warn) return ['warning', '파트너 상태: ' . mb_substr($warn[0], 0, 60)];
+    return preg_match('/Connected to/i', $t) ? ['normal', 'Takeover 가능, 파트너 연결'] : ['info', '출력 확인'];
 }
 function ck_spare($lines) {
     $n = 0; foreach (ck_rows($lines) as $l) if (preg_match('/\d+[a-z]?\.\d+\.\d+|\b\d+\.\d+\.\d+\b|^\s*\S+\.\S+\s+\S+\s+(SAS|SSD|BSAS|FSAS|NL-SAS|SATA|MSATA)/i', $l)) $n++;
@@ -176,7 +194,8 @@ function cdot_eval($txt, $mode = 'cdot') {
             if ($c['rule'] === 'custom') [$st, $sum] = ($c['fn'])($L);
             elseif ($c['rule'] === 'info') { $n = count(ck_rows($L)); [$st, $sum] = ['info', ck_noentry($L) ? '항목 없음' : "{$c['what']} {$n}건 수집"]; }
             elseif ($c['rule'] === 'empty_ok') { $rows = ck_noentry($L) ? [] : ck_rows($L); [$st, $sum] = $rows ? [$c['sev'], "{$c['what']} " . count($rows) . '건'] : ['normal', "{$c['what']} 없음"]; }
-            else { $hit = array_values(preg_grep($c['bad'], ck_rows($L))); [$st, $sum] = $hit ? [$c['sev'], "{$c['what']} " . count($hit) . '건: ' . mb_substr(trim(preg_replace('/\s+/', ' ', $hit[0])), 0, 70)] : ['normal', '이상 없음']; }
+            else { $hit = ck_bad_hits($c, $L); [$st, $sum] = $hit ? [$c['sev'], "{$c['what']} " . count($hit) . '건: ' . mb_substr(trim(preg_replace('/\s+/', ' ', $hit[0])), 0, 70)] : ['normal', '이상 없음']; }
+            if (isset($res[$c['id']]) && $res[$c['id']]['status'] === $st && ck_is_instance($L)) continue; // 같은 결과면 표(이름이 보이는 행) 요약을 유지
             $ex = empty($c['noexcerpt']) ? array_slice(array_values(array_filter($L, function ($l) { return trim($l) !== ''; })), 0, 14) : [];
             $res[$c['id']] = ['status' => $st, 'summary' => $sum, 'cmd' => $sec['cmd'], 'excerpt' => array_map(function ($l) { return mb_substr($l, 0, 160); }, $ex)];
     }
@@ -186,10 +205,10 @@ function cdot_eval($txt, $mode = 'cdot') {
 function cdot_items_for($type, $mode = 'cdot') { return array_values(array_filter(checks_for_mode($mode), function ($c) use ($type) { return $c['kind'] === 'base' || $type === 'special'; })); }
 function cdot_findings($checks, $type, $mode = 'cdot') {
     // CPU·디스크 사용률은 사용률 표(util)에서 따로 판정 // 기존 로그 분석과 겹치는 항목은 제외
-    $f = []; $skip = $mode === '7mode' ? ['df', 'dfa', 'messages', 'cf', 'failed', 'sysstat'] : ['aggr', 'df', 'dfa', 'event', 'failover', 'broken', 'asup', 'periodic', 'sysstat'];
+    $f = []; $skip = $mode === '7mode' ? ['df', 'dfa', 'messages', 'cf', 'failed', 'sysstat'] : ['aggr', 'df', 'dfa', 'event', 'failover', 'broken', 'asup', 'periodic', 'sysstat', 'port'];
     foreach (cdot_items_for($type, $mode) as $c) {
         $r = $checks[$c['id']] ?? null; if (!$r || !in_array($r['status'], ['warning', 'critical'], true) || in_array($c['id'], $skip, true)) continue;
-        $f[] = ['severity' => $r['status'], 'category' => $c['group'], 'title' => $c['point'] . ' – ' . mb_substr($r['summary'], 0, 60), 'detail' => '명령어: ' . $c['cmd'],
+        $f[] = ['severity' => $r['status'], 'category' => $c['group'], 'check' => $c['id'], 'title' => $c['point'] . ' – ' . mb_substr($r['summary'], 0, 60), 'detail' => '명령어: ' . $c['cmd'],
             'recommendation' => $c['kind'] === 'detail' ? '상세 점검 결과를 바탕으로 원인 확인 및 조치 계획을 수립하십시오.' : '해당 항목을 확인하고 필요한 조치를 진행하십시오.'];
     }
     return $f;

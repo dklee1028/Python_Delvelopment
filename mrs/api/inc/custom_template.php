@@ -8,7 +8,7 @@ function placeholder_help() {
         'overall_status' => '종합 판정', 'health_score_avg' => '평균 건강 점수', 'diagnosis' => '장애 및 진단 의견(엔지니어 확정본)', 'final_comment' => '엔지니어 최종 Comment',
         'engineer_name' => '엔지니어', 'engineer_title' => '직급', 'engineer_phone' => '엔지니어 연락처', 'engineer_email' => '엔지니어 이메일', 'company_name' => '서비스 회사명',
         'company_address' => '서비스 회사 주소', 'equipment_count' => '장비 수', 'equipment_list' => '장비 목록(줄바꿈)', 'plan_schedule' => '작업 일정', 'plan_purpose' => '작업 목적',
-        'plan_rollback' => '롤백 계획', 'eqN_model / eqN_serial / eqN_os / eqN_status / eqN_score / eqN_name' => 'N번째 장비 정보 (N=1~20)',
+        'plan_rollback' => '롤백 계획', 'eqN_model / eqN_serial / eqN_os / eqN_status / eqN_score / eqN_name / eqN_disk' => 'N번째 장비 정보 (N=1~20)',
         'eqN_vi_<항목키>' => 'N번째 장비 육안점검 결과 (' . implode(', ', array_column(VISUAL_ITEMS, 0)) . ')',
     ];
 }
@@ -17,7 +17,7 @@ function tpl_values($ctx) {
     $v = [
         'customer_name' => $c['name'], 'customer_address' => $c['address'], 'customer_site' => $c['site'], 'contact_name' => $c['contact_name'], 'contact_phone' => $c['contact_phone'],
         'contact_email' => $c['contact_email'], 'report_no' => $r['no'], 'report_title' => $r['title'], 'report_type' => $r['type_label'], 'inspection_date' => $r['date'],
-        'overall_status' => $r['overall_label'], 'health_score_avg' => $eqs ? (string)round(array_sum(array_map(function ($e) { return $e['analysis']['score']; }, $eqs)) / count($eqs)) : '',
+        'overall_status' => $r['overall_label'], 'health_score_avg' => ($sc = array_filter(array_map(function ($e) { return $e['analysis']['score'] ?? null; }, $eqs), 'is_numeric')) ? (string)round(array_sum($sc) / count($sc)) : '',
         'diagnosis' => $ctx['diagnosis'], 'final_comment' => $ctx['final_comment'], 'engineer_name' => $eng['name'], 'engineer_title' => $eng['title'], 'engineer_phone' => $eng['phone'],
         'engineer_email' => $eng['email'], 'company_name' => $ctx['company']['name'], 'company_address' => $ctx['company']['address'], 'equipment_count' => (string)count($eqs),
         'equipment_list' => implode("\n", array_map(function ($e) { return "{$e['seq']}. {$e['model']} ({$e['serial']}) - {$e['analysis']['status_label']}"; }, $eqs)),
@@ -25,7 +25,7 @@ function tpl_values($ctx) {
     ];
     foreach ($eqs as $e) {
         $p = "eq{$e['seq']}_";
-        $v += [$p . 'name' => $e['name'], $p . 'model' => $e['model'], $p . 'serial' => $e['serial'], $p . 'os' => $e['os_version'], $p . 'status' => $e['analysis']['status_label'], $p . 'score' => (string)$e['analysis']['score']];
+        $v += [$p . 'name' => $e['name'], $p . 'model' => $e['model'], $p . 'serial' => $e['serial'], $p . 'os' => $e['os_version'], $p . 'status' => $e['analysis']['status_label'], $p . 'score' => (string)($e['analysis']['score'] ?? ''), $p . 'disk' => (string)($e['disk_info'] ?? '')];
         foreach (VISUAL_ITEMS as [$k]) $v[$p . 'vi_' . $k] = $e['visual'][$k] ?? '';
     }
     return $v;

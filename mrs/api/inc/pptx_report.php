@@ -57,8 +57,8 @@ function p_col_need($rows, $c, $sz) {
 function p_aggr_rows($e, $lim) {
     $rows = [['Node', 'Aggr Name', 'Total', 'Used', 'Used (%)', 'Available']];
     foreach (array_slice($e['parsed']['aggregates'] ?? [], 0, $lim) as $a)
-        $rows[] = $a['total_gb'] === null ? [clip($a['node'] ?? '', 14), clip($a['name'], 18) . ' (' . clip($a['state'] ?? '', 30) . ')', '', '', '', '']
-            : [clip($a['node'] ?? '', 14), clip($a['name'], 18), human_gb($a['total_gb']), human_gb($a['used_gb']), $a['pct'] . '%', human_gb($a['avail_gb'])];
+        $rows[] = $a['total_gb'] === null ? [clip($a['node'] ?? '', 22), clip($a['name'], 24) . ' (' . clip($a['state'] ?? '', 30) . ')', '', '', '', '']
+            : [clip($a['node'] ?? '', 22), clip($a['name'], 24), human_gb($a['total_gb']), human_gb($a['used_gb']), $a['pct'] . '%', human_gb($a['avail_gb'])];
     if (count($rows) === 1) $rows[] = ['-', '로그 데이터 없음', '-', '-', '-', '-'];
     return $rows;
 }
@@ -77,7 +77,7 @@ function p_find_rows($e, $lim) {
 }
 function p_kpis($s, $e, $x, $y, $w) {
     $a = $e['analysis']; $p = $e['parsed']; $g = cm(3.0);
-    k_donut($s, $x, $y, $g, $a['score'], 'Health Score', null, $a['status_label']);
+    k_donut($s, $x, $y, $g, $a['score'], '건강 점수', !empty($a['health']['judged']) ? STATUS_COLOR[$a['status']] : null, $a['status_label']);
     $cx = $x + $g + cm(0.4); $cw = (int)(($w - $g - cm(0.4) - cm(0.3) * 3) / 4); $cap = $a['capacity'];
     $failed = count($p['disks']['failed'] ?? []);
     $vals = [
@@ -87,7 +87,57 @@ function p_kpis($s, $e, $x, $y, $w) {
         [(string)$failed, "Failed Disk\nSpare " . ($p['disks']['spare'] ?? 0) . 'EA', $failed ? C_RED : C_GREEN],
     ];
     foreach ($vals as $i => [$v, $l, $c]) k_kpi($s, $cx + $i * ($cw + cm(0.3)), $y + cm(0.2), $cw, cm(2.4), $v, $l, $c, $c);
-    return $y + $g + cm(0.6);
+    return p_domain_chips($s, $e, $x, $y + $g + cm(0.6), $w);
+}
+/* 장비 영역별 신호등 한 줄: ● 정상 ▲ 주의 ■ 위험 – 미확인 */
+function p_domain_chips($s, $e, $x, $y, $w) {
+    $h = $e['analysis']['health'] ?? null; if (!$h) return $y;
+    $n = count($h['domains']); $gap = cm(0.12); $cw = (int)(($w - $gap * ($n - 1)) / $n);
+    foreach ($h['domains'] as $i => $d) {
+        $st = $d['status']; $col = $st === 'na' ? C_GREY : STATUS_COLOR[$st]; $fill = $st === 'na' ? C_PALE : SOFT_OF[$col];
+        $inner = '<p:txBody><a:bodyPr wrap="square" lIns="18000" tIns="0" rIns="18000" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>'
+            . para_xml($d['label'], 6.5, true, $st === 'na' ? C_GREY : C_NAVY, 'c', 1.0) . para_xml(HEALTH_MARK[$st] . ' ' . HEALTH_WORD[$st], 7, true, $col, 'c', 1.0) . '</p:txBody>';
+        k_rect($s, $x + $i * ($cw + $gap), $y, $cw, cm(0.85), $fill, $st === 'na' ? C_LINE : null, 'roundRect', 0.15, $inner);
+    }
+    return $y + cm(1.15);
+}
+/* 첫 장: 종합 판정 카드 + 주의 영역 + 장비 × 영역 신호등 표 */
+function p_health($s, $ctx, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m; $B = health_board($ctx); $st = $B['status'];
+    $y = k_section($s, $m, $y, $W, '종합 판정 및 장비 헬스 (Health Overview)');
+    $col = $st === 'na' ? C_GREY : STATUS_COLOR[$st]; $cw = cm(4.6); $ch = cm(2.9);
+    k_rect($s, $m, $y, $cw, $ch, $st === 'na' ? C_PALE : SOFT_OF[$col], null, 'roundRect', 0.08);
+    k_rect($s, $m, $y + cm(0.2), cm(0.14), $ch - cm(0.4), $col);
+    k_text($s, $m + cm(0.4), $y + cm(0.15), $cw - cm(0.5), cm(0.5), '종합 판정', 8, true, C_GREY);
+    k_text($s, $m + cm(0.4), $y + cm(0.6), $cw - cm(0.5), cm(1.2), $B['word'], 24, true, $col, 'l', 'm', 1.0);
+    k_text($s, $m + cm(0.4), $y + cm(1.85), $cw - cm(0.5), cm(0.9), $B['summary'], 7, false, C_INK, 'l', 't', 1.05);
+    $nx = $m + $cw + cm(0.3); $nw = $W - $cw - cm(0.3);
+    k_rect($s, $nx, $y, $nw, $ch, C_PALE, C_LINE, 'roundRect', 0.05);
+    k_text($s, $nx + cm(0.25), $y + cm(0.12), $nw - cm(0.4), cm(0.5), '확인이 필요한 영역', 8, true, C_NAVY);
+    $multi = count($ctx['equipments']) > 1; $L = [];
+    foreach (array_slice($B['notes'], 0, 5) as [$sv, $lab, $seq, $note]) $L[] = HEALTH_MARK[$sv] . ' ' . HEALTH_WORD[$sv] . ' · ' . $lab . ($multi ? " (#$seq)" : '') . ($note !== '' ? ' — ' . $note : '');
+    if (count($B['notes']) > 5) $L[] = '… 외 ' . (count($B['notes']) - 5) . '건 (장비별 페이지 참조)';
+    if (!$L) $L[] = $st === 'na' ? '판정할 로그가 없습니다. 장비 로그를 넣으면 판정합니다.' : '로그로 확인한 모든 영역이 정상입니다.';
+    k_text($s, $nx + cm(0.25), $y + cm(0.6), $nw - cm(0.4), $ch - cm(0.7), implode("\n", array_map(function ($l) use ($nw) { return clip($l, (int)(($nw - cm(0.5)) / cm(0.215))); }, $L)), 7.5, false, C_INK, 'l', 't', 1.1);
+    $y += $ch + cm(0.3);
+    // 장비 × 영역 신호등 표
+    $hd = array_merge(['장비', '판정', '점수'], $B['labels']); $rows = [$hd];
+    foreach ($B['rows'] as $r) {
+        $c = ['#' . $r['seq'] . ' ' . clip($r['name'], 16), ['v' => HEALTH_WORD[$r['status']], 'color' => $r['status'] === 'na' ? C_GREY : STATUS_COLOR[$r['status']], 'bold' => true], $r['score'] === null ? '-' : (string)$r['score']];
+        foreach ($B['keys'] as $k) { $v = $r['domains'][$k] ?? 'na'; $c[] = ['v' => HEALTH_MARK[$v] . ' ' . HEALTH_WORD[$v], 'color' => $v === 'na' ? C_GREY : STATUS_COLOR[$v], 'fill' => $v === 'na' ? C_WHITE : SOFT_OF[STATUS_COLOR[$v]], 'bold' => $v !== 'na' && $v !== 'normal']; }
+        $rows[] = $c;
+    }
+    $y = k_table($s, $m, $y, $W, $rows, ['col_w' => array_merge([2.3, 0.9, 0.7], array_fill(0, count($B['keys']), 1.05)), 'size' => 6.5, 'row_h' => cm(0.5), 'zebra' => false, 'align' => array_merge(['l'], array_fill(0, count($hd) - 1, 'c'))]);
+    k_text($s, $m, $y + cm(0.03), $W, cm(0.7), "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 6.3, false, C_GREY, 'l', 't', 1.05);
+    return $y + cm(0.95);
+}
+function p_health_criteria($s, $ctx, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m;
+    $y = k_section($s, $m, $y, $W, '판정 기준 (Health Criteria)');
+    $rows = health_criteria_rows();
+    foreach ($rows as $i => &$r) if ($i > 0) { $r[1] = ['v' => $r[1], 'color' => C_INK]; $r[2] = ['v' => $r[2], 'color' => C_INK]; $r[3] = ['v' => $r[3], 'color' => C_INK]; } unset($r);
+    $rows[0] = ['점검 영역', ['v' => '● 정상', 'color' => C_GREEN, 'bold' => true], ['v' => '▲ 주의', 'color' => C_AMBER, 'bold' => true], ['v' => '■ 위험', 'color' => C_RED, 'bold' => true]];
+    return k_table($s, $m, $y, $W, $rows, ['col_w' => [1.3, 2.6, 2.6, 2.6], 'size' => 6.5, 'row_h' => cm(0.42), 'label_cols' => [0], 'align' => ['c', 'l', 'l', 'l']]) + cm(0.35);
 }
 function p_visual_single($s, $ctx, $e, $y, $sw) {
     $y = k_section($s, M_(), $y, $sw - 2 * M_(), '주요 점검 항목 – 육안 점검 (Main Inspection Items)');
@@ -212,7 +262,7 @@ function p_system_detail($s, $ctx, $e, $y, $sw, $vl = 10, $al = 6, $fl = 5) {
     $y = p_kpis($s, $e, $m, $y, $W);
     $y = k_section($s, $m, $y, $W, 'Aggregate 현황');
     $aggs = array_slice($e['parsed']['aggregates'] ?? [], 0, $al);
-    $ao = ['col_w' => [1.3, 1.6, 1.0, 1.0, 0.9, 1.0], 'size' => 7.5, 'row_h' => cm(0.55)];
+    $ao = ['col_w' => [1.7, 1.8, 0.9, 0.9, 0.8, 0.9], 'size' => 7, 'row_h' => cm(0.55)];
     if ($aggs) {
         $tw = (int)($W * 0.6);
         $b = k_table($s, $m, $y, $tw, p_aggr_rows($e, $al), $ao);
@@ -354,18 +404,6 @@ function flow_put(&$F, $fn, $gap = 0) {
     if ($F['y'] + $h > $F['bottom']) flow_new($F);
     $F['y'] = $fn($F['s'], $F['y']) + $gap;
 }
-function p_exec_summary($s, $ctx, $y, $sw) {
-    $m = M_(); $W = $sw - 2 * $m; $eqs = $ctx['equipments']; $n = count($eqs);
-    $y = k_section($s, $m, $y, $W, 'Executive Summary – 장비별 건강 점수');
-    $per = min(5, $n); $cw = (int)(($W - cm(0.3) * ($per - 1)) / $per); $g = min(cm(2.3), $cw - cm(0.6));
-    foreach ($eqs as $i => $e) {
-        $x = $m + ($i % $per) * ($cw + cm(0.3)); $yy = $y + intdiv($i, $per) * cm(4.0);
-        k_rect($s, $x, $yy, $cw, cm(3.7), C_PALE, C_LINE, 'roundRect', 0.05);
-        k_text($s, $x, $yy + cm(0.1), $cw, cm(0.45), "#{$e['seq']} " . clip($e['model'], 18), 8, true, C_NAVY, 'c', 'm');
-        k_donut($s, $x + (int)(($cw - $g) / 2), $yy + cm(0.6), $g, $e['analysis']['score'], 'Health', null, $e['analysis']['status_label']);
-    }
-    return $y + (int)ceil($n / $per) * cm(4.0) + cm(0.1);
-}
 function p_key_issues($s, $ctx, $y, $sw, $lim = 6) {
     $m = M_(); $W = $sw - 2 * $m; $tf = array_slice(tag_findings($ctx), 0, $lim);
     if (!$tf) return $y;
@@ -397,7 +435,7 @@ function p_fleet_dash($s, $ctx, $y, $sw, $sh) {
     k_bars($s, $m, $y, (int)($W * 0.5), $ch, array_map(function ($e) { return '#' . $e['seq'] . ' ' . clip($e['model'], 14); }, $eqs),
         array_map(function ($e) { return $e['analysis']['capacity']['pct']; }, $eqs), ['title' => '장비별 Data 용량 사용률']);
     k_bars($s, $m + (int)($W * 0.52), $y, (int)($W * 0.48), $ch, array_map(function ($e) { return '#' . $e['seq']; }, $eqs),
-        array_map(function ($e) { return $e['analysis']['score']; }, $eqs), ['title' => '장비별 Health Score', 'suffix' => '',
+        array_map(function ($e) { return (int)($e['analysis']['score'] ?? 0); }, $eqs), ['title' => '장비별 건강 점수', 'suffix' => '',
             'colors' => array_map(function ($e) { return STATUS_COLOR[$e['analysis']['status']]; }, $eqs)]);
     return $y + $ch + cm(0.3);
 }
@@ -416,6 +454,8 @@ function build_inspection($ctx, $path) {
     if ($variant === 'single') {
         $e = $eqs[0];
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw) - cm(0.05);
+        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
+        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); });
         $op = "엔지니어 진단 의견 (Engineer's Opinion)";
@@ -432,10 +472,10 @@ function build_inspection($ctx, $path) {
         }
     } else {
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw, $variant === 'fleet');
-        if ($variant === 'multi') {
-            $F['y'] = p_scope($s, $ctx, $F['y'], $sw);
-            $F['y'] = p_exec_summary($s, $ctx, $F['y'], $sw);
-        } else $F['y'] = p_fleet_dash($s, $ctx, $F['y'], $sw, $sh);
+        if ($variant === 'multi') $F['y'] = p_scope($s, $ctx, $F['y'], $sw);
+        else $F['y'] = p_fleet_dash($s, $ctx, $F['y'], $sw, $sh);
+        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
+        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_key_issues($s, $ctx, $y, $sw); });
         $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw) { return p_result_side($s, $ctx, $y, $sw, cm(200), false); });

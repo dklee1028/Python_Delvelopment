@@ -512,7 +512,7 @@ function log_stat_fill($where = '1=1', $p = []) {
     static $rules = [];
     foreach (all("SELECT id, equipment_id, parsed FROM mrs_log_file WHERE status IS NULL AND kind IS NULL AND $where LIMIT 300", $p) as $l) {
         $e = (int)$l['equipment_id']; if (!isset($rules[$e])) $rules[$e] = ignore_rules_for($e);
-        $pa = jd($l['parsed'], []); $a = $pa ? analyze(['ignore' => $rules[$e]], $pa) : ['status' => 'normal', 'findings' => []]; $c = ['critical' => 0, 'warning' => 0];
+        $pa = jd($l['parsed'], []); $a = $pa ? analyze(['ignore' => $rules[$e]], $pa, log_extra_findings($pa)) : ['status' => 'normal', 'findings' => []]; $c = ['critical' => 0, 'warning' => 0];
         foreach ($a['findings'] as $f) if (isset($c[$f['severity']])) $c[$f['severity']]++;
         upd('mrs_log_file', ['status' => $a['status'], 'n_crit' => $c['critical'], 'n_warn' => $c['warning']], $l['id']);
     }
@@ -682,7 +682,7 @@ route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
 
 /* ===== 로그 (드래그&드롭 업로드 · 장비별/시점별 보관) ===== */
 function log_out($lg, $names = []) {
-    $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p) : null; $sys = (array)($p['system'] ?? []);
+    $p = jd($lg['parsed'], []); $a = $p ? analyze([], $p, log_extra_findings($p)) : null; $sys = (array)($p['system'] ?? []);
     return ['id' => (int)$lg['id'], 'customer_id' => (int)$lg['customer_id'], 'equipment_id' => $lg['equipment_id'] === null ? null : (int)$lg['equipment_id'],
         'equipment_name' => $names[$lg['equipment_id']] ?? '', 'collected_at' => substr($lg['collected_at'], 0, 16), 'uploaded_at' => substr($lg['created_at'], 0, 16),
         'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'raw_purge_at' => !empty($lg['used_at']) && ($lg['stored_path'] ?? '') !== '' ? date('Y-m-d', strtotime($lg['used_at'] . ' +1 year')) : null, 'raw_gone' => ($lg['stored_path'] ?? '') === '',
@@ -788,7 +788,7 @@ function period_where($col, &$p) {
 /* 기본(최근 N개월) 보기인지: 진행 중 보고서는 날짜와 상관없이 보여 주려고 씀 */
 function period_is_default() { return g('period') !== 'all' && g('period') !== 'custom' && !is_ymd((string)g('date_from', '')) && !is_ymd((string)g('date_to', '')); }
 function log_get($id) { $l = one("SELECT * FROM mrs_log_file WHERE id=?", [$id]); if (!$l) fail('로그를 찾을 수 없습니다.', 404); return $l; }
-route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p);
+route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p, log_extra_findings($p));
     out($d); });
 route('PATCH', 'logs/(\d+)', function ($id) {
     need('log.upload'); $l = log_get($id); $eid = (int)g('equipment_id', 0) ?: null;
@@ -1270,7 +1270,7 @@ function report_apply($rid, $in, $isNew) {
     if ($tid && !one("SELECT id FROM mrs_report_template WHERE id=?", [$tid])) fail('양식을 찾을 수 없습니다.');
     $sub = s($in['work_subtype'] ?? '', 30); $plan = (array)($in['plan'] ?? []);
     if ($type === 'workplan') {
-        $sub = $sub ?: 'etc'; $ds = default_steps();
+        $sub = isset(WORK_SUBTYPES[$sub]) ? $sub : 'etc'; $ds = default_steps(); // 모르는 종류는 기타 작업으로
         if (empty($plan['steps'])) $plan['steps'] = $ds[$sub] ?? $ds['etc'];
         if (!isset($plan['rollback'])) $plan['rollback'] = DEFAULT_ROLLBACK[$sub] ?? '';
         if (!isset($plan['location'])) $plan['location'] = $cust['site'] ?: $cust['address'];
@@ -1322,6 +1322,7 @@ route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
     out(['form_tables' => fb_extra_tables($sp, $x)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
+    $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);
     need('report.edit'); $r = report_get($id); run_analysis($r); $ctx = build_context($r);
     // 서비스 코드별 중점과 엔지니어가 적은 작업 내역을 AI 에 함께 전달
     $svc = [];
@@ -1329,11 +1330,13 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     foreach ($ctx['report']['service'] as $sv) foreach ($sv['rows'] as [$k, $v]) if ($v !== '(미입력)') $svc[] = "{$sv['code']} {$k}: $v";
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) // 고객 계약상 외부 AI 사용 금지
         $res = ['text' => ai_rule_based($ctx['equipments'], $r['report_type']), 'model' => 'rule-based', 'fallback' => true, 'note' => '이 고객은 "AI 사용 안 함"으로 설정되어 있어 외부로 보내지 않고 규칙 기반 초안을 만들었습니다.'];
-    else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)));
+    else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)), $t0);
     $d = ['ai_advice' => $res['text'], 'ai_model' => mb_substr($res['model'], 0, 60), 'ai_generated_at' => now(), 'diagnosis_reviewed' => 0, 'updated_at' => now(), 'ai_chat' => '[]']; // 새 조언이면 대화도 새로
     if (b($in['replace_diagnosis'] ?? true) || !$r['diagnosis']) $d['diagnosis'] = $res['text'];
-    upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], $res['fallback'] ? $res['model'] . ' (외부 전송 없음)' : $res['model'] . ' · Claude 전송 (가린 이름 ' . ($res['masked'] ?? 0) . '개)');
-    $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; out($o);
+    $secs = round(microtime(true) - $t0, 1); $m = $res['meta'] ?? null; // 걸린 시간을 감사 로그에 남겨 실제 속도를 확인할 수 있게
+    upd('mrs_report', $d, $id); audit('report.ai', $r['report_no'], ($res['fallback'] ? $res['model'] . (!empty($res['timeout']) ? ' (제한 시간 초과 → 규칙 기반)' : ' (외부 전송 없음)') : $res['model'] . ' · Claude 전송 (가린 이름 ' . ($res['masked'] ?? 0) . '개)')
+        . " · 전체 {$secs}초" . ($m ? " (Claude {$m['secs']}초 · {$m['speed']} · 입력 {$m['in']}/출력 {$m['out']} 토큰)" : ''));
+    $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; $o['ai_seconds'] = $secs; out($o);
 });
 route('PUT', 'reports/(\d+)/diagnosis', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); $txt = (string)($in['diagnosis'] ?? ''); $rev = b($in['reviewed'] ?? false);

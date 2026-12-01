@@ -274,8 +274,9 @@ function k_bars($s, $x, $y, $w, $h, $cats, $vals, $o = []) {
 
 /* 건강 점수 게이지 (원형 링 + 중앙 숫자) */
 function k_donut($s, $x, $y, $size, $value, $label, $color = null, $sub = '') {
-    $value = max(0, min(100, (int)$value));
-    $color = $color ?: ($value >= 80 ? C_GREEN : ($value >= 60 ? C_AMBER : C_RED));
+    $none = $value === null || $value === ''; // 판정할 로그가 없으면 빈 고리와 '-'
+    $value = $none ? 0 : max(0, min(100, (int)$value));
+    $color = $none ? C_GREY : ($color ?: ($value >= 80 ? C_GREEN : ($value >= 60 ? C_AMBER : C_RED)));
     $thick = '<a:gd name="adj" fmla="val 14000"/>';
     $id = $s->nid();
     $s->add('<p:sp><p:nvSpPr><p:cNvPr id="' . $id . '" name="Ring ' . $id . '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' . xfrm($x, $y, $size, $size)
@@ -286,7 +287,7 @@ function k_donut($s, $x, $y, $size, $value, $label, $color = null, $sub = '') {
             . '<a:prstGeom prst="blockArc"><a:avLst><a:gd name="adj1" fmla="val ' . $st . '"/><a:gd name="adj2" fmla="val ' . $en . '"/><a:gd name="adj3" fmla="val 14000"/></a:avLst></a:prstGeom>'
             . '<a:solidFill><a:srgbClr val="' . $color . '"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>');
     }
-    k_text($s, $x, $y + (int)($size * 0.28), $size, (int)($size * 0.28), (string)$value, max(10, (int)($size / 12700 / 4.2)), true, $color, 'c', 'm', 1.0);
+    k_text($s, $x, $y + (int)($size * 0.28), $size, (int)($size * 0.28), $none ? '-' : (string)$value, max(10, (int)($size / 12700 / 4.2)), true, $color, 'c', 'm', 1.0);
     k_text($s, $x, $y + (int)($size * 0.55), $size, (int)($size * 0.16), $label, 7, false, C_GREY, 'c', 't', 1.0);
     if ($sub !== '') k_text($s, $x - cm(0.5), $y + $size + cm(0.05), $size + cm(1), cm(0.5), $sub, 7.5, true, $color, 'c', 't', 1.0);
 }
