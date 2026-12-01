@@ -657,3 +657,8 @@ table.t th { color: var(--muted); }
 .lg-tbl { table-layout: fixed; width: 100%; }
 .lg-tbl td { overflow-wrap: anywhere; }
 .lg-tbl thead th { position: sticky; top: 0; z-index: 1; }
+.arch-eq tr.click { cursor: pointer; }
+.arch-eq tr.picked td { background: color-mix(in srgb, var(--blue) 9%, transparent); }
+.arch-eq tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
+@keyframes mrs-flash { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 45%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
+.card.flash { animation: mrs-flash 1.2s ease-out; }
