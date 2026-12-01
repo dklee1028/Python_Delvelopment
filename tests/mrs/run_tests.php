@@ -1,0 +1,67 @@
+<?php
+/* MRS 회귀 테스트 — 사용자가 정한 "사실만 기록" 규칙과 점검 판정이 다시 틀어지지 않게 지킵니다.
+   실행: php tests/mrs/run_tests.php   (DB 없이 파서·점검 규칙만 확인. 서버에 올리지 않는 폴더입니다)
+   규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
+$api = dirname(__DIR__, 2) . '/mrs/api';
+require $api . '/lib.php';
+foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts'] as $f) require_once "$api/inc/$f.php";
+if (!function_exists('has_table')) { function has_table($t) { return false; } }
+
+$fail = 0; $n = 0;
+function t($name, $got, $want) {
+    global $fail, $n; $n++;
+    if ($got === $want) { echo "  ok   $name\n"; return; }
+    $fail++; echo "  FAIL $name\n       기대: " . json_encode($want, JSON_UNESCAPED_UNICODE) . "\n       실제: " . json_encode($got, JSON_UNESCAPED_UNICODE) . "\n";
+}
+function raid_row($role, $dev, $shelf, $bay) { return "      $role \t$dev \t0b    $shelf   $bay   SA:B   0  FSAS  7200 3807816/7798408704 3815447/7814037168 "; }
+function raid_hdr() { return "      RAID Disk\tDevice  \tHA  SHELF BAY CHAN Pool Type  RPM  Used (MB/blks)    Phys (MB/blks)\n      ---------\t------  \t------------- ---- ---- ---- ----- --------------    --------------"; }
+
+echo "[1] OS 버전: 줄 맨 앞 'NetApp Release' 값만\n";
+t('sysconfig -av 의 NetApp Release', log_os_version("Node: n1\n\tNetApp Release 9.10.1P12: Wed Apr 12 20:30:59 EDT 2023\n"), '9.10.1P12');
+t('NFS 필드 안의 NetApp Release 는 무시', log_os_version("      NFSv4.1 Implementation ID Name: NetApp Release 9.7P17\n"), '');
+t('이벤트 문장 속 버전은 무시', log_os_version("Wed Dec 1 [n1:kern.uptime]: upgraded from 9.8P3 to 9.10.1\n"), '');
+t('로그에 없으면 빈칸', log_os_version("cluster show\nNode Health\n"), '');
+t('아주 오래된 7-Mode: Data ONTAP Release', log_os_version("        Data ONTAP Release 7.3.7P2: Thu Nov 10 2011\n"), '7.3.7P2');
+
+echo "[2] 시리얼: sysconfig -a 의 System Serial Number\n";
+$sn = "Node: A-01\n\tSystem Serial Number: 952038000301 (A-01)\nShelf 1: IOM12  Firmware rev. IOM12 A: 0240\n\tSerial Number: SHFFG1234567\nNode: A-02\n\tSystem Serial Number: 952038000239 (A-02)\n";
+t('두 노드 시리얼, 셸프 시리얼은 제외', log_serial($sn), '952038000301 / 952038000239');
+t('어댑터 시리얼만 있으면 빈칸', log_serial("slot 0: SAS Host Adapter 0a\n\tSerial Number: 7XZ12345\n"), '');
+
+echo "[3] 디스크 구성: 비ADP = aggr0 디스크 OS, RAID 그룹 = 데이터, spare = Hot Spare\n";
+$vs = "Node: A-01\nAggregate aggr0_A_01 (online, raid_dp) (block checksums)\n  Plex /aggr0_A_01/plex0 (online, normal, active, pool0)\n    RAID group /aggr0_A_01/plex0/rg0 (normal, block checksums)\n\n" . raid_hdr() . "\n"
+    . raid_row('dparity', '0b.00.0', 0, 0) . "\n" . raid_row('parity ', '0b.00.1', 0, 1) . "\n" . raid_row('data   ', '0b.00.2', 0, 2) . "\n\n"
+    . "Aggregate aggr1 (online, raid_dp) (block checksums)\n  Plex /aggr1/plex0 (online, normal, active, pool0)\n    RAID group /aggr1/plex0/rg0 (normal, block checksums)\n\n" . raid_hdr() . "\n";
+for ($b = 3; $b < 11; $b++) $vs .= raid_row($b < 5 ? 'parity ' : 'data   ', "0b.00.$b", 0, $b) . "\n";
+$vs .= "\nPool0 spare disks\n\nRAID Disk\tDevice  \tHA  SHELF BAY CHAN Pool Type  RPM  Used (MB/blks)    Phys (MB/blks)\n---------\t------  \t------------- ---- ---- ---- ----- --------------    --------------\nSpare disks for block checksum\n"
+    . "spare   \t0b.00.11\t0b    0   11  SA:B   0  FSAS  7200 3807816/7798408704 3815447/7814037168 \n";
+$L = disk_layout_one($vs);
+t('전체 12', $L['total'] ?? null, 12);
+t('OS 3 (aggr0)', $L['os'] ?? null, 3);
+t('데이터 8', $L['data'] ?? null, 8);
+t('Hot Spare 1', $L['spare'] ?? null, 1);
+
+t('root_aggr 도 OS 애그리거트 (사용자 확인 2026-12-01)', is_os_aggr_name('root_aggr'), true);
+t('aggr0_노드 는 OS', is_os_aggr_name('aggr0_FAS2720_Main_01'), true);
+t('aggr1 은 데이터', is_os_aggr_name('aggr1'), false);
+
+echo "[4] 점검 판정: 표 열·-instance 필드 기준 (무관한 false/unknown 은 이상 아님)\n";
+$p = "c::*> cluster show\nNode                 Health  Eligibility   Epsilon\n-------------------- ------- ------------  ------------\nc-01      true    true          false\nc-02      true    true          false\n2 entries were displayed.\n\n";
+$r = cdot_eval($p); t('Epsilon=false 는 정상', $r['cluster']['status'] ?? null, 'normal');
+$r = cdot_eval("c::*> cluster show\nNode                 Health  Eligibility   Epsilon\n-------------------- ------- ------------  ------------\nc-01      false   true          false\n\n"); t('Health=false 는 위험', $r['cluster']['status'] ?? null, 'critical');
+$sp = "c::*> sp show -instance\n\n                               Node: c-01\n                     Type of Device: BMC\n                             Status: online\n              Is Network Configured: true\n                        Part Number: unknown\n                      Serial Number: unknown\n";
+$r = cdot_eval($sp); t('SP Part Number unknown 은 정상', $r['sp']['status'] ?? null, 'normal');
+$r = cdot_eval(str_replace('Status: online', 'Status: offline', $sp)); t('SP Status offline 은 요주의', $r['sp']['status'] ?? null, 'warning');
+$lif = "c::*> net in show -instance\n\n                                    Vserver Name: c\n                          Logical Interface Name: mgmt1\n                                 Is VIP LIF: false\n                         Operational Status: up\n                                    Is Home: true\n                      Administrative Status: up\n";
+$r = cdot_eval($lif); t('Is VIP LIF false 는 정상', $r['lif']['status'] ?? null, 'normal');
+$r = cdot_eval(str_replace('Is Home: true', 'Is Home: false', $lif)); t('Is Home false 는 요주의', $r['lif']['status'] ?? null, 'warning');
+$fo = "c::*> storage failover show -instance\n\n                                            Node: c-01\n                               Takeover Possible: true\n                               State Description: Connected to c-02\n                           Auto Giveback Enabled: false\n";
+$r = cdot_eval($fo); t('Takeover 가능 + Connected = 정상', $r['failover']['status'] ?? null, 'normal');
+$r = cdot_eval(str_replace('Takeover Possible: true', 'Takeover Possible: false', $fo)); t('Takeover Possible false = 위험', $r['failover']['status'] ?? null, 'critical');
+
+echo "[5] 볼륨: vol show 와 df 에 같은 볼륨이 있어도 한 번만\n";
+$v = "c::*> vol show\nVserver   Volume       Aggregate    State      Type       Size  Available Used%\n--------- ------------ ------------ ---------- ---- ---------- ---------- -----\nsvm01     mdata01      aggr1        online     RW         40TB     2.40TB   94%\n\nc::*> df -g\nFilesystem               total       used      avail capacity  Mounted on                 Vserver\n/vol/mdata01/          40960GB    38500GB     2460GB      94%  /mdata01                   svm01\n";
+$P = parse_text($v); t('mdata01 한 번', count(array_filter($P['volumes'], function ($x) { return $x['name'] === 'mdata01'; })), 1);
+
+echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
+exit($fail ? 1 : 0);
