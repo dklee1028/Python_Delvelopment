@@ -48,7 +48,9 @@ function run_analysis($r, $keepAuto = true) {
             $cw .= ' AND kind IS NULL';
             $lg = one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at<=?$cw$ord", array_merge([$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59'], $rp))
                 ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=?$cw$ord", array_merge([$eq['id']], $rp));
-            if ($lg) { $mine = [$lg]; $auto = true; }
+            if ($lg) { $mine = [$lg]; $auto = true;
+                // 같은 때 함께 올린 상대 컨트롤러 로그(7-Mode 처럼 컨트롤러마다 따로 받은 로그)도 같이 씀 → C#1·C#2 시리얼 둘 다
+                foreach (all("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at=? AND id<>? AND kind IS NULL AND (used_report_id IS NULL OR used_report_id=?) ORDER BY id", [$eq['id'], $lg['collected_at'], $lg['id'], (int)$r['id']]) as $o) $mine[] = $o; }
         }
         $parsed = merge_parsed(array_map('log_parsed', $mine));
         $parsed = filter_volumes($parsed, (string)($eq['exclude_vols'] ?? ''));
