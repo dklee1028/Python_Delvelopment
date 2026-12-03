@@ -1529,7 +1529,7 @@ async function pageEquipment(v) {
   let rows = [];
   const want = (n) => S.eqcF ? n[S.eqcF] : n.total;
   const eqTable = (list) => `<table class="t mlist eqs-t"><thead><tr><th>장비</th><th>구분</th><th>모델</th><th>S/N</th><th>OS</th><th>최근 로그</th><th>등록일</th></tr></thead><tbody>${list.map((e) =>
-      `<tr class="${e.equip_class === "excluded" ? "excl" : e.equip_class !== "maint" ? "nomaint" : ""}"><td data-l="장비"><b>${esc(e.name)}</b></td>
+      `<tr class="eqs-go ${e.equip_class === "excluded" ? "excl" : e.equip_class !== "maint" ? "nomaint" : ""}" data-go="${e.id}" data-gc="${e.customer_id}" tabindex="0" title="눌러서 이 장비의 로그 보관함 · 이력 보기"><td data-l="장비"><a class="rlink" href="#/logs/${e.customer_id}" data-gol><b>${esc(e.name)}</b></a></td>
       <td data-l="구분">${ed ? `<select class="eqs-sel eqc-${e.equip_class}" data-cls="${e.id}" data-c="${e.customer_id}" aria-label="${esc(e.name)} 장비 구분">${EQ_CLASS.map(([k, l]) => `<option value="${k}" ${k === e.equip_class ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : eqClassChip(e)}</td>
       <td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
       <td class="small" data-l="최근 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td><td class="small muted" data-l="등록일">${esc(e.created_at || "-")}</td></tr>`).join("")
@@ -1539,7 +1539,10 @@ async function pageEquipment(v) {
     if (!cache[cid]) { box.innerHTML = '<div class="small muted" style="padding:10px 4px">장비를 불러오는 중…</div>'; try { cache[cid] = await api("equipment?customer_id=" + cid); } catch (e) { box.innerHTML = `<div class="small t-red">${esc(e.message)}</div>`; return; } }
     const grp = (e) => ["percall", "adhoc"].includes(e.equip_class) ? "nomaint" : e.equip_class;
     const list = cache[cid].filter((e) => !S.eqcF || grp(e) === S.eqcF);
-    box.innerHTML = `<div style="overflow:auto">${eqTable(list)}</div><div class="row small" style="margin-top:8px"><a class="btn sm ghost" href="#/customers/${cid}">고객 화면에서 장비 관리 →</a></div>`;
+    box.innerHTML = `<div style="overflow:auto">${eqTable(list)}</div><div class="row small" style="margin-top:8px;gap:8px"><span class="muted">장비를 누르면 그 장비의 로그 보관함과 이력으로 이동합니다.</span><a class="btn sm ghost right" href="#/customers/${cid}">고객 화면에서 장비 관리 →</a></div>`;
+    const go = (tr) => { const cid2 = +tr.dataset.gc, id = +tr.dataset.go; S.luOpen = S.luOpen || {}; S.luOpen[cid2] = id; S.luFocus = id; location.hash = "#/logs/" + cid2; };
+    $$("[data-go]", box).forEach((tr) => { tr.onclick = (ev) => { if (ev.target.closest("select")) return; ev.preventDefault(); go(tr); };
+      tr.onkeydown = (ev) => { if (ev.key === "Enter" && !ev.target.closest("select")) { ev.preventDefault(); go(tr); } }; });
     $$("[data-cls]", box).forEach((s) => s.onchange = async () => { const e = cache[cid].find((x) => x.id === +s.dataset.cls);
       try { const r = await api(`equipment/${e.id}/class`, { method: "PUT", body: { equip_class: s.value } }); e.equip_class = r.equip_class; toast(`${e.name}: ${r.equip_class_label}(으)로 바꿨습니다.`, "ok"); await load(); }
       catch (err) { toast(err.message, "err"); fillOpen(cid); } });
@@ -1569,6 +1572,20 @@ async function pageEquipment(v) {
   $("#eqs-q").oninput = draw;
   $("#eqs-b").innerHTML = '<div class="small muted" style="padding:12px">불러오는 중…</div>';
   await load();
+}
+// 장비 이력: 구분·등록일·로그 현황·이 장비가 들어간 보고서·등록/변경 기록
+function eqHistoryHtml(h) {
+  if (!h) return "";
+  const lg = h.logs || {};
+  return `<div class="eq-hist">
+    <div class="eq-hist-top">${eqClassChip(h)}<span class="small">등록 <b>${esc(h.created_at || "-")}</b></span>${h.disposed_at ? `<span class="chip gray">파기 ${esc(h.disposed_at)}</span>` : ""}
+      <span class="small">로그 <b>${lg.total || 0}</b>건 <span class="muted">(이번 점검 ${lg.cur || 0}${lg.first ? ` · ${esc(lg.first)} ~ ${esc(lg.last)}` : ""})</span></span>
+      <span class="small">보고서 <b>${h.reports.length}</b>건</span></div>
+    ${h.equip_class === "excluded" ? `<div class="eq-excl-note" style="margin-top:8px">⛔ ${EQ_EXCL_MSG}</div>` : ""}
+    <div class="eq-hist-grid">
+      <div><div class="eq-hist-h">보고서 이력</div>${h.reports.length ? `<div class="eq-hist-reps">${h.reports.slice(0, 12).map((r) => `<a class="eq-hist-rep" href="#/report/${r.id}"><b>${esc(r.date || "")}</b> ${esc(r.type)} <span class="muted">${esc(r.no)}</span> ${chip(r.status, (S.catalog?.status || {})[r.status])}</a>`).join("")}</div>` : '<div class="small muted">아직 이 장비로 만든 보고서가 없습니다.</div>'}</div>
+      <div><div class="eq-hist-h">등록 · 변경 기록</div>${h.events.length ? `<ul class="eq-hist-ev">${h.events.slice(0, 10).map((e) => `<li><span class="muted nowrap">${esc(e.at)}</span> <b>${esc(e.action)}</b>${e.detail ? ` <span class="muted">${esc(e.detail)}</span>` : ""} <span class="small muted">· ${esc(e.user)}</span></li>`).join("")}</ul>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
+    </div></div>`;
 }
 async function pageLogs(v, cid) {
   const all_ = await api("customers?scope=all");
@@ -1674,16 +1691,16 @@ async function pageLogs(v, cid) {
   const eqLogs = async (id) => {
     const box = $(`[data-eqlogs="${id}"] .eq-logs-in`, v); if (!box) return;
     box.innerHTML = '<div class="small muted">불러오는 중…</div>';
-    let ls = []; try { ls = await api(`customers/${cid}/logs?period=all&equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
+    let ls = [], hs = null; try { [ls, hs] = await Promise.all([api(`customers/${cid}/logs?period=all&equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`), api(`equipment/${id}/history`).catch(() => null)]); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
     const nm = eqName[id] || "";
-    box.innerHTML = ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
+    box.innerHTML = eqHistoryHtml(hs) + (ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
       <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 일시</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">
         <td class="small nowrap" data-l="수집 일시">${l.etc ? esc(l.collected_at.replace("T", " ").slice(0, 16)) : colAt(l)} ${colEditBtn(l)}</td>
         <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
         <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td>
         <td data-l="보고서">${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? (l.used_in || []).map((r) => ` <a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join("") : ' <span class="small muted">보고서에 안 씀</span>'}</td>
         <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`;
+      : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`);
     $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
     bindColEdit(box, ls, () => eqLogs(id));
     $$("[data-elr]", box).forEach((b) => b.onclick = async () => {
@@ -1707,6 +1724,9 @@ async function pageLogs(v, cid) {
   if (up && $("#lu-e")) $("#lu-e").onchange = () => pickEq(+$("#lu-e").value);
   $$("[data-eqrow]", v).forEach((tr) => tr.onclick = (e) => { if (e.target.closest("a, button, select, input")) return; pickEq(+tr.dataset.eqrow); openEq(+tr.dataset.eqrow); });
   if (S.luOpen[cid] && eqs.some((e) => e.id === S.luOpen[cid])) eqLogs(S.luOpen[cid]);
+  // 장비 등록현황에서 장비를 눌러 들어온 경우: 그 장비 줄로 스크롤하고 강조
+  if (S.luFocus) { const fid = S.luFocus, tr = $(`[data-eqrow="${fid}"]`, v); S.luFocus = null;
+    if (tr) { pickEq(fid); setTimeout(() => { tr.scrollIntoView({ behavior: "smooth", block: "start" }); tr.classList.add("flash"); }, 200); } }
   if (up) {
     const refresh = async () => { const st = $("#lu-st").innerHTML; await pageLogs(v, cid); if (st && $("#lu-st")) $("#lu-st").innerHTML = ""; };
     if ($("#lu-drop")) setupDrop($("#lu-drop"), $("#lu-drop input"), async (files) => {

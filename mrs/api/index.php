@@ -86,6 +86,8 @@ function me() {
 }
 function need_login() { $u = me(); if (!$u) fail('로그인이 필요합니다.', 401); return $u; }
 function need($p) { $u = need_login(); if (!in_array($p, $u['perms'], true)) fail('권한이 없습니다: ' . (PERMISSIONS[$p] ?? $p), 403); return $u; }
+// 장비 감사 기록: 상세 앞에 [#장비id] 를 붙여 같은 이름 장비와 섞이지 않게 (장비 이력 화면에서 씀)
+function audit_eq($action, $id, $name, $detail = '') { audit($action, $name, '[#' . (int)$id . ']' . ($detail !== '' ? ' ' . $detail : '')); }
 function audit($action, $target = '', $detail = '') {
     $u = me();
     ins('mrs_audit_log', ['at' => now(), 'user_id' => $u['id'] ?? null, 'user_name' => $u ? mb_substr(($u['full_name'] ?: $u['username']), 0, 110) : '-',
@@ -660,8 +662,8 @@ function eq_data($in) {
     if (array_key_exists('equip_class', $in)) $d['equip_class'] = eq_class($in['equip_class']);
     $d['is_active'] = b($in['is_active'] ?? true) ? 1 : 0; if ($d['name'] === '') fail('시스템명을 입력하세요.'); return $d;
 }
-route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit('equipment.create', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
-route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit('equipment.update', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 // 장비 등록현황: 모든 고객의 장비를 한 표로 (장비 구분·최근 로그·정 담당). 계약 종료 고객 장비는 빼고, disposed=1 이면 파기 장비도 포함
 route('GET', 'equipment', function () {
     need('customer.view'); log_stat_fill();
@@ -701,21 +703,35 @@ route('GET', 'equipment/summary', function () {
             'health' => $h ? ['crit' => $h['crit'], 'warn' => $h['warn'], 'last_log' => substr($h['last'], 0, 10)] : null];
     }, $rows));
 });
+// 장비 이력: 등록 정보, 이 장비가 들어간 보고서, 등록·수정·구분 변경·파기 등 기록 (로그 보관함에서 장비를 펼칠 때)
+route('GET', 'equipment/(\d+)/history', function ($id) {
+    need('customer.view'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    $reps = all("SELECT r.id, r.report_no, r.report_type, r.status, r.inspection_date, r.updated_at FROM mrs_report r JOIN mrs_report_equipment x ON x.report_id=r.id WHERE x.equipment_id=? ORDER BY r.inspection_date DESC, r.id DESC LIMIT 50", [$id]);
+    $acts = all("SELECT at, user_name, action, detail FROM mrs_audit_log WHERE action LIKE 'equipment.%' AND (detail LIKE ? OR (target=? AND (detail IS NULL OR detail NOT LIKE '[#%'))) ORDER BY id DESC LIMIT 50", ['[#' . (int)$id . ']%', $e['name']]);
+    $AL = ['equipment.create' => '등록', 'equipment.update' => '정보 수정', 'equipment.class' => '구분 변경', 'equipment.dispose' => '파기', 'equipment.restore' => '복원', 'equipment.delete' => '삭제', 'equipment.serial' => 'S/N 변경'];
+    $lg = one("SELECT COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur, MIN(collected_at) first_at, MAX(collected_at) last_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL", [$id]);
+    $c = eq_class($e['equip_class'] ?? '');
+    out(['id' => (int)$e['id'], 'name' => $e['name'], 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c], 'created_at' => substr((string)$e['created_at'], 0, 10), 'updated_at' => substr((string)$e['updated_at'], 0, 10),
+        'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null,
+        'logs' => ['total' => (int)$lg['n'], 'cur' => (int)$lg['cur'], 'first' => $lg['first_at'] ? substr($lg['first_at'], 0, 10) : null, 'last' => $lg['last_at'] ? substr($lg['last_at'], 0, 10) : null],
+        'reports' => array_map(function ($r) { return ['id' => (int)$r['id'], 'no' => $r['report_no'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'status' => $r['status'], 'date' => $r['inspection_date'] ?: substr((string)$r['updated_at'], 0, 10)]; }, $reps),
+        'events' => array_map(function ($a) use ($AL) { return ['at' => substr($a['at'], 0, 16), 'user' => $a['user_name'], 'action' => $AL[$a['action']] ?? $a['action'], 'detail' => trim(preg_replace('/^\[#\d+\]\s*/', '', (string)$a['detail']))]; }, $acts)]);
+});
 // 장비 구분만 바꾸기 (등록현황 화면에서 바로 변경)
 route('PUT', 'equipment/(\d+)/class', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT id, name, equip_class FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     if (!isset(EQ_CLASSES[(string)($in['equip_class'] ?? '')])) fail('장비 구분이 올바르지 않습니다.');
     $c = (string)$in['equip_class']; upd('mrs_equipment', ['equip_class' => $c, 'updated_at' => now()], $id);
-    audit('equipment.class', $e['name'], EQ_CLASSES[eq_class($e['equip_class'])] . ' → ' . EQ_CLASSES[$c]); out(['ok' => true, 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c]]);
+    audit_eq('equipment.class', $id, $e['name'], EQ_CLASSES[eq_class($e['equip_class'])] . ' → ' . EQ_CLASSES[$c]); out(['ok' => true, 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c]]);
 });
 route('POST', 'equipment/(\d+)/dispose', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => s($in['note'] ?? '', 500), 'updated_at' => now()], $id);
-    audit('equipment.dispose', $e['name'], s($in['note'] ?? '', 500)); out(['ok' => true]);
+    audit_eq('equipment.dispose', $id, $e['name'], s($in['note'] ?? '', 500)); out(['ok' => true]);
 });
 route('POST', 'equipment/(\d+)/restore', function ($id) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
-    upd('mrs_equipment', ['is_active' => 1, 'disposed_at' => null, 'dispose_note' => '', 'updated_at' => now()], $id); audit('equipment.restore', $e['name']); out(['ok' => true]);
+    upd('mrs_equipment', ['is_active' => 1, 'disposed_at' => null, 'dispose_note' => '', 'updated_at' => now()], $id); audit_eq('equipment.restore', $id, $e['name']); out(['ok' => true]);
 });
 // or_dispose: 로그·보고서 이력이 있으면 지우지 않고 파기로 처리 (보고서 생성·보관함의 [삭제] 버튼)
 route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
@@ -723,13 +739,13 @@ route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
     if (val("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=?", [$id]) || val("SELECT COUNT(*) FROM mrs_report_equipment WHERE equipment_id=?", [$id])
         || val("SELECT COUNT(*) FROM mrs_perf_archive WHERE equipment_id=?", [$id])) {
         if (b($in['or_dispose'] ?? false)) {
-            if (!$e['disposed_at']) { $note = s($in['note'] ?? '', 500); upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => $note, 'updated_at' => now()], $id); audit('equipment.dispose', $e['name'], $note); }
+            if (!$e['disposed_at']) { $note = s($in['note'] ?? '', 500); upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => $note, 'updated_at' => now()], $id); audit_eq('equipment.dispose', $id, $e['name'], $note); }
             out(['ok' => true, 'disposed' => true]);
         }
         fail('로그나 보고서 이력이 있는 장비는 삭제하지 않고 "파기"로 처리합니다. 파기하면 현황에서는 빠지고, "파기장비 포함"을 켜면 로그와 함께 다시 볼 수 있습니다.');
     }
     q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); // 이 장비 전용 무시 규칙도 함께 (전체 규칙은 그대로)
-    q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit('equipment.delete', $e['name']); out(['ok' => true, 'deleted' => true]);
+    q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit_eq('equipment.delete', $id, $e['name']); out(['ok' => true, 'deleted' => true]);
 });
 
 /* ===== 로그 (드래그&드롭 업로드 · 장비별/시점별 보관) ===== */
@@ -884,7 +900,7 @@ route('POST', 'logs/(\d+)/move', function ($id) use ($in) {
 route('POST', 'equipment/(\d+)/serial', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     $ser = trim(s($in['serial'] ?? '', 200)); if ($ser === '') fail('시리얼을 입력하세요.');
-    upd('mrs_equipment', ['serial' => $ser, 'updated_at' => now()], $id); audit('equipment.serial', $e['name'], ($e['serial'] ?: '(없음)') . ' → ' . $ser);
+    upd('mrs_equipment', ['serial' => $ser, 'updated_at' => now()], $id); audit_eq('equipment.serial', $e['id'], $e['name'], ($e['serial'] ?: '(없음)') . ' → ' . $ser);
     out(['ok' => true, 'serial' => $ser]);
 });
 route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); if ($l['stored_path'] === '') fail('보관 기간(지난 점검 1년)이 지났거나 계약 종료로 원본 파일을 정리한 로그입니다. 분석 결과만 남아 있습니다.', 410); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });

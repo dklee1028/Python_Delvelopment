@@ -788,3 +788,20 @@ details > summary:focus-visible { outline: 2px solid var(--blue); outline-offset
 .eq-excl-note { font-size: 12px; font-weight: 600; color: var(--red-t); background: rgba(214,69,69,.08); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
 .seg.eqc input[value="excluded"]:checked + span { background: rgba(214,69,69,.08); color: var(--red-t); border-color: var(--red); }
 .seg.eqc input[value="excluded"]:checked + span::before { background-color: var(--red); border-color: var(--red); }
+
+/* ---------- 장비 이력 (로그 보관함 장비 펼침) · 등록현황 장비 이동 ---------- */
+.eqs-t tr.eqs-go { cursor: pointer; } .eqs-t tr.eqs-go:hover td { background: rgba(25,105,165,.05); }
+.eqs-t tr.eqs-go:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.eq-hist { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; background: var(--card); }
+.eq-hist-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.eq-hist-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.eq-hist-h { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+.eq-hist-reps { display: flex; flex-direction: column; gap: 4px; }
+.eq-hist-rep { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; padding: 5px 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+.eq-hist-rep:hover { background: var(--soft); }
+.eq-hist-ev { list-style: none; margin: 0; padding: 0; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.eq-hist-ev li { padding: 4px 0; border-bottom: 1px dashed var(--line); } .eq-hist-ev li:last-child { border-bottom: 0; }
+tr.flash > td { animation: eqflash 1.6s ease-out; }
+@keyframes eqflash { 0%, 40% { background: rgba(25,105,165,.16); } 100% { background: transparent; } }
+@media (max-width: 720px) { .eq-hist-grid { grid-template-columns: 1fr; } }
+.arch-eq tr[data-eqrow] { scroll-margin-top: 140px; }
