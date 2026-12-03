@@ -2210,7 +2210,7 @@ async function pageSettings(v) {
   v.innerHTML = groups.map(([t, ks]) => `<div class="card" data-grp="${esc(t)}" style="margin-bottom:16px"><h3>${t}</h3><div class="grid g2">${ks.map((k) => field(by[k])).join("")}</div>
     <p class="small muted" style="margin-top:10px">${note[t]}</p>
     ${t === "Claude AI" ? '<div class="row" style="margin-top:8px;gap:8px"><button class="btn sm" id="ai-test">AI 키 확인</button><span class="small muted">저장된 키로 Anthropic 에 접속해 키가 살아 있는지 봅니다 (비용 없음)</span></div>' : ""}
-    ${t === "메일 발송" ? `<label class="f" for="tm-to">테스트 메일 받을 주소</label><div class="row" style="margin-top:0"><input type="email" id="tm-to" placeholder="예: me@company.com" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button></div>` : ""}</div>`).join("")
+    ${t === "메일 발송" ? `<label class="f" for="tm-to">테스트 메일 받을 주소</label><div class="row" style="margin-top:0"><input type="email" id="tm-to" placeholder="예: me@company.com" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button><button class="btn sm" id="tm-steps" title="단문부터 첨부까지 5통을 차례로 보내 어디서 막히는지 확인합니다">단계별 발송 테스트</button></div><div id="tm-steps-out"></div>` : ""}</div>`).join("")
     + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">백업</h3><a class="btn sm primary right" href="${apiUrl("backup")}">${I.down} 백업 내려받기 (DB + 파일)</a></div>
       <p class="small" style="margin:8px 0 0">매달 5일에 관리자 메일로 백업을 자동으로 보냅니다. 전체가 15MB 를 넘으면 DB 만 첨부하니, 파일까지 받으려면 위 버튼을 쓰세요. 받은 파일은 회사 NAS 처럼 서버 밖에 보관하세요.</p>
       <div class="small muted" style="margin-top:6px">마지막 백업: ${d.backup.last_at ? dt(d.backup.last_at) : "아직 없음"} · 메일: ${esc(d.backup.mail || "아직 보낸 적 없음")} · 다음 자동 발송: ${esc(d.backup.next)}</div></div>`
@@ -2246,6 +2246,11 @@ async function pageSettings(v) {
     await api("settings/test-mail", { method: "POST", body: { to: $("#tm-to").value } });
     toast("테스트 메일을 보냈습니다.", "ok");
   });
+  $("#tm-steps") && ($("#tm-steps").onclick = (e) => busy(e.target, async () => {
+    const r = await api("settings/test-mail-steps", { method: "POST", body: { to: $("#tm-to").value } });
+    $("#tm-steps-out").innerHTML = `<div class="hint" style="margin-top:10px">발송 방식: <b>${esc(r.method)}</b> · ${esc(r.to)} 받은편지함(스팸함 포함)에서 제목의 <b>[MRS 발송테스트 n/5]</b> 번호 중 몇 번이 왔는지 확인해 주세요. 서버가 받았다(접수)는 것과 실제 도착은 다를 수 있습니다.</div>
+      <table class="t" style="margin-top:6px"><thead><tr><th>번호</th><th>내용</th><th>서버 접수</th><th>걸린 시간</th></tr></thead><tbody>${r.steps.map((s) => `<tr><td>${s.no}</td><td>${esc(s.label)}</td><td>${s.skipped ? `<span class="muted">건너뜀</span>` : s.ok ? `<b style="color:#15803d">접수됨</b>` : `<b style="color:#b91c1c">실패</b>`}${s.error ? `<div class="muted" style="font-size:12px">${esc(s.error)}</div>` : ""}</td><td>${s.sec != null ? s.sec + "초" : ""}</td></tr>`).join("")}</tbody></table>`;
+  }));
 }
 
 // ───────────────────────── 오프라인 수집함 ─────────────────────────

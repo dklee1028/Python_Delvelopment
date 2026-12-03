@@ -100,12 +100,14 @@ function php_mail_send($to, $cc, $subject, $text, $html, $attachments) {
     [$head, $body] = explode("\r\n\r\n", $raw, 2);
     // mail() 이 To·Subject 를 직접 넣으므로 머리글에서는 뺍니다. 리눅스 sendmail/qmail 은 줄바꿈을 \n 으로 받아야 빈 줄이 생기지 않습니다
     $hs = array_values(array_filter(explode("\r\n", $head), function ($l) { return !preg_match('/^(To|Subject):/i', $l); }));
-    $nl = DIRECTORY_SEPARATOR === '/' ? "\n" : "\r\n";
+    $nl = mail_php_nl() ?: (DIRECTORY_SEPARATOR === '/' ? "\n" : "\r\n");
     $ok = @mail(implode(', ', $to), enc_hdr($subject), str_replace("\r\n", $nl, $body), implode($nl, $hs), '-f' . $from);
     if (!$ok && !@mail(implode(', ', $to), enc_hdr($subject), str_replace("\r\n", $nl, $body), implode($nl, $hs))) {
         $e = error_get_last(); throw new MailError('호스팅 서버가 메일을 받지 않았습니다' . ($e ? ': ' . $e['message'] : '.') . ' 호스팅의 메일 발송 설정(발송 한도·차단)을 확인하세요.');
     }
 }
+/* 호스팅 서버 메일의 줄바꿈을 잠시 바꿔 보내기 (단계별 발송 테스트에서 PMS 와 같은 \r\n 을 비교할 때만 씁니다) */
+function mail_php_nl($set = null) { static $v = ''; if ($set !== null) $v = (string)$set; return $v; }
 function mail_ready() {
     if (conf('mail_method') === 'php') return function_exists('mail') && conf('mail_from') !== '';
     if (conf('mail_method') === 'm365') return conf('m365_tenant') !== '' && conf('m365_client_id') !== '' && conf('m365_client_secret') !== '' && conf('mail_from') !== '';

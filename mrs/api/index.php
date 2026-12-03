@@ -1540,6 +1540,45 @@ route('POST', 'settings/test-mail', function () use ($in) {
     try { $how = ['m365' => 'Microsoft 365', 'php' => '호스팅 서버 메일'][conf('mail_method')] ?? 'SMTP'; mail_send([$to], [], "[MRS] 메일 설정 확인 ($how)", "MRS 메일 설정($how)이 정상입니다.", "<p>MRS 메일 설정(<b>$how</b>)이 정상입니다.</p>", []); } catch (Throwable $e) { fail('발송 실패: ' . $e->getMessage(), 502); }
     out(['ok' => true]);
 });
+/* 단계별 발송 테스트: 무엇을 붙이면 안 가는지 서버에서 직접 확인합니다. 각 메일 제목에 [n/5] 번호를 붙여, 받은 편지함에서 몇 번이 왔는지 보면 됩니다 */
+route('POST', 'settings/test-mail-steps', function () use ($in) {
+    $me = need('settings.manage'); $to = trim((string)($in['to'] ?? '')); if (!filter_var($to, FILTER_VALIDATE_EMAIL)) fail('받는 주소를 확인하세요.');
+    @set_time_limit(600);
+    $method = conf('mail_method') ?: 'smtp'; $how = ['m365' => 'Microsoft 365', 'php' => '호스팅 서버 메일'][$method] ?? 'SMTP';
+    $company = conf('company_name'); $stamp = date('H:i:s');
+    $pdf = data_dir() . '/mail_test_' . bin2hex(random_bytes(4)) . '.pdf';
+    file_put_contents($pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+    $rf = one("SELECT f.filename, f.stored_path, f.size_bytes FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE f.file_format='pdf' ORDER BY f.id DESC LIMIT 1");
+    $real = $rf && is_file(data_dir() . '/' . $rf['stored_path']) ? [$rf['filename'], data_dir() . '/' . $rf['stored_path']] : null;
+    $html = function ($t) use ($company) { return "<div style=\"font-family:'Malgun Gothic',sans-serif;font-size:14px\"><div style='background:#0B2E4F;color:#fff;padding:16px 20px;font-size:18px;font-weight:700'>MRS 발송 테스트</div><div style='padding:20px'>" . nl2br(htmlspecialchars($t, ENT_QUOTES, 'UTF-8')) . "</div><div style='padding:12px 20px;color:#6b7785;font-size:12px'>" . htmlspecialchars($company, ENT_QUOTES, 'UTF-8') . '</div></div>'; };
+    $steps = [
+        [1, '단문 (글자만, 첨부·회신주소 없음)', 'short'],
+        [2, '보고서와 같은 형식 (HTML·회신주소), 첨부 없음', 'report'],
+        [3, '보고서와 같은 형식 + 작은 PDF 첨부 (1KB)', 'small'],
+        [4, '보고서와 같은 형식 + 실제 보고서 PDF 첨부' . ($real ? ' (' . round($rf['size_bytes'] / 1024) . 'KB)' : ''), 'real'],
+        [5, '3번과 같고 줄바꿈만 PMS 방식(\\r\\n)', 'crlf'],
+    ];
+    $res = [];
+    foreach ($steps as [$n, $label, $kind]) {
+        $r = ['no' => $n, 'label' => $label, 'ok' => false, 'error' => '', 'skipped' => false];
+        if ($kind === 'real' && !$real) { $r['skipped'] = true; $r['error'] = '완료된 보고서 PDF가 없어 건너뜀'; $res[] = $r; continue; }
+        if ($kind === 'crlf' && $method !== 'php') { $r['skipped'] = true; $r['error'] = '호스팅 서버 메일 방식일 때만 해당'; $res[] = $r; continue; }
+        $subject = "[MRS 발송테스트 $n/5] $label ($stamp)";
+        $text = "MRS 단계별 발송 테스트 $n/5\n$label\n발송 방식: $how\n보낸 시각: " . date('Y-m-d H:i:s');
+        mail_reply_to($kind === 'short' ? '' : ($me['email'] ?? ''));
+        mail_php_nl($kind === 'crlf' ? "\r\n" : '');
+        $att = $kind === 'small' || $kind === 'crlf' ? [['MRS_발송테스트.pdf', $pdf]] : ($kind === 'real' ? [$real] : []);
+        $t0 = microtime(true);
+        try { mail_send([$to], [], $subject, $text, $kind === 'short' ? nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) : $html($text), $att); $r['ok'] = true; }
+        catch (Throwable $e) { $r['error'] = $e->getMessage(); }
+        $r['sec'] = round(microtime(true) - $t0, 1);
+        $res[] = $r;
+    }
+    mail_php_nl(''); mail_reply_to('');
+    @unlink($pdf);
+    audit('settings.mail_steps', $to, $how . ': ' . implode(' ', array_map(function ($r) { return $r['no'] . ($r['skipped'] ? '-' : ($r['ok'] ? 'O' : 'X')); }, $res)));
+    out(['method' => $how, 'to' => $to, 'steps' => $res]);
+});
 route('GET', 'health', function () use ($https, $base, $sdir) {
     // 로그인 문제 진단용 (비밀 정보 없음)
     $r = ['ok' => true, 'version' => MRS_VERSION, 'php' => PHP_VERSION, 'https' => $https, 'cookie_path' => $base,
