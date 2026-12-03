@@ -177,6 +177,7 @@ const ROUTES = [
   ["new", "보고서 생성", I.plus, "report.create"],
   ["reports", "보고서 관리", I.doc, "report.view"],
   ["customers", "고객 · 전산담당자", I.users, "customer.view"],
+  ["equipment", "장비 등록현황", I.server, "customer.view"],
   ["logs", "장비 · 로그 보관함", I.server, "customer.view"],
   ["collect", "오프라인 수집함", I.box, "log.upload"],
   ["templates", "고객 양식", I.tpl, "report.view"],
@@ -188,7 +189,7 @@ const ROUTES = [
 const NAV_GROUPS = [
   [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
   ["보고서", I.doc, ["new", "reports"]],
-  ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
+  ["고객 · 장비", I.server, ["customers", "equipment", "logs", "collect", "templates"]],
   ["관리", I.gear, ["fwrules", "users", "settings"]],
 ];
 function navHtml() {
@@ -269,7 +270,7 @@ async function route() {
   view.innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:70%"></div>';
   view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules };
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, equipment: pageEquipment, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules };
   const title = { report: "보고서 상세" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); animate(view); a11yHeadings(view); } catch (e) { view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
@@ -1113,7 +1114,7 @@ async function pageCustomers(v, id) {
     $("#cl").innerHTML = list.map((c) => `<tr data-c="${c.id}" style="cursor:pointer">
       <td><a class="rlink" href="#/customers/${c.id}"><b>${esc(c.name)}</b></a> ${c.linked ? '<span class="chip gray" style="font-size:10px">PMS</span>' : ""}${c.ended ? ` <span class="chip gray" style="font-size:10px">계약 종료 ${esc(c.ended.at)}</span>${c.ended.purge_due ? ' <span class="chip warning" style="font-size:10px">정리 후보</span>' : ""}` : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
       <td class="small">${c.main ? `<b>${esc(c.main.name)}</b>` : '<span class="muted">없음</span>'}</td>
-      <td style="text-align:center"><b>${c.equipment_count}</b>대${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
+      <td style="text-align:center"><b>${c.equipment_count}</b>대${c.percall_count || c.adhoc_count ? `<div class="small">${c.percall_count ? `<span class="chip eqc-percall" style="font-size:10px">퍼콜 ${c.percall_count}</span>` : ""}${c.adhoc_count ? ` <span class="chip eqc-adhoc" style="font-size:10px">임의 ${c.adhoc_count}</span>` : ""}</div>` : ""}${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
       <td>${c.equipment_count ? healthCell(c.health) : '<span class="small muted">장비 없음</span>'}</td>
       <td class="small">${c.health?.last_log ? esc(c.health.last_log) : "-"}</td>
       <td class="small">${c.last_report ? `${esc(c.last_report.date || "")} ${esc(c.last_report.type)}<div>${chip(c.last_report.status, (S.catalog?.status || {})[c.last_report.status])}</div>` : '<span class="muted">-</span>'}</td>
@@ -1509,6 +1510,44 @@ function showCmds(kind, mode = "cdot") {
 const bindCmd = (root) => $$("[data-cmd]", root).forEach((b) => b.onclick = () => showCmds(b.dataset.cmd, b.dataset.mode || "cdot"));
 
 // ───────────────────────── 장비 · 로그 보관함 ─────────────────────────
+// ───────────────────────── 장비 등록현황 ─────────────────────────
+// 모든 고객의 장비를 고객별로 묶어 한 표로: 유지보수 대상인지(퍼콜·임의) 한눈에 구분
+async function pageEquipment(v) {
+  S.eqcF = S.eqcF || ""; const ed = can("equipment.edit");
+  v.innerHTML = `<div class="grid g4 eqs-kpi">${[["", "운영 장비 전체"], ...EQ_CLASS].map(([k, l]) => `<div class="card kpi click eqs-k${k ? " eqs-" + k : ""}" data-f="${k}" tabindex="0" role="button"><div class="l">${esc(l)}</div><div class="v" data-n="${k}">-</div></div>`).join("")}</div>
+    <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:8px">
+      <div class="tabs" style="margin:0;border:0" id="eqs-t">${[["", "전체"], ["maint", "유지보수 대상"], ["nomaint", "유지보수 아님 (퍼콜·임의)"], ["percall", "퍼콜"], ["adhoc", "임의"]].map(([k, l]) => `<button data-t="${k}" class="${S.eqcF === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <input type="search" id="eqs-q" placeholder="고객·장비·모델·S/N 검색" style="max-width:240px">
+      <label class="small row right" style="gap:6px"><input type="checkbox" id="eqs-d" ${S.eqsDisp ? "checked" : ""}> 파기장비 포함</label></div>
+      <p class="small muted" style="margin:8px 0 0">장비 구분은 장비를 등록할 때 고릅니다 (기본: 유지보수 대상장비).${ed ? " 이 화면에서 구분 칸을 바로 바꿀 수도 있습니다." : ""} 계약 종료 고객의 장비는 보이지 않습니다.</p>
+      <div style="overflow:auto;margin-top:10px"><table class="t mlist eqs-t"><thead><tr><th>고객 / 장비</th><th>구분</th><th>모델</th><th>S/N</th><th>OS</th><th>최근 로그</th><th>등록일</th></tr></thead><tbody id="eqs-b"></tbody></table></div></div>`;
+  let rows = [];
+  const load = async () => { $("#eqs-b").innerHTML = '<tr><td colspan="7" class="muted">불러오는 중…</td></tr>'; rows = await api("equipment" + (S.eqsDisp ? "?disposed=1" : "")); draw(); };
+  const match = (e) => !S.eqcF || (S.eqcF === "nomaint" ? e.equip_class !== "maint" : e.equip_class === S.eqcF);
+  const draw = () => {
+    const q = $("#eqs-q").value.trim().toLowerCase(), act = rows.filter((e) => !e.disposed);
+    $$("[data-n]", v).forEach((n) => { const k = n.dataset.n; n.textContent = (k ? act.filter((e) => e.equip_class === k) : act).length; });
+    $$(".eqs-k", v).forEach((c) => c.classList.toggle("on", c.dataset.f === S.eqcF));
+    const list = rows.filter((e) => match(e) && (!q || [e.customer_name, e.site, e.name, e.model, e.serial].join(" ").toLowerCase().includes(q)));
+    const by = new Map(); list.forEach((e) => { if (!by.has(e.customer_id)) by.set(e.customer_id, []); by.get(e.customer_id).push(e); });
+    const sel = (e) => ed && !e.disposed ? `<select class="eqs-sel eqc-${e.equip_class}" data-cls="${e.id}" aria-label="${esc(e.name)} 장비 구분">${EQ_CLASS.map(([k, l]) => `<option value="${k}" ${k === e.equip_class ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : eqClassChip(e);
+    $("#eqs-b").innerHTML = [...by.values()].map((g) => { const c = g[0], all = rows.filter((e) => e.customer_id === c.customer_id && !e.disposed), nm = all.filter((e) => e.equip_class !== "maint").length;
+      return `<tr class="eqs-cust"><td colspan="7"><a class="rlink" href="#/customers/${c.customer_id}"><b>${esc(c.customer_name)}</b></a>${c.site ? ` <span class="small muted">${esc(c.site)}</span>` : ""}
+        <span class="small muted"> · 운영 ${all.length}대${nm ? ` · <b class="t-amber">유지보수 아님 ${nm}대</b>` : ""}${c.main ? ` · 정 담당 ${esc(c.main)}` : ""}</span></td></tr>`
+      + g.map((e) => `<tr class="eqs-r${e.equip_class !== "maint" ? " nomaint" : ""}${e.disposed ? " is-off" : ""}"><td data-l="장비"><b>${esc(e.name)}</b>${e.disposed ? ` <span class="chip gray">파기 ${esc(e.disposed_at)}</span>` : ""}</td>
+        <td data-l="구분">${sel(e)}</td><td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
+        <td class="small" data-l="최근 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td><td class="small muted" data-l="등록일">${esc(e.created_at || "-")}</td></tr>`).join(""); }).join("")
+      || `<tr><td colspan="7" class="muted">${rows.length ? "조건에 맞는 장비가 없습니다." : "등록된 장비가 없습니다. [고객 · 전산담당자]에서 고객을 열고 장비를 추가하세요."}</td></tr>`;
+    $$("[data-cls]", v).forEach((s) => s.onchange = async () => { const e = rows.find((x) => x.id === +s.dataset.cls), old = e.equip_class;
+      try { const r = await api(`equipment/${e.id}/class`, { method: "PUT", body: { equip_class: s.value } }); e.equip_class = r.equip_class; e.equip_class_label = r.equip_class_label; toast(`${e.name}: ${r.equip_class_label}(으)로 바꿨습니다.`, "ok"); }
+      catch (err) { e.equip_class = old; toast(err.message, "err"); } draw(); });
+  };
+  const setF = (k) => { S.eqcF = k; $$("#eqs-t button", v).forEach((b) => b.classList.toggle("on", b.dataset.t === k)); draw(); };
+  $$("#eqs-t button", v).forEach((b) => b.onclick = () => setF(b.dataset.t));
+  $$(".eqs-k", v).forEach((c) => { c.onclick = () => setF(c.dataset.f); c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
+  $("#eqs-q").oninput = draw; $("#eqs-d").onchange = (e) => { S.eqsDisp = e.target.checked; load(); };
+  await load();
+}
 async function pageLogs(v, cid) {
   const all_ = await api("customers?scope=all");
   const custs = [...all_.filter((x) => x.my_role === "main"), ...all_.filter((x) => x.my_role !== "main")];

@@ -556,7 +556,7 @@ route('GET', 'customers', function () {
     $in = count($rows) > 150 ? '' : (implode(',', array_map('intval', array_column($rows, 'id'))) ?: '0');
     $cf = function ($col) use ($in) { return $in === '' ? '1=1' : "$col IN ($in)"; };
     $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE {$cf('a.customer_id')} ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
-    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
+    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp, SUM(CASE WHEN disposed_at IS NULL AND equip_class='percall' THEN 1 ELSE 0 END) pc, SUM(CASE WHEN disposed_at IS NULL AND equip_class='adhoc' THEN 1 ELSE 0 END) ah FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
     $st = []; // 사용 중 장비별 최신 로그 기준 현재 상태
     foreach (all("SELECT l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
         JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND l.kind IS NULL AND x.m=l.collected_at") as $l) {
@@ -574,7 +574,7 @@ route('GET', 'customers', function () {
         $s = $st[$c['id']] ?? null; $r = $rp[$c['id']] ?? null;
         return ['id' => (int)$c['id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'linked' => (bool)$c['legacy_customer_id'], 'legacy_customer_id' => $c['legacy_customer_id'],
             'main' => $main, 'subs' => $subs, 'my_role' => $my === 'main' ? 'main' : 'sub', 'my_assigned' => $my, // 내가 정이 아니면 모두 '부'
-            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
+            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
             'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
             'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c)];
@@ -661,6 +661,32 @@ function eq_data($in) {
 }
 route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit('equipment.create', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit('equipment.update', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+// 장비 등록현황: 모든 고객의 장비를 한 표로 (장비 구분·최근 로그·정 담당). 계약 종료 고객 장비는 빼고, disposed=1 이면 파기 장비도 포함
+route('GET', 'equipment', function () {
+    need('customer.view'); log_stat_fill();
+    $w = ["(c.contract_ended_at IS NULL OR c.contract_ended_at='')"]; $p = [];
+    if (!g('disposed')) $w[] = 'e.disposed_at IS NULL';
+    $rows = all("SELECT e.*, c.name cname, c.site csite FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id WHERE " . implode(' AND ', $w) . " ORDER BY c.name, e.disposed_at IS NOT NULL, e.id", $p);
+    $last = []; // 장비별 최신 로그 (수집 시각 기준)
+    foreach (all("SELECT l.equipment_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id) x
+        ON x.equipment_id=l.equipment_id AND x.m=l.collected_at WHERE l.kind IS NULL") as $l) $last[(int)$l['equipment_id']] = $l;
+    $main = []; foreach (all("SELECT a.customer_id, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE a.kind='main'") as $a) $main[(int)$a['customer_id']] = $a['full_name'] ?: $a['username'];
+    out(array_map(function ($e) use ($last, $main) {
+        $c = eq_class($e['equip_class'] ?? ''); $l = $last[(int)$e['id']] ?? null;
+        return ['id' => (int)$e['id'], 'customer_id' => (int)$e['customer_id'], 'customer_name' => $e['cname'], 'site' => $e['csite'] ?: '', 'main' => $main[(int)$e['customer_id']] ?? '',
+            'name' => $e['name'], 'vendor' => $e['vendor'] ?: '', 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os_version' => $e['os_version'] ?: '', 'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '',
+            'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c], 'disposed' => !empty($e['disposed_at']), 'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null,
+            'created_at' => substr((string)$e['created_at'], 0, 10),
+            'last_log' => $l ? ['at' => substr($l['collected_at'], 0, 10), 'status' => $l['status'] ?: 'normal', 'crit' => (int)$l['n_crit'], 'warn' => (int)$l['n_warn']] : null];
+    }, $rows));
+});
+// 장비 구분만 바꾸기 (등록현황 화면에서 바로 변경)
+route('PUT', 'equipment/(\d+)/class', function ($id) use ($in) {
+    need('equipment.edit'); $e = one("SELECT id, name, equip_class FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    if (!isset(EQ_CLASSES[(string)($in['equip_class'] ?? '')])) fail('장비 구분이 올바르지 않습니다.');
+    $c = (string)$in['equip_class']; upd('mrs_equipment', ['equip_class' => $c, 'updated_at' => now()], $id);
+    audit('equipment.class', $e['name'], EQ_CLASSES[eq_class($e['equip_class'])] . ' → ' . EQ_CLASSES[$c]); out(['ok' => true, 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c]]);
+});
 route('POST', 'equipment/(\d+)/dispose', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => s($in['note'] ?? '', 500), 'updated_at' => now()], $id);

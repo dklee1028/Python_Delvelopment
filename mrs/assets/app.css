@@ -710,3 +710,17 @@ table.t th { color: var(--muted); }
 .chip.eqc-maint { background: rgba(25,105,165,.10); color: var(--blue); }
 .chip.eqc-percall { background: rgba(224,154,43,.15); color: var(--amber-t); }
 .chip.eqc-adhoc { background: var(--soft); color: var(--muted); }
+
+/* ---------- 장비 등록현황 ---------- */
+.t-amber { color: var(--amber-t); }
+.eqs-kpi .kpi { cursor: pointer; border-top: 3px solid var(--line); }
+.eqs-kpi .eqs-maint { border-top-color: var(--blue); } .eqs-kpi .eqs-percall { border-top-color: var(--amber, #e09a2b); } .eqs-kpi .eqs-adhoc { border-top-color: var(--muted); }
+.eqs-kpi .kpi.on { box-shadow: 0 0 0 2px var(--blue) inset; }
+.eqs-t tr.eqs-cust td { background: var(--soft); padding-top: 9px; padding-bottom: 9px; }
+.eqs-t tr.eqs-r td:first-child { padding-left: 22px; border-left: 3px solid transparent; }
+.eqs-t tr.eqs-r.nomaint td:first-child { border-left-color: var(--amber, #e09a2b); }
+.eqs-t tr.is-off td { opacity: .55; }
+.eqs-sel { width: auto; min-width: 140px; padding: 4px 8px; font-size: 12px; font-weight: 700; border-radius: 999px; }
+.eqs-sel.eqc-maint { color: var(--blue); } .eqs-sel.eqc-percall { color: var(--amber-t); } .eqs-sel.eqc-adhoc { color: var(--muted); }
+@media (max-width: 720px) { .eqs-t tr.eqs-cust td { display: block; } .eqs-t tr.eqs-r td:first-child { padding-left: 8px; } }
+@media (max-width: 720px) { #eqs-t { display: flex; overflow-x: auto; max-width: 100%; } #eqs-t button { white-space: nowrap; } .eqs-t tr.eqs-r.nomaint { border-left: 3px solid var(--amber); } }
