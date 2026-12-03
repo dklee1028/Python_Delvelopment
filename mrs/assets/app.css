@@ -777,3 +777,14 @@ details > summary::before { content: ""; flex: none; width: 6px; height: 6px; bo
 details[open] > summary::before { transform: rotate(45deg); }
 details > summary:hover { background: var(--soft); }
 details > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+/* ---------- 유지보수 대상 제외 ---------- */
+.chip.eqc-excluded { background: rgba(214,69,69,.10); color: var(--red-t); }
+.eqs-kpi .eqs-excluded { border-top-color: var(--red); }
+.eqs-t tr.excl td { color: var(--muted); } .eqs-t tr.excl td:first-child { box-shadow: inset 3px 0 0 var(--red); padding-left: 14px; }
+.eqs-sel.eqc-excluded { color: var(--red-t); }
+.card.eq-excl { background: var(--soft); }
+.card.eq-excl > *:not(.eq-excl-note) { opacity: .6; }
+.eq-excl-note { font-size: 12px; font-weight: 600; color: var(--red-t); background: rgba(214,69,69,.08); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
+.seg.eqc input[value="excluded"]:checked + span { background: rgba(214,69,69,.08); color: var(--red-t); border-color: var(--red); }
+.seg.eqc input[value="excluded"]:checked + span::before { background-color: var(--red); border-color: var(--red); }

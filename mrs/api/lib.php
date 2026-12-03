@@ -170,7 +170,7 @@ function install_schema($pdo, $driver) {
     // v19 → v20: 로그 수집 일시의 근거 (mrs_log_file.collected_src: putty·date·asup = 파일 내용, input = 엔지니어 입력, 빈칸 = 확인 안 됨),
     //            보고서 점검일의 근거 (mrs_report.inspection_src: log = 로그 수집일자, input = 엔지니어 입력, 빈칸 = 확인 안 됨)
     $add['mrs_log_file']['collected_src'] = 'VARCHAR(10)'; $add['mrs_report']['inspection_src'] = 'VARCHAR(10)';
-    // v20 → v21: 장비 구분 (mrs_equipment.equip_class: maint = 유지보수 대상장비, percall = 퍼콜 대상장비, adhoc = 임의 장비). 이미 등록된 장비는 기본값으로 유지보수
+    // v20 → v21: 장비 구분 (mrs_equipment.equip_class: maint = 유지보수 대상장비, percall = 퍼콜 대상장비, adhoc = 임의 장비, excluded = 유지보수 대상 제외 — 보고서 생성 불가). 이미 등록된 장비는 기본값으로 유지보수
     $add['mrs_equipment']['equip_class'] = "VARCHAR(10) NOT NULL DEFAULT 'maint'";
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
     foreach ($add as $tb => $cols) {
@@ -178,7 +178,7 @@ function install_schema($pdo, $driver) {
         $have = table_columns($tb);
         foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
     }
-    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc')");
+    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc','excluded')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
         foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) {

@@ -556,7 +556,7 @@ route('GET', 'customers', function () {
     $in = count($rows) > 150 ? '' : (implode(',', array_map('intval', array_column($rows, 'id'))) ?: '0');
     $cf = function ($col) use ($in) { return $in === '' ? '1=1' : "$col IN ($in)"; };
     $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE {$cf('a.customer_id')} ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
-    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp, SUM(CASE WHEN disposed_at IS NULL AND equip_class='percall' THEN 1 ELSE 0 END) pc, SUM(CASE WHEN disposed_at IS NULL AND equip_class='adhoc' THEN 1 ELSE 0 END) ah FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
+    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp, SUM(CASE WHEN disposed_at IS NULL AND equip_class='percall' THEN 1 ELSE 0 END) pc, SUM(CASE WHEN disposed_at IS NULL AND equip_class='adhoc' THEN 1 ELSE 0 END) ah, SUM(CASE WHEN disposed_at IS NULL AND equip_class='excluded' THEN 1 ELSE 0 END) exc FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
     $st = []; // 사용 중 장비별 최신 로그 기준 현재 상태
     foreach (all("SELECT l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
         JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND l.kind IS NULL AND x.m=l.collected_at") as $l) {
@@ -574,7 +574,7 @@ route('GET', 'customers', function () {
         $s = $st[$c['id']] ?? null; $r = $rp[$c['id']] ?? null;
         return ['id' => (int)$c['id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'linked' => (bool)$c['legacy_customer_id'], 'legacy_customer_id' => $c['legacy_customer_id'],
             'main' => $main, 'subs' => $subs, 'my_role' => $my === 'main' ? 'main' : 'sub', 'my_assigned' => $my, // 내가 정이 아니면 모두 '부'
-            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
+            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'excluded_count' => (int)($eq[$c['id']]['exc'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
             'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
             'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c)];
@@ -651,7 +651,8 @@ route('DELETE', 'contacts/(\d+)', function ($id) {
     q("DELETE FROM mrs_customer_contact WHERE id=?", [$id]); audit('contact.delete', $ct['name']); out(['ok' => true]);
 });
 // 장비 구분: 유지보수 대상장비(기본) / 퍼콜(per-call) 대상장비 / 임의 장비
-const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'percall' => '퍼콜 대상장비', 'adhoc' => '임의 장비'];
+const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'percall' => '퍼콜 대상장비', 'adhoc' => '임의 장비', 'excluded' => '유지보수 대상 제외'];
+// 유지보수 대상 제외 장비는 보고서를 만들 수 없음 (화면에서 고를 수 없고 서버에서도 막음)
 function eq_class($v) { $v = (string)$v; return isset(EQ_CLASSES[$v]) ? $v : 'maint'; }
 function eq_data($in) {
     $d = ['name' => s($in['name'] ?? '', 100)]; foreach (['vendor' => 50, 'model' => 100, 'serial' => 200, 'os_version' => 100, 'ha_type' => 50, 'disk_info' => 200, 'location' => 200, 'contract_type' => 100, 'memo' => 5000, 'exclude_vols' => 500] as $k => $n) $d[$k] = s($in[$k] ?? '', $n);
@@ -667,7 +668,7 @@ route('GET', 'equipment', function () {
     $w = ["(c.contract_ended_at IS NULL OR c.contract_ended_at='')"]; $p = [];
     if (!g('disposed')) $w[] = 'e.disposed_at IS NULL';
     if ($cid = (int)g('customer_id', 0)) { $w[] = 'e.customer_id=?'; $p[] = $cid; }
-    if (g('cls') === 'maint') $w[] = "e.equip_class='maint'"; elseif (g('cls') === 'nomaint') $w[] = "e.equip_class<>'maint'";
+    if (g('cls') === 'maint') $w[] = "e.equip_class='maint'"; elseif (g('cls') === 'nomaint') $w[] = "e.equip_class IN ('percall','adhoc')"; elseif (g('cls') === 'excluded') $w[] = "e.equip_class='excluded'";
     $rows = all("SELECT e.*, c.name cname, c.site csite FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id WHERE " . implode(' AND ', $w) . " ORDER BY c.name, e.disposed_at IS NOT NULL, e.id", $p);
     $last = []; // 장비별 최신 로그 (수집 시각 기준)
     foreach (all("SELECT l.equipment_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id) x
@@ -686,7 +687,7 @@ route('GET', 'equipment', function () {
 route('GET', 'equipment/summary', function () {
     need('customer.view'); log_stat_fill();
     $rows = all("SELECT c.id, c.name, c.site, SUM(CASE WHEN e.disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN e.disposed_at IS NULL AND e.equip_class='maint' THEN 1 ELSE 0 END) mt,
-        SUM(CASE WHEN e.disposed_at IS NULL AND e.equip_class<>'maint' THEN 1 ELSE 0 END) nm, SUM(CASE WHEN e.disposed_at IS NULL THEN 0 ELSE 1 END) disp, MAX(e.created_at) last_reg
+        SUM(CASE WHEN e.disposed_at IS NULL AND e.equip_class IN ('percall','adhoc') THEN 1 ELSE 0 END) nm, SUM(CASE WHEN e.disposed_at IS NULL AND e.equip_class='excluded' THEN 1 ELSE 0 END) ex, SUM(CASE WHEN e.disposed_at IS NULL THEN 0 ELSE 1 END) disp, MAX(e.created_at) last_reg
         FROM mrs_customer c JOIN mrs_equipment e ON e.customer_id=c.id WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') GROUP BY c.id, c.name, c.site ORDER BY c.name");
     $main = []; foreach (all("SELECT a.customer_id, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE a.kind='main'") as $a) $main[(int)$a['customer_id']] = $a['full_name'] ?: $a['username'];
     $st = []; // 운영 장비별 최신 로그 → 고객별 위험·요주의 합계
@@ -696,7 +697,7 @@ route('GET', 'equipment/summary', function () {
         $st[$c]['crit'] += (int)$l['n_crit']; $st[$c]['warn'] += (int)$l['n_warn']; if ($l['collected_at'] > $st[$c]['last']) $st[$c]['last'] = $l['collected_at'];
     }
     out(array_map(function ($r) use ($main, $st) { $h = $st[(int)$r['id']] ?? null;
-        return ['customer_id' => (int)$r['id'], 'customer_name' => $r['name'], 'site' => $r['site'] ?: '', 'main' => $main[(int)$r['id']] ?? '', 'total' => (int)$r['act'], 'maint' => (int)$r['mt'], 'nomaint' => (int)$r['nm'], 'disposed' => (int)$r['disp'],
+        return ['customer_id' => (int)$r['id'], 'customer_name' => $r['name'], 'site' => $r['site'] ?: '', 'main' => $main[(int)$r['id']] ?? '', 'total' => (int)$r['act'], 'maint' => (int)$r['mt'], 'nomaint' => (int)$r['nm'], 'excluded' => (int)$r['ex'], 'disposed' => (int)$r['disp'],
             'health' => $h ? ['crit' => $h['crit'], 'warn' => $h['warn'], 'last_log' => substr($h['last'], 0, 10)] : null];
     }, $rows));
 });
@@ -1335,6 +1336,9 @@ function report_apply($rid, $in, $isNew) {
     $cust = one("SELECT * FROM mrs_customer WHERE id=?", [(int)($in['customer_id'] ?? 0)]); if (!$cust) fail('고객을 찾을 수 없습니다.', 404);
     $ok = all('SELECT id FROM mrs_equipment WHERE customer_id=? AND id IN (' . implode(',', $eids) . ')', [$cust['id']]);
     if (count($ok) !== count($eids)) fail('선택한 장비가 고객 소속이 아닙니다.');
+    $had = $rid ? array_map('intval', array_column(report_eq_links($rid), 'id')) : []; // 이미 이 보고서에 들어 있던 장비는 다시 만들기 허용
+    $exc = all("SELECT name FROM mrs_equipment WHERE equip_class='excluded' AND id IN (" . implode(',', array_diff($eids, $had) ?: [0]) . ")");
+    if ($exc) fail('유지보수 대상 제외 장비는 보고서를 만들 수 없습니다: ' . implode(', ', array_column($exc, 'name')) . ' (장비 구분을 바꾸거나 선택에서 빼세요)');
     $lids = array_values(array_unique(array_map('intval', (array)($in['log_ids'] ?? []))));
     $lids = $lids ? array_map('intval', array_column(all('SELECT id FROM mrs_log_file WHERE customer_id=? AND kind IS NULL AND id IN (' . implode(',', $lids) . ')', [$cust['id']]), 'id')) : [];
     $tid = (int)($in['template_id'] ?? 0) ?: null;
