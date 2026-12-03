@@ -462,6 +462,7 @@ function eq_log_counts($cid) {
 }
 function eq_out($e) {
     $d = []; foreach (['id', 'customer_id', 'name', 'vendor', 'model', 'serial', 'os_version', 'ha_type', 'disk_info', 'location', 'contract_type', 'memo', 'exclude_vols'] as $k) $d[$k] = in_array($k, ['id', 'customer_id'], true) ? (int)$e[$k] : ($e[$k] ?? '');
+    $d['equip_class'] = eq_class($e['equip_class'] ?? ''); $d['equip_class_label'] = EQ_CLASSES[$d['equip_class']];
     $d['is_active'] = (bool)(int)$e['is_active']; $d['disposed'] = !empty($e['disposed_at']); $d['disposed_at'] = $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null; $d['dispose_note'] = $e['dispose_note'] ?? '';
     $st = one("SELECT status, n_crit, n_warn, collected_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL ORDER BY collected_at DESC, id DESC LIMIT 1", [$e['id']]);
     $pa = one("SELECT id, status, created_at FROM mrs_perf_archive WHERE equipment_id=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$e['id']]);
@@ -649,12 +650,16 @@ route('DELETE', 'contacts/(\d+)', function ($id) {
     need('customer.edit'); $ct = one("SELECT * FROM mrs_customer_contact WHERE id=?", [$id]); if (!$ct) fail('담당자를 찾을 수 없습니다.', 404);
     q("DELETE FROM mrs_customer_contact WHERE id=?", [$id]); audit('contact.delete', $ct['name']); out(['ok' => true]);
 });
+// 장비 구분: 유지보수 대상장비(기본) / 퍼콜(per-call) 대상장비 / 임의 장비
+const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'percall' => '퍼콜 대상장비', 'adhoc' => '임의 장비'];
+function eq_class($v) { $v = (string)$v; return isset(EQ_CLASSES[$v]) ? $v : 'maint'; }
 function eq_data($in) {
     $d = ['name' => s($in['name'] ?? '', 100)]; foreach (['vendor' => 50, 'model' => 100, 'serial' => 200, 'os_version' => 100, 'ha_type' => 50, 'disk_info' => 200, 'location' => 200, 'contract_type' => 100, 'memo' => 5000, 'exclude_vols' => 500] as $k => $n) $d[$k] = s($in[$k] ?? '', $n);
     if (array_key_exists('mgmt_host', $in)) $d['mgmt_host'] = s($in['mgmt_host'], 200);
+    if (array_key_exists('equip_class', $in)) $d['equip_class'] = eq_class($in['equip_class']);
     $d['is_active'] = b($in['is_active'] ?? true) ? 1 : 0; if ($d['name'] === '') fail('시스템명을 입력하세요.'); return $d;
 }
-route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit('equipment.create', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit('equipment.create', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit('equipment.update', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 route('POST', 'equipment/(\d+)/dispose', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);

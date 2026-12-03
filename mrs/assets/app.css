@@ -698,3 +698,15 @@ table.t th { color: var(--muted); }
 .arch-eq .eq-log-t td { vertical-align: middle; }
 .arch-eq .eq-log-t tr.is-past td { opacity: .75; }
 @media (max-width: 720px) { .arch-eq tr.eq-logs > td { display: block; padding: 8px; } .arch-eq tr.eq-logs > td::before { content: none; } }
+
+/* ---------- 장비 구분 (유지보수 / 퍼콜 / 임의) ---------- */
+.seg.eqc { display: flex; flex-wrap: wrap; }
+.seg.eqc label { display: inline-flex; margin: 0; cursor: pointer; }
+.seg.eqc label + label { border-left: 1px solid var(--line); }
+.seg.eqc input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.seg.eqc span { padding: 8px 14px; font-size: 13px; color: var(--muted); transition: all .15s; }
+.seg.eqc input:checked + span { background: var(--blue); color: #fff; font-weight: 700; }
+.seg.eqc input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: -3px; }
+.chip.eqc-maint { background: rgba(25,105,165,.10); color: var(--blue); }
+.chip.eqc-percall { background: rgba(224,154,43,.15); color: var(--amber-t); }
+.chip.eqc-adhoc { background: var(--soft); color: var(--muted); }

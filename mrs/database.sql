@@ -9,6 +9,7 @@
 -- v1 에서 올릴 때 자동으로 추가되는 열: mrs_equipment(disposed_at, dispose_note), mrs_log_file(status, n_crit, n_warn)
 -- v2 에서 올릴 때 자동으로 추가: mrs_user(leader_id), mrs_equipment(exclude_vols), mrs_report(include_perf), mrs_perf_archive 테이블
 -- v3 에서 올릴 때 자동으로 추가: mrs_equipment(mgmt_host, access_info)
+-- v20 에서 올릴 때 자동으로 추가: mrs_equipment(equip_class: maint 유지보수 대상장비 / percall 퍼콜 대상장비 / adhoc 임의 장비, 기존 장비는 maint)
 -- v4 에서 올릴 때 자동으로 추가: mrs_user(dept_id, pw_due_at), mrs_dept · mrs_ignore_rule 테이블
 -- v5 에서 올릴 때 자동으로 추가: mrs_report(revision, revision_note, approved_by, approved_at, approval_reminded_at), mrs_customer(ai_off, inspect_cycle, contract_ended_at, contract_end_note, raw_purged_at), mrs_report_revision 테이블
 
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS mrs_customer_contact (id INT AUTO_INCREMENT PRIMARY K
 
 CREATE TABLE IF NOT EXISTS mrs_equipment (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, vendor VARCHAR(50), model VARCHAR(100), serial VARCHAR(200),
         os_version VARCHAR(100), ha_type VARCHAR(50), disk_info VARCHAR(200), location VARCHAR(200), contract_type VARCHAR(100), memo TEXT, is_active INT NOT NULL DEFAULT 1,
-        disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, equip_class VARCHAR(10) NOT NULL DEFAULT 'maint', created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_log_file (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed MEDIUMTEXT, note VARCHAR(500), uploaded_by INT,
