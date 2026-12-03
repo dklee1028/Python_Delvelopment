@@ -1114,7 +1114,7 @@ async function pageCustomers(v, id) {
     $("#cl").innerHTML = list.map((c) => `<tr data-c="${c.id}" style="cursor:pointer">
       <td><a class="rlink" href="#/customers/${c.id}"><b>${esc(c.name)}</b></a> ${c.linked ? '<span class="chip gray" style="font-size:10px">PMS</span>' : ""}${c.ended ? ` <span class="chip gray" style="font-size:10px">계약 종료 ${esc(c.ended.at)}</span>${c.ended.purge_due ? ' <span class="chip warning" style="font-size:10px">정리 후보</span>' : ""}` : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
       <td class="small">${c.main ? `<b>${esc(c.main.name)}</b>` : '<span class="muted">없음</span>'}</td>
-      <td style="text-align:center"><b>${c.equipment_count}</b>대${c.percall_count || c.adhoc_count ? `<div class="small">${c.percall_count ? `<span class="chip eqc-percall" style="font-size:10px">퍼콜 ${c.percall_count}</span>` : ""}${c.adhoc_count ? ` <span class="chip eqc-adhoc" style="font-size:10px">임의 ${c.adhoc_count}</span>` : ""}</div>` : ""}${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
+      <td style="text-align:center"><b>${c.equipment_count}</b>대${c.percall_count + c.adhoc_count ? `<div class="small"><span class="chip eqc-percall" style="font-size:10px">퍼콜 / 임의 ${c.percall_count + c.adhoc_count}</span></div>` : ""}${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
       <td>${c.equipment_count ? healthCell(c.health) : '<span class="small muted">장비 없음</span>'}</td>
       <td class="small">${c.health?.last_log ? esc(c.health.last_log) : "-"}</td>
       <td class="small">${c.last_report ? `${esc(c.last_report.date || "")} ${esc(c.last_report.type)}<div>${chip(c.last_report.status, (S.catalog?.status || {})[c.last_report.status])}</div>` : '<span class="muted">-</span>'}</td>
@@ -1213,13 +1213,14 @@ async function customerDetail(box, id) {
   $$("[data-req]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("장비를 완전히 삭제할까요? (로그·보고서 이력이 있으면 삭제되지 않습니다)")) { try { await api("equipment/" + b.dataset.req, { method: "DELETE" }); toast("삭제되었습니다.", "ok"); refresh(); } catch (e) { toast(e.message, "err"); } } });
 }
 
-function formModal(title, fields, data, onSave) {
-  const m = modal(`<h3>${title}</h3><div class="grid g2">${fields.map(([k, l, type, req, full]) => `<div ${full ? 'style="grid-column:span 2"' : ""}>
+function formModal(title, fields, data, onSave, opt = {}) {
+  // 입력 창: 제목·저장 버튼은 고정, 가운데 입력칸만 스크롤 → 화면이 작아도 [저장]이 항상 보임
+  const m = modal(`<h3>${title}</h3><div class="fm-body"><div class="grid ${opt.cols === 3 ? "g3 fm3" : "g2"}">${fields.map(([k, l, type, req, full]) => `<div ${full === 2 ? 'class="fm-span2"' : full ? 'style="grid-column:1 / -1"' : ""}>
     ${type === "check" ? `<label class="row" style="margin-top:28px"><input type="checkbox" data-k="${k}" ${data[k] ? "checked" : ""}> ${l}</label>`
       : type && type.radio ? `<label class="f">${l}</label><div class="seg eqc" role="radiogroup" aria-label="${esc(l)}">${type.radio.map(([v, t]) => `<label><input type="radio" name="fm-${k}" data-k="${k}" value="${v}" ${String(data[k] ?? type.radio[0][0]) === String(v) ? "checked" : ""}><span>${esc(t)}</span></label>`).join("")}</div>`
       : Array.isArray(type) ? `<label class="f">${l}</label><select data-k="${k}">${type.map(([v, t]) => `<option value="${v}" ${String(data[k] ?? type[0][0]) === String(v) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`
       : `<label class="f">${l}${req ? '<span class="req">*</span>' : ""}</label>${type === "textarea" ? `<textarea data-k="${k}">${esc(data[k] || "")}</textarea>` : `<input type="${type || "text"}" data-k="${k}" value="${esc(data[k] ?? "")}">`}`}</div>`).join("")}</div>
-    <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="fm-save">저장</button></div>`);
+    </div><div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="fm-save">저장</button></div>`, "fm " + (opt.cls || ""));
   $("#fm-save", m).onclick = (e) => busy(e.target, async () => {
     const out = {}; $$("[data-k]", m).forEach((i) => { if (i.type === "radio") { if (i.checked) out[i.dataset.k] = i.value; } else out[i.dataset.k] = i.type === "checkbox" ? i.checked : i.value.trim(); });
     for (const [k, l, , req] of fields) if (req && !out[k]) throw new Error(l + " 을(를) 입력하세요.");
@@ -1240,8 +1241,8 @@ const contactForm = (cid, ct, done) => formModal(ct ? "담당자 수정" : "전�
 // 장비 구분: 기본은 유지보수 대상장비 (시스템명만 넣고 Enter 를 치면 유지보수로 등록)
 const EQ_CLASS = [["maint", "유지보수 대상장비"], ["percall", "퍼콜 대상장비"], ["adhoc", "임의 장비"]];
 const eqClassChip = (e) => { const c = e.equip_class || "maint", x = EQ_CLASS.find((y) => y[0] === c) || EQ_CLASS[0]; return `<span class="chip eqc-${x[0]}" title="장비 구분: ${esc(x[1])}">${esc(x[1].replace(" 대상장비", ""))}</span>`; };
-const equipmentForm = (cid, e, done) => formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", "장비 구분", { radio: EQ_CLASS }, false, true], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표로 구분, * 사용 가능 · 예: svm01, svm02:vol_tmp*) — SVM 루트·vol0 는 자동 제외", "text", false, true], ["memo", "메모", "textarea", false, true]], e || { vendor: "NetApp", equip_class: "maint" },
-  async (d) => { await api(e ? "equipment/" + e.id : `customers/${cid}/equipment`, { method: e ? "PUT" : "POST", body: { ...d, is_active: true } }); done(); });
+const equipmentForm = (cid, e, done) => formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", "장비 구분", { radio: EQ_CLASS }, false, 2], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표 구분, * 가능 · 예: svm01, svm02:vol_tmp* · SVM 루트·vol0 는 자동 제외)", "text", false, true], ["memo", "메모", "textarea", false, true]], e || { vendor: "NetApp", equip_class: "maint" },
+  async (d) => { await api(e ? "equipment/" + e.id : `customers/${cid}/equipment`, { method: e ? "PUT" : "POST", body: { ...d, is_active: true } }); done(); }, { cls: "wide eq-form", cols: 3 });
 // 장비 삭제: 이력(로그·보고서·성능 아카이브)이 없으면 완전히 지우고, 있으면 기록을 지키려고 '파기'로 처리 (서버가 판단)
 function removeEquipment(e, done) {
   const used = e.n_logs > 0 || e.last_perf;
@@ -1513,39 +1514,56 @@ const bindCmd = (root) => $$("[data-cmd]", root).forEach((b) => b.onclick = () =
 // ───────────────────────── 장비 등록현황 ─────────────────────────
 // 모든 고객의 장비를 고객별로 묶어 한 표로: 유지보수 대상인지(퍼콜·임의) 한눈에 구분
 async function pageEquipment(v) {
-  S.eqcF = S.eqcF || ""; const ed = can("equipment.edit");
-  v.innerHTML = `<div class="grid g4 eqs-kpi">${[["", "운영 장비 전체"], ...EQ_CLASS].map(([k, l]) => `<div class="card kpi click eqs-k${k ? " eqs-" + k : ""}" data-f="${k}" tabindex="0" role="button"><div class="l">${esc(l)}</div><div class="v" data-n="${k}">-</div></div>`).join("")}</div>
-    <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:8px">
-      <div class="tabs" style="margin:0;border:0" id="eqs-t">${[["", "전체"], ["maint", "유지보수 대상"], ["nomaint", "유지보수 아님 (퍼콜·임의)"], ["percall", "퍼콜"], ["adhoc", "임의"]].map(([k, l]) => `<button data-t="${k}" class="${S.eqcF === k ? "on" : ""}">${l}</button>`).join("")}</div>
-      <input type="search" id="eqs-q" placeholder="고객·장비·모델·S/N 검색" style="max-width:240px">
-      <label class="small row right" style="gap:6px"><input type="checkbox" id="eqs-d" ${S.eqsDisp ? "checked" : ""}> 파기장비 포함</label></div>
-      <p class="small muted" style="margin:8px 0 0">장비 구분은 장비를 등록할 때 고릅니다 (기본: 유지보수 대상장비).${ed ? " 이 화면에서 구분 칸을 바로 바꿀 수도 있습니다." : ""} 계약 종료 고객의 장비는 보이지 않습니다.</p>
-      <div style="overflow:auto;margin-top:10px"><table class="t mlist eqs-t"><thead><tr><th>고객 / 장비</th><th>구분</th><th>모델</th><th>S/N</th><th>OS</th><th>최근 로그</th><th>등록일</th></tr></thead><tbody id="eqs-b"></tbody></table></div></div>`;
+  // 처음에는 고객별 요약만 보이고, [펼쳐보기]를 누르면 그 고객의 장비를 조회해서 아래에 펼침
+  S.eqcF = ["maint", "nomaint"].includes(S.eqcF) ? S.eqcF : ""; S.eqsOpen = S.eqsOpen || {}; const ed = can("equipment.edit"), cache = {};
+  const CARDS = [["maint", "유지보수 대상장비", "유지보수 계약으로 정기점검하는 장비"], ["nomaint", "퍼콜 / 임의 장비", "유지보수 대상이 아닌 장비 (요청 때만 작업)"]];
+  v.innerHTML = `<div class="grid g2 eqs-kpi">${CARDS.map(([k, l, d]) => `<div class="card kpi click eqs-k eqs-${k}" data-f="${k}" tabindex="0" role="button" aria-pressed="false"><div class="row"><div class="l">${l}</div><span class="go right">골라 보기</span></div><div class="v" data-n="${k}">-</div><div class="small muted">${d}</div></div>`).join("")}</div>
+    <div class="card" style="margin-top:12px"><div class="row eqs-bar" style="flex-wrap:wrap;gap:8px">
+      <div class="tabs" style="margin:0;border:0" id="eqs-t">${[["", "전체"], ["maint", "유지보수 대상"], ["nomaint", "퍼콜 / 임의"]].map(([k, l]) => `<button data-t="${k}" class="${S.eqcF === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <input type="search" id="eqs-q" placeholder="고객명 검색" style="max-width:220px">
+      <span class="right small muted" id="eqs-sum"></span></div>
+      <div class="eqs-list" id="eqs-b" style="margin-top:12px"></div></div>`;
   let rows = [];
-  const load = async () => { $("#eqs-b").innerHTML = '<tr><td colspan="7" class="muted">불러오는 중…</td></tr>'; rows = await api("equipment" + (S.eqsDisp ? "?disposed=1" : "")); draw(); };
-  const match = (e) => !S.eqcF || (S.eqcF === "nomaint" ? e.equip_class !== "maint" : e.equip_class === S.eqcF);
-  const draw = () => {
-    const q = $("#eqs-q").value.trim().toLowerCase(), act = rows.filter((e) => !e.disposed);
-    $$("[data-n]", v).forEach((n) => { const k = n.dataset.n; n.textContent = (k ? act.filter((e) => e.equip_class === k) : act).length; });
-    $$(".eqs-k", v).forEach((c) => c.classList.toggle("on", c.dataset.f === S.eqcF));
-    const list = rows.filter((e) => match(e) && (!q || [e.customer_name, e.site, e.name, e.model, e.serial].join(" ").toLowerCase().includes(q)));
-    const by = new Map(); list.forEach((e) => { if (!by.has(e.customer_id)) by.set(e.customer_id, []); by.get(e.customer_id).push(e); });
-    const sel = (e) => ed && !e.disposed ? `<select class="eqs-sel eqc-${e.equip_class}" data-cls="${e.id}" aria-label="${esc(e.name)} 장비 구분">${EQ_CLASS.map(([k, l]) => `<option value="${k}" ${k === e.equip_class ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : eqClassChip(e);
-    $("#eqs-b").innerHTML = [...by.values()].map((g) => { const c = g[0], all = rows.filter((e) => e.customer_id === c.customer_id && !e.disposed), nm = all.filter((e) => e.equip_class !== "maint").length;
-      return `<tr class="eqs-cust"><td colspan="7"><a class="rlink" href="#/customers/${c.customer_id}"><b>${esc(c.customer_name)}</b></a>${c.site ? ` <span class="small muted">${esc(c.site)}</span>` : ""}
-        <span class="small muted"> · 운영 ${all.length}대${nm ? ` · <b class="t-amber">유지보수 아님 ${nm}대</b>` : ""}${c.main ? ` · 정 담당 ${esc(c.main)}` : ""}</span></td></tr>`
-      + g.map((e) => `<tr class="eqs-r${e.equip_class !== "maint" ? " nomaint" : ""}${e.disposed ? " is-off" : ""}"><td data-l="장비"><b>${esc(e.name)}</b>${e.disposed ? ` <span class="chip gray">파기 ${esc(e.disposed_at)}</span>` : ""}</td>
-        <td data-l="구분">${sel(e)}</td><td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
-        <td class="small" data-l="최근 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td><td class="small muted" data-l="등록일">${esc(e.created_at || "-")}</td></tr>`).join(""); }).join("")
-      || `<tr><td colspan="7" class="muted">${rows.length ? "조건에 맞는 장비가 없습니다." : "등록된 장비가 없습니다. [고객 · 전산담당자]에서 고객을 열고 장비를 추가하세요."}</td></tr>`;
-    $$("[data-cls]", v).forEach((s) => s.onchange = async () => { const e = rows.find((x) => x.id === +s.dataset.cls), old = e.equip_class;
-      try { const r = await api(`equipment/${e.id}/class`, { method: "PUT", body: { equip_class: s.value } }); e.equip_class = r.equip_class; e.equip_class_label = r.equip_class_label; toast(`${e.name}: ${r.equip_class_label}(으)로 바꿨습니다.`, "ok"); }
-      catch (err) { e.equip_class = old; toast(err.message, "err"); } draw(); });
+  const want = (n) => S.eqcF === "maint" ? n.maint : S.eqcF === "nomaint" ? n.nomaint : n.total;
+  const eqTable = (list) => `<table class="t mlist eqs-t"><thead><tr><th>장비</th><th>구분</th><th>모델</th><th>S/N</th><th>OS</th><th>최근 로그</th><th>등록일</th></tr></thead><tbody>${list.map((e) =>
+      `<tr class="${e.equip_class !== "maint" ? "nomaint" : ""}"><td data-l="장비"><b>${esc(e.name)}</b></td>
+      <td data-l="구분">${ed ? `<select class="eqs-sel eqc-${e.equip_class}" data-cls="${e.id}" data-c="${e.customer_id}" aria-label="${esc(e.name)} 장비 구분">${EQ_CLASS.map(([k, l]) => `<option value="${k}" ${k === e.equip_class ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : eqClassChip(e)}</td>
+      <td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
+      <td class="small" data-l="최근 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td><td class="small muted" data-l="등록일">${esc(e.created_at || "-")}</td></tr>`).join("")
+    || '<tr><td colspan="7" class="muted">이 조건에 맞는 장비가 없습니다.</td></tr>'}</tbody></table>`;
+  const fillOpen = async (cid) => {
+    const box = $(`[data-eqd="${cid}"]`, v); if (!box) return;
+    if (!cache[cid]) { box.innerHTML = '<div class="small muted" style="padding:10px 4px">장비를 불러오는 중…</div>'; try { cache[cid] = await api("equipment?customer_id=" + cid); } catch (e) { box.innerHTML = `<div class="small t-red">${esc(e.message)}</div>`; return; } }
+    const list = cache[cid].filter((e) => !S.eqcF || (S.eqcF === "maint" ? e.equip_class === "maint" : e.equip_class !== "maint"));
+    box.innerHTML = `<div style="overflow:auto">${eqTable(list)}</div><div class="row small" style="margin-top:8px"><a class="btn sm ghost" href="#/customers/${cid}">고객 화면에서 장비 관리 →</a></div>`;
+    $$("[data-cls]", box).forEach((s) => s.onchange = async () => { const e = cache[cid].find((x) => x.id === +s.dataset.cls);
+      try { const r = await api(`equipment/${e.id}/class`, { method: "PUT", body: { equip_class: s.value } }); e.equip_class = r.equip_class; toast(`${e.name}: ${r.equip_class_label}(으)로 바꿨습니다.`, "ok"); await load(); }
+      catch (err) { toast(err.message, "err"); fillOpen(cid); } });
   };
+  const draw = () => {
+    const q = $("#eqs-q").value.trim().toLowerCase();
+    const tot = (k) => rows.reduce((a, r) => a + r[k], 0);
+    $$("[data-n]", v).forEach((n) => { n.textContent = tot(n.dataset.n); });
+    $$(".eqs-k", v).forEach((c) => { c.classList.toggle("on", c.dataset.f === S.eqcF); c.setAttribute("aria-pressed", c.dataset.f === S.eqcF); });
+    const list = rows.filter((r) => want(r) > 0 && (!q || (r.customer_name + " " + r.site).toLowerCase().includes(q)));
+    $("#eqs-sum").innerHTML = `고객 <b>${list.length}</b>곳 · 운영 장비 <b>${list.reduce((a, r) => a + want(r), 0)}</b>대`;
+    $("#eqs-b").innerHTML = list.map((r) => { const op = !!S.eqsOpen[r.customer_id];
+      return `<div class="eqs-c${op ? " open" : ""}"><div class="eqs-h">
+        <div class="eqs-name"><a class="rlink" href="#/customers/${r.customer_id}"><b>${esc(r.customer_name)}</b></a>${r.site ? `<span class="small muted">${esc(r.site)}</span>` : ""}${r.main ? `<span class="small muted">정 담당 ${esc(r.main)}</span>` : ""}</div>
+        <div class="eqs-stat"><span class="eqs-n"><b>${r.total}</b>대</span><span class="chip eqc-maint">유지보수 ${r.maint}</span>${r.nomaint ? `<span class="chip eqc-percall">퍼콜 / 임의 ${r.nomaint}</span>` : ""}
+          <span class="eqs-h-st">${r.health ? healthCell(r.health) : '<span class="small muted">로그 없음</span>'}</span></div>
+        <button type="button" class="btn sm expand-btn" data-op="${r.customer_id}" aria-expanded="${op}">${op ? "접기" : "펼쳐보기"}<i aria-hidden="true"></i></button></div>
+        ${op ? `<div class="eqs-d" data-eqd="${r.customer_id}"></div>` : ""}</div>`; }).join("")
+      || `<div class="empty muted" style="padding:20px">${rows.length ? "조건에 맞는 고객이 없습니다." : "등록된 장비가 없습니다. [고객 · 전산담당자]에서 고객을 열고 장비를 추가하세요."}</div>`;
+    $$("[data-op]", v).forEach((b) => b.onclick = () => { const id = +b.dataset.op; S.eqsOpen[id] = !S.eqsOpen[id]; draw(); });
+    list.filter((r) => S.eqsOpen[r.customer_id]).forEach((r) => fillOpen(r.customer_id));
+  };
+  const load = async () => { rows = await api("equipment/summary"); Object.keys(cache).forEach((k) => delete cache[k]); draw(); };
   const setF = (k) => { S.eqcF = k; $$("#eqs-t button", v).forEach((b) => b.classList.toggle("on", b.dataset.t === k)); draw(); };
   $$("#eqs-t button", v).forEach((b) => b.onclick = () => setF(b.dataset.t));
-  $$(".eqs-k", v).forEach((c) => { c.onclick = () => setF(c.dataset.f); c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
-  $("#eqs-q").oninput = draw; $("#eqs-d").onchange = (e) => { S.eqsDisp = e.target.checked; load(); };
+  $$(".eqs-k", v).forEach((c) => { c.onclick = () => setF(S.eqcF === c.dataset.f ? "" : c.dataset.f); c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
+  $("#eqs-q").oninput = draw;
+  $("#eqs-b").innerHTML = '<div class="small muted" style="padding:12px">불러오는 중…</div>';
   await load();
 }
 async function pageLogs(v, cid) {

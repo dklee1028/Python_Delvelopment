@@ -627,7 +627,7 @@ table.t th { color: var(--muted); }
 .reset-line svg { width: 16px; height: 16px; flex: none; color: var(--blue); }
 /* 새 보고서 3단계: 지난 점검 로그 고르기 */
 .past-pick { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
-.past-pick summary { cursor: pointer; color: var(--blue); padding: 2px 0; }
+.past-pick summary { cursor: pointer; color: var(--blue); padding: 6px 12px 6px 10px; }
 @media (max-width: 640px) {
   table.mlist.arch-log tr.grp { border: 0; padding: 4px 2px; background: none; margin: 6px 0 4px; }
   table.mlist.arch-log tr.grp td { background: none; padding: 0; }
@@ -724,3 +724,56 @@ table.t th { color: var(--muted); }
 .eqs-sel.eqc-maint { color: var(--blue); } .eqs-sel.eqc-percall { color: var(--amber-t); } .eqs-sel.eqc-adhoc { color: var(--muted); }
 @media (max-width: 720px) { .eqs-t tr.eqs-cust td { display: block; } .eqs-t tr.eqs-r td:first-child { padding-left: 8px; } }
 @media (max-width: 720px) { #eqs-t { display: flex; overflow-x: auto; max-width: 100%; } #eqs-t button { white-space: nowrap; } .eqs-t tr.eqs-r.nomaint { border-left: 3px solid var(--amber); } }
+
+/* ---------- 입력 창: 저장 버튼 항상 보이기 · 장비 등록 3열 ---------- */
+.modal.fm { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
+.modal.fm > h3 { flex: none; }
+.modal.fm .fm-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 -20px; padding: 2px 20px 4px; }
+.modal.fm > .actions { flex: none; margin-top: 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.modal.fm .grid { gap: 10px 14px; }
+.modal.fm .fm-span2 { grid-column: span 2; }
+.modal.eq-form textarea { min-height: 56px; height: 56px; }
+.modal.eq-form label.f { margin-top: 0; }
+@media (max-width: 1100px) { .modal.fm .g3.fm3 { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 720px) { .modal.fm .g3.fm3 { grid-template-columns: 1fr; } .modal.fm .fm-span2 { grid-column: 1 / -1; } }
+/* 장비 구분: 체크 버튼 (하나만 선택) */
+.seg.eqc { gap: 8px; border: 0; overflow: visible; }
+.seg.eqc label + label { border-left: 0; }
+.seg.eqc span { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 10px; border: 1px solid var(--line-2, var(--line)); border-radius: 6px; background: var(--card); color: var(--text, inherit); font-weight: 500; }
+.seg.eqc span::before { content: ""; width: 16px; height: 16px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; flex: none;
+  background: center / 12px no-repeat; }
+.seg.eqc input:checked + span { background: rgba(25,105,165,.08); color: var(--blue); border-color: var(--blue); font-weight: 700; }
+.seg.eqc input:checked + span::before { background-color: var(--blue); border-color: var(--blue);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-4.9' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+
+/* ---------- 장비 등록현황 (고객별 요약 + 펼쳐보기) ---------- */
+.eqs-kpi .kpi .v { margin: 4px 0 2px; }
+.eqs-kpi .eqs-nomaint { border-top-color: var(--amber); }
+.eqs-list { display: flex; flex-direction: column; gap: 8px; }
+.eqs-c { border: 1px solid var(--line); border-radius: 8px; background: var(--card); transition: box-shadow .15s, border-color .15s; }
+.eqs-c:hover { border-color: var(--line-2, var(--line)); box-shadow: 0 2px 10px rgba(16,40,70,.06); }
+.eqs-c.open { border-color: var(--blue); }
+.eqs-h { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 16px; padding: 12px 16px 12px 18px; }
+.eqs-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.eqs-stat { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.eqs-n { min-width: 44px; } .eqs-n b { font-size: 16px; }
+.eqs-h-st { margin-left: 4px; }
+.eqs-d { padding: 0 16px 14px 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.eqs-t tr.nomaint td:first-child { box-shadow: inset 3px 0 0 var(--amber); padding-left: 14px; }
+@media (max-width: 720px) {
+  .eqs-h { grid-template-columns: 1fr auto; gap: 10px; padding: 12px 14px; }
+  .eqs-stat { grid-column: 1 / -1; grid-row: 2; }
+  .eqs-d { padding: 10px 12px 12px; }
+  #eqs-t { display: flex; overflow-x: auto; max-width: 100%; } #eqs-t button { white-space: nowrap; }
+}
+
+/* ---------- 펼쳐보기 (MRS 전체 공통): 오른쪽 여백·아이콘 간격을 맞춰 버튼처럼 보이게 ---------- */
+.expand-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 14px; margin-right: 2px; white-space: nowrap; justify-self: end; }
+.expand-btn i { width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
+.expand-btn[aria-expanded="true"] i { transform: translateY(2px) rotate(-135deg); }
+details > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px; margin: 0 4px 0 0; border-radius: 6px; cursor: pointer; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .2s; opacity: .75; }
+details[open] > summary::before { transform: rotate(45deg); }
+details > summary:hover { background: var(--soft); }
+details > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }

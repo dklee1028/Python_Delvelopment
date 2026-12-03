@@ -666,6 +666,8 @@ route('GET', 'equipment', function () {
     need('customer.view'); log_stat_fill();
     $w = ["(c.contract_ended_at IS NULL OR c.contract_ended_at='')"]; $p = [];
     if (!g('disposed')) $w[] = 'e.disposed_at IS NULL';
+    if ($cid = (int)g('customer_id', 0)) { $w[] = 'e.customer_id=?'; $p[] = $cid; }
+    if (g('cls') === 'maint') $w[] = "e.equip_class='maint'"; elseif (g('cls') === 'nomaint') $w[] = "e.equip_class<>'maint'";
     $rows = all("SELECT e.*, c.name cname, c.site csite FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id WHERE " . implode(' AND ', $w) . " ORDER BY c.name, e.disposed_at IS NOT NULL, e.id", $p);
     $last = []; // 장비별 최신 로그 (수집 시각 기준)
     foreach (all("SELECT l.equipment_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id) x
@@ -678,6 +680,24 @@ route('GET', 'equipment', function () {
             'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c], 'disposed' => !empty($e['disposed_at']), 'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null,
             'created_at' => substr((string)$e['created_at'], 0, 10),
             'last_log' => $l ? ['at' => substr($l['collected_at'], 0, 10), 'status' => $l['status'] ?: 'normal', 'crit' => (int)$l['n_crit'], 'warn' => (int)$l['n_warn']] : null];
+    }, $rows));
+});
+// 장비 등록현황 요약: 고객별 운영 장비 수 (유지보수 대상 / 퍼콜·임의), 파기 수, 최신 로그 기준 상태. 장비 목록은 [펼쳐보기] 때 equipment?customer_id= 로 조회
+route('GET', 'equipment/summary', function () {
+    need('customer.view'); log_stat_fill();
+    $rows = all("SELECT c.id, c.name, c.site, SUM(CASE WHEN e.disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN e.disposed_at IS NULL AND e.equip_class='maint' THEN 1 ELSE 0 END) mt,
+        SUM(CASE WHEN e.disposed_at IS NULL AND e.equip_class<>'maint' THEN 1 ELSE 0 END) nm, SUM(CASE WHEN e.disposed_at IS NULL THEN 0 ELSE 1 END) disp, MAX(e.created_at) last_reg
+        FROM mrs_customer c JOIN mrs_equipment e ON e.customer_id=c.id WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') GROUP BY c.id, c.name, c.site ORDER BY c.name");
+    $main = []; foreach (all("SELECT a.customer_id, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE a.kind='main'") as $a) $main[(int)$a['customer_id']] = $a['full_name'] ?: $a['username'];
+    $st = []; // 운영 장비별 최신 로그 → 고객별 위험·요주의 합계
+    foreach (all("SELECT l.customer_id, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
+        JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND x.m=l.collected_at WHERE l.kind IS NULL") as $l) {
+        $c = (int)$l['customer_id']; $st[$c] = $st[$c] ?? ['crit' => 0, 'warn' => 0, 'last' => ''];
+        $st[$c]['crit'] += (int)$l['n_crit']; $st[$c]['warn'] += (int)$l['n_warn']; if ($l['collected_at'] > $st[$c]['last']) $st[$c]['last'] = $l['collected_at'];
+    }
+    out(array_map(function ($r) use ($main, $st) { $h = $st[(int)$r['id']] ?? null;
+        return ['customer_id' => (int)$r['id'], 'customer_name' => $r['name'], 'site' => $r['site'] ?: '', 'main' => $main[(int)$r['id']] ?? '', 'total' => (int)$r['act'], 'maint' => (int)$r['mt'], 'nomaint' => (int)$r['nm'], 'disposed' => (int)$r['disp'],
+            'health' => $h ? ['crit' => $h['crit'], 'warn' => $h['warn'], 'last_log' => substr($h['last'], 0, 10)] : null];
     }, $rows));
 });
 // 장비 구분만 바꾸기 (등록현황 화면에서 바로 변경)
