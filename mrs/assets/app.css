@@ -699,31 +699,24 @@ table.t th { color: var(--muted); }
 .arch-eq .eq-log-t tr.is-past td { opacity: .75; }
 @media (max-width: 720px) { .arch-eq tr.eq-logs > td { display: block; padding: 8px; } .arch-eq tr.eq-logs > td::before { content: none; } }
 
-/* ---------- 장비 구분 (유지보수 / 퍼콜 / 임의) ---------- */
-.seg.eqc { display: flex; flex-wrap: wrap; }
+/* ---------- 장비 구분 (유지보수 / 퍼콜 / 임의) · 유지보수 중단 ---------- */
+.seg.eqc { display: flex; flex-wrap: wrap; gap: 8px; border: 0; overflow: visible; }
 .seg.eqc label { display: inline-flex; margin: 0; cursor: pointer; }
-.seg.eqc label + label { border-left: 1px solid var(--line); }
 .seg.eqc input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.seg.eqc span { padding: 8px 14px; font-size: 13px; color: var(--muted); transition: all .15s; }
-.seg.eqc input:checked + span { background: var(--blue); color: #fff; font-weight: 700; }
-.seg.eqc input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: -3px; }
+.seg.eqc span { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 10px; border: 1px solid var(--line-2, var(--line)); border-radius: 6px; background: var(--card); font-size: 13px; font-weight: 500; transition: all .15s; }
+.seg.eqc span::before { content: ""; width: 16px; height: 16px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; flex: none; background: center / 12px no-repeat; }
+.seg.eqc input:checked + span { background: rgba(25,105,165,.08); color: var(--blue); border-color: var(--blue); font-weight: 700; }
+.seg.eqc input:checked + span::before { background-color: var(--blue); border-color: var(--blue);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-4.9' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.seg.eqc input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 1px; }
 .chip.eqc-maint { background: rgba(25,105,165,.10); color: var(--blue); }
 .chip.eqc-percall { background: rgba(224,154,43,.15); color: var(--amber-t); }
 .chip.eqc-adhoc { background: var(--soft); color: var(--muted); }
-
-/* ---------- 장비 등록현황 ---------- */
-.t-amber { color: var(--amber-t); }
-.eqs-kpi .kpi { cursor: pointer; border-top: 3px solid var(--line); }
-.eqs-kpi .eqs-maint { border-top-color: var(--blue); } .eqs-kpi .eqs-percall { border-top-color: var(--amber, #e09a2b); } .eqs-kpi .eqs-adhoc { border-top-color: var(--muted); }
-.eqs-kpi .kpi.on { box-shadow: 0 0 0 2px var(--blue) inset; }
-.eqs-t tr.eqs-cust td { background: var(--soft); padding-top: 9px; padding-bottom: 9px; }
-.eqs-t tr.eqs-r td:first-child { padding-left: 22px; border-left: 3px solid transparent; }
-.eqs-t tr.eqs-r.nomaint td:first-child { border-left-color: var(--amber, #e09a2b); }
-.eqs-t tr.is-off td { opacity: .55; }
-.eqs-sel { width: auto; min-width: 140px; padding: 4px 8px; font-size: 12px; font-weight: 700; border-radius: 999px; }
-.eqs-sel.eqc-maint { color: var(--blue); } .eqs-sel.eqc-percall { color: var(--amber-t); } .eqs-sel.eqc-adhoc { color: var(--muted); }
-@media (max-width: 720px) { .eqs-t tr.eqs-cust td { display: block; } .eqs-t tr.eqs-r td:first-child { padding-left: 8px; } }
-@media (max-width: 720px) { #eqs-t { display: flex; overflow-x: auto; max-width: 100%; } #eqs-t button { white-space: nowrap; } .eqs-t tr.eqs-r.nomaint { border-left: 3px solid var(--amber); } }
+.chip.eqc-off { background: rgba(214,69,69,.10); color: var(--red-t); margin-left: 4px; }
+/* 보고서 생성 3단계: 유지보수 중단 장비 칸 */
+.card.eq-excl { background: var(--soft); }
+.card.eq-excl > *:not(.eq-excl-note) { opacity: .6; }
+.eq-excl-note { font-size: 12px; font-weight: 600; color: var(--red-t); background: rgba(214,69,69,.08); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
 
 /* ---------- 입력 창: 저장 버튼 항상 보이기 · 장비 등록 3열 ---------- */
 .modal.fm { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
@@ -736,62 +729,23 @@ table.t th { color: var(--muted); }
 .modal.eq-form label.f { margin-top: 0; }
 @media (max-width: 1100px) { .modal.fm .g3.fm3 { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 720px) { .modal.fm .g3.fm3 { grid-template-columns: 1fr; } .modal.fm .fm-span2 { grid-column: 1 / -1; } }
-/* 장비 구분: 체크 버튼 (하나만 선택) */
-.seg.eqc { gap: 8px; border: 0; overflow: visible; }
-.seg.eqc label + label { border-left: 0; }
-.seg.eqc span { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 10px; border: 1px solid var(--line-2, var(--line)); border-radius: 6px; background: var(--card); color: var(--text, inherit); font-weight: 500; }
-.seg.eqc span::before { content: ""; width: 16px; height: 16px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; flex: none;
-  background: center / 12px no-repeat; }
-.seg.eqc input:checked + span { background: rgba(25,105,165,.08); color: var(--blue); border-color: var(--blue); font-weight: 700; }
-.seg.eqc input:checked + span::before { background-color: var(--blue); border-color: var(--blue);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-4.9' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 
-/* ---------- 장비 등록현황 (고객별 요약 + 펼쳐보기) ---------- */
-.eqs-kpi .kpi .v { margin: 4px 0 2px; }
-.eqs-kpi .eqs-nomaint { border-top-color: var(--amber); }
-.eqs-list { display: flex; flex-direction: column; gap: 8px; }
-.eqs-c { border: 1px solid var(--line); border-radius: 8px; background: var(--card); transition: box-shadow .15s, border-color .15s; }
-.eqs-c:hover { border-color: var(--line-2, var(--line)); box-shadow: 0 2px 10px rgba(16,40,70,.06); }
-.eqs-c.open { border-color: var(--blue); }
-.eqs-h { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 16px; padding: 12px 16px 12px 18px; }
-.eqs-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.eqs-stat { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.eqs-n { min-width: 44px; } .eqs-n b { font-size: 16px; }
-.eqs-h-st { margin-left: 4px; }
-.eqs-d { padding: 0 16px 14px 18px; border-top: 1px solid var(--line); padding-top: 12px; }
-.eqs-t tr.nomaint td:first-child { box-shadow: inset 3px 0 0 var(--amber); padding-left: 14px; }
-@media (max-width: 720px) {
-  .eqs-h { grid-template-columns: 1fr auto; gap: 10px; padding: 12px 14px; }
-  .eqs-stat { grid-column: 1 / -1; grid-row: 2; }
-  .eqs-d { padding: 10px 12px 12px; }
-  #eqs-t { display: flex; overflow-x: auto; max-width: 100%; } #eqs-t button { white-space: nowrap; }
-}
+/* ---------- 고객 상세 = 장비 등록 화면: 서비스별 필터 · 장비 줄 → 로그 보관함 ---------- */
+.eqf-tabs button { display: inline-flex; align-items: center; gap: 6px; }
+.eqf-n { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--soft); font-size: 11px; font-weight: 700; text-align: center; color: var(--muted); }
+.eqf-tabs button.on .eqf-n { background: var(--blue); color: #fff; }
+.eqd-t tr.eqd-r { cursor: pointer; } .eqd-t tr.eqd-r:hover td { background: rgba(25,105,165,.05); }
+.eqd-t tr.eqd-r:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.eqd-t tr.eqd-r.off td { color: var(--muted); background: var(--soft); }
+.eqd-t tr.eqd-r.off td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.eqd-t tr.eqd-r.off td b { color: var(--muted); }
+.eqd-why { color: var(--red-t); margin-top: 3px; }
+.eqd-t tr.is-off td { opacity: .55; }
+.eqd-t td.eqd-act { white-space: nowrap; text-align: right; padding-right: 16px; }
+.eqd-t td.eqd-act .btn + .btn { margin-left: 4px; }
+@media (max-width: 720px) { #eqf { display: flex; overflow-x: auto; max-width: 100%; } #eqf button { white-space: nowrap; } .eqd-t td.eqd-act { text-align: left; white-space: normal; } }
 
-/* ---------- 펼쳐보기 (MRS 전체 공통): 오른쪽 여백·아이콘 간격을 맞춰 버튼처럼 보이게 ---------- */
-.expand-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 14px; margin-right: 2px; white-space: nowrap; justify-self: end; }
-.expand-btn i { width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
-.expand-btn[aria-expanded="true"] i { transform: translateY(2px) rotate(-135deg); }
-details > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px; margin: 0 4px 0 0; border-radius: 6px; cursor: pointer; }
-details > summary::-webkit-details-marker { display: none; }
-details > summary::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .2s; opacity: .75; }
-details[open] > summary::before { transform: rotate(45deg); }
-details > summary:hover { background: var(--soft); }
-details > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-
-/* ---------- 유지보수 대상 제외 ---------- */
-.chip.eqc-excluded { background: rgba(214,69,69,.10); color: var(--red-t); }
-.eqs-kpi .eqs-excluded { border-top-color: var(--red); }
-.eqs-t tr.excl td { color: var(--muted); } .eqs-t tr.excl td:first-child { box-shadow: inset 3px 0 0 var(--red); padding-left: 14px; }
-.eqs-sel.eqc-excluded { color: var(--red-t); }
-.card.eq-excl { background: var(--soft); }
-.card.eq-excl > *:not(.eq-excl-note) { opacity: .6; }
-.eq-excl-note { font-size: 12px; font-weight: 600; color: var(--red-t); background: rgba(214,69,69,.08); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
-.seg.eqc input[value="excluded"]:checked + span { background: rgba(214,69,69,.08); color: var(--red-t); border-color: var(--red); }
-.seg.eqc input[value="excluded"]:checked + span::before { background-color: var(--red); border-color: var(--red); }
-
-/* ---------- 장비 이력 (로그 보관함 장비 펼침) · 등록현황 장비 이동 ---------- */
-.eqs-t tr.eqs-go { cursor: pointer; } .eqs-t tr.eqs-go:hover td { background: rgba(25,105,165,.05); }
-.eqs-t tr.eqs-go:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+/* ---------- 장비 이력 (로그 보관함 장비 펼침) ---------- */
 .eq-hist { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; background: var(--card); }
 .eq-hist-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .eq-hist-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
@@ -801,7 +755,15 @@ details > summary:focus-visible { outline: 2px solid var(--blue); outline-offset
 .eq-hist-rep:hover { background: var(--soft); }
 .eq-hist-ev { list-style: none; margin: 0; padding: 0; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .eq-hist-ev li { padding: 4px 0; border-bottom: 1px dashed var(--line); } .eq-hist-ev li:last-child { border-bottom: 0; }
+.arch-eq tr[data-eqrow] { scroll-margin-top: 140px; }
 tr.flash > td { animation: eqflash 1.6s ease-out; }
 @keyframes eqflash { 0%, 40% { background: rgba(25,105,165,.16); } 100% { background: transparent; } }
 @media (max-width: 720px) { .eq-hist-grid { grid-template-columns: 1fr; } }
-.arch-eq tr[data-eqrow] { scroll-margin-top: 140px; }
+
+/* ---------- 펼쳐보기 (MRS 전체 공통): details 제목에 여백·화살표 ---------- */
+details > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px; margin: 0 4px 0 0; border-radius: 6px; cursor: pointer; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .2s; opacity: .75; }
+details[open] > summary::before { transform: rotate(45deg); }
+details > summary:hover { background: var(--soft); }
+details > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }

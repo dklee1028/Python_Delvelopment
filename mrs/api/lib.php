@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '21';
+const SCHEMA_V = '22';
 
 function cfg() {
     static $c = false;
@@ -86,7 +86,7 @@ function schema_sql($driver) {
         email VARCHAR(200), phone VARCHAR(50), receive_reports INT NOT NULL DEFAULT 1, is_primary INT NOT NULL DEFAULT 0, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_equipment (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, vendor VARCHAR(50), model VARCHAR(100), serial VARCHAR(200),
         os_version VARCHAR(100), ha_type VARCHAR(50), disk_info VARCHAR(200), location VARCHAR(200), contract_type VARCHAR(100), memo TEXT, is_active INT NOT NULL DEFAULT 1,
-        disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, equip_class VARCHAR(10) NOT NULL DEFAULT 'maint', created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, equip_class VARCHAR(10) NOT NULL DEFAULT 'maint', maint_off_at VARCHAR(19), maint_off_reason VARCHAR(500), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_log_file (id $pk, customer_id INT NOT NULL, equipment_id INT, collected_at VARCHAR(19), original_name VARCHAR(300),
         stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, sha256 VARCHAR(64), parsed $T, note VARCHAR(500), uploaded_by INT,
         status VARCHAR(20), n_crit INT, n_warn INT, used_report_id INT, used_at VARCHAR(19), kind VARCHAR(10), collected_src VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
@@ -141,8 +141,8 @@ function schema_sql($driver) {
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
-        'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
-        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)',
+        'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ix_mrs_rep_eq_e ON mrs_report_equipment (equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
+        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
     return $t;
@@ -170,15 +170,17 @@ function install_schema($pdo, $driver) {
     // v19 → v20: 로그 수집 일시의 근거 (mrs_log_file.collected_src: putty·date·asup = 파일 내용, input = 엔지니어 입력, 빈칸 = 확인 안 됨),
     //            보고서 점검일의 근거 (mrs_report.inspection_src: log = 로그 수집일자, input = 엔지니어 입력, 빈칸 = 확인 안 됨)
     $add['mrs_log_file']['collected_src'] = 'VARCHAR(10)'; $add['mrs_report']['inspection_src'] = 'VARCHAR(10)';
-    // v20 → v21: 장비 구분 (mrs_equipment.equip_class: maint = 유지보수 대상장비, percall = 퍼콜 대상장비, adhoc = 임의 장비, excluded = 유지보수 대상 제외 — 보고서 생성 불가). 이미 등록된 장비는 기본값으로 유지보수
+    // v20 → v21: 장비 구분 (mrs_equipment.equip_class: maint = 유지보수 대상장비, percall = 퍼콜 대상장비, adhoc = 임의 장비). 이미 등록된 장비는 기본값으로 유지보수
     $add['mrs_equipment']['equip_class'] = "VARCHAR(10) NOT NULL DEFAULT 'maint'";
+    // v21 → v22: 유지보수 중단 (기한 만료·중도 해지): mrs_equipment.maint_off_at(중단 시각), maint_off_reason(사유). 중단된 장비는 새 보고서에 넣을 수 없음
+    $add['mrs_equipment']['maint_off_at'] = 'VARCHAR(19)'; $add['mrs_equipment']['maint_off_reason'] = 'VARCHAR(500)';
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
     foreach ($add as $tb => $cols) {
         if (!has_table($tb)) continue;
         $have = table_columns($tb);
         foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
     }
-    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc','excluded')");
+    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
         foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) {
