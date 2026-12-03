@@ -86,6 +86,8 @@ function me() {
 }
 function need_login() { $u = me(); if (!$u) fail('로그인이 필요합니다.', 401); return $u; }
 function need($p) { $u = need_login(); if (!in_array($p, $u['perms'], true)) fail('권한이 없습니다: ' . (PERMISSIONS[$p] ?? $p), 403); return $u; }
+// 장비 감사 기록: 상세 앞에 [#장비id] 를 붙여 같은 이름 장비와 섞이지 않게 (장비 이력 화면에서 씀)
+function audit_eq($action, $id, $name, $detail = '') { audit($action, $name, '[#' . (int)$id . ']' . ($detail !== '' ? ' ' . $detail : '')); }
 function audit($action, $target = '', $detail = '') {
     $u = me();
     ins('mrs_audit_log', ['at' => now(), 'user_id' => $u['id'] ?? null, 'user_name' => $u ? mb_substr(($u['full_name'] ?: $u['username']), 0, 110) : '-',
@@ -462,6 +464,8 @@ function eq_log_counts($cid) {
 }
 function eq_out($e) {
     $d = []; foreach (['id', 'customer_id', 'name', 'vendor', 'model', 'serial', 'os_version', 'ha_type', 'disk_info', 'location', 'contract_type', 'memo', 'exclude_vols'] as $k) $d[$k] = in_array($k, ['id', 'customer_id'], true) ? (int)$e[$k] : ($e[$k] ?? '');
+    $d['equip_class'] = eq_class($e['equip_class'] ?? ''); $d['equip_class_label'] = EQ_CLASSES[$d['equip_class']];
+    $d['maint_off'] = !empty($e['maint_off_at']); $d['maint_off_at'] = $d['maint_off'] ? substr($e['maint_off_at'], 0, 10) : null; $d['maint_off_reason'] = (string)($e['maint_off_reason'] ?? '');
     $d['is_active'] = (bool)(int)$e['is_active']; $d['disposed'] = !empty($e['disposed_at']); $d['disposed_at'] = $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null; $d['dispose_note'] = $e['dispose_note'] ?? '';
     $st = one("SELECT status, n_crit, n_warn, collected_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL ORDER BY collected_at DESC, id DESC LIMIT 1", [$e['id']]);
     $pa = one("SELECT id, status, created_at FROM mrs_perf_archive WHERE equipment_id=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$e['id']]);
@@ -555,7 +559,7 @@ route('GET', 'customers', function () {
     $in = count($rows) > 150 ? '' : (implode(',', array_map('intval', array_column($rows, 'id'))) ?: '0');
     $cf = function ($col) use ($in) { return $in === '' ? '1=1' : "$col IN ($in)"; };
     $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE {$cf('a.customer_id')} ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
-    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
+    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='percall' THEN 1 ELSE 0 END) pc, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='adhoc' THEN 1 ELSE 0 END) ah, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NOT NULL THEN 1 ELSE 0 END) mo FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
     $st = []; // 사용 중 장비별 최신 로그 기준 현재 상태
     foreach (all("SELECT l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
         JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND l.kind IS NULL AND x.m=l.collected_at") as $l) {
@@ -573,7 +577,7 @@ route('GET', 'customers', function () {
         $s = $st[$c['id']] ?? null; $r = $rp[$c['id']] ?? null;
         return ['id' => (int)$c['id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'linked' => (bool)$c['legacy_customer_id'], 'legacy_customer_id' => $c['legacy_customer_id'],
             'main' => $main, 'subs' => $subs, 'my_role' => $my === 'main' ? 'main' : 'sub', 'my_assigned' => $my, // 내가 정이 아니면 모두 '부'
-            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
+            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'maint_off_count' => (int)($eq[$c['id']]['mo'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
             'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
             'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c)];
@@ -649,21 +653,56 @@ route('DELETE', 'contacts/(\d+)', function ($id) {
     need('customer.edit'); $ct = one("SELECT * FROM mrs_customer_contact WHERE id=?", [$id]); if (!$ct) fail('담당자를 찾을 수 없습니다.', 404);
     q("DELETE FROM mrs_customer_contact WHERE id=?", [$id]); audit('contact.delete', $ct['name']); out(['ok' => true]);
 });
+// 장비 구분: 유지보수 대상장비(기본) / 퍼콜(per-call) 대상장비 / 임의 장비
+const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'percall' => '퍼콜 대상장비', 'adhoc' => '임의 장비'];
+// 유지보수 중단(maint_off_at) 장비는 새 보고서에 넣을 수 없음 (화면에서 고를 수 없고 서버에서도 막음)
+function eq_class($v) { $v = (string)$v; return isset(EQ_CLASSES[$v]) ? $v : 'maint'; }
 function eq_data($in) {
     $d = ['name' => s($in['name'] ?? '', 100)]; foreach (['vendor' => 50, 'model' => 100, 'serial' => 200, 'os_version' => 100, 'ha_type' => 50, 'disk_info' => 200, 'location' => 200, 'contract_type' => 100, 'memo' => 5000, 'exclude_vols' => 500] as $k => $n) $d[$k] = s($in[$k] ?? '', $n);
     if (array_key_exists('mgmt_host', $in)) $d['mgmt_host'] = s($in['mgmt_host'], 200);
+    if (array_key_exists('equip_class', $in)) $d['equip_class'] = eq_class($in['equip_class']);
     $d['is_active'] = b($in['is_active'] ?? true) ? 1 : 0; if ($d['name'] === '') fail('시스템명을 입력하세요.'); return $d;
 }
-route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit('equipment.create', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
-route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit('equipment.update', $d['name']); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+// 장비 이력: 등록 정보, 이 장비가 들어간 보고서, 등록·수정·구분 변경·파기 등 기록 (로그 보관함에서 장비를 펼칠 때)
+route('GET', 'equipment/(\d+)/history', function ($id) {
+    need('customer.view'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    $reps = all("SELECT r.id, r.report_no, r.report_type, r.status, r.inspection_date, r.updated_at FROM mrs_report r JOIN mrs_report_equipment x ON x.report_id=r.id WHERE x.equipment_id=? ORDER BY r.inspection_date DESC, r.id DESC LIMIT 50", [$id]);
+    // 감사 기록은 장비 이름(target, 인덱스)으로 좁힌 뒤, [#id] 가 붙은 기록은 이 장비 것만 남김 (같은 이름의 다른 장비 기록 제외)
+    $tag = '[#' . (int)$id . ']';
+    $acts = array_slice(array_values(array_filter(all("SELECT at, user_name, action, detail FROM mrs_audit_log WHERE target=? AND action LIKE 'equipment.%' ORDER BY id DESC LIMIT 300", [$e['name']]),
+        function ($a) use ($tag) { $d = (string)$a['detail']; return strpos($d, '[#') !== 0 || strpos($d, $tag) === 0; })), 0, 50);
+    $AL = ['equipment.create' => '등록', 'equipment.update' => '정보 수정', 'equipment.class' => '구분 변경', 'equipment.dispose' => '파기', 'equipment.restore' => '복원', 'equipment.delete' => '삭제', 'equipment.serial' => 'S/N 변경', 'equipment.maint_off' => '유지보수 중단', 'equipment.maint_on' => '유지보수 재개'];
+    $lg = one("SELECT COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur, MIN(collected_at) first_at, MAX(collected_at) last_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL", [$id]);
+    $c = eq_class($e['equip_class'] ?? '');
+    out(['id' => (int)$e['id'], 'name' => $e['name'], 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c], 'created_at' => substr((string)$e['created_at'], 0, 10), 'updated_at' => substr((string)$e['updated_at'], 0, 10),
+        'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null,
+        'maint_off' => !empty($e['maint_off_at']), 'maint_off_at' => $e['maint_off_at'] ? substr($e['maint_off_at'], 0, 10) : null, 'maint_off_reason' => (string)($e['maint_off_reason'] ?? ''),
+        'logs' => ['total' => (int)$lg['n'], 'cur' => (int)$lg['cur'], 'first' => $lg['first_at'] ? substr($lg['first_at'], 0, 10) : null, 'last' => $lg['last_at'] ? substr($lg['last_at'], 0, 10) : null],
+        'reports' => array_map(function ($r) { return ['id' => (int)$r['id'], 'no' => $r['report_no'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'status' => $r['status'], 'date' => $r['inspection_date'] ?: substr((string)$r['updated_at'], 0, 10)]; }, $reps),
+        'events' => array_map(function ($a) use ($AL) { return ['at' => substr($a['at'], 0, 16), 'user' => $a['user_name'], 'action' => $AL[$a['action']] ?? $a['action'], 'detail' => trim(preg_replace('/^\[#\d+\]\s*/', '', (string)$a['detail']))]; }, $acts)]);
+});
+// 유지보수 중단 / 재개: 기한 만료·중도 해지 등으로 유지보수 대상이 아니게 된 장비 (사유 필수). 중단 장비는 새 보고서에 넣을 수 없음
+route('POST', 'equipment/(\d+)/maint', function ($id) use ($in) {
+    need('equipment.edit'); $e = one("SELECT id, name, maint_off_at FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    if (b($in['off'] ?? false)) {
+        $why = trim(s($in['reason'] ?? '', 500)); if ($why === '') fail('유지보수 중단 사유를 입력하세요.');
+        upd('mrs_equipment', ['maint_off_at' => now(), 'maint_off_reason' => $why, 'updated_at' => now()], $id); audit_eq('equipment.maint_off', $id, $e['name'], $why);
+    } else {
+        if (!$e['maint_off_at']) fail('이미 유지보수 대상 장비입니다.');
+        upd('mrs_equipment', ['maint_off_at' => null, 'maint_off_reason' => null, 'updated_at' => now()], $id); audit_eq('equipment.maint_on', $id, $e['name'], trim(s($in['reason'] ?? '', 500)));
+    }
+    out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id])));
+});
 route('POST', 'equipment/(\d+)/dispose', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => s($in['note'] ?? '', 500), 'updated_at' => now()], $id);
-    audit('equipment.dispose', $e['name'], s($in['note'] ?? '', 500)); out(['ok' => true]);
+    audit_eq('equipment.dispose', $id, $e['name'], s($in['note'] ?? '', 500)); out(['ok' => true]);
 });
 route('POST', 'equipment/(\d+)/restore', function ($id) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
-    upd('mrs_equipment', ['is_active' => 1, 'disposed_at' => null, 'dispose_note' => '', 'updated_at' => now()], $id); audit('equipment.restore', $e['name']); out(['ok' => true]);
+    upd('mrs_equipment', ['is_active' => 1, 'disposed_at' => null, 'dispose_note' => '', 'updated_at' => now()], $id); audit_eq('equipment.restore', $id, $e['name']); out(['ok' => true]);
 });
 // or_dispose: 로그·보고서 이력이 있으면 지우지 않고 파기로 처리 (보고서 생성·보관함의 [삭제] 버튼)
 route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
@@ -671,13 +710,13 @@ route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
     if (val("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=?", [$id]) || val("SELECT COUNT(*) FROM mrs_report_equipment WHERE equipment_id=?", [$id])
         || val("SELECT COUNT(*) FROM mrs_perf_archive WHERE equipment_id=?", [$id])) {
         if (b($in['or_dispose'] ?? false)) {
-            if (!$e['disposed_at']) { $note = s($in['note'] ?? '', 500); upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => $note, 'updated_at' => now()], $id); audit('equipment.dispose', $e['name'], $note); }
+            if (!$e['disposed_at']) { $note = s($in['note'] ?? '', 500); upd('mrs_equipment', ['is_active' => 0, 'disposed_at' => now(), 'dispose_note' => $note, 'updated_at' => now()], $id); audit_eq('equipment.dispose', $id, $e['name'], $note); }
             out(['ok' => true, 'disposed' => true]);
         }
         fail('로그나 보고서 이력이 있는 장비는 삭제하지 않고 "파기"로 처리합니다. 파기하면 현황에서는 빠지고, "파기장비 포함"을 켜면 로그와 함께 다시 볼 수 있습니다.');
     }
     q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); // 이 장비 전용 무시 규칙도 함께 (전체 규칙은 그대로)
-    q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit('equipment.delete', $e['name']); out(['ok' => true, 'deleted' => true]);
+    q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit_eq('equipment.delete', $id, $e['name']); out(['ok' => true, 'deleted' => true]);
 });
 
 /* ===== 로그 (드래그&드롭 업로드 · 장비별/시점별 보관) ===== */
@@ -765,7 +804,11 @@ route('GET', 'customers/(\d+)/logs', function ($cid) {
     if (g('state') === 'cur') $sql .= ' AND l.used_report_id IS NULL'; elseif (g('state') === 'past') $sql .= ' AND l.used_report_id IS NOT NULL';
     $sql .= log_period_where($p);
     $names = eq_names($cid);
-    $rows = all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT 500", $p); $used = log_used_in(array_column($rows, 'id'));
+    // per_eq=N: 장비마다 최근 N건씩 한 번에 (보고서 생성 3단계의 '지난 점검 로그'를 장비 수만큼 따로 부르지 않게)
+    $per = max(0, min(200, (int)g('per_eq', 0)));
+    $rows = all("$sql ORDER BY l.collected_at DESC, l.id DESC LIMIT " . ($per ? 5000 : 500), $p);
+    if ($per) { $cnt = []; $rows = array_values(array_filter($rows, function ($l) use (&$cnt, $per) { $k = (int)$l['equipment_id']; $cnt[$k] = ($cnt[$k] ?? 0) + 1; return $cnt[$k] <= $per; })); }
+    $used = log_used_in(array_column($rows, 'id'));
     out(array_map(function ($l) use ($names, $used) { return log_out($l, $names) + ['used_in' => $used[(int)$l['id']] ?? []]; }, $rows));
 });
 /* 전체 고객의 최근 로그 (대시보드 '보관 로그' 카드) */
@@ -832,7 +875,7 @@ route('POST', 'logs/(\d+)/move', function ($id) use ($in) {
 route('POST', 'equipment/(\d+)/serial', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     $ser = trim(s($in['serial'] ?? '', 200)); if ($ser === '') fail('시리얼을 입력하세요.');
-    upd('mrs_equipment', ['serial' => $ser, 'updated_at' => now()], $id); audit('equipment.serial', $e['name'], ($e['serial'] ?: '(없음)') . ' → ' . $ser);
+    upd('mrs_equipment', ['serial' => $ser, 'updated_at' => now()], $id); audit_eq('equipment.serial', $e['id'], $e['name'], ($e['serial'] ?: '(없음)') . ' → ' . $ser);
     out(['ok' => true, 'serial' => $ser]);
 });
 route('GET', 'logs/(\d+)/download', function ($id) { need('customer.view'); $l = log_get($id); if ($l['stored_path'] === '') fail('보관 기간(지난 점검 1년)이 지났거나 계약 종료로 원본 파일을 정리한 로그입니다. 분석 결과만 남아 있습니다.', 410); send_file(data_dir() . '/' . $l['stored_path'], $l['original_name']); });
@@ -1284,6 +1327,9 @@ function report_apply($rid, $in, $isNew) {
     $cust = one("SELECT * FROM mrs_customer WHERE id=?", [(int)($in['customer_id'] ?? 0)]); if (!$cust) fail('고객을 찾을 수 없습니다.', 404);
     $ok = all('SELECT id FROM mrs_equipment WHERE customer_id=? AND id IN (' . implode(',', $eids) . ')', [$cust['id']]);
     if (count($ok) !== count($eids)) fail('선택한 장비가 고객 소속이 아닙니다.');
+    $had = $rid ? array_map('intval', array_column(report_eq_links($rid), 'id')) : []; // 이미 이 보고서에 들어 있던 장비는 다시 만들기 허용
+    $exc = all("SELECT name FROM mrs_equipment WHERE maint_off_at IS NOT NULL AND id IN (" . implode(',', array_diff($eids, $had) ?: [0]) . ")");
+    if ($exc) fail('유지보수가 중단된 장비는 보고서를 만들 수 없습니다: ' . implode(', ', array_column($exc, 'name')) . ' (유지보수를 재개하거나 선택에서 빼세요)');
     $lids = array_values(array_unique(array_map('intval', (array)($in['log_ids'] ?? []))));
     $lids = $lids ? array_map('intval', array_column(all('SELECT id FROM mrs_log_file WHERE customer_id=? AND kind IS NULL AND id IN (' . implode(',', $lids) . ')', [$cust['id']]), 'id')) : [];
     $tid = (int)($in['template_id'] ?? 0) ?: null;
@@ -1539,6 +1585,45 @@ route('POST', 'settings/test-mail', function () use ($in) {
     need('settings.manage'); $to = trim((string)($in['to'] ?? '')); if (!filter_var($to, FILTER_VALIDATE_EMAIL)) fail('받는 주소를 확인하세요.');
     try { $how = ['m365' => 'Microsoft 365', 'php' => '호스팅 서버 메일'][conf('mail_method')] ?? 'SMTP'; mail_send([$to], [], "[MRS] 메일 설정 확인 ($how)", "MRS 메일 설정($how)이 정상입니다.", "<p>MRS 메일 설정(<b>$how</b>)이 정상입니다.</p>", []); } catch (Throwable $e) { fail('발송 실패: ' . $e->getMessage(), 502); }
     out(['ok' => true]);
+});
+/* 단계별 발송 테스트: 무엇을 붙이면 안 가는지 서버에서 직접 확인합니다. 각 메일 제목에 [n/5] 번호를 붙여, 받은 편지함에서 몇 번이 왔는지 보면 됩니다 */
+route('POST', 'settings/test-mail-steps', function () use ($in) {
+    $me = need('settings.manage'); $to = trim((string)($in['to'] ?? '')); if (!filter_var($to, FILTER_VALIDATE_EMAIL)) fail('받는 주소를 확인하세요.');
+    @set_time_limit(600);
+    $method = conf('mail_method') ?: 'smtp'; $how = ['m365' => 'Microsoft 365', 'php' => '호스팅 서버 메일'][$method] ?? 'SMTP';
+    $company = conf('company_name'); $stamp = date('H:i:s');
+    $pdf = data_dir() . '/mail_test_' . bin2hex(random_bytes(4)) . '.pdf';
+    file_put_contents($pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+    $rf = one("SELECT f.filename, f.stored_path, f.size_bytes FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE f.file_format='pdf' ORDER BY f.id DESC LIMIT 1");
+    $real = $rf && is_file(data_dir() . '/' . $rf['stored_path']) ? [$rf['filename'], data_dir() . '/' . $rf['stored_path']] : null;
+    $html = function ($t) use ($company) { return "<div style=\"font-family:'Malgun Gothic',sans-serif;font-size:14px\"><div style='background:#0B2E4F;color:#fff;padding:16px 20px;font-size:18px;font-weight:700'>MRS 발송 테스트</div><div style='padding:20px'>" . nl2br(htmlspecialchars($t, ENT_QUOTES, 'UTF-8')) . "</div><div style='padding:12px 20px;color:#6b7785;font-size:12px'>" . htmlspecialchars($company, ENT_QUOTES, 'UTF-8') . '</div></div>'; };
+    $steps = [
+        [1, '단문 (글자만, 첨부·회신주소 없음)', 'short'],
+        [2, '보고서와 같은 형식 (HTML·회신주소), 첨부 없음', 'report'],
+        [3, '보고서와 같은 형식 + 작은 PDF 첨부 (1KB)', 'small'],
+        [4, '보고서와 같은 형식 + 실제 보고서 PDF 첨부' . ($real ? ' (' . round($rf['size_bytes'] / 1024) . 'KB)' : ''), 'real'],
+        [5, '3번과 같고 줄바꿈만 PMS 방식(\\r\\n)', 'crlf'],
+    ];
+    $res = [];
+    foreach ($steps as [$n, $label, $kind]) {
+        $r = ['no' => $n, 'label' => $label, 'ok' => false, 'error' => '', 'skipped' => false];
+        if ($kind === 'real' && !$real) { $r['skipped'] = true; $r['error'] = '완료된 보고서 PDF가 없어 건너뜀'; $res[] = $r; continue; }
+        if ($kind === 'crlf' && $method !== 'php') { $r['skipped'] = true; $r['error'] = '호스팅 서버 메일 방식일 때만 해당'; $res[] = $r; continue; }
+        $subject = "[MRS 발송테스트 $n/5] $label ($stamp)";
+        $text = "MRS 단계별 발송 테스트 $n/5\n$label\n발송 방식: $how\n보낸 시각: " . date('Y-m-d H:i:s');
+        mail_reply_to($kind === 'short' ? '' : ($me['email'] ?? ''));
+        mail_php_nl($kind === 'crlf' ? "\r\n" : '');
+        $att = $kind === 'small' || $kind === 'crlf' ? [['MRS_발송테스트.pdf', $pdf]] : ($kind === 'real' ? [$real] : []);
+        $t0 = microtime(true);
+        try { mail_send([$to], [], $subject, $text, $kind === 'short' ? nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) : $html($text), $att); $r['ok'] = true; }
+        catch (Throwable $e) { $r['error'] = $e->getMessage(); }
+        $r['sec'] = round(microtime(true) - $t0, 1);
+        $res[] = $r;
+    }
+    mail_php_nl(''); mail_reply_to('');
+    @unlink($pdf);
+    audit('settings.mail_steps', $to, $how . ': ' . implode(' ', array_map(function ($r) { return $r['no'] . ($r['skipped'] ? '-' : ($r['ok'] ? 'O' : 'X')); }, $res)));
+    out(['method' => $how, 'to' => $to, 'steps' => $res]);
 });
 route('GET', 'health', function () use ($https, $base, $sdir) {
     // 로그인 문제 진단용 (비밀 정보 없음)
