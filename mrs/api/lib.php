@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '22';
+const SCHEMA_V = '23';
 
 function cfg() {
     static $c = false;
@@ -81,9 +81,9 @@ function schema_sql($driver) {
         title VARCHAR(50), password_hash VARCHAR(255) NOT NULL, role VARCHAR(20) NOT NULL DEFAULT 'engineer', permissions TEXT, is_active INT NOT NULL DEFAULT 1,
         leader_id INT, dept_id INT, pw_due_at VARCHAR(19), sign_file VARCHAR(120), must_change_pw INT NOT NULL DEFAULT 0, fail_count INT NOT NULL DEFAULT 0, locked_until VARCHAR(19), last_login_at VARCHAR(19), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer (id $pk, legacy_customer_id VARCHAR(64), name VARCHAR(200) NOT NULL, address VARCHAR(500), site VARCHAR(200),
-        memo TEXT, created_at VARCHAR(19), updated_at VARCHAR(19), ai_off INT NOT NULL DEFAULT 0, inspect_cycle INT NOT NULL DEFAULT 0, contract_ended_at VARCHAR(19), contract_end_note VARCHAR(500), raw_purged_at VARCHAR(19))$end";
+        memo TEXT, created_at VARCHAR(19), updated_at VARCHAR(19), ai_off INT NOT NULL DEFAULT 0, inspect_cycle INT NOT NULL DEFAULT 0, contract_ended_at VARCHAR(19), contract_end_note VARCHAR(500), raw_purged_at VARCHAR(19), report_mode VARCHAR(10) NOT NULL DEFAULT 'mail', sign_types VARCHAR(200))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_contact (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, department VARCHAR(100), position VARCHAR(100),
-        email VARCHAR(200), phone VARCHAR(50), receive_reports INT NOT NULL DEFAULT 1, is_primary INT NOT NULL DEFAULT 0, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+        email VARCHAR(200), phone VARCHAR(50), receive_reports INT NOT NULL DEFAULT 1, is_primary INT NOT NULL DEFAULT 0, sign_role VARCHAR(10), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_equipment (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, vendor VARCHAR(50), model VARCHAR(100), serial VARCHAR(200),
         os_version VARCHAR(100), ha_type VARCHAR(50), disk_info VARCHAR(200), location VARCHAR(200), contract_type VARCHAR(100), memo TEXT, is_active INT NOT NULL DEFAULT 1,
         disposed_at VARCHAR(19), dispose_note VARCHAR(500), exclude_vols VARCHAR(500), mgmt_host VARCHAR(200), access_info TEXT, equip_class VARCHAR(10) NOT NULL DEFAULT 'maint', maint_off_at VARCHAR(19), maint_off_reason VARCHAR(500), created_at VARCHAR(19), updated_at VARCHAR(19))$end";
@@ -102,7 +102,7 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report (id $pk, report_no VARCHAR(40) NOT NULL UNIQUE, customer_id INT NOT NULL, report_type VARCHAR(30), work_subtype VARCHAR(30),
         template_id INT, title VARCHAR(300), variant VARCHAR(10), status VARCHAR(20) NOT NULL DEFAULT 'draft', inspection_date VARCHAR(20), inspection_src VARCHAR(10), service_codes TEXT,
         analysis $T, plan $T, ai_advice TEXT, ai_model VARCHAR(60), ai_generated_at VARCHAR(19), diagnosis TEXT, diagnosis_reviewed INT NOT NULL DEFAULT 0,
-        visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), form_id INT, ai_chat TEXT, form_extra TEXT, created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
+        visual_inspection TEXT, final_comment TEXT, overall_status VARCHAR(20), engineer_id INT, include_perf INT NOT NULL DEFAULT 1, revision INT NOT NULL DEFAULT 0, revision_note TEXT, approved_by INT, approved_at VARCHAR(19), approval_reminded_at VARCHAR(19), form_id INT, ai_chat TEXT, form_extra TEXT, sign_required INT NOT NULL DEFAULT 0, sign_status VARCHAR(10), signed_at VARCHAR(19), signed_name VARCHAR(100), sign_method VARCHAR(10), created_by INT, completed_at VARCHAR(19), sent_at VARCHAR(19),
         created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_equipment (id $pk, report_id INT NOT NULL, equipment_id INT NOT NULL, seq INT NOT NULL DEFAULT 1)$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end";
@@ -136,13 +136,18 @@ function schema_sql($driver) {
     // 고객별 양식 선택 기록 (가장 최근 줄이 지금 적용 중, form_id 가 비면 표준 양식으로 되돌림)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_form (id $pk, customer_id INT NOT NULL, report_type VARCHAR(30) NOT NULL DEFAULT '', form_id INT, note VARCHAR(300), selected_by INT, selected_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_revision (id $pk, report_id INT NOT NULL, revision INT NOT NULL, reason TEXT, files TEXT, created_by INT, created_at VARCHAR(19))$end"; // 정정 전 판(파일) 기록
+    // 고객 서명 요청 (v23): 서명 링크는 1회용 토큰(해시만 저장)·유효기간. method = web(메일 링크)·onsite(현장 기기)·paper(종이 서명 스캔)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_sign_request (id $pk, report_id INT NOT NULL, revision INT NOT NULL DEFAULT 0, token_hash VARCHAR(64), method VARCHAR(10) NOT NULL DEFAULT 'web', status VARCHAR(10) NOT NULL DEFAULT 'open',
+        signer_name VARCHAR(100), signer_email VARCHAR(200), signer_contact_id INT, expires_at VARCHAR(19), doc_file_id INT, doc_sha256 VARCHAR(64), created_by INT, created_at VARCHAR(19), opened_at VARCHAR(19),
+        signed_at VARCHAR(19), signed_name VARCHAR(100), signed_title VARCHAR(100), sign_ip VARCHAR(45), sign_ua VARCHAR(300), sign_image VARCHAR(200), signed_file_id INT, signed_sha256 VARCHAR(64), note VARCHAR(500),
+        revoked_at VARCHAR(19), revoke_reason VARCHAR(200), mail_status VARCHAR(20), mail_error TEXT)$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
         'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ix_mrs_rep_eq_e ON mrs_report_equipment (equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
-        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)',
+        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
     return $t;
@@ -174,6 +179,11 @@ function install_schema($pdo, $driver) {
     $add['mrs_equipment']['equip_class'] = "VARCHAR(10) NOT NULL DEFAULT 'maint'";
     // v21 → v22: 유지보수 중단 (기한 만료·중도 해지): mrs_equipment.maint_off_at(중단 시각), maint_off_reason(사유). 중단된 장비는 새 보고서에 넣을 수 없음
     $add['mrs_equipment']['maint_off_at'] = 'VARCHAR(19)'; $add['mrs_equipment']['maint_off_reason'] = 'VARCHAR(500)';
+    // v22 → v23: 고객 서명 확인 — 고객 보고 방식(mrs_customer.report_mode: mail = 바로 메일, sign = 서명 확인 필요, sign_types = 서명 받을 보고서 종류 JSON, 비면 모든 종류),
+    //            담당자 역할(mrs_customer_contact.sign_role: ops = 운영담당자·서명, maint = 유지보수 담당자·최종 보고 수신), 보고서 서명 상태(mrs_report.sign_required, sign_status: wait/done, signed_at, signed_name, sign_method)
+    $add['mrs_customer']['report_mode'] = "VARCHAR(10) NOT NULL DEFAULT 'mail'"; $add['mrs_customer']['sign_types'] = 'VARCHAR(200)';
+    $add['mrs_customer_contact'] = ['sign_role' => 'VARCHAR(10)'];
+    foreach (['sign_required' => 'INT NOT NULL DEFAULT 0', 'sign_status' => 'VARCHAR(10)', 'signed_at' => 'VARCHAR(19)', 'signed_name' => 'VARCHAR(100)', 'sign_method' => 'VARCHAR(10)'] as $c => $ty) $add['mrs_report'][$c] = $ty;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
     foreach ($add as $tb => $cols) {
         if (!has_table($tb)) continue;
@@ -267,6 +277,8 @@ const SETTING_FIELDS = [
     'ai_speed' => ['AI 응답 속도', 'select', false, 'fast'],
     'ai_time_limit' => ['AI 진단 조언 제한 시간(초)', 'number', false, '20'],
     'legacy_table' => ['기존 고객 테이블', 'text', false, 'pms_customers'],
+    'site_url' => ['MRS 접속 주소 (서명 링크용)', 'text', false, ''],
+    'sign_days' => ['서명 링크 유효 기간(일)', 'number', false, '7'],
 ];
 const SETTING_OPTIONS = [
     'ai_speed' => ['fast' => '빠른 모드 (같은 모델·출력 최대 2.5배 빠름·토큰 단가 2배)', 'standard' => '표준 속도'],
