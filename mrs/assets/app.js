@@ -1404,19 +1404,110 @@ function periodQs(id, qs = new URLSearchParams()) {
 }
 async function pageReports(v) {
   const C = S.catalog;
-  v.innerHTML = `<div class="card"><div class="row filters"><input type="search" id="q" placeholder="제목·번호·고객 검색" style="max-width:280px">
-    <select id="fs" style="max-width:150px"><option value="">전체 상태</option>${Object.entries(C.status).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
-    <select id="ft" style="max-width:170px"><option value="">전체 종류</option>${Object.entries(C.report_types).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
-    <select id="fsc" style="max-width:140px"><option value="all">전체 보고서</option>${["admin", "manager"].includes(S.me.role) || can("user.manage") ? '<option value="team">우리 부서</option>' : ""}<option value="mine">내 보고서</option></select>
-    <select id="fen" style="max-width:160px"><option value="">모든 담당자</option>${(C.engineers || []).map((u) => `<option value="${u.id}" ${String(u.id) === String(S.repEngineer || "") ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
+  // F = 화면 안에서 좁히는 조건(고객·사이트·장비)과 묶는 기준. 다른 화면에서 S.repF 를 넣고 오면 그 조건으로 열립니다 (장비 화면의 [이 장비 보고서 보기])
+  const F = S.repF = Object.assign({ g: "eq", cid: "", site: "", eq: "", open: {}, sel: null, seq: "" }, S.repF || {});
+  const GROUPS = [["eq", "장비별"], ["ym", "시점별"], ["cust", "고객별"], ["flat", "묶지 않음"]];
+  v.innerHTML = `<div class="card"><div class="row filters"><input type="search" id="q" placeholder="제목·번호·고객 검색" style="max-width:240px">
+    <select id="fc" style="max-width:190px" aria-label="고객"></select><select id="fsi" style="max-width:170px" aria-label="사이트"></select><select id="feq" style="max-width:190px" aria-label="장비"></select>
     ${periodHtml("rep")}
-    ${can("report.create") ? '<a class="btn primary right" href="#/new">＋ 점검 시작</a>' : ""}</div><div class="row" id="rsel-bar" style="gap:8px;margin-top:6px"></div>
-    <div class="small muted" style="margin-top:6px">지금까지 만든 보고서가 모두 보입니다 (완료·발송 완료·서명 완료·정정본 포함). 많으면 기간이나 상태로 좁혀 보세요.</div><div id="rl" style="margin-top:10px"></div></div>`;
+    <select id="ft" style="max-width:160px"><option value="">전체 종류</option>${Object.entries(C.report_types).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+    <select id="fs" style="max-width:140px"><option value="">전체 상태</option>${Object.entries(C.status).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+    <select id="fsc" style="max-width:140px"><option value="all">전체 보고서</option>${["admin", "manager"].includes(S.me.role) || can("user.manage") ? '<option value="team">우리 부서</option>' : ""}<option value="mine">내 보고서</option></select>
+    <select id="fen" style="max-width:150px"><option value="">모든 담당자</option>${(C.engineers || []).map((u) => `<option value="${u.id}" ${String(u.id) === String(S.repEngineer || "") ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
+    ${can("report.create") ? '<a class="btn primary right" href="#/new">＋ 점검 시작</a>' : ""}</div>
+    <div class="row" style="gap:10px;margin-top:10px;flex-wrap:wrap"><span class="small muted">묶어 보기</span><div class="seg rg-seg" role="group" aria-label="묶는 기준">${GROUPS.map(([k, l]) => `<button type="button" data-rg="${k}" class="${F.g === k ? "on" : ""}" aria-pressed="${F.g === k}">${l}</button>`).join("")}</div>
+      <span class="small muted" id="rg-count"></span><button class="btn sm ghost" id="rg-reset" hidden>조건 지우기</button><span class="grow"></span><button class="btn sm ghost" id="rg-openall">모두 펼치기</button><button class="btn sm ghost" id="rg-closeall">모두 접기</button></div>
+    <div class="row" id="rsel-bar" style="gap:8px;margin-top:6px"></div>
+    <div class="small muted" style="margin-top:6px">지금까지 만든 보고서가 모두 보입니다 (완료·발송 완료·서명 완료·정정본 포함). 보고서 줄을 누르면 오른쪽에서 미리 보고, [이전] [다음]으로 같은 묶음의 보고서를 이어서 봅니다.</div>
+    <div class="rg-split" style="margin-top:10px"><div id="rl"></div><aside id="rpv" class="rg-pv" hidden aria-label="보고서 미리 보기"></aside></div></div>`;
+  let ALL = [], SEQ = {}, BY = {};
+  const dOf = (r) => r.inspection_date || r.created_date || "";
+  const siteOf = (r, e) => (e && e.site) || r.customer_site || "사이트 미지정";
+  const eqsOf = (r) => (r.equipments || []).filter((e) => (!F.eq || String(e.id) === F.eq) && (!F.site || siteOf(r, e) === F.site));
+  const shown = () => ALL.filter((r) => (!F.cid || String(r.customer_id) === F.cid) && (!(F.site || F.eq) || eqsOf(r).length));
+  const lastOf = (rs) => rs.reduce((m, r) => dOf(r) > m ? dOf(r) : m, "");
+  const meta = (rs) => `<span class="rg-meta">보고서 <b>${rs.length}</b>건${lastOf(rs) ? ` · 마지막 ${esc(lastOf(rs))}` : ""}</span>`;
+  const leaf = (r, seq) => `<div class="rg-leaf${F.sel === r.id && F.seq === seq ? " on" : ""}" role="button" tabindex="0" data-pv="${r.id}" data-seq="${esc(seq)}">
+    <b class="rg-d">${esc(dOf(r) || "날짜 없음")}</b><span class="rg-t">${esc(r.report_type_label)}${r.work_subtype_label ? ` · ${esc(r.work_subtype_label)}` : ""}</span><span class="mono small muted">${esc(r.report_no)}</span>
+    <span class="rg-ti small">${esc(r.title)}</span>${r.equipment_count > 1 ? `<span class="chip gray" title="${esc((r.equipments || []).map((e) => e.name).join(", "))}">장비 ${r.equipment_count}대</span>` : ""}
+    ${chip(r.overall_status || "normal")}${chip(r.status, r.status_label)}<span class="small muted rg-en">${esc(r.engineer_name || "")}</span></div>`;
+  // 묶음 한 단계: key 는 펼침 기억과 [이전/다음] 순서에 씁니다
+  const grp = (key, icon, name, rs, body, openDefault) => `<details class="rg" data-gk="${esc(key)}" ${(key in F.open ? F.open[key] : openDefault) ? "open" : ""}><summary><span class="rg-name">${icon} ${esc(name)}</span>${meta(rs)}</summary><div class="rg-body">${body}</div></details>`;
+  const leaves = (key, rs) => { const s = [...rs].sort((a, b) => dOf(b).localeCompare(dOf(a)) || b.id - a.id); SEQ[key] = s.map((r) => r.id); return s.map((r) => leaf(r, key)).join(""); };
+  const uniq = (rs) => [...new Map(rs.map((r) => [r.id, r])).values()];
+  const tree = (rows) => {
+    SEQ = {}; const few = rows.length <= 30 || !!F.eq;
+    if (F.g === "ym") { const Y = {}; rows.forEach((r) => { const d = dOf(r), y = d ? d.slice(0, 4) : "?", m = d ? d.slice(0, 7) : "?"; ((Y[y] = Y[y] || {})[m] = Y[y][m] || []).push(r); });
+      return Object.keys(Y).sort().reverse().map((y, yi) => grp("y|" + y, "🗓", y === "?" ? "날짜 없음" : y + "년", Object.values(Y[y]).flat(), Object.keys(Y[y]).sort().reverse().map((m, mi) => grp("m|" + m, "", m === "?" ? "날짜 없음" : `${m.slice(0, 4)}년 ${+m.slice(5)}월`, Y[y][m], leaves("m|" + m, Y[y][m]), few || (yi === 0 && mi === 0))).join(""), yi === 0 || few)).join(""); }
+    const Cs = {}; rows.forEach((r) => (Cs[r.customer_id] = Cs[r.customer_id] || { name: r.customer_name, rs: [] }).rs.push(r));
+    const cl = Object.entries(Cs).sort((a, b) => a[1].name.localeCompare(b[1].name, "ko"));
+    if (F.g === "cust") return cl.map(([cid, c]) => grp("c|" + cid, "🏢", c.name, c.rs, leaves("c|" + cid, c.rs), few || cl.length === 1)).join("");
+    return cl.map(([cid, c]) => { const Ss = {}; // 고객 > 사이트 > 장비
+      c.rs.forEach((r) => { const es = eqsOf(r); (es.length ? es : [null]).forEach((e) => { const s = siteOf(r, e), k = e ? e.id : 0; const E = ((Ss[s] = Ss[s] || {})[k] = Ss[s][k] || { e, rs: [] }); E.rs.push(r); }); });
+      const sl = Object.keys(Ss).sort((a, b) => a.localeCompare(b, "ko"));
+      return grp("c|" + cid, "🏢", c.name, c.rs, sl.map((s) => { const el = Object.values(Ss[s]).sort((a, b) => (a.e ? a.e.name : "").localeCompare(b.e ? b.e.name : "", "ko"));
+        return grp(`s|${cid}|${s}`, "📍", s, uniq(el.flatMap((x) => x.rs)), el.map((x) => { const k = `e|${cid}|${x.e ? x.e.id : 0}`; return grp(k, "🖥", x.e ? x.e.name + (x.e.model ? ` (${x.e.model})` : "") : "장비 없음", x.rs, leaves(k, x.rs), few); }).join(""), true); }).join(""), cl.length <= 3 || few); }).join("");
+  };
+  const opts = (el, first, list, val) => { el.innerHTML = `<option value="">${first}</option>` + list.map(([k, l]) => `<option value="${esc(k)}" ${String(k) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join(""); };
+  const draw = () => {
+    BY = Object.fromEntries(ALL.map((r) => [r.id, r]));
+    // 고르는 칸: 고객 → 그 고객의 사이트 → 그 사이트의 장비 순으로 좁혀집니다
+    const cs = [...new Map(ALL.map((r) => [r.customer_id, r.customer_name])).entries()].sort((a, b) => a[1].localeCompare(b[1], "ko"));
+    const inC = ALL.filter((r) => !F.cid || String(r.customer_id) === F.cid), sites = new Set(), eqs = new Map();
+    inC.forEach((r) => (r.equipments || []).forEach((e) => { const s = siteOf(r, e); sites.add(s); if (!F.site || s === F.site) eqs.set(e.id, (F.cid ? "" : r.customer_name + " · ") + e.name); }));
+    if (F.site && !sites.has(F.site)) F.site = ""; if (F.eq && !eqs.has(+F.eq)) F.eq = "";
+    opts($("#fc"), "전체 고객", cs, F.cid); opts($("#fsi"), "전체 사이트", [...sites].sort((a, b) => a.localeCompare(b, "ko")).map((s) => [s, s]), F.site);
+    opts($("#feq"), "전체 장비", [...eqs.entries()].sort((a, b) => a[1].localeCompare(b[1], "ko")), F.eq);
+    const rows = shown(); $("#rg-count").innerHTML = `보고서 <b>${rows.length}</b>건${rows.length !== ALL.length ? ` <span class="muted">(전체 ${ALL.length}건 중)</span>` : ""}`;
+    $("#rg-reset").hidden = !(F.cid || F.site || F.eq); $("#rg-openall").hidden = $("#rg-closeall").hidden = F.g === "flat";
+    $$("[data-rg]", v).forEach((b) => { b.classList.toggle("on", b.dataset.rg === F.g); b.setAttribute("aria-pressed", b.dataset.rg === F.g); });
+    const rl = $("#rl");
+    if (F.g === "flat") { $("#rsel-bar").innerHTML = ""; rl.innerHTML = reportTable(rows); bindReportRows(rl, rows, load); pvClose(); return; }
+    $("#rsel-bar").innerHTML = "";
+    rl.innerHTML = rows.length ? `<div class="rg-tree">${tree(rows)}</div>` : reportTable([]);
+    $$("details.rg", rl).forEach((d) => d.addEventListener("toggle", () => { F.open[d.dataset.gk] = d.open; }));
+    $$("[data-pv]", rl).forEach((x) => { const go = () => pv(+x.dataset.pv, x.dataset.seq); x.onclick = go; x.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
+    if (F.sel && BY[F.sel] && SEQ[F.seq] && SEQ[F.seq].includes(F.sel)) pv(F.sel, F.seq, true); else pvClose();
+  };
+  const pvClose = () => { const back = F.sel && matchMedia("(max-width: 900px)").matches ? $(`.rg-leaf[data-pv="${F.sel}"]`, v) : null; setTimeout(() => back && back.scrollIntoView({ block: "center" }), 0); F.sel = null; const a = $("#rpv"); if (a) { a.hidden = true; a.innerHTML = ""; } $(".rg-split", v).classList.remove("has-pv"); $$(".rg-leaf.on", v).forEach((x) => x.classList.remove("on")); };
+  // 미리 보기: 같은 묶음(같은 장비·같은 달·같은 고객) 안에서 [이전] [다음]
+  const pv = async (id, seq, keep) => {
+    const a = $("#rpv"), ids = SEQ[seq] || [id], i = ids.indexOf(id), r = BY[id]; if (!r) return pvClose();
+    const wasOpen = !a.hidden; F.sel = id; F.seq = seq; a.hidden = false; $(".rg-split", v).classList.add("has-pv");
+    if (!wasOpen && !keep && matchMedia("(max-width: 900px)").matches) a.scrollIntoView({ block: "start" });
+    $$(".rg-leaf", v).forEach((x) => x.classList.toggle("on", +x.dataset.pv === id && x.dataset.seq === seq));
+    const gname = (() => { const d = $(`details.rg[data-gk="${CSS.escape(seq)}"] > summary .rg-name`, v); return d ? d.textContent.trim() : ""; })();
+    const head = `<div class="rg-pv-nav"><button class="btn sm" id="pv-prev" ${i < ids.length - 1 ? "" : "disabled"} title="같은 묶음의 더 예전 보고서">◀ 이전</button><span class="small grow" style="text-align:center"><b>${esc(gname)}</b><br><span class="muted">${ids.length - i} / ${ids.length} (시점 순)</span></span><button class="btn sm" id="pv-next" ${i > 0 ? "" : "disabled"} title="같은 묶음의 더 최근 보고서">다음 ▶</button><button class="btn sm ghost" id="pv-x" aria-label="미리 보기 닫기">✕</button></div>
+      <div class="rg-pv-h"><div><b>${esc(r.title)}</b><div class="small muted mono">${esc(r.report_no)}</div></div><div class="row" style="gap:4px;flex-wrap:wrap">${chip(r.overall_status || "normal")}${chip(r.status, r.status_label)}</div></div>
+      <div class="small muted">${esc(r.customer_name)} · 점검일 ${esc(dOf(r) || "-")} · 담당 ${esc(r.engineer_name || "-")}</div>`;
+    const bindNav = () => { $("#pv-x").onclick = pvClose; $("#pv-prev").onclick = () => pv(ids[i + 1], seq); $("#pv-next").onclick = () => pv(ids[i - 1], seq); };
+    if (!keep || !a.innerHTML) { a.innerHTML = head + '<div class="small muted" style="margin-top:12px">불러오는 중…</div>'; bindNav(); }
+    let R; try { R = await api("reports/" + id); } catch (e) { a.innerHTML = head + `<div class="small" style="color:var(--red-t);margin-top:12px">${esc(e.message)}</div>`; return bindNav(); }
+    if (F.sel !== id) return; // 그 사이 다른 보고서를 눌렀음
+    const docs = (R.files || []).filter((f) => !["sheet", "scan"].includes(f.kind)), pdf = docs.filter((f) => f.format === "pdf").pop();
+    a.innerHTML = head + `<div class="row" style="gap:6px;flex-wrap:wrap;margin:10px 0"><a class="btn sm primary" href="#/report/${id}">점검 건 열기</a>
+      ${docs.map((f) => `<a class="btn sm" href="${apiUrl(`reports/${id}/files/${f.id}`)}" title="${esc(f.filename)}">⬇ ${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "엑셀" : f.format.toUpperCase()}</a>`).join("")}
+      ${pdf ? `<a class="btn sm" target="_blank" rel="noopener" href="${apiUrl(`reports/${id}/files/${pdf.id}`)}&view=1">PDF 새 창에서 보기</a>` : ""}
+      ${can("report.delete") && (!R.locked || S.me.role === "admin") ? '<button class="btn sm ghost danger right" id="pv-del">삭제</button>' : ""}</div>
+      <div class="rg-pv-eq small">${(R.equipments || []).map((e) => `<span class="chip gray">#${e.seq} ${esc(e.name)}${e.model ? ` · ${esc(e.model)}` : ""}</span>`).join(" ")}</div>
+      ${pdf ? `<iframe class="rg-pv-doc" title="${esc(r.report_no)} PDF" src="${apiUrl(`reports/${id}/files/${pdf.id}`)}&view=1"></iframe>` : '<div class="hint-box" style="margin-top:10px">' + I.info + "<span>아직 생성한 문서(PDF)가 없습니다. 아래는 지금까지 적은 내용입니다.</span></div>"}
+      <details class="rg-pv-sum" ${pdf ? "" : "open"}><summary>진단 의견 · 최종 Comment</summary>
+        <div class="dx-ed rg-pv-diag">${dxHtml(R.diagnosis) || '<span class="muted">진단 의견이 아직 없습니다.</span>'}</div>
+        ${R.final_comment ? `<div class="small" style="margin-top:8px"><b>엔지니어 최종 Comment</b><div style="white-space:pre-wrap">${esc(R.final_comment)}</div></div>` : ""}</details>`;
+    bindNav();
+    $("#pv-del") && ($("#pv-del").onclick = () => delReports([r], async () => { F.sel = null; await load(); }));
+    if (!keep && matchMedia("(max-width: 900px)").matches) a.scrollIntoView({ block: "start" });
+  };
   const load = async () => {
     const qs = periodQs("rep", new URLSearchParams({ q: $("#q").value, status: $("#fs").value, report_type: $("#ft").value, scope: $("#fsc").value, engineer_id: $("#fen").value }));
-    const rows = await api("reports?" + qs); $("#rl").innerHTML = reportTable(rows); bindReportRows($("#rl"), rows, load);
+    ALL = await api("reports?" + qs); draw();
   };
   let t; $("#q").oninput = () => { clearTimeout(t); t = setTimeout(load, 250); }; $("#fs").onchange = load; $("#ft").onchange = load; $("#fsc").onchange = load; $("#fen").onchange = () => { S.repEngineer = $("#fen").value; load(); };
+  $("#fc").onchange = () => { F.cid = $("#fc").value; F.site = ""; F.eq = ""; draw(); }; $("#fsi").onchange = () => { F.site = $("#fsi").value; F.eq = ""; draw(); }; $("#feq").onchange = () => { F.eq = $("#feq").value; draw(); };
+  $("#rg-reset").onclick = () => { F.cid = F.site = F.eq = ""; draw(); };
+  $$("[data-rg]", v).forEach((b) => b.onclick = () => { F.g = b.dataset.rg; F.open = {}; F.sel = null; draw(); });
+  $("#rg-openall").onclick = () => { $$("details.rg", v).forEach((d) => { d.open = true; F.open[d.dataset.gk] = true; }); };
+  $("#rg-closeall").onclick = () => { $$("details.rg", v).forEach((d) => { d.open = false; F.open[d.dataset.gk] = false; }); };
   periodBind(v, "rep", load);
   await load();
 }
@@ -2401,16 +2492,20 @@ const bindCmd = (root) => $$("[data-cmd]", root).forEach((b) => b.onclick = () =
 
 // ───────────────────────── 장비 · 로그 보관함 ─────────────────────────
 // 장비 이력: 구분·등록일·로그 현황·이 장비가 들어간 보고서·등록/변경 기록
+// 로그를 수집 시점(연·월)별로: [["2026-12", [로그…]], …] 최근 달이 위, 날짜 모르는 로그는 맨 위
+function eqLogMonths(ls) {
+  const g = {}; ls.forEach((l) => { const m = l.collected_known === false || !l.collected_at ? "?" : String(l.collected_at).slice(0, 7); (g[m] = g[m] || []).push(l); });
+  return Object.entries(g).sort(([a], [b]) => a === "?" ? -1 : b === "?" ? 1 : b.localeCompare(a));
+}
 function eqHistoryHtml(h) {
   if (!h) return "";
   const lg = h.logs || {};
   return `<div class="eq-hist">
     <div class="eq-hist-top">${eqClassChip(h)}${maintOffChip(h)}<span class="small">등록 <b>${esc(h.created_at || "-")}</b></span>${h.disposed_at ? `<span class="chip gray">파기 ${esc(h.disposed_at)}</span>` : ""}
       <span class="small">로그 <b>${lg.total || 0}</b>건 <span class="muted">(이번 점검 ${lg.cur || 0}${lg.first ? ` · ${esc(lg.first)} ~ ${esc(lg.last)}` : ""})</span></span>
-      <span class="small">보고서 <b>${h.reports.length}</b>건</span></div>
+      <span class="small">보고서 <b>${h.reports.length}</b>건${h.reports.length ? ` · 마지막 ${esc(h.reports[0].date || "-")}` : ""}</span>${h.reports.length && can("report.view") ? `<button class="btn sm" data-eqrep="${h.id}">이 장비 보고서 보기</button>` : ""}</div>
     ${h.maint_off ? `<div class="eq-excl-note" style="margin-top:8px">⛔ 유지보수 중단 ${esc(h.maint_off_at || "")} · 사유: ${esc(h.maint_off_reason || "-")} — 새 점검 건에 넣을 수 없습니다.</div>` : ""}
-    <div class="eq-hist-grid">
-      <div><div class="eq-hist-h">보고서 이력</div>${h.reports.length ? `<div class="eq-hist-reps">${h.reports.map((r) => `<div class="eq-hist-row"><a class="eq-hist-rep grow" href="#/report/${r.id}"><b>${esc(r.date || "")}</b> ${esc(r.type)} <span class="muted">${esc(r.no)}</span> ${chip(r.status, (S.catalog?.status || {})[r.status])}</a>${can("report.delete") && (!r.locked || S.me.role === "admin") ? `<button class="btn sm ghost danger" data-hrd="${r.id}" data-no="${esc(r.no)}" data-lk="${r.locked ? 1 : 0}" data-n="${r.eq_count || 1}" aria-label="${esc(r.no)} 보고서 삭제">삭제</button>` : r.locked && can("report.delete") ? '<span class="small muted" title="최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다">🔒</span>' : ""}</div>`).join("")}</div>` : '<div class="small muted">아직 이 장비로 만든 보고서가 없습니다.</div>'}</div>
+    <div class="eq-hist-one">
       <div><div class="eq-hist-h">등록 · 변경 기록</div>${h.events.length ? `<ul class="eq-hist-ev">${h.events.slice(0, 10).map((e) => `<li><span class="muted nowrap">${esc(e.at)}</span> <b>${esc(e.action)}</b>${e.detail ? ` <span class="muted">${esc(e.detail)}</span>` : ""} <span class="small muted">· ${esc(e.user)}</span></li>`).join("")}</ul>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
     </div></div>`;
 }
@@ -2520,21 +2615,17 @@ async function pageLogs(v, cid) {
     box.innerHTML = '<div class="small muted">불러오는 중…</div>';
     let ls = [], hs = null; try { [ls, hs] = await Promise.all([api(`customers/${cid}/logs?period=all&equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`), api(`equipment/${id}/history`).catch(() => null)]); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
     const nm = eqName[id] || "";
-    box.innerHTML = (ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
-      <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 일시</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">
+    box.innerHTML = (ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(수집 시점별 · 최근 순 · 지난 점검 로그 포함)</span></div>
+      <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 일시</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${eqLogMonths(ls).map(([m, g]) => `<tr class="grp"><td colspan="5">${m === "?" ? '수집일자 미확인 <span class="small muted">(파일에 날짜가 없음 · ✏️ 로 넣어 주세요)</span>' : esc(m.replace("-", "년 ")) + "월"} <span class="muted">· ${g.length}건${g.some((l) => !l.past) ? " · 이번 점검 " + g.filter((l) => !l.past).length : ""}${g.some((l) => !l.etc && l.summary.status === "critical") ? " · 위험 " + g.filter((l) => !l.etc && l.summary.status === "critical").length : ""}${g.some((l) => !l.etc && l.summary.status === "warning") ? " · 요주의 " + g.filter((l) => !l.etc && l.summary.status === "warning").length : ""}</span></td></tr>${g.map((l) => `<tr class="${l.past ? "is-past" : ""}">
         <td class="small nowrap" data-l="수집 일시">${l.etc ? esc(l.collected_at.replace("T", " ").slice(0, 16)) : colAt(l)} ${colEditBtn(l)}</td>
-        <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
+        <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.etc ? "" : ` · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}${l.summary.failed_disks ? " · ❗Failed Disk " + l.summary.failed_disks : ""}`}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
         <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td>
         <td data-l="보고서">${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? (l.used_in || []).map((r) => ` <a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join("") : ' <span class="small muted">보고서에 안 씀</span>'}</td>
-        <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}`).join("")}</tbody></table></div>`
       : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`) + eqHistoryHtml(hs); // 올린 로그가 위, 보고서 이력·변경 기록이 아래
     $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
-    // 보고서 이력에서 삭제 = 그 보고서 자체를 삭제 ([점검 건 · 보고서] 목록에서도 사라짐)
-    $$("[data-hrd]", box).forEach((b) => b.onclick = async () => {
-      const lk = b.dataset.lk === "1", n = +b.dataset.n || 1;
-      if (!(await confirmBox(`보고서 ${b.dataset.no} 을(를) 삭제할까요?\n\n보고서 자체를 지우므로 [점검 건 · 보고서] 목록에서도 사라집니다.${n > 1 ? `\n이 보고서에는 장비가 ${n}대 들어 있어 다른 장비의 이력에서도 함께 사라집니다.` : ""}${lk ? "\n\n⚠ 최종 확정·발송·서명까지 끝난 보고서입니다. 고객에게 보낸 문서의 보관본이 없어집니다." : ""}\n\n함께 지워지는 것: 생성한 문서(PPT·엑셀·PDF), 서명본, 메일 발송·서명 요청 기록\n남는 것: 올린 로그, 현장 점검표 스캔(고객에 보관), 점검 이력 줄\n\n삭제한 보고서는 되살릴 수 없습니다.`))) return;
-      await busy(b, async () => { await api("reports/" + b.dataset.hrd, { method: "DELETE" }); toast("보고서를 삭제했습니다.", "ok"); await eqLogs(id); });
-    });
+    // 보고서는 [점검 건 · 보고서]에서 봅니다: 이 고객·이 장비로 좁혀 장비별 묶음으로 엽니다
+    $$("[data-eqrep]", box).forEach((b) => b.onclick = () => { S.repF = { g: "eq", cid: String(cid), site: "", eq: String(id), open: {}, sel: null, seq: "" }; S.repEngineer = ""; location.hash = "#/reports"; });
     bindColEdit(box, ls, () => eqLogs(id));
     $$("[data-elr]", box).forEach((b) => b.onclick = async () => {
       if (!(await confirmBox("이 로그를 삭제할까요?\n\n이미 만든 보고서 파일(PPT·엑셀·PDF)은 그대로 남습니다. 삭제한 로그는 되살릴 수 없습니다."))) return;

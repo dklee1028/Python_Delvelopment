@@ -1608,7 +1608,14 @@ route('GET', 'reports', function () {
     // 화면은 기본으로 전체 기간(period=all)을 보냅니다: 만든 보고서는 모두 목록에 남습니다. 기간 없이 부르면 최근 3개월(점검일 기준) + 아직 끝나지 않은 보고서
     $pp = []; $w = period_where('r.inspection_date', $pp);
     if ($w) { $w = substr($w, 5); $sql .= period_is_default() ? " AND (($w) OR r.status NOT IN ('completed','sent'))" : " AND $w"; $p = array_merge($p, $pp); }
-    out(report_list($sql, $p, "ORDER BY r.updated_at DESC, r.id DESC LIMIT 5000"));
+    $rows = report_list($sql, $p, "ORDER BY r.updated_at DESC, r.id DESC LIMIT 5000");
+    // 묶어 보기(고객 > 사이트 > 장비)용: 보고서마다 들어간 장비와 사이트. 사이트 = 장비의 설치 위치, 없으면 고객의 사이트
+    $eq = []; $site = [];
+    foreach (array_chunk(array_column($rows, 'id'), 500) as $ids) foreach (all("SELECT x.report_id, e.id, e.name, e.model, e.location FROM mrs_report_equipment x JOIN mrs_equipment e ON e.id=x.equipment_id WHERE x.report_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY x.report_id, e.name") as $e)
+        $eq[(int)$e['report_id']][] = ['id' => (int)$e['id'], 'name' => $e['name'], 'model' => (string)$e['model'], 'site' => trim((string)$e['location'])];
+    foreach (array_chunk(array_values(array_unique(array_column($rows, 'customer_id'))), 500) as $ids) foreach (all("SELECT id, site FROM mrs_customer WHERE id IN (" . implode(',', array_map('intval', $ids)) . ")") as $c) $site[(int)$c['id']] = trim((string)$c['site']);
+    foreach ($rows as &$r) { $r['equipments'] = $eq[$r['id']] ?? []; $r['customer_site'] = $site[$r['customer_id']] ?? ''; } unset($r);
+    out($rows);
 });
 function report_apply($rid, $in, $isNew) {
     $type = $in['report_type'] ?? ''; if (!isset(REPORT_TYPES[$type])) fail('알 수 없는 보고서 종류입니다.');

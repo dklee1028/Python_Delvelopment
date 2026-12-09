@@ -212,9 +212,11 @@ t('빈 글은 빈 목록, 서식 없는 글은 본문 한 줄', [diag_blocks('')
 $js = file_get_contents(dirname($api) . '/assets/app.js');
 t('② AI 조언은 원문 그대로, ③ 진단 의견은 문서형 편집기', [strpos($js, 'aiReport('), strpos($js, '<div class="ai-box">${esc(R.ai_advice)}</div>') !== false, strpos($js, 'dxMount($("#diag")') !== false], [false, true, true]);
 
-echo "[17] 보고서 목록은 전체 기간이 기본, 장비 이력에서 보고서 삭제\n";
+echo "[17] 보고서 목록은 전체 기간이 기본, 묶음 목록, 장비 화면은 로그 중심\n";
 $src = file_get_contents("$api/index.php");
-t('목록 화면 기본 기간은 전체, 장비 이력의 삭제는 보고서 삭제 경로를 그대로 씀', [strpos($js, 'id === "rep" ? "all" : "3"') !== false, strpos($js, 'api("reports/" + b.dataset.hrd, { method: "DELETE" })') !== false, strpos($src, "'locked' => report_locked(\$r), 'eq_count'") !== false], [true, true, true]);
+t('목록 화면 기본 기간은 전체, 장비 화면에는 보고서 삭제 버튼이 없고 [이 장비 보고서 보기]만 있음', [strpos($js, 'id === "rep" ? "all" : "3"') !== false, strpos($js, 'data-hrd'), strpos($js, 'data-eqrep="${h.id}"') !== false], [true, false, true]);
+t('보고서 목록 응답에 장비와 사이트가 들어감 (사이트 = 장비 설치 위치, 없으면 고객 사이트)', [strpos($src, "\$r['equipments'] = \$eq[\$r['id']] ?? []; \$r['customer_site']") !== false, strpos($js, '(e && e.site) || r.customer_site || "사이트 미지정"') !== false], [true, true]);
+t('묶는 기준 네 가지와 같은 묶음 안의 이전·다음', [strpos($js, '[["eq", "장비별"], ["ym", "시점별"], ["cust", "고객별"], ["flat", "묶지 않음"]]') !== false, strpos($js, 'id="pv-prev"') !== false, strpos($js, 'function eqLogMonths(ls)') !== false], [true, true, true]);
 t('잠긴 보고서 삭제는 관리자만 (삭제 경로의 잠금 검사 유지)', strpos($src, "if (report_locked(\$r) && !is_admin_u(\$me)) fail('최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다.', 403);") !== false, true);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
