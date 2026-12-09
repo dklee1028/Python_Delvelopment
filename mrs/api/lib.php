@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '31';
+const SCHEMA_V = '32';
 
 function cfg() {
     static $c = false;
@@ -150,7 +150,18 @@ function schema_sql($driver) {
     // 작업 일지 (v31): 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록 한 줄. kind = fault/work/remote/part/mail/etc, work_at = 일이 있었던 일시
     //   incident_id·case_id = 장애 건·벤더 케이스에 덧붙인 줄일 때 그 번호 (2·3단계에서 씀)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_worklog (id $pk, customer_id INT NOT NULL, site_id INT, equipment_id INT, kind VARCHAR(10) NOT NULL DEFAULT 'etc', body TEXT, work_at VARCHAR(19) NOT NULL DEFAULT '',
-        incident_id INT, case_id INT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+        incident_id INT, case_id INT, is_auto INT NOT NULL DEFAULT 0, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+    // 장애 건 · 벤더 케이스 (v32): 장애지원 기록을 저장하면 장애 건이 생기고(status open → done), 벤더 케이스는 장애 건에 붙음
+    //   벤더 케이스 status = open 열림 / vendor 벤더 대기 / customer 고객 대기 / part 부품 대기 / solved 해결 / closed 종료, status_at = 상태가 바뀐 시각 (7일 넘게 그대로면 멈춘 케이스)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident (id $pk, customer_id INT NOT NULL, site_id INT, equipment_id INT, title VARCHAR(200) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+        opened_at VARCHAR(19) NOT NULL DEFAULT '', closed_at VARCHAR(19), owner_id INT, owner_name VARCHAR(100) NOT NULL DEFAULT '', cause VARCHAR(1000), action VARCHAR(1000), created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_vendor_case (id $pk, incident_id INT NOT NULL, vendor VARCHAR(50) NOT NULL DEFAULT 'NetApp', case_no VARCHAR(50) NOT NULL DEFAULT '', priority VARCHAR(4) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+        opened_at VARCHAR(10) NOT NULL DEFAULT '', closed_at VARCHAR(19), status_at VARCHAR(19), next_check VARCHAR(10), rma_no VARCHAR(100), tracking_no VARCHAR(100), cause VARCHAR(1000), action VARCHAR(1000), parts VARCHAR(1000),
+        created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at)";
+    $t[] = "CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id)";
+    $t[] = "CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id)";
+    $t[] = "CREATE INDEX idx_worklog_inc ON mrs_worklog (incident_id)";
     $t[] = "CREATE INDEX idx_worklog_cust ON mrs_worklog (customer_id, work_at)";
     $t[] = "CREATE INDEX idx_worklog_eq ON mrs_worklog (equipment_id, work_at)";
     $t[] = "CREATE INDEX idx_worklog_at ON mrs_worklog (work_at)";
@@ -220,6 +231,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_equipment']['site_id'] = 'INT'; $add['mrs_report']['site_id'] = 'INT'; $add['mrs_inspect_history'] = ['site_id' => 'INT'];
     // v30 → v31: 작업 일지 (mrs_worklog 테이블), 장비 설치일 (mrs_equipment.installed_at = YYYY-MM-DD, 오래된 장비 판단 기준)
     $add['mrs_equipment']['installed_at'] = 'VARCHAR(10)';
+    // v31 → v32: 장애 건 · 벤더 케이스 (mrs_incident · mrs_vendor_case 테이블). mrs_worklog.is_auto = 1 은 케이스 열림·상태 바꿈처럼 시스템이 남긴 줄 (조회·통계 건수에서 뺌, 장애 건 진행 기록에는 보임)
+    $add['mrs_worklog'] = ['is_auto' => 'INT NOT NULL DEFAULT 0'];
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;

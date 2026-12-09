@@ -1103,3 +1103,29 @@ table.t th.num, table.t td.num { text-align: right; white-space: nowrap; }
   .wl-mt th:nth-child(n+3):not(:last-child), .wl-mt td:nth-child(n+3):not(:last-child) { display: none; } .wl-mt th:nth-child(2) { width: 100%; }
   .wl-dashbtn { min-height: 48px; flex: 1 1 100%; justify-content: center; font-size: var(--fs-md) !important; order: 9; }
 }
+
+/* ── 장애 건 · 벤더 케이스 (v32) ── */
+.inc-row { display: flex; flex-direction: column; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; margin-top: 8px; }
+.inc-row + .inc-row { margin-top: 0; } .inc-row:hover b { color: var(--blue); }
+.inc-r1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .inc-r1 b { color: var(--ink); font-size: var(--fs-base); }
+.inc-r3 { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; } .inc-case { display: inline-flex; gap: 6px; align-items: center; }
+.inc-dash { margin-top: var(--sp-3); } .inc-card-open { border-top: 3px solid var(--red); } .inc-card-stale { border-top: 3px solid var(--amber); }
+.inc-card-open .inc-n { color: var(--red-t); } .inc-card-stale .inc-n { color: var(--amber-t); }
+.inc-head.open { border-top: 3px solid var(--red); } .inc-head.done { border-top: 3px solid var(--green); }
+.inc-title { font-size: var(--fs-lg); line-height: 1.4; margin: var(--sp-2) 0 var(--sp-3); }
+.inc-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: var(--fs-base); } .inc-kv dt { color: var(--muted); font-size: var(--fs-sm); } .inc-kv dd { margin: 0; }
+.pre { white-space: pre-line; }
+.inc-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: var(--sp-3); }
+.case-box { border: 1px solid var(--line); border-radius: 4px; padding: var(--sp-3); margin-top: var(--sp-3); } .case-box.closed { background: var(--soft); }
+.case-no { font-size: var(--fs-md); color: var(--ink); }
+.case-f { margin-top: var(--sp-3); } .case-f .f, .case-grid .f { display: block; font-size: var(--fs-sm); font-weight: 600; margin: 0 0 var(--sp-1); } .case-f textarea { width: 100%; box-sizing: border-box; }
+.case-sts { display: flex; flex-wrap: wrap; gap: 6px; } .case-sts .wl-pick { min-height: 40px; }
+.case-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-3); } .case-grid input { width: 100%; box-sizing: border-box; }
+.inc-day { font-weight: 700; color: var(--ink); font-size: var(--fs-sm); margin-top: var(--sp-3); } .inc-logs li { padding: 6px 0; }
+@media (max-width: 720px) {
+  .inc-acts .btn { min-height: 44px; flex: 1 1 auto; justify-content: center; } .inc-acts .btn.primary { flex: 1 1 100%; }
+  .case-grid { grid-template-columns: 1fr; gap: var(--sp-2); } .case-grid input, .case-f textarea { min-height: 44px; font-size: var(--fs-md); }
+  .case-sts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); } .case-sts .wl-pick { min-height: 44px; padding: 0 4px; }
+  .inc-kv { grid-template-columns: 84px minmax(0, 1fr); }
+}
+.inc-logs li.inc-auto, .inc-logs li.inc-auto .pre { color: var(--muted); }
