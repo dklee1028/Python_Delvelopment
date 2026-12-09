@@ -293,12 +293,13 @@ function p_opinion($s, $ctx, $y, $sw, $bottom, $title = "엔지니어 진단 의
 /* 육안 점검(왼쪽) + 종합 진단 의견(오른쪽)을 나란히, 그 아래 최종 Comment·서명 — 여러 대 보고서의 마지막 부분을 한 덩어리로 */
 function p_result_side($s, $ctx, $y, $sw, $bottom, $final = true) {
     $m = M_(); $W = $sw - 2 * $m; $eqs = $ctx['equipments']; $n = count($eqs);
-    $y = k_section($s, $m, $y, $W, "육안 점검 및 종합 엔지니어 의견 (Inspection & Engineer's Opinion)");
-    $lw = (int)($W * 0.42); $gap = cm(0.3); $rw = $W - $lw - $gap;
+    $novis = !empty($ctx['_novis']); // 고른 순서대로일 때: 육안 점검은 제 번호 자리에 따로 그리고 여기는 의견만
+    $y = k_section($s, $m, $y, $W, $novis ? "종합 엔지니어 의견 (Engineer's Opinion)" : "육안 점검 및 종합 엔지니어 의견 (Inspection & Engineer's Opinion)");
+    $lw = $novis ? 0 : (int)($W * 0.42); $gap = $novis ? 0 : cm(0.3); $rw = $W - $lw - $gap;
     $short = $n > 2; // 장비가 많으면 ● / ▲ 기호만 (범례는 머리글에)
     $rows = [array_merge([$short ? '육안 점검 (● 정상 ▲ 비정상)' : '육안 점검 항목'], array_map(function ($e) { return '#' . $e['seq']; }, $eqs))];
     foreach (VISUAL_ITEMS as [$k, $label]) { $r = [$label]; foreach ($eqs as $e) { $v = vis_mark($e['visual'][$k] ?? ''); $r[] = $short ? (explode(' ', $v)[0]) : $v; } $rows[] = $r; }
-    $vb = k_table($s, $m, $y, $lw, $rows, ['col_w' => array_merge([3.0], array_fill(0, $n, $short ? 0.55 : 1.1)), 'size' => 7, 'row_h' => cm(0.42), 'label_cols' => [0],
+    $vb = $novis ? $y : k_table($s, $m, $y, $lw, $rows, ['col_w' => array_merge([3.0], array_fill(0, $n, $short ? 0.55 : 1.1)), 'size' => 7, 'row_h' => cm(0.42), 'label_cols' => [0],
         'align' => array_merge(['l'], array_fill(0, $n, 'c')), 'tint' => 'vis_tint']);
     $chars = (int)($rw / cm(0.29)); $need = 0; foreach (explode("\n", $ctx['diagnosis']) as $ln) $need += max(1, (int)ceil(mb_strlen($ln) / $chars));
     $box = max($vb - $y, min($bottom - $y - cm(3.6), cm(0.4) * $need + cm(0.5)));
@@ -312,6 +313,23 @@ function p_result_side($s, $ctx, $y, $sw, $bottom, $final = true) {
     k_text($s, $m + cm(0.3), $y + cm(0.08), cm(5), cm(0.5), '엔지니어 최종 Comment', 8.5, true, C_BLUE);
     k_text($s, $m + cm(0.3), $y + cm(0.5), $W - cm(0.6), cm(0.9), fit_lines($ctx['final_comment'], 2, (int)($W / cm(0.3))), 8.5, false, C_INK);
     return p_sign($s, $ctx, $y + cm(1.6), $sw);
+}
+/* 육안 점검 표 (여러 대, 전체 폭) — 종합 구역을 고른 순서대로 놓을 때 */
+function p_visual_multi($s, $ctx, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m; $eqs = $ctx['equipments']; $n = count($eqs); $short = $n > 6;
+    $y = k_section($s, $m, $y, $W, '육안 점검 (Visual Inspection)' . ($short ? '  ● 정상 ▲ 비정상' : ''));
+    $rows = [array_merge(['점검 항목'], array_map(function ($e) use ($short) { return '#' . $e['seq'] . ($short ? '' : ' ' . clip($e['name'], 14)); }, $eqs))];
+    foreach (VISUAL_ITEMS as [$k, $label]) { $r = [$label]; foreach ($eqs as $e) { $v = vis_mark($e['visual'][$k] ?? ''); $r[] = $short ? (explode(' ', $v)[0]) : $v; } $rows[] = $r; }
+    return k_table($s, $m, $y, $W, $rows, ['col_w' => array_merge([3.0], array_fill(0, $n, $short ? 0.55 : 1.4)), 'size' => 7, 'row_h' => cm(0.42), 'label_cols' => [0],
+        'align' => array_merge(['l'], array_fill(0, $n, 'c')), 'tint' => 'vis_tint']) + cm(0.35);
+}
+/* 종합 구역(판정 기준·점검 범위·육안 점검)을 고른 번호 순서대로 */
+function flow_zone_a(&$F, $ctx, $sw, $SEC, $single) {
+    foreach (inc_seq($ctx, ['criteria', 'scope', 'visual']) as $k) {
+        if ($k === 'criteria' && inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
+        if ($k === 'scope' && inc_on($ctx, 'scope') && !empty($ctx['scope'])) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_scope($s, $ctx, $y, $sw); });
+        if ($k === 'visual' && ($SEC['visual'] ?? false)) flow_put($F, function ($s, $y) use ($ctx, $sw, $single) { return $single ? p_visual_single($s, $ctx, $ctx['equipments'][0], $y, $sw) : p_visual_multi($s, $ctx, $y, $sw); });
+    }
 }
 function p_system_detail($s, $ctx, $e, $y, $sw, $vl = 10, $al = 6, $fl = 5) {
     $W = $sw - 2 * M_(); $m = M_();
@@ -526,12 +544,11 @@ function build_inspection($ctx, $path) {
         $e = $eqs[0];
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw) - cm(0.05);
         if (inc_on($ctx, 'health')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
-        $vis1 = function () use (&$F, $ctx, $e, $sw, $SEC) { if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); }); };
-        $visFirst = inc_seq($ctx, ['criteria', 'visual'])[0] === 'visual'; // 육안 점검을 판정 기준보다 먼저 골랐으면 앞으로
-        if ($visFirst) $vis1();
-        if (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
+        $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로
+        if ($ordA) flow_zone_a($F, $ctx, $sw, $SEC, true);
+        elseif (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
-        if (!$visFirst) $vis1();
+        if (!$ordA && ($SEC['visual'] ?? false)) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); });
         $op = "엔지니어 진단 의견 (Engineer's Opinion)";
         // 진단 의견이 이 장에 다 안 들어가면 문단 단위로 다음 장에 이어서 (바닥글과 겹치지 않게)
         $text = (string)$ctx['diagnosis']; $tw = $sw - 2 * M_() - cm(0.5); $first = true;
@@ -546,10 +563,12 @@ function build_inspection($ctx, $path) {
         }
     } else {
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw, $variant === 'fleet');
-        if ($variant === 'multi') { if (inc_on($ctx, 'scope')) $F['y'] = p_scope($s, $ctx, $F['y'], $sw); }
+        $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로 (육안 점검은 전체 폭 표로 따로)
+        if ($variant === 'multi') { if (!$ordA && inc_on($ctx, 'scope')) $F['y'] = p_scope($s, $ctx, $F['y'], $sw); }
         else $F['y'] = p_fleet_dash($s, $ctx, $F['y'], $sw, $sh);
         if (inc_on($ctx, 'health')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
-        if (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
+        if ($ordA) { flow_zone_a($F, $ctx, $sw, $SEC, false); $ctx['_novis'] = true; }
+        elseif (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_key_issues($s, $ctx, $y, $sw); });
         $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw) { return p_result_side($s, $ctx, $y, $sw, cm(200), false); });

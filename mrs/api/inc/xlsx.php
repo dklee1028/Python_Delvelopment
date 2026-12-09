@@ -223,6 +223,16 @@ function x_summary($x, $ctx) {
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
     if (inc_on($ctx, 'health')) $r = x_health($x, $ws, $r, $ctx);
+    if (!empty($ctx['inc_order'])) foreach (inc_seq($ctx, ['criteria', 'scope', 'visual']) as $k) { // 순서를 골랐으면 종합 구역을 번호 순서대로 요약 시트에
+        if ($k === 'criteria' && inc_on($ctx, 'criteria')) $r = x_criteria($x, $ws, $r, max(8, 3 + count(health_board($ctx)['keys'])));
+        if ($k === 'scope' && inc_on($ctx, 'scope') && !empty($ctx['scope'])) {
+            $r = x_section($x, $ws, $r, '점검 범위 (Inspection Scope)'); $r0 = $r;
+            $r = x_table($x, $ws, $r, array_map(function ($v) { return array_pad([$v[0], $v[1]], 8, ''); }, $ctx['scope']), ['header' => false, 'label_cols' => [0]]);
+            foreach ($ctx['scope'] as $i => $v) { $ws->merges[] = 'B' . ($r0 + $i) . ':H' . ($r0 + $i); $ws->heights[$r0 + $i] = max(18, 15 * (int)ceil(mb_strlen((string)$v[1]) / 60)); }
+        }
+        if ($k === 'visual' && !empty(($ctx['report']['sections'] ?? [])['visual'])) { $r = x_section($x, $ws, $r, '육안 점검 (Visual Inspection)'); $r = x_table($x, $ws, $r, x_visual_rows($ctx), x_visual_opt()); }
+    }
+    elseif (inc_on($ctx, 'health') && inc_on($ctx, 'criteria')) $r = x_criteria($x, $ws, $r, max(8, 3 + count(health_board($ctx)['keys'])));
     if (count($ctx['equipments']) >= 2 && inc_on($ctx, 'kpi')) {
         $r = x_section($x, $ws, $r, '장비별 Data 용량 사용률 / 건강 점수');
         $s0 = $r; $rows = [['System', 'Data 사용률(%)', '건강 점수', '판정']];
@@ -260,11 +270,15 @@ function x_health($x, $ws, $r, $ctx) {
     }
     $r = x_table($x, $ws, $r, $rows) - 1;
     $ws->merges[] = "A$r:" . col_letter($nc) . $r;
-    $ws->set($r, 1, "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 30; $r += 2;
+    $ws->set($r, 1, "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 30;
+    return $r + 2;
+}
+/* 판정 기준 표 (요약 시트) */
+function x_criteria($x, $ws, $r, $nc) {
     $r = x_section($x, $ws, $r, '판정 기준 (Health Criteria)');
     $cr = health_criteria_rows(); $rows = [];
     foreach ($cr as $i => $c) $rows[] = $i === 0 ? ['점검 영역', ['v' => '● 정상', 'color' => C_GREEN], '', '', ['v' => '▲ 주의', 'color' => C_AMBER], '', '', ['v' => '■ 위험', 'color' => C_RED]] : [$c[0], $c[1], '', '', $c[2], '', '', $c[3]];
-    foreach ($rows as $i => $_) { $rr = $r + $i; $ws->merges[] = "B$rr:D$rr"; $ws->merges[] = "E$rr:G$rr"; $ws->merges[] = "H$rr:" . col_letter($nc) . $rr; }
+    foreach ($rows as $i => $_) { $rr = $r + $i; $ws->merges[] = "B$rr:D$rr"; $ws->merges[] = "E$rr:G$rr"; if ($nc > 8) $ws->merges[] = "H$rr:" . col_letter($nc) . $rr; }
     $rows = array_map(function ($row) use ($nc) { return array_pad($row, $nc, ''); }, $rows);
     for ($i = 1; $i < count($rows); $i++) $ws->heights[$r + $i] = 30; // 합친 칸은 높이가 저절로 늘지 않음
     return x_table($x, $ws, $r, $rows, ['label_cols' => [0]]);
@@ -386,14 +400,19 @@ function x_perf($x, $ctx, $e) {
     $r = x_section($x, $ws, $r, '세부 분석 의견' . ($pf['model'] && $pf['model'] !== 'rule-based' ? ' (AI 초안, 엔지니어 검토)' : ''));
     foreach (explode("\n", $pf['text']) as $ln) { $ws->set($r, 1, $ln, $x->st->get(['size' => 9])); $ws->merges[] = "A$r:G$r"; $r++; }
 }
+function x_visual_rows($ctx) {
+    $eqs = $ctx['equipments']; $rows = [array_merge(['Inspection Item'], array_map(function ($e) { return "#{$e['seq']} {$e['model']}"; }, $eqs))];
+    foreach (VISUAL_ITEMS as [$k, $label]) { $row = [$label]; foreach ($eqs as $e) $row[] = $e['visual'][$k] ?? '-'; $rows[] = $row; }
+    return $rows;
+}
+function x_visual_opt() { return ['label_cols' => [0], 'tint' => function ($j, $v) { return $j > 0 ? ($v === '비정상' ? C_RED : ($v === '정상' ? C_GREEN : null)) : null; }]; }
 function x_visual($x, $ctx) {
     $eqs = $ctx['equipments']; $n = count($eqs);
-    $ws = $x->sheet('육안점검');
-    $r = x_title($x, $ws, '주요 점검 항목 – 육안 점검', '엔지니어 최종 선택 결과', 2 + $n);
+    $ord = !empty($ctx['inc_order']);
+    $ws = $x->sheet($ord ? '자동점검' : '육안점검');
+    $r = x_title($x, $ws, $ord ? '주요 점검 항목 – 로그 기반 자동 점검' : '주요 점검 항목 – 육안 점검', $ord ? '육안 점검 결과는 요약 시트에 있습니다' : '엔지니어 최종 선택 결과', 2 + $n);
     $ws->widths = [1 => 28]; for ($i = 0; $i < $n; $i++) $ws->widths[2 + $i] = 14; $ws->widths[2 + $n] = 30;
-    $rows = [array_merge(['Inspection Item'], array_map(function ($e) { return "#{$e['seq']} {$e['model']}"; }, $eqs))];
-    foreach (VISUAL_ITEMS as [$k, $label]) { $row = [$label]; foreach ($eqs as $e) $row[] = $e['visual'][$k] ?? '-'; $rows[] = $row; }
-    $r = x_table($x, $ws, $r, $rows, ['label_cols' => [0], 'tint' => function ($j, $v) { return $j > 0 ? ($v === '비정상' ? C_RED : ($v === '정상' ? C_GREEN : null)) : null; }]);
+    if (empty($ctx['inc_order'])) $r = x_table($x, $ws, $r, x_visual_rows($ctx), x_visual_opt()); // 순서를 골랐으면 육안 점검 표는 요약 시트의 제 번호 자리에
     $r = x_section($x, $ws, $r, '로그 기반 자동 점검 매트릭스');
     $rows = [array_merge(['Category', 'Inspection Item'], array_map(function ($e) { return '#' . $e['seq']; }, $eqs), ['Standard / Criteria'])];
     foreach (INSPECTION_MATRIX as [$cat, $item, $crit]) { $row = [$cat, $item]; foreach ($eqs as $e) $row[] = $e['checks'][$item] ?? '-'; $row[] = $crit; $rows[] = $row; }

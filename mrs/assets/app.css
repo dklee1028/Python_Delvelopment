@@ -931,3 +931,9 @@ table.hx td { vertical-align: top; }
 .bl-sep { width: 1px; align-self: stretch; background: var(--line); }
 @media (max-width: 720px) { .bl-row, .bl-row.bl-x { grid-template-columns: 1fr 1fr; } .bl-row b, .bl-row input[type=text] { grid-column: 1 / -1; } }
 .inc-warn[hidden] { display: none !important; }
+/* 포함 항목 순서 옮기기 ▲ ▼ */
+.inc-mv { display: inline-flex; gap: 2px; flex: none; } .inc-mv[hidden] { display: none; }
+.inc-mv button { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--muted); font-size: 10px; line-height: 1; cursor: pointer; }
+.inc-mv button:hover:not(:disabled) { border-color: #1969A5; color: #1969A5; } .inc-mv button:disabled { opacity: .3; cursor: default; }
+.inc-mv button:focus-visible { outline: 2px solid #1969A5; outline-offset: 1px; }
+@media (max-width: 720px) { .inc-mv button { width: 40px; height: 40px; font-size: 13px; } }
