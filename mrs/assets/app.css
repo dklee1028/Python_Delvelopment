@@ -1001,3 +1001,7 @@ table.hx td { vertical-align: top; }
 .flow-back { gap: 10px; align-items: center; margin-top: -8px; }
 .sec-flash { animation: secflash 1.6s ease-out; } @keyframes secflash { 0% { box-shadow: 0 0 0 4px rgba(25,105,165,.45); } 100% { box-shadow: 0 0 0 4px rgba(25,105,165,0); } }
 [id^="sec-"] { scroll-margin-top: 84px; }
+
+/* 사용자 등록·수정 창의 엔지니어 서명 칸 */
+.usg-box { border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; background: var(--soft); }
+.usg-box label.f { margin-top: 0; }

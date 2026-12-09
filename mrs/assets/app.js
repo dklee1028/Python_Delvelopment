@@ -1656,6 +1656,29 @@ async function historyDialog(c) {
   $("#hx-add", m) && ($("#hx-add", m).onclick = () => form(null));
   await load();
 }
+/* 서명 그리는 칸 (마우스·손가락·펜). 내 서명 창과 사용자 등록·수정 창이 같이 씁니다 */
+function signPad(cv) {
+  const g = cv.getContext("2d"); let drawn = false, down = false;
+  g.lineWidth = 3; g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = "#111827";
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.addEventListener("pointerdown", (e) => { down = true; drawn = true; cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 0.1, y + 0.1); g.stroke(); e.preventDefault(); });
+  cv.addEventListener("pointermove", (e) => { if (!down) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); e.preventDefault(); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach((t) => cv.addEventListener(t, () => { down = false; }));
+  return { drawn: () => drawn, clear: () => { g.clearRect(0, 0, cv.width, cv.height); drawn = false; }, blob: () => new Promise((ok) => cv.toBlob(ok, "image/png")) };
+}
+/* 서명을 그려서 돌려주는 작은 창 (사용자 등록·수정 창에서). 취소하면 null */
+function signDrawDialog(name) {
+  return new Promise((done) => {
+    let res = null;
+    const m = modal(`<h3>서명 직접 그리기</h3><p class="small muted" style="margin-top:0">${name ? `<b>${esc(name)}</b> 님의 서명을 ` : "서명을 "}아래 칸에 그려 주세요 (마우스·손가락·펜). [이 서명 쓰기]를 누른 뒤 사용자 창에서 <b>저장</b>해야 등록됩니다.</p>
+      <div class="ms-pad"><canvas id="sd-cv" width="600" height="220" aria-label="서명을 그리는 칸"></canvas></div>
+      <div class="actions"><button class="btn ghost" id="sd-clear">다시 그리기</button><button class="btn" data-close>취소</button><button class="btn primary" id="sd-ok">이 서명 쓰기</button></div>`);
+    const pad = signPad($("#sd-cv", m));
+    $("#sd-clear", m).onclick = () => pad.clear();
+    $("#sd-ok", m).onclick = async () => { if (!pad.drawn()) return toast("서명을 먼저 그려 주세요.", "err"); res = await pad.blob(); m.remove(); };
+    const iv = setInterval(() => { if (!document.body.contains(m)) { clearInterval(iv); done(res); } }, 150);
+  });
+}
 /* 내 서명 등록: 그림 파일을 올리거나 화면에 직접 그려 미리 등록해 두면 보고서·점검표의 점검자(담당 엔지니어) 서명란에 들어갑니다 */
 function mySignDialog() {
   const u = S.me;
@@ -1665,17 +1688,12 @@ function mySignDialog() {
     <div class="ms-pad"><canvas id="ms-cv" width="600" height="220" aria-label="서명을 그리는 칸"></canvas></div>
     <div class="row" style="margin-top:6px"><button class="btn sm ghost" id="ms-clear">다시 그리기</button><span class="small muted grow">또는 그림 파일(PNG·JPG, 흰 바탕이나 투명 바탕)</span><input type="file" id="ms-file" accept="image/png,image/jpeg"></div>
     <div class="actions">${u.has_sign ? '<button class="btn ghost danger" id="ms-del">등록한 서명 지우기</button>' : ""}<button class="btn" data-close>닫기</button><button class="btn primary" id="ms-save">서명 등록</button></div>`);
-  const cv = $("#ms-cv", m), g = cv.getContext("2d"); let drawn = false, down = false;
-  g.lineWidth = 3; g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = "#111827";
-  const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
-  cv.addEventListener("pointerdown", (e) => { down = true; drawn = true; cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 0.1, y + 0.1); g.stroke(); e.preventDefault(); });
-  cv.addEventListener("pointermove", (e) => { if (!down) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); e.preventDefault(); });
-  ["pointerup", "pointercancel", "pointerleave"].forEach((t) => cv.addEventListener(t, () => { down = false; }));
-  $("#ms-clear", m).onclick = () => { g.clearRect(0, 0, cv.width, cv.height); drawn = false; };
+  const cv = $("#ms-cv", m), pad = signPad(cv);
+  $("#ms-clear", m).onclick = () => pad.clear();
   const after = async (nu, msg) => { S.me = { ...S.me, has_sign: nu.has_sign, sign_v: nu.sign_v }; m.remove(); toast(msg, "ok"); };
   $("#ms-save", m).onclick = (e) => busy(e.target, async () => {
     const f = $("#ms-file", m).files[0]; let blob = f;
-    if (!f) { if (!drawn) throw new Error("서명을 그리거나 그림 파일을 골라 주세요."); blob = await new Promise((ok) => cv.toBlob(ok, "image/png")); }
+    if (!f) { if (!pad.drawn()) throw new Error("서명을 그리거나 그림 파일을 골라 주세요."); blob = await pad.blob(); }
     const fd = new FormData(); fd.append("file", blob, f ? f.name : "sign.png");
     await after(await api(`users/${u.id}/sign`, { method: "POST", form: fd }), "서명을 등록했습니다. 다음에 만드는 보고서부터 들어갑니다.");
   });
@@ -2883,7 +2901,7 @@ async function pageUsers(v) {
   v.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">사용자</h3>${admin ? '<button class="btn primary sm right" id="new-u">＋ 사용자 등록</button>' : ""}</div>
     <div class="row small" style="margin-top:10px;gap:6px"><span class="muted">부서</span><select id="u-df" style="width:auto"><option value="">전체</option>${depts.map((d) => `<option value="${d.id}" ${String(d.id) === String(fDept) ? "selected" : ""}>${esc(d.name)} (${d.users})</option>`).join("")}<option value="none" ${fDept === "none" ? "selected" : ""}>부서 없음</option></select></div>
     <table class="t" style="margin-top:8px"><thead><tr><th>아이디</th><th>이름</th><th>부서</th><th>역할</th><th>연락처</th><th>담당 고객</th><th>권한</th><th>최근 로그인</th><th></th></tr></thead><tbody>
-    ${users.filter((u) => !fDept || (fDept === "none" ? !u.dept_id : String(u.dept_id) === String(fDept))).map((u) => `<tr style="${u.is_active ? "" : "opacity:.5"}"><td class="mono">${esc(u.username)}</td><td><b>${esc(u.full_name)}</b> <span class="small muted">${esc(u.title)}</span></td><td class="small">${deptCell(u)}</td><td>${chip(u.role === "admin" ? "critical" : u.role === "manager" ? "warning" : u.role === "engineer" ? "sent" : "gray", u.role_label)}</td>
+    ${users.filter((u) => !fDept || (fDept === "none" ? !u.dept_id : String(u.dept_id) === String(fDept))).map((u) => `<tr style="${u.is_active ? "" : "opacity:.5"}"><td class="mono">${esc(u.username)}</td><td><b>${esc(u.full_name)}</b> <span class="small muted">${esc(u.title)}</span>${u.has_sign ? ' <span class="chip normal" title="엔지니어 서명이 등록되어 있습니다">✍️ 서명</span>' : u.role === "engineer" || u.role === "manager" ? ' <span class="chip gray" title="엔지니어 서명이 아직 없습니다. [수정]에서 등록할 수 있습니다">서명 없음</span>' : ""}</td><td class="small">${deptCell(u)}</td><td>${chip(u.role === "admin" ? "critical" : u.role === "manager" ? "warning" : u.role === "engineer" ? "sent" : "gray", u.role_label)}</td>
       <td class="small">${esc(u.email)}<br>${esc(u.phone)}</td><td class="small"><a href="#/customers" data-uc="${u.id}">정 ${u.assigned.main}곳</a></td><td class="small">${u.permissions.length}/${Object.keys(cat.permissions).length}</td><td class="small muted">${esc((u.last_login_at || "").replace("T", " ").slice(0, 16))}</td>
       <td style="white-space:nowrap">${admin ? `<button class="btn sm" data-eu="${u.id}">수정</button>` : ""}${mine(u) && u.assigned.main ? `<button class="btn sm" data-tr="${u.id}">담당 이관</button>` : ""}</td></tr>`).join("")}</tbody></table></div>
     ${admin ? `<div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">부서 설정</h3><span class="small muted">사용자를 부서에 배정하면 대시보드에서 부서별 장비 현황을 볼 수 있습니다.</span></div>
@@ -2906,9 +2924,10 @@ async function pageUsers(v) {
       <div><label class="f">이름</label><input type="text" id="uf" value="${esc(u?.full_name || "")}"></div><div><label class="f">직급</label><input type="text" id="ut" value="${esc(u?.title || "")}"></div>
       <div><label class="f">이메일</label><input type="email" id="ue" value="${esc(u?.email || "")}"></div><div><label class="f">연락처</label><input type="text" id="uph" value="${esc(u?.phone || "")}"></div>
       <p class="small muted" style="grid-column:1/-1;margin:0">이 사용자가 담당 엔지니어인 보고서에는 위 연락처와 이메일이 회사 연락처로 표시됩니다.</p>
-      <div style="grid-column:1/-1"><label class="f" for="usg">서명 이미지 <span class="small muted">(PNG·JPG, 흰 바탕이나 투명 바탕. 보고서·점검표의 점검자 서명란에 들어갑니다. 본인은 위쪽 [내 서명]에서 직접 그려 등록할 수도 있습니다)</span></label>
-        <div class="row" style="gap:10px;align-items:center"><div class="sign-pv" id="usg-pv">${u?.has_sign ? `<img src="${apiUrl(`users/${u.id}/sign`)}&v=${u.sign_v}" alt="등록된 서명">` : '<span class="small muted">등록된 서명 없음</span>'}</div>
-          <input type="file" id="usg" accept="image/png,image/jpeg">${u?.has_sign ? '<button class="btn sm ghost danger" id="usg-del">서명 지우기</button>' : ""}</div></div>
+      <div style="grid-column:1/-1" class="usg-box"><label class="f" for="usg">✍️ 엔지니어 서명 <span class="small muted">(선택) 이 사용자가 담당 엔지니어인 보고서·현장 점검표의 <b>점검자 서명란</b>에 들어갑니다. ${u ? "" : "새 사용자를 등록하면서 함께 넣을 수 있습니다. "}본인이 위쪽 [내 서명]에서 등록하는 것과 같은 서명입니다.</span></label>
+        <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sign-pv" id="usg-pv">${u?.has_sign ? `<img src="${apiUrl(`users/${u.id}/sign`)}&v=${u.sign_v}" alt="등록된 서명">` : '<span class="small muted">등록된 서명 없음</span>'}</div>
+          <button type="button" class="btn sm" id="usg-draw">✍️ 직접 그리기</button><label class="btn sm" tabindex="0">📎 그림 파일 고르기<input type="file" id="usg" accept="image/png,image/jpeg" hidden></label><button type="button" class="btn sm ghost" id="usg-undo" hidden>고른 서명 취소</button>${u?.has_sign ? '<button type="button" class="btn sm ghost danger" id="usg-del">서명 지우기</button>' : ""}</div>
+        <div class="small muted" id="usg-msg" style="margin-top:4px">그림 파일은 PNG·JPG, 흰 바탕이나 투명 바탕. 아래 [저장]을 눌러야 등록됩니다.</div></div>
       <div><label class="f">부서</label><select id="ud">${deptOpts(u?.dept_id || null)}</select></div><div></div>
       <div><label class="f">역할</label><select id="ur">${Object.entries(cat.roles).map(([k, l]) => `<option value="${k}" ${(u?.role || "engineer") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div><label class="row" style="margin-top:28px"><input type="checkbox" id="ua" ${u?.is_active !== false ? "checked" : ""}> 활성</label></div></div>
@@ -2934,18 +2953,24 @@ async function pageUsers(v) {
       $$("[data-pm]", m).forEach((c) => c.onchange = () => { const b = base.has(c.dataset.pm); if (c.checked === b) delete ov[c.dataset.pm]; else ov[c.dataset.pm] = c.checked; drawPerm(); });
     };
     $("#ur", m).onchange = () => { for (const k in ov) delete ov[k]; drawPerm(); }; drawPerm();
-    let signDel = false;
-    $("#usg", m).onchange = (e) => { const f = e.target.files[0]; if (f) { signDel = false; $("#usg-pv", m).innerHTML = `<img src="${URL.createObjectURL(f)}" alt="새 서명">`; } };
-    $("#usg-del", m) && ($("#usg-del", m).onclick = (e) => { signDel = true; $("#usg", m).value = ""; $("#usg-pv", m).innerHTML = '<span class="small muted">저장하면 서명을 지웁니다</span>'; e.target.remove(); });
+    let signDel = false, signNew = null; // signNew = 새로 그렸거나 고른 서명 (저장할 때 올림)
+    const pv0 = $("#usg-pv", m).innerHTML;
+    const signPick = (blob, how) => { signNew = blob; signDel = false; $("#usg-pv", m).innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="새 서명">`; $("#usg-msg", m).innerHTML = `<b>${how}</b> 서명을 골랐습니다. 아래 [저장]을 누르면 등록됩니다.`; $("#usg-undo", m).hidden = false; };
+    $("#usg", m).onchange = (e) => { const f = e.target.files[0]; if (f) signPick(f, "그림 파일"); };
+    $("#usg-draw", m).onclick = async () => { const b = await signDrawDialog($("#uf", m).value.trim() || $("#un", m).value.trim()); if (b) { $("#usg", m).value = ""; signPick(b, "직접 그린"); } };
+    $("#usg-undo", m).onclick = (e) => { signNew = null; $("#usg", m).value = ""; $("#usg-pv", m).innerHTML = pv0; $("#usg-msg", m).textContent = "고른 서명을 취소했습니다."; e.target.hidden = true; };
+    $("#usg-del", m) && ($("#usg-del", m).onclick = (e) => { signDel = true; signNew = null; $("#usg", m).value = ""; $("#usg-undo", m).hidden = true; $("#usg-pv", m).innerHTML = '<span class="small muted">저장하면 서명을 지웁니다</span>'; e.target.remove(); });
     $("#us", m).onclick = (e) => busy(e.target, async () => {
       let heir = {};
       if (u && u.is_active && !$("#ua", m).checked) { heir = await pickHeir("사용자 비활성", `'${u.full_name || u.username}' 사용자를 비활성으로 바꿀까요?`); if (!heir) return; }
       const body = { ...heir, username: $("#un", m).value.trim(), password: $("#up", m).value || null, full_name: $("#uf", m).value, title: $("#ut", m).value, email: $("#ue", m).value, phone: $("#uph", m).value, role: $("#ur", m).value, dept_id: $("#ud", m).value ? +$("#ud", m).value : null, is_active: $("#ua", m).checked, overrides: ov };
       const saved = await api(u ? "users/" + u.id : "users", { method: u ? "PUT" : "POST", body });
-      const sf = $("#usg", m).files[0];
-      if (sf) { const fd = new FormData(); fd.append("file", sf); await api(`users/${saved.id}/sign`, { method: "POST", form: fd }); }
-      else if (signDel && u) await api(`users/${u.id}/sign`, { method: "DELETE" });
-      m.remove(); toast("저장되었습니다.", "ok"); route();
+      const sf = signNew;
+      try {
+        if (sf) { const fd = new FormData(); fd.append("file", sf, sf.name || "sign.png"); const nu = await api(`users/${saved.id}/sign`, { method: "POST", form: fd }); if (saved.id === S.me.id) S.me = { ...S.me, has_sign: nu.has_sign, sign_v: nu.sign_v }; }
+        else if (signDel && u) { await api(`users/${u.id}/sign`, { method: "DELETE" }); if (u.id === S.me.id) S.me = { ...S.me, has_sign: false, sign_v: "" }; }
+      } catch (e2) { m.remove(); toast(`사용자는 저장했지만 서명은 등록하지 못했습니다: ${e2.message} 사용자 수정에서 서명을 다시 넣어 주세요.`, "err"); route(); return; }
+      m.remove(); toast(sf ? "저장되었습니다. 서명도 등록했습니다." : "저장되었습니다.", "ok"); route();
     });
   };
   $("#new-u") && ($("#new-u").onclick = () => form(null));
