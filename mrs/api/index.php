@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'worklog', 'incident'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'worklog', 'incident', 'wlextra'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -63,12 +63,13 @@ if ($public && strpos($path, 'public/') !== 0) fail('잘못된 요청입니다.'
 if ($path !== 'health') perf_cleanup(); // 보관 기한 지난 성능 아카이브 원본 자동 삭제 (6시간에 한 번)
 // 매달 5일 이후 첫 요청: 응답을 먼저 보낸 뒤 월간 백업을 만들어 관리자 메일로 보냅니다 (cron 없이)
 // 하루 첫 요청: 정기점검 예정 7일 전·기한 초과 알림, 하루 넘은 승인 대기 알림 메일
-if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due() || approval_remind_due() || retention_remind_due())) register_shutdown_function(function () {
+if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due() || approval_remind_due() || retention_remind_due() || case_remind_due())) register_shutdown_function(function () {
     while (ob_get_level()) @ob_end_flush(); @flush(); if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
     @ignore_user_abort(true); @set_time_limit(600);
     try { inspect_remind_run(); } catch (Throwable $e) { error_log('MRS 점검 알림 실패: ' . $e->getMessage()); }
     try { approval_remind_run(); } catch (Throwable $e) { error_log('MRS 승인 알림 실패: ' . $e->getMessage()); }
     try { retention_remind_run(); } catch (Throwable $e) { error_log('MRS 자료 정리 알림 실패: ' . $e->getMessage()); }
+    try { case_remind_run(); } catch (Throwable $e) { error_log('MRS 멈춘 케이스 알림 실패: ' . $e->getMessage()); }
     backup_monthly_run();
 });
 
@@ -2227,6 +2228,7 @@ route('PUT', 'settings', function () use ($in) {
         if ($k === 'mail_from' && $v !== '' && !filter_var($v, FILTER_VALIDATE_EMAIL)) fail('보내는 사람 주소 형식이 올바르지 않습니다.');
         if ($k === 'site_url' && $v !== '' && !preg_match('#^https?://[^\s/]+(/[^\s]*)?$#i', $v)) fail('MRS 접속 주소는 https://www.datanex.io.kr/mrs/ 처럼 http(s):// 로 시작하는 전체 주소로 넣어 주세요.');
         if ($k === 'sign_days' && ((int)$v < 1 || (int)$v > 60)) fail('서명 링크 유효 기간은 1~60일로 정해 주세요.');
+        if ($k === 'wl_stale_days' && ((int)$v < 1 || (int)$v > 90)) fail('멈춘 벤더 케이스 기준은 1~90일로 정해 주세요.');
         if ($k === 'anthropic_key') { $v = preg_replace('/[\s"\'`]+/', '', $v); if (!preg_match('/^sk-ant-[A-Za-z0-9_\-]{20,}$/', $v)) fail('Anthropic API 키 형식이 아닙니다. Claude Console(platform.claude.com) › API Keys 에서 만든 sk-ant- 로 시작하는 키 전체를 붙여 넣으세요.'); }
         set_setting($k, $v, $secret, $me['id']); $changed[] = $k;
     }
@@ -2299,7 +2301,7 @@ route('GET', 'health', function () use ($https, $base, $sdir) {
     out($r);
 });
 
-worklog_routes($in); incident_routes($in); // 작업 일지 (v31) · 장애 건과 벤더 케이스 (v32)
+worklog_routes($in); incident_routes($in); wlextra_routes($in); // 작업 일지 (v31) · 장애 건과 벤더 케이스 (v32)
 
 /* ---------- 실행 ---------- */
 foreach ($R as [$m, $re, $fn]) {

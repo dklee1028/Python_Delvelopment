@@ -1135,3 +1135,18 @@ table.t th.num, table.t td.num { text-align: right; white-space: nowrap; }
 .wl-inc dt { font-size: var(--fs-sm); color: var(--muted); } .wl-inc dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 700; } .wl-inc dd.red { color: var(--red-t); } .wl-inc dd .muted { font-size: var(--fs-sm); font-weight: 400; }
 @media (max-width: 900px) { .wl-inc dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .wl-oy { flex-wrap: wrap; } .wl-oy button { white-space: nowrap; }
+
+/* 작업 일지 더하기 (v33): 사진, 임시 저장 */
+.wl-phs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+td .wl-phs, li .wl-phs { display: flex; }
+.wl-ph { position: relative; width: 56px; height: 56px; padding: 0; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--soft); cursor: zoom-in; flex: none; }
+.wl-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wl-ph.new { cursor: default; width: 72px; height: 72px; border-color: var(--blue); }
+.wl-ph.new button { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: rgba(15,27,42,.75); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
+.wl-form .wl-ph { width: 72px; height: 72px; }
+.wl-phbtn { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; } .wl-phbtn svg { width: 14px; height: 14px; }
+.wl-pv-img { margin: 10px 0; background: #0f1b2a; border-radius: 4px; display: flex; align-items: center; justify-content: center; min-height: 200px; }
+.wl-pv-img img { max-width: 100%; max-height: 68vh; display: block; }
+.wlq { border-top: 3px solid var(--amber, #e09a2b); margin-bottom: var(--sp-4); } .wlq .amber { color: var(--amber-t); } .wlq li .btn { margin-left: 6px; }
+.case-box.filled { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 700px) { .wl-form .wl-phbtn { min-height: 44px; padding: 0 16px; } .wl-pv .actions { flex-wrap: wrap; } }

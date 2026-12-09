@@ -1,3 +1,4 @@
+-- v33 에서 올릴 때 자동으로 추가: mrs_worklog_file (작업 일지 사진), mrs_worklog.client_key (오프라인에서 적어 둔 기록을 두 번 올리지 않게 하는 표), mrs_vendor_case.stale_mailed_at (멈춘 케이스 알림 메일을 보낸 때). 기존 자료는 바뀌지 않음
 -- v32 에서 올릴 때 자동으로 추가: mrs_incident (장애 건: 진행 중 open → 완료 done), mrs_vendor_case (벤더 케이스: NetApp, 장애 건에 붙음), mrs_worklog.is_auto (케이스 열림·상태 바뀜처럼 시스템이 남긴 줄 = 1, 조회·통계에서 세지 않음). 기존 자료는 바뀌지 않음
 -- v31 에서 올릴 때 자동으로 추가: mrs_worklog 테이블 (작업 일지: 장애지원·작업지원·원격지원·부품교체·메일대응·기타), mrs_equipment.installed_at (장비 설치일). 기존 자료는 바뀌지 않음
 -- v30 에서 올릴 때 자동으로 추가: mrs_site 테이블 (사이트 = 점검 이력 대장), mrs_equipment.site_id · mrs_inspect_history.site_id · mrs_report.site_id. 이미 있던 고객별 점검 이력은 그 고객의 '기본' 대장으로 옮김
@@ -93,7 +94,7 @@ CREATE INDEX ix_mrs_ihist_r ON mrs_inspect_history (report_id);
 CREATE TABLE IF NOT EXISTS mrs_site (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_site_c ON mrs_site (customer_id);
 -- 작업 일지 (v31)
-CREATE TABLE IF NOT EXISTS mrs_worklog (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, site_id INT, equipment_id INT, kind VARCHAR(10) NOT NULL DEFAULT 'etc', body TEXT, work_at VARCHAR(19) NOT NULL DEFAULT '', incident_id INT, case_id INT, is_auto INT NOT NULL DEFAULT 0, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mrs_worklog (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, site_id INT, equipment_id INT, kind VARCHAR(10) NOT NULL DEFAULT 'etc', body TEXT, work_at VARCHAR(19) NOT NULL DEFAULT '', incident_id INT, case_id INT, is_auto INT NOT NULL DEFAULT 0, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19), client_key VARCHAR(40)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_worklog_cust ON mrs_worklog (customer_id, work_at);
 CREATE INDEX idx_worklog_eq ON mrs_worklog (equipment_id, work_at);
 CREATE INDEX idx_worklog_at ON mrs_worklog (work_at);
@@ -103,7 +104,11 @@ CREATE TABLE IF NOT EXISTS mrs_incident (id INT AUTO_INCREMENT PRIMARY KEY, cust
     opened_at VARCHAR(19) NOT NULL DEFAULT '', closed_at VARCHAR(19), owner_id INT, owner_name VARCHAR(100) NOT NULL DEFAULT '', cause VARCHAR(1000), action VARCHAR(1000), created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS mrs_vendor_case (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, vendor VARCHAR(50) NOT NULL DEFAULT 'NetApp', case_no VARCHAR(50) NOT NULL DEFAULT '', priority VARCHAR(4) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
     opened_at VARCHAR(10) NOT NULL DEFAULT '', closed_at VARCHAR(19), status_at VARCHAR(19), next_check VARCHAR(10), rma_no VARCHAR(100), tracking_no VARCHAR(100), cause VARCHAR(1000), action VARCHAR(1000), parts VARCHAR(1000),
-    created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19), stale_mailed_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- 작업 일지 사진 (v33). 파일은 data/worklog/년월/ 아래에 JPG 로 보관
+CREATE TABLE IF NOT EXISTS mrs_worklog_file (id INT AUTO_INCREMENT PRIMARY KEY, worklog_id INT NOT NULL, stored_path VARCHAR(300) NOT NULL DEFAULT '', original_name VARCHAR(200) NOT NULL DEFAULT '', size_bytes INT NOT NULL DEFAULT 0,
+    width INT NOT NULL DEFAULT 0, height INT NOT NULL DEFAULT 0, uploaded_by INT, uploaded_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id);
 CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at);
 CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id);
 CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id);

@@ -121,7 +121,7 @@ function incident_routes($in) {
     route('GET', 'incidents/(\d+)', function ($id) {
         $me = need('customer.view'); $i = inc_get($id);
         $logs = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.incident_id=? ORDER BY w.work_at DESC, w.id DESC LIMIT 500", [(int)$id]);
-        out(inc_out($i, inc_cases($id)) + ['logs' => array_map('wl_out', $logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
+        out(inc_out($i, inc_cases($id)) + ['logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
     });
     route('PUT', 'incidents/(\d+)', function ($id) use ($in) {
         need('worklog.write'); $i = inc_get($id); $t = s($in['title'] ?? '', 200); if ($t === '') fail('제목을 적어 주세요.');

@@ -280,6 +280,32 @@ t('오래된 장비·통계·기간 보고는 조회 권한으로 보고, 자료
 t('기간 보고는 내부용 표시와 감사 기록을 남김', [strpos($wsrc, "'작업 일지 기간 보고'") !== false, strpos($wsrc, "audit('worklog.report'") !== false, substr_count($wsrc, "'내부용 · '") >= 2], [true, true, true]);
 t('화면: 작업 일지 메뉴에 오래된 장비, 통계에 기간 보고 엑셀', [strpos($js, '["wlnew", "worklog", "incidents", "wlold", "wlstats"]') !== false, strpos($js, 'worklog/report?') !== false, strpos($js, 'async function pageWlOld') !== false], [true, true, true]);
 
+echo "[작업 일지 v33] 사진 붙이기, 멈춘 케이스 알림 메일, 붙여 넣기 자동 채움, 오프라인 임시 저장 (사용자 지시 2026-12-10)\n";
+require_once "$api/inc/wlextra.php";
+t('사진: 긴 변이 1920 을 넘으면 비율을 지켜 줄이고 작으면 그대로', [wl_photo_fit(4000, 3000), wl_photo_fit(3000, 4000), wl_photo_fit(800, 600), wl_photo_fit(1920, 1080), wl_photo_fit(0, 0)], [[1920, 1440], [1440, 1920], [800, 600], [1920, 1080], [1, 1]]);
+t('사진: 보관 경로는 worklog/년월/ 아래 jpg·png 만 (다른 경로는 열지 않음)', [wl_file_path(['stored_path' => 'worklog/202612/w1_10084300_ab12cd34.jpg']) !== null, wl_file_path(['stored_path' => '../config.php']), wl_file_path(['stored_path' => 'worklog/202612/../../config.php']), wl_file_path(['stored_path' => 'worklog/202612/a.php'])], [true, null, null, null]);
+$ck = [['id' => 1, 'status' => 'vendor', 'status_at' => '2026-12-01 09:00:00', 'stale_mailed_at' => null], ['id' => 2, 'status' => 'vendor', 'status_at' => '2026-12-05 09:00:00', 'stale_mailed_at' => null],
+    ['id' => 3, 'status' => 'part', 'status_at' => '2026-11-01 09:00:00', 'stale_mailed_at' => '2026-12-05 08:00:00'], ['id' => 4, 'status' => 'part', 'status_at' => '2026-11-01 09:00:00', 'stale_mailed_at' => '2026-12-03 08:00:00'],
+    ['id' => 5, 'status' => 'solved', 'status_at' => '2026-01-01 09:00:00', 'stale_mailed_at' => null], ['id' => 6, 'status' => 'open', 'status_at' => '2026-12-09 09:00:00', 'next_check' => '2026-12-09', 'stale_mailed_at' => null]];
+$pk = case_remind_pick($ck, '2026-12-10');
+t('알림: 멈춘 케이스만, 알린 지 7일이 안 된 것은 빼고, 해결한 것은 빼고', array_column($pk, 'id'), [1, 4, 6]);
+t('알림: 왜 멈췄는지 함께', array_column($pk, 'stale_why'), ['9일째 그대로', '39일째 그대로', '확인일 지남 (2026-12-09)']);
+$wx = file_get_contents("$api/inc/wlextra.php"); $idx = file_get_contents("$api/index.php");
+t('알림: 받는 사람은 내부 사용자(담당자·케이스를 연 사람, 없으면 관리자)뿐이고 고객 담당자 표는 읽지 않음', [strpos($wx, 'FROM mrs_user') !== false, strpos($wx, 'mrs_customer_contact') === false, strpos($wx, '고객에게는 가지 않습니다') !== false], [true, true, true]);
+t('알림: 하루 첫 요청 뒤에 돌고, 설정으로 끌 수 있음', [strpos($idx, 'case_remind_due()') !== false, strpos($idx, 'case_remind_run()') !== false, isset(SETTING_FIELDS['wl_stale_mail']), isset(SETTING_FIELDS['wl_stale_days']), array_keys(SETTING_OPTIONS['wl_stale_mail'])], [true, true, true, true, ['on', 'off']]);
+$mail = "NetApp Technical Support Case Number: 2009912345 has been updated.\nPriority: P2\nRMA Number: 8001234999\nCarrier: DHL  Tracking Number: 1234567890\nSerial 721912000123";
+t('붙여 넣기: 이름표가 붙은 값을 찾음', wl_paste_rule($mail), ['case_no' => '2009912345', 'priority' => 'P2', 'rma_no' => '8001234999', 'tracking_no' => '1234567890']);
+t('붙여 넣기: 이름표 없는 숫자(시리얼·전화)는 채우지 않음', wl_paste_rule("시리얼 721912000123, 전화 0212345678, 2009912345 참고"), ['case_no' => '', 'priority' => '', 'rma_no' => '', 'tracking_no' => '']);
+t('붙여 넣기: 한글 이름표와 여러 꼴', [wl_paste_rule('케이스 번호: 2009900001')['case_no'], wl_paste_rule('Case #2009900002 opened')['case_no'], wl_paste_rule('우선순위 3')['priority'], wl_paste_rule('Severity: S1')['priority'], wl_paste_rule('운송장 번호: 6012-3456-7890')['tracking_no'], wl_paste_rule('case 12345')['case_no'], wl_paste_rule('SP1 업데이트')['priority']], ['2009900001', '2009900002', 'P3', 'P1', '6012-3456-7890', '', '']);
+t('붙여 넣기: AI 가 준 값은 글에 그대로 있을 때만 받아들임', wl_paste_verify(['case_no' => '2009955555', 'rma_no' => '9999999999', 'tracking_no' => 'JD014600006281', 'priority' => 'P1'], 'Case 2009955555 shipped, tracking JD014600006281.'), ['case_no' => '2009955555', 'priority' => '', 'rma_no' => '', 'tracking_no' => 'JD014600006281']);
+t('붙여 넣기: 긴 숫자의 일부만 맞는 값은 버림', wl_paste_verify(['case_no' => '2009955555'], 'ref 12009955555999')['case_no'], '');
+t('붙여 넣기: "AI 사용 안 함" 고객의 글은 AI 로 보내지 않고, 찾은 값을 저장하지는 않음', [strpos($wx, "SELECT ai_off FROM mrs_customer") !== false, (bool)preg_match("/route\('POST', 'worklog\/paste'[^\n]*(ins\(|upd\()/", $wx)], [true, false]);
+t('사진·붙여 넣기·알림 시험은 쓰기 권한(알림 시험은 설정 권한), 사진 보기와 오프라인 목록은 로그인한 사람만', [substr_count($wx, "need('worklog.write')"), substr_count($wx, "need('settings.manage')"), substr_count($wx, "need('customer.view')"), substr_count($wx, "route(")], [4, 1, 1, 6]);
+t('두 번 올리기 막기: 같은 표(client_key)로 다시 오면 먼저 올린 기록을 돌려줌', [strpos($wsrc, "SELECT id FROM mrs_worklog WHERE client_key=?") !== false, strpos($wsrc, "'duplicate' => true") !== false], [true, true]);
+t('기록을 지우면 붙은 사진도 지우고, 보고서 표는 건드리지 않음', [strpos($wsrc, 'wl_files_purge($id)') !== false, (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $wx)], [true, false]);
+t('스키마 v33: 사진 표, 두 번 올리기 막는 칸, 알림 보낸 때 칸', [SCHEMA_V >= 33, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_worklog_file') !== false, strpos($lib, "\$add['mrs_worklog']['client_key']") !== false, strpos($lib, "'stale_mailed_at' => 'VARCHAR(19)'") !== false, strpos($db, 'mrs_worklog_file') !== false, strpos($db, 'client_key') !== false, strpos($db, 'stale_mailed_at') !== false], [true, true, true, true, true, true, true]);
+t('화면: 사진 붙이기, 임시 저장함, 붙여 넣기, 오프라인에서도 기록 추가, 오래된 장비 처음 값 5년', [strpos($js, 'id="wl-ph"') !== false, strpos($js, 'const WLQ = {') !== false, strpos($js, 'id="in-paste"') !== false, strpos($js, 'r[0] === "wlnew" && !S.standalone') !== false, strpos($js, 'Object.assign({ years: 5, customer_id: "" }') !== false, strpos($wsrc, "isset(\$_GET['years']) ? (int)\$_GET['years'] : 5") !== false], [true, true, true, true, true, true]);
+
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

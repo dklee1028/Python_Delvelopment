@@ -81,13 +81,13 @@ function wl_for_equipment($eid, $limit = 50) {
     if (!has_table('mrs_worklog')) return ['total' => 0, 'rows' => [], 'by_kind' => (object)[]];
     $rows = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.equipment_id=? AND w.is_auto=0 ORDER BY w.work_at DESC, w.id DESC LIMIT " . (int)$limit, [(int)$eid]);
     $bk = []; foreach (all("SELECT kind, COUNT(*) n FROM mrs_worklog WHERE equipment_id=? AND is_auto=0 GROUP BY kind", [(int)$eid]) as $r) $bk[$r['kind']] = (int)$r['n'];
-    return ['total' => array_sum($bk), 'rows' => array_map('wl_out', $rows), 'by_kind' => (object)$bk];
+    return ['total' => array_sum($bk), 'rows' => wl_outs($rows), 'by_kind' => (object)$bk];
 }
 /* 대시보드: 오늘 내가 적은 기록(최근 5줄)과 이번 달 전체 건수 */
 function wl_dash($me) {
     if (!has_table('mrs_worklog')) return null;
     $rows = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.created_by=? AND w.work_at>=? AND w.is_auto=0 ORDER BY w.work_at DESC, w.id DESC LIMIT 5", [$me['id'], today() . ' 00:00:00']);
-    return ['incidents' => inc_dash(), 'can_write' => in_array('worklog.write', $me['perms'], true), 'today_mine' => array_map('wl_out', $rows),
+    return ['incidents' => inc_dash(), 'can_write' => in_array('worklog.write', $me['perms'], true), 'today_mine' => wl_outs($rows),
         'today_mine_n' => (int)val("SELECT COUNT(*) FROM mrs_worklog WHERE created_by=? AND work_at>=? AND is_auto=0", [$me['id'], today() . ' 00:00:00']),
         'month_n' => (int)val("SELECT COUNT(*) FROM mrs_worklog WHERE work_at>=? AND is_auto=0", [date('Y-m') . '-01 00:00:00'])];
 }
@@ -163,30 +163,34 @@ function worklog_routes($in) {
         $total = (int)val("SELECT COUNT(*)" . WL_FROM . $w, $p);
         $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT " . WL_PAGE . " OFFSET " . (($page - 1) * WL_PAGE), $p);
         $bk = array_fill_keys(array_keys(WL_KINDS), 0); foreach (all("SELECT w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY w.kind", $p) as $r) if (isset($bk[$r['kind']])) $bk[$r['kind']] = (int)$r['n'];
-        out(['total' => $total, 'page' => $page, 'pages' => max(1, (int)ceil($total / WL_PAGE)), 'by_kind' => $bk, 'rows' => array_map('wl_out', $rows)]);
+        out(['total' => $total, 'page' => $page, 'pages' => max(1, (int)ceil($total / WL_PAGE)), 'by_kind' => $bk, 'rows' => wl_outs($rows)]);
     });
-    route('GET', 'worklog/(\d+)', function ($id) { need('customer.view'); out(wl_out(wl_get($id))); });
+    route('GET', 'worklog/(\d+)', function ($id) { need('customer.view'); out(wl_out1(wl_get($id))); });
     route('POST', 'worklog', function () use ($in) {
         $me = need('worklog.write'); [$d, $c] = wl_input($in);
+        // 오프라인에서 적어 둔 기록: 올리다 끊겨 다시 올려도 한 번만 들어가게 함
+        $ck = preg_match('/^[A-Za-z0-9\-]{8,40}$/', (string)($in['client_key'] ?? '')) ? (string)$in['client_key'] : null;
+        if ($ck && ($dup = one("SELECT id FROM mrs_worklog WHERE client_key=?", [$ck]))) out(wl_out1(wl_get($dup['id'])) + ['duplicate' => true]);
+        $d['client_key'] = $ck;
         if ($d['kind'] === 'fault' && !$d['incident_id']) $d['incident_id'] = inc_create_from($d, $me); // 장애지원 기록 = 장애 건 '진행 중' 시작
         $id = ins('mrs_worklog', $d + ['created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now(), 'updated_at' => now()]);
-        audit('worklog.add', $c['name'], WL_KINDS[$d['kind']] . ' · ' . mb_substr($d['body'], 0, 80)); out(wl_out(wl_get($id)));
+        audit('worklog.add', $c['name'], WL_KINDS[$d['kind']] . ' · ' . mb_substr($d['body'], 0, 80)); out(wl_out1(wl_get($id)));
     });
     route('PUT', 'worklog/(\d+)', function ($id) use ($in) {
         $me = need('worklog.write'); $old = wl_get($id); [$d, $c] = wl_input($in);
         if (!array_key_exists('incident_id', $in) && !array_key_exists('case_id', $in) && (int)$old['customer_id'] === $d['customer_id']) { $d['incident_id'] = $old['incident_id'] ?: null; $d['case_id'] = $old['case_id'] ?: null; } // 화면이 연결을 안 보내면 그대로 둠
         if ($d['kind'] === 'fault' && !$d['incident_id']) $d['incident_id'] = inc_create_from($d, $me);
         upd('mrs_worklog', $d + ['updated_by' => $me['id'], 'updated_at' => now()], $id);
-        audit('worklog.edit', $c['name'], '#' . (int)$id . ' ' . WL_KINDS[$d['kind']] . ($old['body'] !== $d['body'] ? ' · 예전 내용: ' . mb_substr((string)$old['body'], 0, 200) : '')); out(wl_out(wl_get($id)));
+        audit('worklog.edit', $c['name'], '#' . (int)$id . ' ' . WL_KINDS[$d['kind']] . ($old['body'] !== $d['body'] ? ' · 예전 내용: ' . mb_substr((string)$old['body'], 0, 200) : '')); out(wl_out1(wl_get($id)));
     });
     /* 지우기: 엔지니어 누구나 가능. 지운 내용은 감사 기록에 남깁니다 */
     route('DELETE', 'worklog/(\d+)', function ($id) {
-        need('worklog.write'); $r = wl_get($id); q("DELETE FROM mrs_worklog WHERE id=?", [(int)$id]);
+        need('worklog.write'); $r = wl_get($id); $np = wl_files_purge($id); q("DELETE FROM mrs_worklog WHERE id=?", [(int)$id]);
         // 장애 건을 시작한 기록을 잘못 적어 지운 경우: 남은 기록도 벤더 케이스도 없으면 빈 장애 건도 함께 지움
         if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']])) {
             q("DELETE FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]); audit('incident.delete', $r['customer_name'], '#' . (int)$r['incident_id'] . ' 기록이 모두 지워져 함께 지움');
         }
-        audit('worklog.delete', $r['customer_name'], '#' . (int)$id . ' ' . (WL_KINDS[$r['kind']] ?? $r['kind']) . ' ' . substr((string)$r['work_at'], 0, 16) . ' · ' . mb_substr((string)$r['body'], 0, 300) . ' · 작성 ' . $r['created_name']);
+        audit('worklog.delete', $r['customer_name'], '#' . (int)$id . ' ' . (WL_KINDS[$r['kind']] ?? $r['kind']) . ' ' . substr((string)$r['work_at'], 0, 16) . ' · ' . mb_substr((string)$r['body'], 0, 300) . ' · 작성 ' . $r['created_name'] . ($np ? " · 사진 {$np}장도 지움" : ''));
         out(['ok' => true]);
     });
     /* 통계: 기간 안의 분류별 건수, 달 × 분류, 고객별·장비별·작성자별 순위. 기간을 안 주면 올해 1월 1일부터 오늘 */
