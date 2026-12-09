@@ -100,5 +100,19 @@ t('점검 이력은 3년 전부터', history_from('2026-12-09'), '2023-12-09');
 t('서명 일시: 실제 시각만', sign_when('2026-12-09 11:03'), '서명 일시 2026-12-09 11:03');
 t('서명 일시: 없으면 날짜 빈칸', strpos(sign_when(''), '20') === false, true);
 
+echo "[7] 포함 항목 순서: 체크한 순서대로 번호, 그 순서대로 출력\n";
+$av2 = ['criteria' => 0, 'scope' => 0, 'visual' => 0, 'kpi' => 0, 'disks' => 0, 'aggr' => 0, 'vol' => 0, 'findings' => 0, 'cmd:df' => 0, 'cmd:aggr' => 0, 'health' => 0, 'cover' => 0];
+$it = inc_resolve('regular', ['PM'], 2, null, ['on' => ['cover', 'health', 'findings', 'aggr', 'visual', 'disks', 'cmd:df', 'cmd:aggr', 'scope'], 'off' => ['kpi', 'vol', 'criteria']], $av2, ['cdot']);
+t('장비별 현황 번호 = 체크한 순서', [$pick($it, 'findings')['no'], $pick($it, 'aggr')['no'], $pick($it, 'disks')['no']], [1, 2, 3]);
+t('종합 구역은 따로 번호', [$pick($it, 'visual')['no'], $pick($it, 'scope')['no']], [1, 2]);
+t('표지·종합 판정·필수 항목은 번호 없음', [$pick($it, 'cover')['no'], $pick($it, 'health')['no'], $pick($it, 'info')['no']], [0, 0, 0]);
+t('끈 항목은 번호 없음', $pick($it, 'kpi')['no'], 0);
+$o = inc_order($it);
+t('고른 순서대로 늘어놓기', inc_seq(['inc_order' => $o], ['kpi', 'disks', 'aggr', 'vol', 'findings']), ['findings', 'aggr', 'disks', 'kpi', 'vol']);
+t('명령어 줄도 고른 순서', array_column(inc_sort_cmds([['id' => 'aggr'], ['id' => 'df']], $o), 'id'), ['df', 'aggr']);
+$it = inc_resolve('regular', ['PM'], 2, null, ['on' => ['cover', 'health', 'visual', 'disks', 'aggr', 'findings'], 'off' => ['criteria', 'scope', 'kpi', 'vol', 'cmd:df', 'cmd:aggr']], $av2, ['cdot']);
+t('목록 순서 그대로면 순서표 없음(기존 배치 유지)', inc_order($it), null);
+t('점검 이력 표에 대상 장비 열 없음', HISTORY_HEAD, ['No.', '점검일', '구분', '점검자', '결과', '주요 내용']);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

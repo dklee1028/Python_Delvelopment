@@ -1294,9 +1294,13 @@ function report_include_out($r) {
 }
 /* 화면에서 받은 켠 항목 목록 → 저장 형식(on/off). 목록에 없는 항목·고정 항목은 버립니다 */
 function inc_sel_from_input($in, $items) {
-    $on = array_flip(array_map('strval', (array)($in['on'] ?? []))); $sel = ['on' => [], 'off' => []];
-    foreach ($items as $it) { if ($it['locked']) continue; if (!$it['avail']) { if ($it['src'] !== 'default') $sel[$it['on'] ? 'on' : 'off'][] = $it['key']; continue; } // 로그가 없어 못 고른 항목은 지금 설정 그대로
-        $sel[isset($on[$it['key']]) ? 'on' : 'off'][] = $it['key']; }
+    $by = []; foreach ($items as $it) $by[$it['key']] = $it;
+    $sel = ['on' => [], 'off' => []];
+    foreach (array_unique(array_map('strval', (array)($in['on'] ?? []))) as $k) if (isset($by[$k]) && !$by[$k]['locked'] && $by[$k]['avail']) $sel['on'][] = $k; // 받은 순서 = 체크한 순서 = 보고서에 나오는 순서
+    $on = array_flip($sel['on']);
+    foreach ($items as $it) { if ($it['locked'] || isset($on[$it['key']])) continue;
+        if (!$it['avail']) { if ($it['src'] !== 'default') $sel[$it['on'] ? 'on' : 'off'][] = $it['key']; continue; } // 로그가 없어 못 고른 항목은 지금 설정 그대로
+        $sel['off'][] = $it['key']; }
     return $sel;
 }
 function inc_customer_save($cid, $type, $sel) {
@@ -1748,11 +1752,12 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
         $items = inc_resolve('sheet', ['PM'], count($eqs), null, $sel, inc_avail($ce, (bool)$eng['sign']), inc_modes($ce));
     }
     $m = inc_map($items); if (empty($m['eng_sign'])) $eng['sign'] = null;
-    foreach ($ce as &$e) $e['cmd_checks'] = array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })); unset($e);
+    $ord = inc_order($items);
+    foreach ($ce as &$e) $e['cmd_checks'] = inc_sort_cmds(array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })), $ord); unset($e);
     $d = ['company' => conf('company_name') ?: 'DATANEX', 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
         'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
-        'inc' => $m, 'eq_ctx' => $ce, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
+        'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
     $tmp = tempnam(sys_get_temp_dir(), 'mrs'); build_pdf_sheet($d, $tmp);
     $name = safe_stem($cust['name'] . '_현장점검표_' . date('Ymd')) . '.pdf';
     register_shutdown_function(function () use ($tmp) { @unlink($tmp); });

@@ -1285,24 +1285,34 @@ async function pageCustomers(v, id) {
 function incHtml(items) {
   const groups = [], by = {};
   items.forEach((it) => { if (!by[it.group]) { by[it.group] = []; groups.push(it.group); } by[it.group].push(it); });
-  const row = (it) => `<label class="inc-i${it.avail ? "" : " na"}${it.locked ? " lock" : ""}"><input type="checkbox" class="inc-c" value="${esc(it.key)}" data-g="${esc(it.group)}" data-l="${esc(it.label)}" ${it.locked || (it.on && it.avail) ? "checked" : ""} ${it.locked || !it.avail ? "disabled" : ""} ${it.verdict && it.avail ? 'data-v="1"' : ""}>
-        <span class="grow">${it.tag ? `<span class="inc-tag">${esc(it.tag)}</span> ` : ""}<b>${esc(it.label)}</b> <span class="small muted">${it.cmd ? `<code>${esc(it.sub)}</code>` : esc(it.sub)}</span></span>
+  const row = (it) => `<label class="inc-i${it.avail ? "" : " na"}${it.locked ? " lock" : ""}"><input type="checkbox" class="inc-c" value="${esc(it.key)}" data-g="${esc(it.group)}" data-l="${esc(it.label)}" data-z="${it.zone || ""}" data-no="${it.no || 0}" ${it.locked || (it.on && it.avail) ? "checked" : ""} ${it.locked || !it.avail ? "disabled" : ""} ${it.verdict && it.avail ? 'data-v="1"' : ""}>
+        ${it.zone ? '<span class="inc-no off" title="문서에 나오는 순서 (체크한 순서)"></span>' : ""}<span class="grow">${it.tag ? `<span class="inc-tag">${esc(it.tag)}</span> ` : ""}<b>${esc(it.label)}</b> <span class="small muted">${it.cmd ? `<code>${esc(it.sub)}</code>` : esc(it.sub)}</span></span>
         ${it.locked ? '<span class="chip">필수</span>' : !it.avail ? `<span class="chip gray">${it.key === "eng_sign" ? "등록된 서명 없음" : "로그 없음"}</span>` : it.basis ? `<span class="chip warning" title="이 항목에서 주의·위험으로 판정한 결과 수">판정 근거 ${it.basis}건</span>` : ""}</label>`;
-  return `<div class="inc-list">${groups.map((g) => {
+  return `<div class="row small muted inc-ordbar"><span class="grow"><span class="inc-no demo">1</span> 번호는 <b>체크한 순서</b>이고, 그 순서대로 문서에 나옵니다. 체크를 풀면 뒤 번호가 당겨지고, 다시 체크하면 맨 뒤 번호를 받습니다. 표지·점검 이력·종합 판정·필수 항목은 자리가 정해져 있어 번호가 없습니다.</span><button type="button" class="btn sm ghost" data-incord>번호를 목록 순서로 되돌리기</button></div><div class="inc-list">${groups.map((g) => {
     const its = by[g], sel = its.filter((i) => !i.locked && i.avail);
     return `<fieldset class="inc-g"><legend><span>${esc(g)}</span>${sel.length > 1 ? `<button type="button" class="btn sm ghost" data-incg="${esc(g)}">모두 켜기/끄기</button>` : ""}</legend>
       ${its.filter((it) => !it.cmd || it.avail).map(row).join("")}${its.some((it) => it.cmd && !it.avail) ? `<details class="inc-na"><summary>로그에 없는 명령어 ${its.filter((it) => it.cmd && !it.avail).length}개 보기 (고를 수 없음)</summary><div class="inc-g2">${its.filter((it) => it.cmd && !it.avail).map(row).join("")}</div></details>` : ""}</fieldset>`;
-  }).join("")}</div><div class="hint-box inc-warn" hidden></div>`;
+  }).join("")}</div>
+    <div class="hint-box inc-warn" hidden></div>`;
 }
-const incOn = (root) => $$(".inc-c:checked:not(:disabled)", root).map((x) => x.value);
+/* 켠 항목 목록: 번호 없는 항목(화면 순서) + 구역별로 체크한 순서. 이 순서가 그대로 저장되어 문서 순서가 됩니다 */
+const incOn = (root) => { const o = ($(".inc-list", root) || {})._incOrd || {}, z = [].concat(o.a || [], o.b || [], o.c || []); return $$(".inc-c:checked:not(:disabled)", root).filter((x) => !x.dataset.z).map((x) => x.value).concat(z); };
 function incBind(root, onChange) {
   const warn = () => {
     const off = $$('.inc-c[data-v="1"]:not(:checked)', root).map((x) => x.dataset.l), w = $(".inc-warn", root); if (!w) return;
     w.hidden = !off.length; w.innerHTML = off.length ? `${I.info}<span><b>종합 판정의 근거가 되는 항목을 뺐습니다</b> · ${off.map(esc).join(", ")}<br>판정 결과는 그대로지만 그 근거가 문서에 보이지 않습니다.</span>` : "";
   };
-  $$("[data-incg]", root).forEach((b) => b.onclick = () => { const cs = $$(`.inc-c:not(:disabled)`, root).filter((x) => x.dataset.g === b.dataset.incg); const all = cs.every((x) => x.checked); cs.forEach((x) => { x.checked = !all; }); warn(); onChange && onChange(); });
-  $$(".inc-c", root).forEach((x) => x.addEventListener("change", () => { warn(); onChange && onChange(); }));
-  warn();
+  // 순서 번호: 구역(a 종합 · b 장비별 현황 · c 점검 명령어)마다 체크한 순서를 기억
+  const zs = () => $$(".inc-c:not(:disabled)", root).filter((x) => x.dataset.z);
+  const ord = ($(".inc-list", root) || root)._incOrd = { a: [], b: [], c: [] };
+  const fromList = () => { ["a", "b", "c"].forEach((z) => { ord[z] = zs().filter((x) => x.dataset.z === z && x.checked).map((x) => x.value); }); };
+  zs().filter((x) => x.checked).sort((p, q) => (+p.dataset.no || 9999) - (+q.dataset.no || 9999)).forEach((x) => ord[x.dataset.z].push(x.value)); // 저장된 번호대로 시작
+  const paint = () => zs().forEach((x) => { const n = x.closest(".inc-i").querySelector(".inc-no"), i = ord[x.dataset.z].indexOf(x.value); if (n) { n.textContent = i < 0 ? "" : i + 1; n.classList.toggle("off", i < 0); } });
+  const sync = (x) => { if (!x.dataset.z) return; const l = ord[x.dataset.z], i = l.indexOf(x.value); if (x.checked && i < 0) l.push(x.value); if (!x.checked && i >= 0) l.splice(i, 1); };
+  $$("[data-incg]", root).forEach((b) => b.onclick = () => { const cs = $$(`.inc-c:not(:disabled)`, root).filter((x) => x.dataset.g === b.dataset.incg); const all = cs.every((x) => x.checked); cs.forEach((x) => { x.checked = !all; sync(x); }); paint(); warn(); onChange && onChange(); });
+  $$(".inc-c", root).forEach((x) => x.addEventListener("change", () => { sync(x); paint(); warn(); onChange && onChange(); }));
+  $("[data-incord]", root) && ($("[data-incord]", root).onclick = () => { fromList(); paint(); onChange && onChange(); });
+  paint(); warn();
 }
 /* 보고서 화면 카드: 지금 구성 요약 + [포함 항목 고르기] */
 function incCard(R, editable) {
@@ -1349,13 +1359,13 @@ async function historyDialog(c) {
     <div class="actions"><button class="btn" data-close>닫기</button>${ed ? '<button class="btn primary" id="hx-add">＋ 과거 이력 넣기</button>' : ""}</div>`, "wide fm");
   const form = (h) => formModal(h ? (h.auto ? "이력 수정 (자동 줄은 주요 내용만)" : "이력 수정") : "과거 이력 넣기",
     h?.auto ? [["note", `주요 내용 (비우면 보고서 요약 '${esc(h.summary || "-")}' 을 씁니다)`, "textarea", false, true]]
-      : [["date", "점검일", "date", true], ["kind", "구분 (정기점검·특별점검·장애 처리 등)", "text", true], ["target", "대상 장비", "text", false, true], ["engineer", "점검자"], ["result", "결과", HX_RESULT], ["note", "주요 내용", "textarea", false, true]],
+      : [["date", "점검일", "date", true], ["kind", "구분 (정기점검·특별점검·장애 처리 등)", "text", true], ["engineer", "점검자"], ["result", "결과", HX_RESULT], ["note", "주요 내용", "textarea", false, true]],
     h || { kind: "정기점검", target: (c.equipment || []).filter((e) => !e.disposed).map((e) => e.name).join(", ") },
     async (d) => { await api(h ? "history/" + h.id : `customers/${c.id}/history`, { method: h ? "PUT" : "POST", body: d }); await load(); });
   const load = async () => {
     const d = await api(`customers/${c.id}/history${all ? "?all=1" : ""}`);
-    $("#hx-body", m).innerHTML = (d.rows.length ? `<div class="table-wrap"><table class="t hx"><thead><tr><th>점검일</th><th>구분</th><th>대상 장비</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>입력</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
-      ${d.rows.map((h, i) => `<tr><td class="mono">${esc(h.date || "미확인")}</td><td>${esc(h.kind)}</td><td>${esc(h.target)}</td><td>${esc(h.engineer)}</td><td>${h.result ? chip(h.result, h.result_label) : '<span class="muted">-</span>'}</td><td>${esc(h.note || h.summary)}</td>
+    $("#hx-body", m).innerHTML = (d.rows.length ? `<div class="table-wrap"><table class="t hx"><thead><tr><th>점검일</th><th>구분</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>입력</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
+      ${d.rows.map((h, i) => `<tr><td class="mono">${esc(h.date || "미확인")}</td><td>${esc(h.kind)}</td><td>${esc(h.engineer)}</td><td>${h.result ? chip(h.result, h.result_label) : '<span class="muted">-</span>'}</td><td>${esc(h.note || h.summary)}</td>
         <td>${h.auto ? `<span class="chip normal" title="보고서 확정으로 자동 입력">자동</span>${h.report_id ? ` <a class="small" href="#/report/${h.report_id}" data-hxgo>${esc(h.report_no)}</a>` : ""}` : '<span class="chip gray">직접 입력</span>'}</td>
         ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button>${h.auto ? "" : `<button class="btn sm ghost danger" data-hxd="${i}">삭제</button>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>`
       : '<div class="empty"><div class="big">🗓️</div>아직 점검 이력이 없습니다. 보고서를 최종 확정하면 자동으로 쌓입니다.</div>')

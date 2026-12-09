@@ -32,6 +32,7 @@ const INC_ITEMS = [
     ['findings', '로그 분석 진단', '로그에서 확인한 이상과 권고 조치', INC_G_EQ, 'rs'],
     ['util', '시스템 사용률', 'CPU·디스크·네트워크 사용률', INC_G_EQ, 'r'],
 ];
+const INC_FIXED = ['cover', 'history', 'eng_sign', 'health']; // 자리가 정해진 항목: 맨 앞(표지·점검 이력), 본문 맨 앞(종합 판정)
 const INC_HEALTH_KEYS = ['health', 'findings']; // 빼면 종합 판정 근거가 보고서에 안 보이는 항목 (명령어 항목은 결과가 주의·위험일 때)
 
 function inc_kind($type) { return $type === 'sheet' ? 's' : ($type === 'workplan' ? 'w' : 'r'); }
@@ -111,7 +112,33 @@ function inc_resolve($type, $codes, $neq, $custSel, $repSel, $avail, $modes = []
         $out[] = $it + ['on' => $on, 'avail' => $av, 'basis' => $basis, 'src' => $src,
             'verdict' => in_array($k, INC_HEALTH_KEYS, true) || ($it['cmd'] && $basis > 0)]; // 빼면 종합 판정 근거가 안 보임
     }
+    // 순서 번호: 체크한 순서(저장된 on 목록의 순서)대로 구역 안에서 1, 2, 3 … 저장된 순서가 없으면 목록 순서
+    $sel = $repSel ?: $custSel; $pos = $sel ? array_flip(array_values($sel['on'])) : []; $by = [];
+    foreach ($out as $i => $it) { $z = inc_zone($it); $out[$i]['zone'] = $z; $out[$i]['no'] = 0; if ($z !== '' && $it['on'] && $it['avail']) $by[$z][] = [$pos[$it['key']] ?? 100000 + $i, $i]; }
+    foreach ($by as $l) { sort($l); foreach ($l as $n => [, $i]) $out[$i]['no'] = $n + 1; }
     return $out;
+}
+/* 순서를 정할 수 있는 구역: a = 종합(판정 기준·점검 범위·육안 점검 등), b = 장비별 현황, c = 점검 명령어 결과 표의 줄. 표지·점검 이력·종합 판정·기본 항목은 자리가 정해져 있어 번호가 없습니다 */
+function inc_zone($it) {
+    if (!empty($it['locked']) || in_array($it['key'], INC_FIXED, true)) return '';
+    if (!empty($it['cmd'])) return 'c';
+    return $it['group'] === INC_G_SUM ? 'a' : ($it['group'] === INC_G_EQ ? 'b' : '');
+}
+/* 출력 순서표 [key => 번호]. 번호가 목록 순서와 똑같으면 null (그때는 파일 종류별 지금까지의 배치 그대로) */
+function inc_order($items) {
+    $o = []; $custom = false; $last = [];
+    foreach ($items as $it) { if (empty($it['no'])) continue; $o[$it['key']] = $it['no']; if ($it['no'] < ($last[$it['zone']] ?? 0)) $custom = true; $last[$it['zone']] = $it['no']; }
+    return $custom ? $o : null;
+}
+/* 고른 순서대로 늘어놓기 (순서를 따로 정하지 않았으면 준 순서 그대로) */
+function inc_seq($ctx, $keys) {
+    $o = $ctx['inc_order'] ?? null; if (!$o) return $keys;
+    $l = []; foreach (array_values($keys) as $i => $k) $l[] = [$o[$k] ?? 9999, $i, $k]; sort($l);
+    return array_column($l, 2);
+}
+function inc_sort_cmds($list, $o) {
+    if (!$o) return $list; $l = []; foreach (array_values($list) as $i => $c) $l[] = [$o['cmd:' . $c['id']] ?? 9999, $i]; sort($l); $list = array_values($list);
+    return array_map(function ($x) use ($list) { return $list[$x[1]]; }, $l);
 }
 function inc_map($items) { $m = []; foreach ($items as $it) $m[$it['key']] = $it['on'] && $it['avail']; return $m; }
 function inc_on($ctx, $key) { return !isset($ctx['inc']) || !array_key_exists($key, $ctx['inc']) || !empty($ctx['inc'][$key]); }
@@ -126,7 +153,8 @@ function inc_report_items($r, $ctx) {
 function inc_apply($ctx, $r) {
     $items = inc_report_items($r, $ctx); $m = inc_map($items); $ctx['inc'] = $m;
     $ctx['inc_off'] = array_values(array_map(function ($i) { return $i['key']; }, array_filter($items, function ($i) { return !$i['on'] && in_array($i['src'], ['report', 'customer'], true); }))); // 직접 끈 항목
-    foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); }));
+    $ord = inc_order($items); $ctx['inc_order'] = $ord;
+    foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = inc_sort_cmds(array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })), $ord);
     unset($e);
     $anyCmd = false; foreach ($m as $k => $v) if ($v && strpos($k, 'cmd:') === 0) { $anyCmd = true; break; }
     $ctx['report']['sections'] = ['system' => !empty($m['kpi']) || !empty($m['disks']) || !empty($m['aggr']) || !empty($m['vol']) || !empty($m['findings']),
@@ -150,7 +178,7 @@ function report_cover($ctx) {
 
 /* ---------- 점검 이력 ---------- */
 const HISTORY_RESULT = ['normal' => '정상', 'warning' => '주의', 'critical' => '위험', '' => ''];
-const HISTORY_HEAD = ['No.', '점검일', '구분', '대상 장비', '점검자', '결과', '주요 내용'];
+const HISTORY_HEAD = ['No.', '점검일', '구분', '점검자', '결과', '주요 내용'];
 function history_out($h) {
     return ['id' => (int)$h['id'], 'date' => (string)$h['inspect_date'], 'kind' => (string)$h['kind'], 'target' => (string)$h['target'], 'engineer' => (string)$h['engineer'],
         'result' => (string)$h['result'], 'result_label' => HISTORY_RESULT[$h['result']] ?? '', 'summary' => (string)$h['summary'], 'note' => (string)$h['note'],
@@ -191,9 +219,9 @@ function history_table($cid, $until, $cur = null, $skipReport = 0) {
     foreach (history_list($cid, $from) as $h) {
         if ($skipReport && $h['report_id'] === (int)$skipReport) continue;
         if ((string)$until !== '' && $h['date'] !== '' && $h['date'] > substr((string)$until, 0, 10)) continue; // 이 문서의 점검일 뒤 이력은 넣지 않음
-        $rows[] = [$h['date'], $h['kind'], $h['target'], $h['engineer'], $h['result_label'], $h['note'] !== '' ? $h['note'] : $h['summary']];
+        $rows[] = [$h['date'], $h['kind'], $h['engineer'], $h['result_label'], $h['note'] !== '' ? $h['note'] : $h['summary']];
     }
-    if ($cur) { $rows[] = [$cur['inspect_date'], $cur['kind'], $cur['target'], $cur['engineer'], HISTORY_RESULT[$cur['result']] ?? '', $cur['note'] ?? $cur['summary']]; $ci = count($rows) - 1; }
+    if ($cur) { $rows[] = [$cur['inspect_date'], $cur['kind'], $cur['engineer'], HISTORY_RESULT[$cur['result']] ?? '', $cur['note'] ?? $cur['summary']]; $ci = count($rows) - 1; }
     foreach ($rows as $i => &$x) array_unshift($x, (string)($i + 1)); unset($x);
     return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD];
 }

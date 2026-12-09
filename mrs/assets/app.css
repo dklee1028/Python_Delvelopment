@@ -915,3 +915,9 @@ table.hx td { vertical-align: top; }
 .inc-tag { display: inline-block; font-size: var(--fs-xs, 12px); color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; margin-right: 2px; white-space: nowrap; }
 .inc-na { grid-column: 1 / -1; margin-top: var(--sp-2); font-size: var(--fs-sm); } .inc-na summary { cursor: pointer; color: var(--muted); padding: 4px; }
 .inc-g2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 2px var(--sp-4); }
+
+/* 포함 항목 순서 번호 (체크한 순서 = 문서 순서) */
+.inc-no { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--blue); color: #fff; font-size: 12px; font-weight: 700; flex: none; font-variant-numeric: tabular-nums; }
+.inc-no.off { background: transparent; border: 1px dashed var(--line); color: transparent; }
+.inc-no.demo { min-width: 18px; height: 18px; font-size: 11px; margin-right: 4px; }
+.inc-ordbar { margin: 0 0 10px; gap: 10px; align-items: center; }

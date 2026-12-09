@@ -192,10 +192,10 @@ function x_cover($x, $cv, $acc = C_BLUE, $ctx = null) {
 /* 점검 이력 시트 (최근 3년, 이번 점검 줄은 굵게) */
 function x_history($x, $ctx, $at = null) {
     $H = $ctx['history']; $ws = $x->sheet('점검 이력', $at);
-    $r = x_title($x, $ws, '점검 이력', "{$ctx['customer']['name']} · 점검일 기준 최근 " . INC_HISTORY_YEARS . "년 ({$H['from']} 이후)", 7);
-    $ws->widths = [1 => 6, 13, 12, 34, 12, 9, 44];
+    $r = x_title($x, $ws, '점검 이력', "{$ctx['customer']['name']} · 점검일 기준 최근 " . INC_HISTORY_YEARS . "년 ({$H['from']} 이후)", 6);
+    $ws->widths = [1 => 6, 13, 14, 12, 9, 64];
     $rows = [$H['head']]; foreach ($H['rows'] as $i => $rw) $rows[] = $i === $H['cur'] ? array_map(function ($v) { return ['v' => $v, 'bold' => true]; }, $rw) : $rw;
-    if (count($rows) === 1) $rows[] = ['-', '', '', '기록된 점검 이력이 없습니다.', '', '', ''];
+    if (count($rows) === 1) $rows[] = ['-', '', '', '', '', '기록된 점검 이력이 없습니다.'];
     $r = x_table($x, $ws, $r, $rows);
     if ($H['cur'] !== null) $ws->set($r, 1, '※ 굵은 줄이 이번 점검입니다.', $x->st->get(['size' => 8, 'color' => C_GREY]));
 }
@@ -286,12 +286,16 @@ function x_system($x, $ctx, $e) {
     $r = x_title($x, $ws, "System {$e['seq']} · {$e['vendor']} {$e['model']}", "S/N {$e['serial']} · OS {$e['os_version']} · {$e['analysis']['status_label']} · Health {$e['analysis']['score']}");
     $ws->widths = [1 => 16, 22, 14, 14, 11, 11, 14, 16];
     $d = disk_report_rows($e);
+    $parts = [];
+    $parts['disks'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
     if ($d['layout'] && inc_on($ctx, 'disks')) {
         $r = x_section($x, $ws, $r, '디스크 구성 (Disk Configuration)');
         $r = x_table($x, $ws, $r, $d['layout']);
         if ($d['aggrs']) { $ws->set($r, 1, '애그리거트별: ' . $d['aggrs'], $x->st->get(['size' => 9])); $r++; }
         $ws->set($r, 1, $d['note'], $x->st->get(['size' => 8, 'color' => C_GREY])); $r += 2;
     }
+    };
+    $parts['aggr'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
     if (inc_on($ctx, 'aggr')) {
     $r = x_section($x, $ws, $r, 'Aggregate 현황'); $a0 = $r;
     $rows = [['Node', 'Aggr Name', 'Total(GB)', 'Used(GB)', 'Used(%)', 'Avail(GB)', 'State']];
@@ -300,6 +304,8 @@ function x_system($x, $ctx, $e) {
     $r = x_table($x, $ws, $r, $rows);
     if (count($rows) > 1) { $ref = 'E' . ($a0 + 1) . ':E' . ($a0 + count($rows) - 1); $ws->cf[] = [$ref, 'databar']; $ws->cf[] = [$ref, 'ge95']; }
     }
+    };
+    $parts['vol'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
     // 엑셀은 볼륨 전체 목록을 싣는 문서라, '볼륨 현황'을 직접 끈 경우(포함 항목에서 해제)에만 뺍니다
     if (!isset($ctx['inc_off']) || !in_array('vol', $ctx['inc_off'], true)) {
     $r = x_section($x, $ws, $r, 'Volume 현황 (전체)'); $v0 = $r;
@@ -309,11 +315,15 @@ function x_system($x, $ctx, $e) {
     if (count($rows) > 1) $ws->cf[] = ['E' . ($v0 + 1) . ':E' . ($v0 + count($rows) - 1), 'databar'];
     if (!empty($e['parsed']['volumes_hidden'])) { $ws->set($r, 1, "※ 루트·제외 볼륨 {$e['parsed']['volumes_hidden']}개는 표에서 뺐습니다.", $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
     }
+    };
+    $parts['util'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
     if (!empty($e['util']) && inc_on($ctx, 'util')) {
         [$n, $i] = util_tables($e['util'], 50);
         if ($n) { $r = x_section($x, $ws, $r, '시스템 사용률 – 노드별 CPU · 디스크 · 네트워크'); $r = x_table($x, $ws, $r, $n, ['status_col' => 4]); }
         if ($i) { $r = x_section($x, $ws, $r, '시스템 사용률 – 인터페이스별 네트워크'); $r = x_table($x, $ws, $r, $i, ['status_col' => 6]); }
     }
+    };
+    $parts['findings'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
     if (inc_on($ctx, 'findings')) {
     $r = x_section($x, $ws, $r, '로그 분석 진단 (Diagnostic Findings)');
     $rows = [['등급', '구분', '진단', '상세', '권고 조치']];
@@ -331,6 +341,8 @@ function x_system($x, $ctx, $e) {
         $r = x_table($x, $ws, $r, $rows, ['tint' => function ($j, $v) { return $j === 0 ? (in_array($v, ['EMERGENCY', 'ALERT'], true) ? C_RED : C_AMBER) : null; }]);
     }
     }
+    };
+    foreach (inc_seq($ctx, ['disks', 'aggr', 'vol', 'util', 'findings']) as $k) $parts[$k](); // 고른 순서대로 (정하지 않았으면 지금까지의 순서)
     if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) {
         $r = x_section($x, $ws, $r, '점검 항목 결과');
         $rows = [['항목', '명령어', '확인 포인트', '결과', '확인 내용']];

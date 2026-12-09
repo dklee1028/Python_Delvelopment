@@ -111,11 +111,11 @@ function cmd_check_rows($p, $type) {
     return $rows;
 }
 /* 여러 장비 표의 행 목록: 어느 한 장비라도 로그에 결과가 있는 명령어 (점검 목록 순서, 평시 다음 상세) */
-function cmd_check_base($eqs) {
+function cmd_check_base($eqs, $order = null) {
     $all = []; foreach ($eqs as $e) foreach ((array)($e['cmd_checks'] ?? []) as $c) if (!isset($all[$c['id']])) $all[$c['id']] = $c;
     $all = array_values($all);
     usort($all, function ($a, $b) { return [$a['kind'] === 'detail', $a['ord'] ?? 0] <=> [$b['kind'] === 'detail', $b['ord'] ?? 0]; });
-    return $all;
+    return $order ? inc_sort_cmds($all, $order) : $all; // 포함 항목에서 순서를 정했으면 그 순서
 }
 /* 등록된 서명 이미지 파일 경로 (없으면 null) */
 function user_sign_path($u) {
