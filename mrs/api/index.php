@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -88,6 +88,8 @@ function me() {
     return $u;
 }
 function need_login() { $u = me(); if (!$u) fail('로그인이 필요합니다.', 401); return $u; }
+/* 고객 표준 양식(기본·이름 붙인 것) 저장: 보고서를 작성·수정하는 사람이면 할 수 있습니다 (보고서 수정 또는 고객 수정 권한) */
+function need_form_save() { $u = need_login(); if (!array_intersect(['report.edit', 'customer.edit'], $u['perms'])) fail('권한이 없습니다: ' . PERMISSIONS['report.edit'], 403); return $u; }
 function need($p) { $u = need_login(); if (!in_array($p, $u['perms'], true)) fail('권한이 없습니다: ' . (PERMISSIONS[$p] ?? $p), 403); return $u; }
 // 장비 감사 기록: 상세 앞에 [#장비id] 를 붙여 같은 이름 장비와 섞이지 않게 (장비 이력 화면에서 씀)
 function audit_eq($action, $id, $name, $detail = '') { audit($action, $name, '[#' . (int)$id . ']' . ($detail !== '' ? ' ' . $detail : '')); }
@@ -1320,7 +1322,7 @@ function report_detail($rid) {
         'ai_advice' => $r['ai_advice'] ?: '', 'ai_chat' => jd($r['ai_chat'] ?? '', []), 'ai_model' => $r['ai_model'] ?: '', 'ai_generated_at' => $r['ai_generated_at'] ? substr($r['ai_generated_at'], 0, 16) : null,
         'include_perf' => (bool)(int)($r['include_perf'] ?? 1), 'diagnosis' => $r['diagnosis'] ?: '', 'diagnosis_reviewed' => (bool)(int)$r['diagnosis_reviewed'], 'visual_inspection' => (object)jd($r['visual_inspection'], []),
         'final_comment' => $r['final_comment'] ?: '', 'engineer_id' => $r['engineer_id'] === null ? null : (int)$r['engineer_id'], 'engineer_name' => $eng ? ($eng['full_name'] ?: $eng['username']) : '',
-        'files' => array_map(function ($f) { return ['id' => (int)$f['id'], 'format' => $f['file_format'], 'kind' => $f['kind'], 'filename' => $f['filename'], 'size' => (int)$f['size_bytes'], 'created_at' => substr($f['created_at'], 0, 16), 'by' => user_name($f['uploaded_by'] ?? null), 'pages' => (int)($f['pages'] ?? 0), 'note' => (string)($f['note'] ?? '')]; },
+        'files' => array_map(function ($f) { return ['id' => (int)$f['id'], 'format' => $f['file_format'], 'kind' => $f['kind'], 'filename' => $f['filename'], 'size' => (int)$f['size_bytes'], 'created_at' => substr($f['created_at'], 0, 16), 'by' => user_name($f['uploaded_by'] ?? null), 'pages' => (int)($f['pages'] ?? 0), 'note' => (string)($f['note'] ?? ''), 'ai_read' => ($ar = jd($f['ai_read'] ?? '', null)) ? ['at' => substr((string)($ar['at'] ?? ''), 0, 16), 'read' => (int)($ar['read'] ?? 0), 'applied_at' => substr((string)($ar['applied_at'] ?? ''), 0, 16), 'applied_by' => (string)($ar['applied_by'] ?? '')] : null]; },
             all("SELECT * FROM mrs_report_file WHERE report_id=? ORDER BY id", [$rid])),
         'mails' => array_map(function ($m) { return ['at' => substr($m['created_at'], 0, 16), 'to' => jd($m['recipients'], []), 'cc' => jd($m['cc'], []), 'status' => $m['status'], 'error' => $m['error'] ?: '', 'subject' => $m['subject']]; },
             all("SELECT * FROM mrs_mail_log WHERE report_id=? ORDER BY id DESC", [$rid])),
@@ -1478,7 +1480,7 @@ route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
         $sf = ['id' => $pid, 'name' => $nm]; $saved = " · 고객 표준 양식 '$nm' 저장";
     }
     upd('mrs_report', ['include_sel' => $sel === null ? null : je($sel), 'std_form_id' => $sf ? $sf['id'] : null, 'std_form_name' => $sf ? $sf['name'] : null, 'updated_at' => now()], $id);
-    if ($sel !== null && b($in['save_default'] ?? false)) { need('customer.edit'); inc_customer_save((int)$r['customer_id'], $r['report_type'], $sel); }
+    if ($sel !== null && b($in['save_default'] ?? false)) { need_form_save(); inc_customer_save((int)$r['customer_id'], $r['report_type'], $sel); }
     if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '포함 항목 변경'); } // 문서 내용이 바뀌므로 최종 확정을 다시
     audit('report.include', $r['report_no'], $sel === null ? '기본 구성으로' : '포함 ' . count($sel['on']) . ' · 제외 ' . count($sel['off']) . (b($in['save_default'] ?? false) ? ' · 고객 기본으로 저장' : '') . $saved);
     out(report_detail($id));
@@ -1498,7 +1500,7 @@ route('GET', 'customers/(\d+)/include', function ($cid) {
     out(['type' => $type, 'items' => inc_resolve($type, ['PM'], $neq, inc_customer_sel($c, $type), null, $avail, $modes), 'customer_default' => inc_customer_sel($c, $type) !== null, 'logs' => $logs]);
 });
 route('PUT', 'customers/(\d+)/include', function ($cid) use ($in) {
-    need('customer.edit'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    need_form_save(); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     $type = (string)($in['type'] ?? ''); if (!isset(INC_TYPES[$type])) fail('알 수 없는 종류입니다.');
     $sel = b($in['reset'] ?? false) ? null : inc_sel_from_input($in, inc_resolve($type, ['PM'], 2, inc_customer_sel($c, $type), null, null, ['cdot', '7mode']));
     inc_customer_save((int)$cid, $type, $sel); audit('customer.include', $c['name'], INC_TYPES[$type] . ($sel === null ? ' 기본 구성 지움' : ' 기본 구성 저장'));
@@ -1903,6 +1905,43 @@ route('DELETE', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
     if ($f['kind'] !== 'sheet') fail('현장 점검표 스캔만 지울 수 있습니다. 보고서 파일은 다시 만들면 바뀌고, 서명본은 정정본으로만 바꿀 수 있습니다.');
     @unlink(data_dir() . '/' . $f['stored_path']); q("DELETE FROM mrs_report_file WHERE id=?", [$fid]); audit('report.sheet_scan_delete', $r['report_no'], $f['filename']); out(report_detail($rid));
 });
+/* 스캔 자동 판독: 현장에서 손으로 체크한 스캔을 AI 로 읽어 육안 점검 결과를 제안합니다. 제안은 파일에 적어 두고(ai_read), 엔지니어가 확인해 [확인 후 반영]을 눌러야 점검 건에 들어갑니다 */
+function scan_file_get($rid, $fid) {
+    $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);
+    if (!in_array($f['kind'], ['sheet', 'scan'], true)) fail('현장에서 받아 온 스캔 파일만 읽을 수 있습니다.');
+    return $f;
+}
+function scan_read_eqs($rid) { return array_map(function ($e) { return ['id' => (int)$e['id'], 'seq' => (int)$e['seq'], 'name' => $e['name'], 'model' => $e['model'] ?: '-']; }, report_eq_links($rid)); }
+route('POST', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) {
+    $me = need('report.edit'); $r = report_get($rid); sign_lock_check($r); $f = scan_file_get($rid, $fid);
+    if (in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 점검 건입니다. 육안 점검을 바꾸려면 정정본을 만들어 주세요.');
+    if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 스캔을 AI 로 보낼 수 없습니다. 스캔을 보면서 ⑤ 육안 점검에 직접 넣어 주세요.');
+    if (!conf('anthropic_key')) fail('AI 설정(API 키)이 없어 스캔을 읽을 수 없습니다. [시스템 설정]에서 넣거나, 스캔을 보면서 ⑤ 육안 점검에 직접 넣어 주세요.');
+    @set_time_limit(150);
+    try { $p = scan_read_ai(data_dir() . '/' . $f['stored_path'], $f['file_format'], scan_read_eqs($rid)); }
+    catch (Exception $e) { audit('report.scan_read_fail', $r['report_no'], $f['filename'] . ' · ' . mb_substr($e->getMessage(), 0, 150)); fail('스캔을 읽지 못했습니다: ' . $e->getMessage() . ' 스캔을 보면서 직접 넣어 주세요.', 502); }
+    $p['by'] = $me['full_name'] ?: $me['username'];
+    upd('mrs_report_file', ['ai_read' => je($p)], $fid);
+    audit('report.scan_read', $r['report_no'], $f['filename'] . ' · ' . $p['model'] . ' · 읽은 칸 ' . $p['read'] . '개 (스캔 그림 Claude 전송)');
+    out(['proposal' => $p, 'equipments' => scan_read_eqs($rid), 'current' => jd($r['visual_inspection'], [])]);
+});
+route('GET', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) {
+    need('report.view'); $r = report_get($rid); $f = scan_file_get($rid, $fid); $p = jd($f['ai_read'] ?? '', null); if (!$p) fail('아직 읽은 내용이 없습니다.', 404);
+    out(['proposal' => $p, 'equipments' => scan_read_eqs($rid), 'current' => jd($r['visual_inspection'], [])]);
+});
+/* 확인 후 반영: 엔지니어가 스캔과 대조해 확인한 값만 육안 점검에 넣습니다 (값이 있는 칸만 덮어씀). 메모는 고르면 최종 Comment 끝에 붙입니다 */
+route('PUT', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) use ($in) {
+    $me = need('report.edit'); $r = report_get($rid); sign_lock_check($r); $f = scan_file_get($rid, $fid);
+    if (in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 점검 건입니다. 육안 점검을 바꾸려면 정정본을 만들어 주세요.');
+    if (!b($in['confirmed'] ?? false)) fail('스캔과 대조해 확인했다는 체크가 필요합니다.');
+    [$vis, $n] = scan_read_merge((array)jd($r['visual_inspection'], []), (array)($in['values'] ?? []), array_map('intval', array_column(report_eq_links($rid), 'id')));
+    $d = ['visual_inspection' => je((object)$vis), 'updated_at' => now()];
+    $memo = trim(s($in['memo'] ?? '', 2000)); if ($memo !== '' && b($in['memo_to_comment'] ?? false)) $d['final_comment'] = trim(trim((string)$r['final_comment']) . "\n" . $memo);
+    upd('mrs_report', $d, $rid);
+    $p = (array)jd($f['ai_read'] ?? '', []); $p['applied_at'] = now(); $p['applied_by'] = $me['full_name'] ?: $me['username']; $p['applied_n'] = $n; upd('mrs_report_file', ['ai_read' => je($p)], $fid);
+    audit('report.scan_read_apply', $r['report_no'], $f['filename'] . " · 육안 점검 {$n}칸 반영" . (isset($d['final_comment']) ? ' · 메모를 최종 Comment 에 붙임' : ''));
+    out(report_detail($rid) + ['applied' => $n]);
+});
 /* 보고서 번호로 찾기 (스캔본 QR·파일 이름) */
 route('GET', 'reports/by-no/([A-Za-z0-9\-]+)', function ($no) {
     need('report.view'); $base = preg_replace('/-R\d+$/', '', $no); $r = one("SELECT id FROM mrs_report WHERE report_no=?", [$base]);
@@ -1946,7 +1985,7 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
     $items = inc_resolve('sheet', ['PM'], count($eqs), $baseSel ?? inc_customer_sel($cust, 'sheet'), null, $avail, $modes); // 점검 건에서 열면 그 점검 건의 포함 항목(양식)이 바탕
     if (isset($_GET['inc'])) { // 출력 창에서 고른 항목
         $sel = inc_sel_from_input(['on' => array_filter(explode(',', (string)g('inc')), 'strlen')], $items);
-        if (!$blank && g('save') && in_array('customer.edit', me()['perms'], true)) inc_customer_save((int)$cust['id'], 'sheet', $sel);
+        if (!$blank && g('save') && array_intersect(['report.edit', 'customer.edit'], me()['perms'])) inc_customer_save((int)$cust['id'], 'sheet', $sel);
         $items = inc_resolve('sheet', ['PM'], count($eqs), null, $sel, $avail, $modes);
     }
     if ($blank && !$eng['sign']) foreach ($items as &$it) { if ($it['key'] === 'eng_sign') $it['on'] = false; } unset($it);

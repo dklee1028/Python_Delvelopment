@@ -203,7 +203,7 @@ function install_schema($pdo, $driver) {
     // v26 → v27: 제출 회사 (mrs_vendor 테이블, mrs_customer.vendor_id = 고객 기본 제출 회사, mrs_report.vendor_id = 이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
     $add['mrs_customer']['vendor_id'] = 'INT'; $add['mrs_report']['vendor_id'] = 'INT';
     // v27 → v28: 스캔 파일 관리 (mrs_report_file.uploaded_by = 올린 사람, pages = 쪽수, note = 메모 / mrs_customer_scan 테이블 = 보고서 없이 고객에 붙여 둔 스캔)
-    $add['mrs_report_file'] = ['uploaded_by' => 'INT', 'pages' => 'INT', 'note' => 'VARCHAR(300)'];
+    $add['mrs_report_file'] = ['uploaded_by' => 'INT', 'pages' => 'INT', 'note' => 'VARCHAR(300)', 'ai_read' => 'TEXT']; // ai_read (v29) = 스캔을 AI 로 읽은 제안과 엔지니어가 확인해 반영한 기록
     // v28 → v29: 점검 건 하나로 잇기 (mrs_report.field_out_at = 현장용으로 마지막 출력한 때, field_out_mode = blank 빈 양식 / log 로그 값 포함, field_out_n = 출력 횟수)
     $add['mrs_report'] += ['field_out_at' => 'VARCHAR(19)', 'field_out_mode' => 'VARCHAR(10)', 'field_out_n' => 'INT NOT NULL DEFAULT 0',
         'std_form_id' => 'INT', 'std_form_name' => 'VARCHAR(100)']; // std_form_* = 이 점검 건에 고른 고객 표준 양식 (mrs_sheet_preset). 고른 때의 구성은 include_sel 에 복사해 둠

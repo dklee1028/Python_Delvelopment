@@ -949,3 +949,6 @@ table.hx td { vertical-align: top; }
 /* 현장용 출력 창을 '로그 넣기'로만 쓸 때: 출력에 쓰는 칸 감춤 */
 .logs-only #sh-go, .logs-only #sh-inc, .logs-only #sh-defl, .logs-only #sh-usel, .logs-only #sh-mh, .logs-only .fm-body > .seg, .logs-only .fm-body > label.f:first-child, .logs-only .fm-body > #sh-inc, .logs-only #sh-inc-l { display: none !important; }
 .field-box { align-items: center; flex-wrap: wrap; gap: 8px; }
+/* 스캔 자동 판독 확인 표: AI 가 읽지 못한 칸은 옅은 노란 바탕 */
+.sr-t td, .sr-t th { text-align: center; vertical-align: middle; } .sr-t td:first-child, .sr-t th:first-child { text-align: left; }
+.sr-t select { min-width: 92px; } .sr-t td.sr-empty { background: var(--warn-bg, #fff7e0); }

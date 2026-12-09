@@ -844,7 +844,7 @@ async function pageReport(v, id) {
       <div class="card"><h3>생성된 문서</h3>${["completed", "sent"].includes(R.status) && R.can_log_reset ? (R.log_reset
         ? `<div class="reset-line done">${I.info}<span class="grow">이 고객의 로그 ${R.log_reset}건을 '지난 점검'으로 보관했습니다. 다음 보고서는 새로 넣은 로그로 시작합니다.</span><button class="btn sm ghost" id="r-reset-undo">되돌리기</button></div>`
         : `<div class="reset-line">${I.info}<span class="grow">이 점검이 끝났으면 <b>로그 초기화</b>를 누르세요. 이 고객 모든 장비의 로그를 지우지 않고 '지난 점검'으로 보관하고, 다음 보고서는 빈 칸에서 시작합니다.</span><button class="btn sm" id="r-reset">🔄 로그 초기화</button></div>`) : ""}${R.files.length ? `<div class="doc-list">${Object.values(R.files.reduce((g, f) => { const k = f.kind + "|" + f.filename.replace(/\.[^.]+$/, ""); (g[k] = g[k] || { name: f.filename.replace(/\.[^.]+$/, ""), kind: f.kind, at: f.created_at, files: [] }).files.push(f); return g; }, {})).map((d) => `<div class="doc-line${["sheet", "scan"].includes(d.kind) ? " scan" : ""}"><div class="grow doc-name" title="${esc(d.name)}"><b>${d.kind === "form" ? "고객 전용 양식" + (R.form?.name ? " · " + esc(R.form.name) : "") : d.kind === "custom" ? "고객 전용 양식" : FILE_KIND[d.kind] || "표준 보고서"}</b><span class="small muted">${["sheet", "scan"].includes(d.kind) ? esc([d.files[0].by, dt(d.at), d.files[0].pages ? d.files[0].pages + "쪽" : "", fmtBytes(d.files[0].size), d.files[0].note].filter(Boolean).join(" · ")) : dt(d.at)}</span></div>
-        ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : f.format === "pdf" ? "PDF" : "IMG"}</span></a>${["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="${f.format === "pdf" ? "PDF" : "사진"} 새 탭에서 보기">보기</a>` : ""}${d.kind === "sheet" && can("report.edit") ? `<label class="btn sm ghost" tabindex="0" title="다른 파일로 바꿉니다">교체<input type="file" data-sheetrep="${f.id}" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label><button class="btn sm ghost" data-sheetdet="${f.id}" title="보고서에서 떼어 고객의 스캔 파일에 남깁니다">떼기</button><button class="btn sm ghost" data-sheetdel="${f.id}" aria-label="${esc(f.filename)} 지우기">지우기</button>` : ""}${["signed", "scan"].includes(d.kind) && can("template.manage") ? `<button class="btn sm" data-asform="${f.id}" title="서명받은 이 문서를 이 고객의 양식으로 등록합니다. 등록한 뒤 칸·항목·순서를 고칠 수 있습니다">양식으로 등록</button>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
+        ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : f.format === "pdf" ? "PDF" : "IMG"}</span></a>${["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="${f.format === "pdf" ? "PDF" : "사진"} 새 탭에서 보기">보기</a>` : ""}${d.kind === "sheet" && f.ai_read && f.ai_read.applied_at ? `<span class="chip normal" title="AI 가 읽은 값을 ${esc(f.ai_read.applied_by)} 님이 확인해 육안 점검에 반영 · ${esc(f.ai_read.applied_at)}">✓ 판독 반영</span>` : ""}${d.kind === "sheet" && can("report.edit") && ["draft", "review"].includes(R.status) && ["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<button class="btn sm" data-scanread="${f.id}" title="이 스캔을 AI 로 읽어 육안 점검 결과를 제안받습니다. 확인한 뒤에만 점검 건에 반영됩니다">🔎 자동 판독</button>` : ""}${d.kind === "sheet" && can("report.edit") ? `<label class="btn sm ghost" tabindex="0" title="다른 파일로 바꿉니다">교체<input type="file" data-sheetrep="${f.id}" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label><button class="btn sm ghost" data-sheetdet="${f.id}" title="보고서에서 떼어 고객의 스캔 파일에 남깁니다">떼기</button><button class="btn sm ghost" data-sheetdel="${f.id}" aria-label="${esc(f.filename)} 지우기">지우기</button>` : ""}${["signed", "scan"].includes(d.kind) && can("template.manage") ? `<button class="btn sm" data-asform="${f.id}" title="서명받은 이 문서를 이 고객의 양식으로 등록합니다. 등록한 뒤 칸·항목·순서를 고칠 수 있습니다">양식으로 등록</button>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
         ${(R.revisions || []).length ? `<details class="revs"><summary>이전 판 ${R.revisions.length}개 (정정 전 파일)</summary>${R.revisions.map((x) => `<div class="rev"><div class="small"><b>R${x.revision === 0 ? "0 (처음 판)" : x.revision}</b> · ${dt(x.at)} · ${esc(x.by)}<div class="muted">정정 사유: ${esc(x.reason)}</div></div>
           ${x.files.map((f) => `<a class="small" href="${apiUrl(`reports/${R.id}/revisions/${x.id}/${f.idx}`)}">${esc(f.filename)}</a>`).join("<br>")}</div>`).join("")}</details>` : ""}
         <div class="sheet-line"><span class="grow small"><b>현장 점검표</b> <span class="muted">인쇄해서 현장에서 체크·서명 → 스캔(사진)을 올리면 이 보고서에 붙습니다</span></span>
@@ -980,6 +980,7 @@ async function pageReport(v, id) {
     $$("[data-sheetrep]", v).forEach((i) => i.onchange = async () => { const f = i.files[0]; i.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f); try { await api(`reports/${id}/files/${i.dataset.sheetrep}/replace`, { method: "POST", form: fd }); await reload("스캔 파일을 교체했습니다."); } catch (e) { toast(e.message, "err"); } });
     $$("[data-sheetdet]", v).forEach((b) => b.onclick = async () => { if (!(await confirmBox("이 스캔을 보고서에서 뗄까요? 파일은 지워지지 않고 고객 화면의 [스캔 파일]에 남아, 다른 보고서에 다시 연결할 수 있습니다.", "떼기"))) return; busy(b, async () => { await api(`reports/${id}/files/${b.dataset.sheetdet}/detach`, { method: "POST", body: {} }); await reload("보고서에서 뗐습니다. 고객 화면의 [스캔 파일]에 있습니다."); }); });
     $$("[data-asform]", v).forEach((x) => x.onclick = () => asFormDialog(R, +x.dataset.asform));
+    $$("[data-scanread]", v).forEach((x) => x.onclick = () => scanReadDialog(R, +x.dataset.scanread, reload));
     $("#scan-link") && ($("#scan-link").onclick = () => scanDialog({ id: R.customer_id, name: R.customer_name }, { report: R, done: reload }));
     $$("[data-sheetdel]", v).forEach((b) => b.onclick = () => busy(b, async () => {
       if (!await confirmBox("이 현장 점검표 스캔을 지울까요?", "지우기")) return;
@@ -1344,6 +1345,37 @@ function incBind(root, onChange) {
 /* 스캔 파일 관리 창: 고객의 스캔 전체(보고서에 붙은 것 + 고객에 붙여 둔 것). 보기·내려받기·교체·삭제, 보고서에 연결·떼기, 기간·연결 여부로 거르기.
    opt.report 를 주면 그 보고서에 연결하는 용도(붙여 둔 스캔만 보여 주고 [이 보고서에 연결]) */
 /* 서명받은 문서를 이 고객의 양식으로 등록 (보고서 화면의 서명본·종이 서명 스캔 줄) */
+/* 스캔 자동 판독: 현장에서 손으로 체크한 스캔을 AI 가 읽어 육안 점검 결과를 제안 → 엔지니어가 스캔과 대조해 고치고 [확인 후 반영].
+   AI 가 읽지 못한 칸은 빈칸으로 두고, 빈칸은 반영하지 않습니다 (지금 값 그대로) */
+async function scanReadDialog(R, fileId, reload) {
+  const C = S.catalog, url = apiUrl(`reports/${R.id}/files/${fileId}`) + "&view=1";
+  let D = null; try { D = await api(`reports/${R.id}/files/${fileId}/read`); } catch (_) {}
+  if (!D) {
+    if (!(await confirmBox("이 스캔 그림을 Claude(AI)로 보내 육안 점검 표시를 읽습니다.\n\n· 스캔에는 종이에 인쇄된 고객·장비 이름이 그대로 보입니다(그림은 가릴 수 없습니다).\n· 읽은 값은 제안입니다. 스캔과 대조해 확인한 뒤에만 점검 건에 반영됩니다.\n· 또렷하지 않은 칸은 빈칸으로 둡니다.\n\n보낼까요?", "보내서 읽기"))) return;
+    const w = modal(`<h3>🔎 스캔 읽는 중…</h3><p class="small muted">스캔 크기에 따라 1분쯤 걸릴 수 있습니다.</p>`);
+    try { D = await api(`reports/${R.id}/files/${fileId}/read`, { method: "POST", body: {} }); } catch (e) { w.remove(); return toast(e.message, "err"); }
+    w.remove();
+  }
+  const P = D.proposal, cur = D.current || {}, opts = (v) => `<option value=""></option>` + C.visual_choices.map((c) => `<option ${c === v ? "selected" : ""}>${esc(c)}</option>`).join("");
+  const m = modal(`<h3>🔎 스캔 자동 판독 · 확인</h3>
+    <p class="small muted" style="margin-top:0">AI 가 스캔에서 읽은 <b>제안</b>입니다. <a href="${url}" target="_blank" rel="noopener"><b>스캔 열기</b></a>로 종이와 대조해 틀린 칸을 고친 뒤 반영하세요. <b>빈칸은 반영하지 않고</b> 지금 값을 그대로 둡니다. ${esc(P.model || "")} · ${dt(P.at)}${P.applied_at ? ` · 전에 ${esc(P.applied_by || "")} 님이 ${dt(P.applied_at)}에 반영` : ""}</p>
+    ${P.no_table ? `<div class="missing" style="margin-bottom:8px">이 스캔에서 육안 점검 표를 찾지 못했습니다. 스캔을 보면서 직접 골라 주세요.</div>` : ""}
+    ${(P.unread || []).length ? `<div class="hint-box" style="margin-bottom:8px">${I.warn}<span><b>확실히 읽지 못한 칸 ${P.unread.length}곳</b> (빈칸으로 두었습니다): ${P.unread.map(esc).join(", ")}</span></div>` : ""}
+    <div class="fm-body"><div class="tbl-wrap"><table class="t sr-t"><thead><tr><th>점검 항목</th>${D.equipments.map((e) => `<th>System ${e.seq}<div class="small muted">${esc(e.name)}</div></th>`).join("")}</tr></thead>
+      <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${D.equipments.map((e) => { const v = ((P.eq || {})[e.id] || {})[k] || "", now = (cur[e.id] || {})[k] || ""; return `<td class="${v ? "" : "sr-empty"}"><select data-sr="${e.id}" data-k="${k}" aria-label="${esc(l)} · System ${e.seq}">${opts(v)}</select>${now && now !== v ? `<div class="small muted">지금 값: ${esc(now)}</div>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+    <label class="f" style="margin-top:10px">손글씨 메모 (특이사항 · 조치 내용)</label><textarea id="sr-memo" style="min-height:70px" placeholder="AI 가 읽은 손글씨 메모입니다. 스캔과 대조해 고치세요.">${esc(P.memo || "")}</textarea>
+    <label class="row small" style="margin-top:6px"><input type="checkbox" id="sr-mc"> 이 메모를 엔지니어 최종 Comment 끝에 붙이기</label></div>
+    <label class="row small" style="margin-top:10px"><input type="checkbox" id="sr-ok"> <b>스캔과 대조해 확인했습니다.</b> 위 값을 이 점검 건의 육안 점검에 반영합니다.</label>
+    <div class="actions"><button class="btn ghost" id="sr-again" title="스캔을 다시 AI 로 보내 읽습니다">다시 읽기</button><button class="btn" data-close>닫기</button><button class="btn primary" id="sr-go">확인 후 반영</button></div>`, "wide fm");
+  $$("[data-sr]", m).forEach((x) => x.onchange = () => x.parentElement.classList.toggle("sr-empty", !x.value));
+  $("#sr-again", m).onclick = (e) => busy(e.target, async () => { await api(`reports/${R.id}/files/${fileId}/read`, { method: "POST", body: {} }); m.remove(); scanReadDialog(R, fileId, reload); });
+  $("#sr-go", m).onclick = (e) => busy(e.target, async () => {
+    if (!$("#sr-ok", m).checked) return toast("스캔과 대조해 확인했다는 체크를 해 주세요.", "err");
+    const values = {}; $$("[data-sr]", m).forEach((x) => { if (x.value) (values[x.dataset.sr] = values[x.dataset.sr] || {})[x.dataset.k] = x.value; });
+    const r = await api(`reports/${R.id}/files/${fileId}/read`, { method: "PUT", body: { confirmed: true, values, memo: $("#sr-memo", m).value, memo_to_comment: $("#sr-mc", m).checked } });
+    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ⑤ 육안 점검에서 다시 확인하고 최종 확정하세요.`);
+  });
+}
 function asFormDialog(R, fileId) {
   const f = (R.sign_files || []).find((x) => x.id === fileId) || {}, canAp = can("customer.edit");
   const m = modal(`<h3>서명받은 문서를 고객 전용 양식으로 등록</h3>
@@ -1367,7 +1399,7 @@ function asFormDialog(R, fileId) {
 }
 /* 양식 보관함: 이 고객의 양식을 한곳에서 (고객 전용 양식 · 고객 표준 양식 · 현장용 출력으로 저장한 양식) */
 function formBoxDialog(c, done) {
-  const edF = can("template.manage"), edC = can("customer.edit"), edP = can("report.edit"); let changed = false, D = null;
+  const edF = can("template.manage"), edC = can("customer.edit") || can("report.edit"), edP = can("report.edit"); let changed = false, D = null;
   const m = modal(`<h3>🗂 양식 보관함 · ${esc(c.name)}</h3><p class="small muted" style="margin-top:0">이 고객의 양식을 한곳에서 봅니다. 양식은 <b>지정한 뒤에 만드는 보고서</b>부터 적용되고, 이미 만든 보고서는 바뀌지 않습니다.</p>
     <div class="fm-body" id="fb-body"><div class="small muted">불러오는 중…</div></div><div class="actions"><button class="btn" data-close>닫기</button></div>`, "wide fm");
   const act = async (fn, msg) => { try { await fn(); changed = true; await load(); msg && toast(msg, "ok"); } catch (e) { toast(e.message, "err"); } };
@@ -1493,7 +1525,7 @@ function incCard(R, editable) {
     ${X.has_form ? `<div class="small muted" style="margin-top:6px">※ 고객 전용 양식 파일은 양식이 구성을 정하므로 이 선택을 따르지 않습니다. 표준 보고서에만 적용됩니다.</div>` : ""}</div>`;
 }
 function incDialog(R, reload) {
-  const X = R.include, canDef = can("customer.edit");
+  const X = R.include, canDef = can("report.edit") || can("customer.edit");
   const m = modal(`<h3>보고서 포함 항목</h3><p class="small muted" style="margin-top:0">체크한 항목만 보고서(PPT·엑셀·PDF)에 들어갑니다. <b>필수</b> 항목은 뺄 수 없고, 이번 로그에 결과가 없는 항목은 <b>로그 없음</b>으로 표시되어 고를 수 없습니다.</p>
     <div class="bl-ps" style="margin-bottom:8px"><select id="inc-ps" aria-label="고객 표준 양식 불러오기"><option value="">고객 표준 양식 불러오기…</option></select><span class="small muted">불러오면 이 점검 건의 포함 항목과 순서가 그 양식대로 바뀝니다.</span></div>
     <div class="fm-body">${incHtml(X.items)}</div>
@@ -1579,7 +1611,7 @@ function mySignDialog() {
 function sheetDialog(c, R = null, opt = {}) {
   const eqs = R ? [] : c.equipment.filter((e) => !e.disposed && !e.maint_off);
   if (!R && !eqs.length) return toast("점검표에 넣을 장비가 없습니다. 장비를 먼저 등록하세요.", "err");
-  const canDef = can("customer.edit"), canPs = can("report.edit"), picked = {}, cid = R ? R.customer_id : c.id;
+  const canDef = can("report.edit") || can("customer.edit"), canPs = can("report.edit"), picked = {}, cid = R ? R.customer_id : c.id;
   const canUse = !!R && can("report.edit") && ["draft", "review"].includes(R.status) && !(R.sign && R.sign.status === "done");
   // 장비별로 점검표에 쓸 로그: SEL[장비] = 고른 로그 ID들 (비면 그 장비는 빈칸으로 인쇄). 처음에는 서버가 정한 기본(이번 점검 최신 로그 / 보고서에 쓴 로그)
   const EQ = R ? (R.equipments || []) : eqs, SEL = {}, upOk = can("log.upload"); let ALL = null;

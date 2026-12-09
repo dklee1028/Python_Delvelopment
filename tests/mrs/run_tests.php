@@ -176,5 +176,20 @@ t('현장용 출력의 바탕 = 점검 건의 포함 항목과 순서', sheet_se
 $si = inc_resolve('sheet', ['PM'], 1, sheet_sel_from_report($ri), null, null, ['cdot']); $sm = []; foreach ($si as $x) $sm[$x['key']] = [$x['on'], $x['no']];
 t('점검 건 양식대로 현장용 항목이 켜지고 순서도 같음, 현장용 전용 항목은 기본값', [$sm['disks'], $sm['vol'], $sm['aggr'][0], $sm['memo'][0]], [[true, 1], [true, 2], false, true]);
 
+echo "[14] 워크플로 통합: 스캔 자동 판독 (AI 제안 정리와 확인 후 반영)\n";
+if (!function_exists('scan_read_clean')) require_once "$api/inc/scan_read.php";
+$k1 = VISUAL_ITEMS[0][0]; $k2 = VISUAL_ITEMS[1][0]; $k3 = VISUAL_ITEMS[2][0];
+$seqs = [['id' => 11, 'seq' => 1, 'model' => 'FAS8200', 'name' => 'SECRET-NAS-01', 'serial' => '999000111'], ['id' => 12, 'seq' => 2, 'model' => 'AFF-A300', 'name' => 'SECRET-NAS-02', 'serial' => '999000222']];
+$ut = scan_read_user($seqs);
+t('AI 에 보내는 글에는 장비 이름·일련번호가 없고 System 번호와 모델만 있음', [strpos($ut, 'SECRET') === false, strpos($ut, '999000') === false, strpos($ut, 'System 2 (모델 AFF-A300)') !== false], [true, true, true]);
+$raw = "읽은 결과입니다.\n" . json_encode(['systems' => [['seq' => 1, 'items' => [$k1 => '정상', $k2 => '양호', 'bogus_key' => '정상', $k3 => ' 비정상 ']], ['seq' => 2, 'items' => [$k1 => 'N/A', $k2 => '']], ['seq' => 9, 'items' => [$k1 => '정상']]], 'memo' => ' 디스크 교체 예정 ', 'unread' => ['System 1 Fan', '', 7], 'no_table' => false], JSON_UNESCAPED_UNICODE) . "\n이상입니다.";
+$cl = scan_read_clean($raw, $seqs);
+t('보기에 없는 값은 빈칸, 모르는 항목·모르는 장비는 버림', [$cl['eq']['11'], $cl['eq']['12'], isset($cl['eq']['0']), count($cl['eq'])], [[$k1 => '정상', $k2 => '', $k3 => '비정상'], [$k1 => 'N/A', $k2 => ''], false, 2]);
+t('읽은 칸 수·메모·못 읽은 칸 목록', [$cl['read'], $cl['memo'], $cl['unread'], $cl['no_table']], [3, '디스크 교체 예정', ['System 1 Fan'], false]);
+$bad = false; try { scan_read_clean('표를 찾지 못했습니다', $seqs); } catch (Exception $e) { $bad = true; }
+t('형식이 아닌 응답은 오류로 처리 (값을 지어내지 않음)', $bad, true);
+list($mv, $mn) = scan_read_merge(['11' => [$k1 => '비정상', $k2 => '정상']], ['11' => [$k1 => '정상', $k2 => '', $k3 => '엉터리'], '12' => [$k1 => 'N/A'], '77' => [$k1 => '정상']], [11, 12]);
+t('반영: 빈칸·틀린 값은 지금 값을 그대로 두고, 이 점검 건의 장비만 반영', [$mv, $mn], [['11' => [$k1 => '정상', $k2 => '정상'], '12' => [$k1 => 'N/A']], 2]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

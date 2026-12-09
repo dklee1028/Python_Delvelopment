@@ -1,3 +1,4 @@
+-- v29 에서 올릴 때 자동으로 추가: mrs_report.field_out_at · field_out_mode · field_out_n (현장용 출력 기록) · std_form_id · std_form_name (고른 고객 표준 양식), mrs_report_file.ai_read (스캔 자동 판독 제안과 반영 기록)
 -- v28 에서 올릴 때 자동으로 추가: mrs_customer_scan 테이블 (보고서 없이 고객에 붙여 둔 스캔), mrs_report_file.uploaded_by (올린 사람) · pages (쪽수) · note (메모)
 -- v27 에서 올릴 때 자동으로 추가: mrs_vendor 테이블 (제출 회사), mrs_customer.vendor_id (고객 기본 제출 회사), mrs_report.vendor_id (이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
 -- v26 에서 올릴 때 자동으로 추가: mrs_sheet_preset 테이블 (현장 점검표 빈 양식 구성 저장: 고른 항목·순서, 표별 칸 이름·빈 줄 수, 추가 표. customer_id 가 비면 공용)
