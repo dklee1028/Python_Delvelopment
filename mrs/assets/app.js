@@ -1409,26 +1409,99 @@ function mySignDialog() {
 function sheetDialog(c, R = null) {
   const eqs = R ? [] : c.equipment.filter((e) => !e.disposed && !e.maint_off);
   if (!R && !eqs.length) return toast("점검표에 넣을 장비가 없습니다. 장비를 먼저 등록하세요.", "err");
-  const canDef = can("customer.edit"), picked = {};
-  const m = modal(`<h3>현장 점검표 출력</h3><p class="small muted" style="margin-top:0">점검표(PDF)에 넣을 내용을 골라 엽니다. <b>점검 정보·점검 대상 정보·서명란</b>은 항상 들어가고, 나머지는 체크한 것만 들어갑니다. 로그 내용은 ${R ? "이 보고서에 쓴 로그" : "장비에 올려 둔 이번 점검 로그"}에 결과가 있는 항목만 고를 수 있습니다. 인쇄해서 현장에서 체크하고 서명받은 뒤, 보고서 화면의 <b>[스캔 올리기]</b>로 올려 주세요.</p>
+  const canDef = can("customer.edit"), canPs = can("report.edit"), picked = {}, cid = R ? R.customer_id : c.id;
+  // 빈 양식 구성: 표별 칸 이름·빈 줄 수, 추가 표. 저장한 구성을 불러오면 고른 항목과 순서도 같이 바뀝니다
+  const B = { tables: {}, extra: [] }; let DEF = null, PS = [], LIM = { cols: 10, rows: 40, extra: 8 }, psInc = null;
+  const m = modal(`<h3>현장 점검표 출력</h3><p class="small muted" style="margin-top:0">점검표(PDF)에 넣을 내용을 골라 엽니다. <b>점검 정보·점검 대상 정보·서명란</b>은 항상 들어가고, 나머지는 체크한 것만 들어갑니다. 인쇄해서 현장에서 체크하고 서명받은 뒤, 보고서 화면의 <b>[스캔 올리기]</b>로 올려 주세요.</p>
     <div class="fm-body">
+    <label class="f">내용</label><div class="seg eqc" role="radiogroup" aria-label="점검표 내용">
+      <label><input type="radio" name="sh-m" value="log" checked><span>로그 내용 포함</span></label><label><input type="radio" name="sh-m" value="blank"><span>빈 양식 (현장 작성용)</span></label></div>
+    <div class="small muted" id="sh-mh" style="margin:4px 0 2px"></div>
     ${R ? "" : `<label class="f">점검 구분</label><div class="seg eqc" role="radiogroup" aria-label="점검 구분">${[["regular", "정기점검"], ["special", "특별점검"], ["workplan", "작업"]].map(([v, t], i) => `<label><input type="radio" name="sh-t" value="${v}" ${i ? "" : "checked"}><span>${t}</span></label>`).join("")}</div>
     <label class="f">장비 (${eqs.length}대)</label><div class="sheet-eqs">${eqs.map((e) => `<label class="file-row"><input type="checkbox" class="sh-e" value="${e.id}" checked><span class="grow"><b>${esc(e.name)}</b> <span class="small muted">${esc(e.model || "")} ${e.serial ? "· S/N " + esc(e.serial) : ""}</span></span><span class="small muted" data-shlog="${e.id}"></span>${eqClassChip(e)}</label>`).join("")}</div>`}
-    <label class="f">포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div></div>
-    ${canDef ? `<label class="row small" style="margin-top:10px"><input type="checkbox" id="sh-def"> 이 구성을 이 고객의 현장 점검표 기본 구성으로 저장</label>` : ""}
+    <div id="sh-ps" hidden></div>
+    <label class="f">포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div>
+    <div id="sh-bl" hidden></div></div>
+    ${canDef ? `<label class="row small" id="sh-defl" style="margin-top:10px"><input type="checkbox" id="sh-def"> 이 구성을 이 고객의 현장 점검표 기본 구성으로 저장</label>` : ""}
     <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="sh-go">${I.doc} 점검표 PDF 열기</button></div>`, "wide fm");
   const ids = () => $$(".sh-e:checked", m).map((x) => x.value);
+  const blank = () => ($("[name=sh-m]:checked", m) || {}).value === "blank";
+  const split = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+  const num = (v, d) => Math.max(1, Math.min(LIM.rows, parseInt(v, 10) || d));
+  const setB = (sp) => { // 기본값 위에 주어진 구성을 덮어 씁니다
+    Object.keys(DEF).forEach((k) => { const t = (sp && sp.tables && sp.tables[k]) || {}; B.tables[k] = { cols: (t.cols && t.cols.length ? t.cols : DEF[k].cols).slice(), rows: t.rows || DEF[k].rows }; });
+    B.extra = ((sp && sp.extra) || []).map((x) => ({ title: x.title, cols: x.cols.slice(), rows: x.rows, each: !!x.each }));
+  };
+  const blankHtml = () => { // 켠 표만 칸 수정 줄을 보여 줍니다
+    const box = $("#sh-bl", m); if (!blank() || !DEF) { box.hidden = true; return; } box.hidden = false;
+    const onKeys = $$(".inc-c:checked", m).map((x) => x.value), shown = ["disks", "aggr", "vol", "findings"].filter((k) => onKeys.includes(k)); if (onKeys.some((k) => k.startsWith("cmd:"))) shown.push("cmd");
+    box.innerHTML = `<label class="f">양식 칸 수정</label><div class="small muted" style="margin-bottom:6px">표마다 <b>칸 이름</b>을 쉼표로 구분해 적습니다(칸을 더하거나 빼려면 이름을 더하거나 지우면 됩니다. 표 하나에 ${LIM.cols}칸까지). <b>빈 줄 수</b>는 손으로 적을 줄 수입니다. 값은 인쇄되지 않고 빈칸으로 나옵니다.</div>
+      ${shown.length ? shown.map((k) => `<div class="bl-row"><b>${esc(DEF[k].title)}</b><input type="text" data-blc="${k}" value="${esc(B.tables[k].cols.join(", "))}" aria-label="${esc(DEF[k].title)} 칸 이름">${k === "cmd" ? '<span class="small muted bl-n">구분·항목·명령어 뒤에 붙는 칸</span>' : `<label class="small bl-n">빈 줄 <input type="number" min="1" max="${LIM.rows}" data-blr="${k}" value="${B.tables[k].rows}" aria-label="${esc(DEF[k].title)} 빈 줄 수"></label>`}<button type="button" class="btn sm ghost" data-bld="${k}" title="기본 칸으로 되돌리기">기본값</button></div>`).join("") : '<div class="small muted">포함 항목에서 디스크 구성·Aggregate·볼륨·진단이나 점검 명령어를 체크하면 그 표의 칸을 여기서 고칠 수 있습니다.</div>'}
+      <label class="f" style="margin-top:10px">추가 표 (직접 만드는 표)</label>
+      ${B.extra.map((x, i) => `<div class="bl-row bl-x"><input type="text" data-bxt="${i}" value="${esc(x.title)}" placeholder="표 제목 (예: 교체 부품 내역)" aria-label="추가 표 제목"><input type="text" data-bxc="${i}" value="${esc(x.cols.join(", "))}" placeholder="칸 이름 (쉼표로 구분)" aria-label="추가 표 칸 이름"><label class="small bl-n">빈 줄 <input type="number" min="1" max="${LIM.rows}" data-bxr="${i}" value="${x.rows}" aria-label="추가 표 빈 줄 수"></label><label class="small bl-n" title="체크하면 장비마다 이 표가 한 번씩 나옵니다. 풀면 문서에 한 번만 나옵니다"><input type="checkbox" data-bxe="${i}" ${x.each ? "checked" : ""}> 장비마다</label><button type="button" class="btn sm ghost" data-bxd="${i}">지우기</button></div>`).join("")}
+      ${B.extra.length < LIM.extra ? '<button type="button" class="btn sm" id="bl-add">＋ 표 추가</button>' : ""}`;
+    $$("[data-blc]", box).forEach((x) => x.onchange = () => { const v = split(x.value).slice(0, x.dataset.blc === "cmd" ? 5 : LIM.cols); B.tables[x.dataset.blc].cols = v.length ? v : DEF[x.dataset.blc].cols.slice(); x.value = B.tables[x.dataset.blc].cols.join(", "); });
+    $$("[data-blr]", box).forEach((x) => x.onchange = () => { x.value = B.tables[x.dataset.blr].rows = num(x.value, DEF[x.dataset.blr].rows); });
+    $$("[data-bld]", box).forEach((x) => x.onclick = () => { const k = x.dataset.bld; B.tables[k] = { cols: DEF[k].cols.slice(), rows: DEF[k].rows }; blankHtml(); });
+    $$("[data-bxt]", box).forEach((x) => x.onchange = () => { B.extra[x.dataset.bxt].title = x.value.trim(); });
+    $$("[data-bxc]", box).forEach((x) => x.onchange = () => { B.extra[x.dataset.bxc].cols = split(x.value).slice(0, LIM.cols); x.value = B.extra[x.dataset.bxc].cols.join(", "); });
+    $$("[data-bxr]", box).forEach((x) => x.onchange = () => { x.value = B.extra[x.dataset.bxr].rows = num(x.value, 3); });
+    $$("[data-bxe]", box).forEach((x) => x.onchange = () => { B.extra[x.dataset.bxe].each = x.checked; });
+    $$("[data-bxd]", box).forEach((x) => x.onclick = () => { B.extra.splice(+x.dataset.bxd, 1); blankHtml(); });
+    $("#bl-add", box) && ($("#bl-add", box).onclick = () => { B.extra.push({ title: "", cols: [], rows: 3, each: false }); blankHtml(); const l = $$("[data-bxt]", box); l[l.length - 1].focus(); });
+  };
+  const spec = () => ({ tables: B.tables, extra: B.extra.filter((x) => x.title && x.cols.length) });
+  const psHtml = () => { // 저장한 구성 불러오기 · 지금 구성 저장
+    const box = $("#sh-ps", m); if (!blank() || !DEF) { box.hidden = true; return; } box.hidden = false;
+    box.innerHTML = `<label class="f">저장한 구성</label><div class="bl-ps"><select id="ps-sel" aria-label="저장한 구성 불러오기"><option value="">${PS.length ? "저장한 구성 불러오기…" : "저장한 구성이 없습니다"}</option>${PS.map((x) => `<option value="${x.id}">${esc(x.name)}${x.shared ? " (공용)" : ""}</option>`).join("")}</select>
+      ${canPs ? `<button type="button" class="btn sm ghost" id="ps-del" disabled>지우기</button><span class="bl-sep"></span><input type="text" id="ps-name" maxlength="100" placeholder="이름을 정해 지금 구성 저장" aria-label="저장할 이름"><label class="small" title="체크하면 다른 고객에서도 불러올 수 있습니다"><input type="checkbox" id="ps-sh"> 공용</label><button type="button" class="btn sm" id="ps-save">저장</button>` : ""}</div>
+      <div class="small muted" style="margin-top:4px">불러오면 고른 항목과 순서, 표 칸 구성, 추가 표가 저장한 대로 바뀝니다. 같은 이름으로 저장하면 덮어씁니다.</div>`;
+    $("#ps-sel", box).onchange = async (e) => {
+      const x = PS.find((q) => String(q.id) === e.target.value); $("#ps-del", box) && ($("#ps-del", box).disabled = !x); if (!x) return;
+      setB(x.spec); psInc = x.spec.inc.slice(); Object.keys(picked).forEach((k) => delete picked[k]);
+      if (!R) { const t = $(`[name=sh-t][value="${x.spec.type}"]`, m); if (t) t.checked = true; }
+      if ($("#ps-name", box)) { $("#ps-name", box).value = x.name; $("#ps-sh", box).checked = x.shared; }
+      await load(); toast(`'${x.name}' 구성을 불러왔습니다.`);
+    };
+    $("#ps-save", box) && ($("#ps-save", box).onclick = (e) => busy(e.target, async () => {
+      const name = $("#ps-name", box).value.trim(); if (!name) return toast("저장할 이름을 넣어 주세요.", "err");
+      const bad = B.extra.find((x) => !x.title || !x.cols.length); if (bad) return toast("추가 표는 제목과 칸 이름을 모두 넣어야 저장됩니다.", "err");
+      const sh = $("#ps-sh", box).checked, r = await api(`customers/${cid}/sheet-presets`, { method: "POST", body: { name, shared: sh, spec: Object.assign(spec(), { inc: incOn(m), type: ($("[name=sh-t]:checked", m) || {}).value || "regular" }) } });
+      PS = r.presets; psHtml(); $("#ps-sel", m).value = String(r.id); $("#ps-del", m) && ($("#ps-del", m).disabled = false); $("#ps-name", m).value = name; $("#ps-sh", m).checked = sh;
+      toast(r.replaced ? `'${name}' 구성을 덮어썼습니다.` : `'${name}' 구성을 저장했습니다. 다음부터 [저장한 구성]에서 불러올 수 있습니다.`);
+    }));
+    $("#ps-del", box) && ($("#ps-del", box).onclick = async (e) => {
+      const x = PS.find((q) => String(q.id) === $("#ps-sel", box).value); if (!x) return;
+      if (!(await confirmBox(`저장한 구성 '${x.name}'${x.shared ? " (공용 — 모든 고객에서 사라집니다)" : ""}을 지울까요?`, "지우기"))) return;
+      await busy(e.target, async () => { PS = (await api(`customers/${cid}/sheet-presets/${x.id}`, { method: "DELETE" })).presets; psHtml(); toast("지웠습니다."); });
+    });
+  };
   const load = async () => {
-    const X = await api(R ? `reports/${R.id}/sheet-include` : `customers/${c.id}/include?type=sheet&eq=${ids().join(",") || "0"}`);
+    const bl = blank();
+    if (bl && !DEF) { const r = await api(`customers/${cid}/sheet-presets`); DEF = r.defaults; PS = r.presets; LIM = r.limits; setB(null); }
+    const X = await api(R ? `reports/${R.id}/sheet-include${bl ? "?blank=1" : ""}` : `customers/${c.id}/include?type=sheet&eq=${ids().join(",") || "0"}${bl ? "&blank=1" : ""}`);
+    if (bl && psInc) { const l = psInc; psInc = null; X.items.forEach((it) => { if (!it.locked) { const i = l.indexOf(it.key); it.on = i >= 0; it.no = i >= 0 ? i + 1 : 0; } }); } // 불러온 구성: 고른 항목과 순서
+    if (bl) X.items.forEach((it) => { it.verdict = false; it.basis = 0; }); // 빈 양식에는 판정이 없음
     X.items.forEach((it) => { if (it.key in picked && !it.locked) it.on = picked[it.key]; }); // 장비를 바꿔도 방금 고른 것은 그대로
     const box = $("#sh-inc", m); box.innerHTML = incHtml(X.items);
-    incBind(box, () => $$(".inc-c:not(:disabled)", box).forEach((x) => { picked[x.value] = x.checked; }));
+    incBind(box, () => { $$(".inc-c:not(:disabled)", box).forEach((x) => { picked[x.value] = x.checked; }); blankHtml(); });
+    $$(".inc-c:not(:disabled)", box).forEach((x) => { picked[x.value] = x.checked; });
     (X.logs || []).forEach((l) => { const s = $(`[data-shlog="${l.id}"]`, m); if (s) s.textContent = l.log_at ? `로그 ${l.log_at}` : ""; });
+    $("#sh-mh", m).innerHTML = bl ? "로그 값은 넣지 않고 <b>손으로 적을 빈칸</b>만 인쇄합니다. 로그가 없어도 모든 항목을 고를 수 있고, 아래에서 표의 칸을 고치거나 표를 더할 수 있습니다." : `로그 내용은 ${R ? "이 보고서에 쓴 로그" : "장비에 올려 둔 이번 점검 로그"}에 결과가 있는 항목만 고를 수 있습니다.`;
+    $("#sh-defl", m) && ($("#sh-defl", m).style.display = bl ? "none" : "");
+    psHtml(); blankHtml();
   };
-  $$(".sh-e", m).forEach((x) => x.addEventListener("change", load));
+  const reload = () => load().catch((e) => toast(e.message, "err"));
+  $$(".sh-e", m).forEach((x) => x.addEventListener("change", reload));
+  $$("[name=sh-m]", m).forEach((x) => x.addEventListener("change", () => { Object.keys(picked).forEach((k) => delete picked[k]); reload(); }));
   $("#sh-go", m).onclick = () => {
     if (!R && !ids().length) return toast("장비를 1대 이상 고르세요.", "err");
-    const q = `inc=${encodeURIComponent(incOn(m).join(","))}${$("#sh-def", m)?.checked ? "&save=1" : ""}&view=1`;
+    const bl = blank(); let q = `inc=${encodeURIComponent(incOn(m).join(","))}`;
+    if (bl) {
+      if (B.extra.some((x) => (x.title && !x.cols.length) || (!x.title && x.cols.length))) return toast("추가 표는 제목과 칸 이름을 모두 넣어 주세요.", "err");
+      q += `&blank=1&spec=${btoa(unescape(encodeURIComponent(JSON.stringify(spec())))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+    } else if ($("#sh-def", m)?.checked) q += "&save=1";
+    q += "&view=1";
     window.open(apiUrl(R ? `reports/${R.id}/sheet` : `customers/${c.id}/sheet`) + (R ? `&${q}` : `&eq=${ids().join(",")}&type=${($("[name=sh-t]:checked", m) || {}).value || "regular"}&${q}`), "_blank", "noopener");
   };
   load().catch((e) => { $("#sh-inc", m).innerHTML = `<div class="missing">${esc(e.message)}</div>`; });

@@ -177,6 +177,47 @@ function report_cover($ctx) {
         'confirm' => ['eng_org' => $ctx['company']['name'] ?: 'DATANEX', 'eng_name' => trim(($ctx['engineer']['name'] ?? '') . ' ' . ($ctx['engineer']['title'] ?? '')), 'eng_sign' => $ctx['engineer']['sign'] ?? null, 'cust_name' => customer_signer($ctx)]];
 }
 
+/* ---------- 빈 양식 (현장에서 손으로 적는 점검표) ----------
+   표마다 [제목, 기본 칸 이름, 기본 빈 줄 수]. cmd 는 점검 명령어 표의 뒤쪽 칸(구분·항목·명령어 뒤에 붙는 손으로 적는 칸) */
+const BLANK_TABLES = [
+    'disks' => ['디스크 구성 (Disk Configuration)', ['노드', '전체 디스크', 'OS', '데이터', 'Hot Spare', '고장', '파트넘버', '용량'], 2],
+    'aggr' => ['Aggregate 현황', ['Node', 'Aggr Name', 'Total', 'Used', 'Used (%)', 'Available'], 4],
+    'vol' => ['볼륨 현황', ['SVM / Node', 'Volume', 'Total', 'Used', 'Used (%)', 'Inode (%)', 'Remarks'], 6],
+    'findings' => ['진단 · 조치 내용', ['등급', '구분', '진단 내용', '권고 조치'], 4],
+    'cmd' => ['점검 항목 결과 · 현장 확인', ['결과', '확인 내용', '현장 확인'], 0],
+];
+const BLANK_MAX_COLS = 10; const BLANK_MAX_ROWS = 40; const BLANK_MAX_EXTRA = 8;
+function blank_cols($v, $max = BLANK_MAX_COLS) {
+    $o = []; foreach ((array)$v as $c) { $c = s(is_scalar($c) ? $c : '', 30); if ($c !== '') $o[] = $c; if (count($o) >= $max) break; }
+    return $o;
+}
+/* 화면에서 받은 빈 양식 구성을 정리: 모르는 표·빈 칸 이름은 버리고 기본값으로 채웁니다 */
+function blank_spec_clean($v) {
+    $v = is_string($v) ? jd($v, []) : (array)$v; $o = ['tables' => [], 'extra' => []];
+    foreach (BLANK_TABLES as $k => [, $cols, $rows]) {
+        $t = (array)(((array)($v['tables'] ?? []))[$k] ?? []); $c = blank_cols($t['cols'] ?? [], $k === 'cmd' ? 5 : BLANK_MAX_COLS);
+        $o['tables'][$k] = ['cols' => $c ?: $cols, 'rows' => $k === 'cmd' ? 0 : max(1, min(BLANK_MAX_ROWS, (int)($t['rows'] ?? $rows) ?: $rows))];
+    }
+    foreach (array_slice(array_values((array)($v['extra'] ?? [])), 0, BLANK_MAX_EXTRA) as $x) {
+        $x = (array)$x; $c = blank_cols($x['cols'] ?? []); $t = s($x['title'] ?? '', 60);
+        if ($t === '' || !$c) continue;
+        $o['extra'][] = ['title' => $t, 'cols' => $c, 'rows' => max(1, min(BLANK_MAX_ROWS, (int)($x['rows'] ?? 3) ?: 3)), 'each' => !empty($x['each'])];
+    }
+    return $o;
+}
+/* 저장하는 구성: 빈 양식 구성 + 고른 항목(체크한 순서) + 점검 구분 */
+function sheet_preset_clean($v) {
+    $v = (array)$v; $o = blank_spec_clean($v);
+    $o['inc'] = inc_sel_clean(['on' => (array)($v['inc'] ?? [])])['on'];
+    $o['type'] = in_array($v['type'] ?? '', ['regular', 'special', 'workplan'], true) ? $v['type'] : 'regular';
+    return $o;
+}
+function sheet_preset_out($p) { return ['id' => (int)$p['id'], 'name' => (string)$p['name'], 'shared' => $p['customer_id'] === null || $p['customer_id'] === '', 'spec' => sheet_preset_clean(jd($p['spec'], [])), 'updated_at' => (string)$p['updated_at']]; }
+/* 이 고객에서 쓸 수 있는 저장 구성: 이 고객 것 먼저, 그다음 공용 */
+function sheet_presets($cid) {
+    return array_map('sheet_preset_out', all("SELECT * FROM mrs_sheet_preset WHERE customer_id=? OR customer_id IS NULL ORDER BY CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END, name, id", [(int)$cid]));
+}
+
 /* ---------- 점검 이력 ---------- */
 const HISTORY_RESULT = ['normal' => '정상', 'warning' => '주의', 'critical' => '위험', '' => ''];
 const HISTORY_HEAD = ['No.', '점검일', '구분', '점검자', '결과', '주요 내용'];

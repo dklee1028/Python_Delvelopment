@@ -921,3 +921,13 @@ table.hx td { vertical-align: top; }
 .inc-no.off { background: transparent; border: 1px dashed var(--line); color: transparent; }
 .inc-no.demo { min-width: 18px; height: 18px; font-size: 11px; margin-right: 4px; }
 .inc-ordbar { margin: 0 0 10px; gap: 10px; align-items: center; }
+
+/* 현장 점검표 빈 양식: 표 칸 수정 줄 · 저장한 구성 */
+.bl-row { display: grid; grid-template-columns: 170px 1fr auto auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.bl-row.bl-x { grid-template-columns: 170px 1fr auto auto auto; }
+.bl-row b { font-size: 12.5px; } .bl-row input[type=text] { width: 100%; min-width: 0; }
+.bl-n { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; } .bl-n input[type=number] { width: 58px; }
+.bl-ps { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .bl-ps select { min-width: 210px; } .bl-ps input[type=text] { flex: 1; min-width: 170px; }
+.bl-sep { width: 1px; align-self: stretch; background: var(--line); }
+@media (max-width: 720px) { .bl-row, .bl-row.bl-x { grid-template-columns: 1fr 1fr; } .bl-row b, .bl-row input[type=text] { grid-column: 1 / -1; } }
+.inc-warn[hidden] { display: none !important; }

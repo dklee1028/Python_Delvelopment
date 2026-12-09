@@ -1326,6 +1326,7 @@ route('GET', 'customers/(\d+)/include', function ($cid) {
         $ids = array_filter(array_map('intval', explode(',', (string)g('eq'))));
         $eqs = all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL" . ($ids ? ' AND id IN (' . implode(',', $ids) . ')' : '') . " ORDER BY id", [$cid]);
         $ce = sheet_eq_ctx($eqs); $avail = inc_avail($ce, (bool)user_sign_path(me())); $modes = inc_modes($ce); $neq = count($eqs);
+        if (g('blank')) { $avail = null; $modes = $modes ?: ['cdot', '7mode']; } // 빈 양식: 로그가 없어도 모든 항목을 고를 수 있음
         foreach ($ce as $e) $logs[] = ['id' => $e['id'], 'name' => $e['name'], 'log_at' => $e['log_at']];
     }
     out(['type' => $type, 'items' => inc_resolve($type, ['PM'], $neq, inc_customer_sel($c, $type), null, $avail, $modes), 'customer_default' => inc_customer_sel($c, $type) !== null, 'logs' => $logs]);
@@ -1745,21 +1746,30 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
     if (!$ops) foreach (all("SELECT name, position FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id LIMIT 1", [$cust['id']]) as $c) $ops = $c;
     if (!$eqs) fail('점검표에 넣을 장비가 없습니다.');
     $ce = $ctxEqs ?? sheet_eq_ctx($eqs);
-    $items = inc_resolve('sheet', ['PM'], count($eqs), inc_customer_sel($cust, 'sheet'), null, inc_avail($ce, (bool)$eng['sign']), inc_modes($ce));
+    $blank = (bool)g('blank'); // 빈 양식: 로그 값 없이 손으로 적는 칸만. 로그가 없어도 모든 항목을 고를 수 있음
+    $avail = $blank ? null : inc_avail($ce, (bool)$eng['sign']); $modes = inc_modes($ce); if ($blank && !$modes) $modes = ['cdot', '7mode'];
+    $items = inc_resolve('sheet', ['PM'], count($eqs), inc_customer_sel($cust, 'sheet'), null, $avail, $modes);
     if (isset($_GET['inc'])) { // 출력 창에서 고른 항목
         $sel = inc_sel_from_input(['on' => array_filter(explode(',', (string)g('inc')), 'strlen')], $items);
-        if (g('save') && in_array('customer.edit', me()['perms'], true)) inc_customer_save((int)$cust['id'], 'sheet', $sel);
-        $items = inc_resolve('sheet', ['PM'], count($eqs), null, $sel, inc_avail($ce, (bool)$eng['sign']), inc_modes($ce));
+        if (!$blank && g('save') && in_array('customer.edit', me()['perms'], true)) inc_customer_save((int)$cust['id'], 'sheet', $sel);
+        $items = inc_resolve('sheet', ['PM'], count($eqs), null, $sel, $avail, $modes);
     }
+    if ($blank && !$eng['sign']) foreach ($items as &$it) { if ($it['key'] === 'eng_sign') $it['on'] = false; } unset($it);
     $m = inc_map($items); if (empty($m['eng_sign'])) $eng['sign'] = null;
     $ord = inc_order($items);
     foreach ($ce as &$e) $e['cmd_checks'] = inc_sort_cmds(array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })), $ord); unset($e);
     $d = ['company' => conf('company_name') ?: 'DATANEX', 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
         'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
-        'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
+        'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'blank' => $blank, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
+    if ($blank) { // 빈 양식: 고른 명령어(순서대로)와 표별 칸 구성
+        $d['spec'] = blank_spec_clean(base64_decode(strtr((string)g('spec'), '-_', '+/')) ?: '');
+        $cm = array_values(array_filter($items, function ($it) { return $it['cmd'] && $it['on']; })); $l = [];
+        foreach ($cm as $i => $it) $l[] = [$it['no'] ?: 9999, $i]; sort($l);
+        $d['cmd_items'] = array_map(function ($x) use ($cm) { $it = $cm[$x[1]]; return ['group' => $it['tag'], 'point' => $it['label'], 'cmd' => $it['sub']]; }, $l);
+    }
     $tmp = tempnam(sys_get_temp_dir(), 'mrs'); build_pdf_sheet($d, $tmp);
-    $name = safe_stem($cust['name'] . '_현장점검표_' . date('Ymd')) . '.pdf';
+    $name = safe_stem($cust['name'] . ($blank ? '_현장점검표_빈양식_' : '_현장점검표_') . date('Ymd')) . '.pdf';
     register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
     send_file($tmp, $name, 'application/pdf', (bool)g('view'));
 }
@@ -1773,8 +1783,30 @@ route('GET', 'reports/(\d+)/sheet', function ($id) {
 route('GET', 'reports/(\d+)/sheet-include', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $ctx = build_context($r); foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = cmd_check_rows($e['parsed'], 'special'); unset($e);
-    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ctx['equipments']), inc_customer_sel($c, 'sheet'), null, inc_avail($ctx['equipments'], !empty($ctx['engineer']['sign'])), inc_modes($ctx['equipments'])),
+    $bl = (bool)g('blank'); $modes = inc_modes($ctx['equipments']); if ($bl && !$modes) $modes = ['cdot', '7mode'];
+    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ctx['equipments']), inc_customer_sel($c, 'sheet'), null, $bl ? null : inc_avail($ctx['equipments'], !empty($ctx['engineer']['sign'])), $modes),
         'customer_default' => inc_customer_sel($c, 'sheet') !== null, 'logs' => []]);
+});
+/* 빈 양식 구성 저장·불러오기: 이 고객용 또는 공용(모든 고객). 같은 이름으로 저장하면 덮어씁니다 */
+route('GET', 'customers/(\d+)/sheet-presets', function ($cid) {
+    need('customer.view'); if (!one("SELECT id FROM mrs_customer WHERE id=?", [$cid])) fail('고객을 찾을 수 없습니다.', 404);
+    $dt = []; foreach (BLANK_TABLES as $k => [$t, $cols, $rows]) $dt[$k] = ['title' => $t, 'cols' => $cols, 'rows' => $rows];
+    out(['presets' => sheet_presets($cid), 'defaults' => $dt, 'limits' => ['cols' => BLANK_MAX_COLS, 'rows' => BLANK_MAX_ROWS, 'extra' => BLANK_MAX_EXTRA]]);
+});
+route('POST', 'customers/(\d+)/sheet-presets', function ($cid) use ($in) {
+    $me = need('report.edit'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $name = s($in['name'] ?? '', 100); if ($name === '') fail('저장할 이름을 넣어 주세요.');
+    $shared = b($in['shared'] ?? false); $spec = json_encode(sheet_preset_clean($in['spec'] ?? []), JSON_UNESCAPED_UNICODE);
+    $old = $shared ? one("SELECT id FROM mrs_sheet_preset WHERE customer_id IS NULL AND name=?", [$name]) : one("SELECT id FROM mrs_sheet_preset WHERE customer_id=? AND name=?", [(int)$cid, $name]);
+    if ($old) { q("UPDATE mrs_sheet_preset SET spec=?, updated_by=?, updated_at=? WHERE id=?", [$spec, $me['id'], now(), $old['id']]); $id = (int)$old['id']; }
+    else $id = (int)ins('mrs_sheet_preset', ['customer_id' => $shared ? null : (int)$cid, 'name' => $name, 'spec' => $spec, 'created_by' => $me['id'], 'created_at' => now(), 'updated_by' => $me['id'], 'updated_at' => now()]);
+    audit('sheet.preset_save', $shared ? '공용' : $c['name'], $name . ($old ? ' (덮어씀)' : ''));
+    out(['id' => $id, 'replaced' => (bool)$old, 'presets' => sheet_presets($cid)]);
+});
+route('DELETE', 'customers/(\d+)/sheet-presets/(\d+)', function ($cid, $pid) {
+    need('report.edit'); $p = one("SELECT * FROM mrs_sheet_preset WHERE id=? AND (customer_id=? OR customer_id IS NULL)", [$pid, (int)$cid]); if (!$p) fail('저장한 구성을 찾을 수 없습니다.', 404);
+    q("DELETE FROM mrs_sheet_preset WHERE id=?", [$pid]); audit('sheet.preset_delete', $p['customer_id'] === null ? '공용' : (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid]), $p['name']);
+    out(['presets' => sheet_presets($cid)]);
 });
 route('GET', 'customers/(\d+)/sheet', function ($cid) {
     $me = need('customer.view'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);

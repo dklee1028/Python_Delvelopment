@@ -114,5 +114,18 @@ $it = inc_resolve('regular', ['PM'], 2, null, ['on' => ['cover', 'health', 'visu
 t('목록 순서 그대로면 순서표 없음(기존 배치 유지)', inc_order($it), null);
 t('점검 이력 표에 대상 장비 열 없음', HISTORY_HEAD, ['No.', '점검일', '구분', '점검자', '결과', '주요 내용']);
 
+echo "[8] 현장 점검표 빈 양식: 칸 구성 정리, 저장 구성\n";
+$bs = blank_spec_clean(['tables' => ['aggr' => ['cols' => ['Node', ' ', '사용률', ['x']], 'rows' => 999], 'vol' => ['cols' => [], 'rows' => 0], 'zzz' => ['cols' => ['a']]], 'extra' => [['title' => '교체 부품', 'cols' => ['부품명', '수량'], 'rows' => 2, 'each' => 1], ['title' => '', 'cols' => ['a']], ['title' => '칸 없음', 'cols' => []]]]);
+t('칸 이름: 빈 이름은 버림', $bs['tables']['aggr']['cols'], ['Node', '사용률']);
+t('빈 줄 수는 한도까지', $bs['tables']['aggr']['rows'], BLANK_MAX_ROWS);
+t('칸을 안 주면 기본 칸', [$bs['tables']['vol']['cols'], $bs['tables']['vol']['rows']], [BLANK_TABLES['vol'][1], BLANK_TABLES['vol'][2]]);
+t('모르는 표는 버림', isset($bs['tables']['zzz']), false);
+t('추가 표: 제목·칸이 다 있는 것만', $bs['extra'], [['title' => '교체 부품', 'cols' => ['부품명', '수량'], 'rows' => 2, 'each' => true]]);
+t('칸 수 한도', count(blank_cols(range(1, 30))), BLANK_MAX_COLS);
+$ps = sheet_preset_clean(['inc' => ['aggr', 'disks', '<b>', 'cmd:df'], 'type' => 'xx']);
+t('저장 구성: 고른 순서 유지, 이상한 키 버림', [$ps['inc'], $ps['type']], [['aggr', 'disks', 'cmd:df'], 'regular']);
+$it = inc_resolve('sheet', ['PM'], 2, null, ['on' => ['aggr', 'disks'], 'off' => []], null, ['cdot']);
+t('빈 양식: 로그가 없어도 고를 수 있고 고른 순서대로', [$pick($it, 'aggr')['avail'], $pick($it, 'aggr')['no'], $pick($it, 'disks')['no']], [true, 1, 2]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

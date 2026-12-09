@@ -55,7 +55,7 @@ class PdfFlow {
         $o += ['col_w' => null, 'header' => true, 'size' => 8, 'align' => [], 'label_cols' => [], 'status_col' => null, 'tint' => null, 'zebra' => true];
         $p = $this->pdf; $n = 0; foreach ($rows as $r) $n = max($n, count($r));
         $cw = $o['col_w'] ?: array_fill(0, $n, 1); $tot = array_sum($cw); $ws = array_map(function ($v) use ($tot) { return $this->W * $v / $tot; }, $cw);
-        $sz = max($o['min_size'] ?? 7.5, $o['size']); $lh = $sz * 1.45; $pad = $sz < 7.5 ? 4 : 4.5; // 인쇄 기준: 표 글자는 7.5pt 아래로 내리지 않고, 칸 안 여백을 넉넉히
+        $sz = max($o['min_size'] ?? 7.5, $o['size']); $lh = $sz * 1.45; $pad = $o['pad'] ?? ($sz < 7.5 ? 4 : 4.5); // 인쇄 기준: 표 글자는 7.5pt 아래로 내리지 않고, 칸 안 여백을 넉넉히
         $head = $o['header'] ? array_shift($rows) : null;
         $lay = function ($r, $isHead) use ($p, $ws, $sz, $pad, $o) { // 칸별 줄 나누기
             $nc = count($r); if ($nc < count($ws)) { $ws = array_slice($ws, 0, $nc - 1) + [$nc - 1 => array_sum(array_slice($ws, $nc - 1))]; } // 칸이 모자라면 마지막 칸을 끝까지 합칩니다
@@ -419,6 +419,33 @@ function build_pdf($ctx, $path) { $ctx['report']['type'] === 'workplan' ? build_
    $d: company, customer{name,address,site}, equipments[{name,model,serial,os,location}], engineer, signer, qr, no, type_label,
        inc[항목 => 켬] (없으면 예전처럼 육안 점검·특이사항만), eq_ctx[장비별 로그 내용], history[점검 이력 표]
    점검 정보·점검 대상 장비·서명란은 항상 들어가고, 표지·점검 이력·육안 점검·특이사항과 로그 내용(디스크·Aggregate·볼륨·진단·명령어별 결과)은 고른 것만 들어갑니다 */
+/* 빈 양식: 장비마다 고른 표를 빈 줄로 (값은 현장에서 손으로 적음). 칸 이름·줄 수·추가 표는 출력 창에서 정한 구성(spec)대로 */
+function pdf_blank_table($F, $title, $cols, $rows, $lead = []) {
+    $F->section($title); $n = count($cols); $t = [$cols];
+    if ($lead) foreach ($lead as $r) $t[] = array_pad($r, $n, ' '); else for ($i = 0; $i < $rows; $i++) $t[] = array_fill(0, $n, ' ');
+    $F->table($t, ['size' => 8, 'pad' => 6.5, 'zebra' => false, 'keep' => count($t) <= 14, 'col_w' => array_map(function ($c, $i) use ($lead) { // 칸 너비: 이름 길이에 맞추고, 길게 적는 칸(내용·조치·비고)은 넓게
+            if ($lead && $i < 3) return [1.1, 1.9, 2.2][$i];
+            $w = (strlen($c) + mb_strlen($c)) / 4 * 0.42; // 한글 1, 영문·숫자 0.5 로 센 길이
+            return preg_match('/내용|조치|비고|의견|사유|Remarks|Note/iu', $c) ? max(2.4, $w) : max(0.9, min(3.2, $w));
+        }, $cols, array_keys($cols))]);
+}
+function pdf_sheet_blank($F, $d, $on) {
+    $sp = $d['spec']; $p = $F->pdf; $cmds = $d['cmd_items'] ?? [];
+    $keys = array_values(array_filter(inc_seq($F->ctx, ['disks', 'aggr', 'vol', 'findings']), $on));
+    $each = array_values(array_filter($sp['extra'], function ($x) { return $x['each']; })); $once = array_values(array_filter($sp['extra'], function ($x) { return !$x['each']; }));
+    if ($keys || $cmds || $each) foreach ($d['equipments'] as $i => $e) {
+        $F->need(130); $p->rect($F->m, $F->y, $F->W, 22, C_LIGHT);
+        [$bt, $bs] = $p->fit('#' . ($i + 1) . "  {$e['name']}" . ($e['model'] !== '' ? "  |  {$e['model']}" : ''), $F->W - 150, 9.5, true, 7.5); $p->text($F->m + 10, $F->y + 6 + (9.5 - $bs) / 2, $bt, $bs, true, C_NAVY);
+        $p->text($F->m, $F->y + 7, '현장 작성', 8, false, C_GREY_T, 'r', $F->W - 10); $F->y += 28;
+        foreach ($keys as $k) pdf_blank_table($F, BLANK_TABLES[$k][0], $sp['tables'][$k]['cols'], $sp['tables'][$k]['rows']);
+        if ($cmds) { $last = ''; $lead = [];
+            foreach ($cmds as $c) { $lead[] = [$c['group'] !== $last ? $c['group'] : ' ', $c['point'], $c['cmd']]; $last = $c['group']; }
+            pdf_blank_table($F, BLANK_TABLES['cmd'][0], array_merge(['구분', '항목', '명령어'], $sp['tables']['cmd']['cols']), 0, $lead);
+        }
+        foreach ($each as $x) pdf_blank_table($F, $x['title'], $x['cols'], $x['rows']);
+    }
+    foreach ($once as $x) pdf_blank_table($F, $x['title'], $x['cols'], $x['rows']);
+}
 function build_pdf_sheet($d, $path) {
     $eng = $d['engineer']; $eqs = $d['equipments']; $inc = $d['inc'] ?? ['visual' => true, 'memo' => true];
     $on = function ($k) use ($inc) { return !empty($inc[$k]); };
@@ -426,7 +453,7 @@ function build_pdf_sheet($d, $path) {
         'customer' => ['name' => $d['customer']['name'], 'contact_name' => $d['signer']['name'] ?? '', 'contact_position' => $d['signer']['position'] ?? ''],
         'company' => ['name' => $d['company'], 'tel' => $eng['phone'] ?? ''], 'engineer' => $eng, 'sign_qr' => $d['qr'], 'inc' => $inc, 'inc_order' => $d['inc_order'] ?? null];
     $F = new PdfFlow($ctx); $p = $F->pdf; $box = '□';
-    if ($on('cover')) pdf_cover($F, ['en' => 'Field Inspection Checklist', 'title' => '현장 점검표', 'customer' => $d['customer']['name'], 'lines' => array_values(array_filter([$d['type_label'], $d['date'] ? '점검일  ' . $d['date'] : '', '문서 번호  ' . $d['no']], 'strlen')), 'company' => $d['company'],
+    if ($on('cover')) pdf_cover($F, ['en' => 'Field Inspection Checklist', 'title' => '현장 점검표', 'customer' => $d['customer']['name'], 'lines' => array_values(array_filter([$d['type_label'] . (!empty($d['blank']) ? ' · 현장 작성용 빈 양식' : ''), $d['date'] ? '점검일  ' . $d['date'] : '', '문서 번호  ' . $d['no']], 'strlen')), 'company' => $d['company'],
         'confirm' => ['eng_org' => $d['company'], 'eng_name' => trim(($eng['name'] ?? '') . ' ' . ($eng['title'] ?? '')), 'eng_sign' => $eng['sign'] ?? null, 'cust_name' => trim(($d['signer']['name'] ?? '') . ' ' . ($d['signer']['position'] ?? ''))]]);
     if ($on('history') && !empty($d['history'])) pdf_history($F, $d['history'], $d['history']['cur'] === null ? 1 : 0); // 이번 점검을 손으로 적을 빈 줄
     $F->page(true);
@@ -439,8 +466,9 @@ function build_pdf_sheet($d, $path) {
     $rows = [['No.', '시스템명', '모델', 'S/N', 'OS 버전', '설치 위치', '로그 수집']];
     foreach ($eqs as $i => $e) $rows[] = ['#' . ($i + 1), $e['name'], $e['model'] ?: '-', $e['serial'] ?: '-', $e['os'] ?: '', $e['location'] ?: '', $box . ' 완료'];
     $F->table($rows, ['col_w' => [0.5, 1.6, 1.2, 1.4, 1.0, 1.2, 0.9], 'size' => 7.5, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
+    if (!empty($d['blank'])) pdf_sheet_blank($F, $d, $on);
     // 로그 내용 (고른 것만, 로그가 있는 장비만): 장비마다 디스크·Aggregate·볼륨·진단 + 명령어별 결과와 현장 확인 칸
-    foreach ($d['eq_ctx'] ?? [] as $e) {
+    foreach (!empty($d['blank']) ? [] : ($d['eq_ctx'] ?? []) as $e) {
         if (empty($e['has_log'])) continue;
         $pa = (array)$e['parsed']; $c2 = $ctx; $c2['inc'] = ['disks' => $on('disks') && disk_report_rows($e)['layout'], 'aggr' => $on('aggr') && !empty($pa['aggregates']), 'vol' => $on('vol') && !empty($pa['volumes']), 'findings' => $on('findings')];
         if (!array_filter($c2['inc']) && empty($e['cmd_checks'])) continue;

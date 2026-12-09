@@ -1,3 +1,4 @@
+-- v26 에서 올릴 때 자동으로 추가: mrs_sheet_preset 테이블 (현장 점검표 빈 양식 구성 저장: 고른 항목·순서, 표별 칸 이름·빈 줄 수, 추가 표. customer_id 가 비면 공용)
 -- v25 에서 올릴 때 자동으로 추가: mrs_report.include_sel, mrs_customer.include_sel (보고서 포함 항목 선택), mrs_inspect_history 테이블 (점검 이력: 최종 확정 때 자동 한 줄 + 직접 입력)
 -- v24 에서 올릴 때 자동으로 추가: mrs_form.ai_analysis (양식 깊은 AI 분석 결과)
 -- v13·v14 에서 올릴 때 자동으로 추가: mrs_log_file(used_report_id, used_at), mrs_perf_archive.used_report_id (보고서에 쓴 로그·성능 파일). v13 의 mrs_equipment(cycle_from, cycle_prev)는 옮긴 뒤 지움
@@ -83,6 +84,8 @@ CREATE TABLE IF NOT EXISTS mrs_inspect_history (id INT AUTO_INCREMENT PRIMARY KE
     report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date);
 CREATE INDEX ix_mrs_ihist_r ON mrs_inspect_history (report_id);
+CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT, name VARCHAR(100) NOT NULL, spec MEDIUMTEXT, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_spreset_c ON mrs_sheet_preset (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id);
