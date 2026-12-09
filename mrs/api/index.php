@@ -470,6 +470,7 @@ function eq_log_counts($cid) {
 function eq_out($e) {
     $d = []; foreach (['id', 'customer_id', 'name', 'vendor', 'model', 'serial', 'os_version', 'ha_type', 'disk_info', 'location', 'contract_type', 'memo', 'exclude_vols'] as $k) $d[$k] = in_array($k, ['id', 'customer_id'], true) ? (int)$e[$k] : ($e[$k] ?? '');
     $d['equip_class'] = eq_class($e['equip_class'] ?? ''); $d['equip_class_label'] = EQ_CLASSES[$d['equip_class']];
+    $st0 = !empty($e['site_id']) ? site_get((int)$e['site_id'], (int)$e['customer_id']) : null; $d['site_id'] = $st0 ? $st0['id'] : null; $d['site_name'] = $st0 ? $st0['name'] : ''; // 소속 사이트 (점검 이력 대장)
     $d['maint_off'] = !empty($e['maint_off_at']); $d['maint_off_at'] = $d['maint_off'] ? substr($e['maint_off_at'], 0, 10) : null; $d['maint_off_reason'] = (string)($e['maint_off_reason'] ?? '');
     $d['is_active'] = (bool)(int)$e['is_active']; $d['disposed'] = !empty($e['disposed_at']); $d['disposed_at'] = $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null; $d['dispose_note'] = $e['dispose_note'] ?? '';
     $st = one("SELECT status, n_crit, n_warn, collected_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL ORDER BY collected_at DESC, id DESC LIMIT 1", [$e['id']]);
@@ -542,6 +543,7 @@ function customer_out($cid, $detail = false) {
         'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'scan_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$cid]) + (int)val("SELECT COUNT(*) FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
     if ($detail) {
         $d['contacts'] = array_map('contact_out', all("SELECT * FROM mrs_customer_contact WHERE customer_id=? ORDER BY id", [$cid]));
+        $d['sites'] = site_list($cid); // 사이트 = 점검 이력 대장
         log_stat_fill('customer_id=?', [$cid]);
         $d['equipment'] = array_map('eq_out', all("SELECT * FROM mrs_equipment WHERE customer_id=?" . (g('disposed') ? '' : ' AND disposed_at IS NULL') . " ORDER BY disposed_at IS NOT NULL, id", [$cid]));
     }
@@ -636,7 +638,7 @@ route('DELETE', 'customers/(\d+)', function ($id) {
     q("DELETE FROM mrs_ignore_rule WHERE equipment_id IN (SELECT id FROM mrs_equipment WHERE customer_id=?)", [$id]);
     q("DELETE FROM mrs_perf_archive WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_form WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_log_file WHERE customer_id=?", [$id]); q("DELETE FROM mrs_equipment WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_contact WHERE customer_id=?", [$id]);
-    q("DELETE FROM mrs_customer_assign WHERE customer_id=?", [$id]);
+    q("DELETE FROM mrs_customer_assign WHERE customer_id=?", [$id]); q("DELETE FROM mrs_inspect_history WHERE customer_id=?", [$id]); q("DELETE FROM mrs_site WHERE customer_id=?", [$id]);
     rrmdir(data_dir() . '/scans/c' . (int)$id); q("DELETE FROM mrs_customer_scan WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_customer WHERE id=?", [$id]); audit('customer.delete', $c['name']); out(['ok' => true]);
 });
@@ -671,10 +673,12 @@ function eq_data($in) {
     $d = ['name' => s($in['name'] ?? '', 100)]; foreach (['vendor' => 50, 'model' => 100, 'serial' => 200, 'os_version' => 100, 'ha_type' => 50, 'disk_info' => 200, 'location' => 200, 'contract_type' => 100, 'memo' => 5000, 'exclude_vols' => 500] as $k => $n) $d[$k] = s($in[$k] ?? '', $n);
     if (array_key_exists('mgmt_host', $in)) $d['mgmt_host'] = s($in['mgmt_host'], 200);
     if (array_key_exists('equip_class', $in)) $d['equip_class'] = eq_class($in['equip_class']);
+    if (array_key_exists('site_id', $in)) $d['site_id'] = (int)$in['site_id'] ?: null; // 소속 사이트 (고객 소속인지는 저장하는 곳에서 확인)
     $d['is_active'] = b($in['is_active'] ?? true) ? 1 : 0; if ($d['name'] === '') fail('시스템명을 입력하세요.'); return $d;
 }
-route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
-route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!one("SELECT id FROM mrs_equipment WHERE id=?", [$id])) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); eq_site_check($d, $cid); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+function eq_site_check($d, $cid) { if (!empty($d['site_id']) && !site_get($d['site_id'], (int)$cid)) fail('이 고객의 사이트가 아닙니다.'); }
+route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!($e0 = one("SELECT id, customer_id FROM mrs_equipment WHERE id=?", [$id]))) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); eq_site_check($d, $e0['customer_id']); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 // 장비 이력: 등록 정보, 이 장비가 들어간 보고서, 등록·수정·구분 변경·파기 등 기록 (로그 보관함에서 장비를 펼칠 때)
 route('GET', 'equipment/(\d+)/history', function ($id) {
     need('customer.view'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
@@ -1512,22 +1516,42 @@ function history_input($in) {
     $res = (string)($in['result'] ?? ''); if (!isset(HISTORY_RESULT[$res])) $res = '';
     return ['inspect_date' => $d, 'kind' => s($in['kind'] ?? '', 40) ?: '정기점검', 'target' => s($in['target'] ?? '', 300), 'engineer' => s($in['engineer'] ?? '', 100), 'result' => $res, 'note' => s($in['note'] ?? '', 500)];
 }
-route('GET', 'customers/(\d+)/history', function ($cid) {
-    need('customer.view'); if (!one("SELECT id FROM mrs_customer WHERE id=?", [$cid])) fail('고객을 찾을 수 없습니다.', 404);
-    $rows = history_list($cid, g('all') ? '' : history_from());
-    out(['rows' => array_reverse($rows), 'from' => history_from(), 'years' => INC_HISTORY_YEARS, 'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE customer_id=? AND src<>'wait' AND inspect_date<>'' AND inspect_date<?", [$cid, history_from()])]);
-});
-/* 과거 이력 여러 줄 한꺼번에 (엑셀에서 복사해 붙여 넣은 줄). 한 줄이라도 틀리면 아무것도 넣지 않고, 이미 있는 같은 줄은 건너뜁니다 */
-route('POST', 'customers/(\d+)/history/bulk', function ($cid) use ($in) {
+/* 사이트 = 점검 이력 대장. 고객마다 보통 1개, 지역별로 나뉘면 2개 이상 */
+route('GET', 'customers/(\d+)/sites', function ($cid) { need('customer.view'); if (!one("SELECT id FROM mrs_customer WHERE id=?", [$cid])) fail('고객을 찾을 수 없습니다.', 404); out(site_list($cid)); });
+function site_input($in, $cid, $skip = 0) {
+    $n = s($in['name'] ?? '', 100); if ($n === '') fail('사이트 이름을 넣어 주세요. (예: 본사, 대전센터)');
+    if (one("SELECT id FROM mrs_site WHERE customer_id=? AND name=? AND id<>?", [(int)$cid, $n, (int)$skip])) fail("같은 이름의 사이트가 이미 있습니다: $n");
+    return ['name' => $n, 'note' => s($in['note'] ?? '', 300)];
+}
+route('POST', 'customers/(\d+)/sites', function ($cid) use ($in) {
     $me = need_form_save(); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
-    $rows = array_values((array)($in['rows'] ?? [])); if (!$rows) fail('넣을 줄이 없습니다.'); if (count($rows) > 300) fail('한 번에 300줄까지 넣을 수 있습니다.');
-    $clean = []; foreach ($rows as $i => $r) { $dt = (string)(((array)$r)['date'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt) || !strtotime($dt) || $dt > today()) fail(($i + 1) . '번째 줄: 점검일(' . mb_substr($dt, 0, 20) . ')이 날짜가 아니거나 오늘보다 뒤입니다.'); $clean[] = history_input((array)$r); }
-    $add = 0; $skip = 0;
-    foreach ($clean as $d) {
-        if (one("SELECT id FROM mrs_inspect_history WHERE customer_id=? AND src<>'wait' AND inspect_date=? AND kind=? AND engineer=? AND note=?", [(int)$cid, $d['inspect_date'], $d['kind'], $d['engineer'], $d['note']])) { $skip++; continue; }
-        ins('mrs_inspect_history', $d + ['customer_id' => (int)$cid, 'summary' => '', 'src' => 'manual', 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]); $add++;
-    }
-    audit('history.bulk', $c['name'], "{$add}줄 넣음" . ($skip ? ", {$skip}줄은 이미 있음" : '')); out(['added' => $add, 'skipped' => $skip]);
+    $d = site_input($in, $cid); $id = ins('mrs_site', $d + ['customer_id' => (int)$cid, 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
+    audit('site.add', $c['name'], $d['name']); out(['id' => (int)$id, 'sites' => site_list($cid)]);
+});
+route('PUT', 'sites/(\d+)', function ($id) use ($in) {
+    need_form_save(); $s = one("SELECT s.*, c.name cname FROM mrs_site s JOIN mrs_customer c ON c.id=s.customer_id WHERE s.id=?", [$id]); if (!$s) fail('사이트를 찾을 수 없습니다.', 404);
+    $d = site_input($in, $s['customer_id'], $id); upd('mrs_site', $d + ['updated_at' => now()], $id);
+    audit('site.edit', $s['cname'], $s['name'] . ($s['name'] !== $d['name'] ? ' → ' . $d['name'] : '')); out(['sites' => site_list($s['customer_id'])]);
+});
+/* 사이트 지우기: 이력 줄이 있거나 이 대장을 쓰는 점검 건이 있으면 지울 수 없습니다 (이력을 잃지 않게). 속한 장비는 '사이트 정하지 않음'이 됩니다 */
+route('DELETE', 'sites/(\d+)', function ($id) {
+    need_form_save(); $s = one("SELECT s.*, c.name cname FROM mrs_site s JOIN mrs_customer c ON c.id=s.customer_id WHERE s.id=?", [$id]); if (!$s) fail('사이트를 찾을 수 없습니다.', 404);
+    $n = (int)val("SELECT COUNT(*) FROM mrs_report WHERE site_id=?", [$id]); if ($n) fail("이 대장을 쓰는 점검 건이 {$n}건 있어 지울 수 없습니다. 그 점검 건에서 대장을 먼저 바꿔 주세요.");
+    $n = (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE site_id=? AND src<>'wait'", [$id]); if ($n) fail("이 사이트의 점검 이력 대장에 {$n}줄이 있어 지울 수 없습니다. 줄을 먼저 지우거나 다른 대장으로 옮겨 주세요.");
+    q("UPDATE mrs_equipment SET site_id=NULL WHERE site_id=?", [$id]); q("DELETE FROM mrs_site WHERE id=?", [$id]);
+    audit('site.delete', $s['cname'], $s['name']); out(['sites' => site_list($s['customer_id'])]);
+});
+/* 대장의 이력 줄 (최근 3년, all=1 이면 전체) */
+route('GET', 'sites/(\d+)/history', function ($id) {
+    need('customer.view'); $s = site_get($id); if (!$s) fail('사이트를 찾을 수 없습니다.', 404);
+    $rows = history_list($id, g('all') ? '' : history_from());
+    out(['site' => $s, 'rows' => array_reverse($rows), 'from' => history_from(), 'years' => INC_HISTORY_YEARS, 'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE site_id=? AND src<>'wait' AND inspect_date<>'' AND inspect_date<?", [$id, history_from()])]);
+});
+/* 과거 이력 한 줄 직접 입력 */
+route('POST', 'sites/(\d+)/history', function ($id) use ($in) {
+    $me = need_form_save(); $s = one("SELECT s.*, c.name cname FROM mrs_site s JOIN mrs_customer c ON c.id=s.customer_id WHERE s.id=?", [$id]); if (!$s) fail('사이트를 찾을 수 없습니다.', 404);
+    $d = history_input($in); ins('mrs_inspect_history', $d + ['customer_id' => (int)$s['customer_id'], 'site_id' => (int)$id, 'summary' => '', 'src' => 'manual', 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
+    audit('history.add', $s['cname'], $s['name'] . ' · ' . $d['inspect_date'] . ' ' . $d['kind']); out(['ok' => true]);
 });
 /* 점검 건 화면의 이력 카드 */
 route('GET', 'reports/(\d+)/history', function ($id) { need('report.view'); out(history_report_view(report_get($id))); });
@@ -1535,15 +1559,17 @@ route('PUT', 'reports/(\d+)/history-note', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
     history_note_set($r, s($in['note'] ?? '', 500)); audit('history.note', $r['report_no'], '이번 점검 줄 주요 내용'); out(history_report_view($r));
 });
-route('POST', 'customers/(\d+)/history', function ($cid) use ($in) {
-    $me = need_form_save(); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
-    $d = history_input($in); ins('mrs_inspect_history', $d + ['customer_id' => (int)$cid, 'summary' => '', 'src' => 'manual', 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
-    audit('history.add', $c['name'], $d['inspect_date'] . ' ' . $d['kind']); out(['ok' => true]);
+/* 이 점검 건이 쓸 대장 고르기 (확정 전까지). 이 점검 건의 줄도 고른 대장으로 옮깁니다 */
+route('PUT', 'reports/(\d+)/site', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
+    $s = report_site_set($r, (int)($in['site_id'] ?? 0)); audit('report.site', $r['report_no'], '점검 이력 대장: ' . $s['name']); out(history_report_view(report_get($id)));
 });
 route('PUT', 'history/(\d+)', function ($id) use ($in) {
     need_form_save(); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
-    if ($h['src'] === 'auto') upd('mrs_inspect_history', ['note' => s($in['note'] ?? '', 500), 'updated_at' => now()], $id); // 보고서에서 온 줄: 날짜·판정은 보고서를 따름
-    else upd('mrs_inspect_history', history_input($in) + ['updated_at' => now()], $id);
+    if ($h['src'] === 'wait') fail('이력을 찾을 수 없습니다.', 404);
+    $mv = []; if (!empty($in['site_id']) && (int)$in['site_id'] !== (int)$h['site_id']) { if (!site_get((int)$in['site_id'], (int)$h['customer_id'])) fail('이 고객의 점검 이력 대장이 아닙니다.'); $mv = ['site_id' => (int)$in['site_id']]; } // 다른 대장으로 옮기기
+    if ($h['src'] === 'auto') upd('mrs_inspect_history', ['note' => s($in['note'] ?? '', 500), 'updated_at' => now()] + $mv, $id); // 보고서에서 온 줄: 날짜·판정은 보고서를 따름 (보고서 원본은 바뀌지 않음)
+    else upd('mrs_inspect_history', history_input($in) + ['updated_at' => now()] + $mv, $id);
     audit('history.edit', $h['cname'], $h['inspect_date'] . ' ' . $h['kind']); out(['ok' => true]);
 });
 route('DELETE', 'history/(\d+)', function ($id) {
@@ -1629,8 +1655,8 @@ route('GET', 'reports', function () {
     $rows = report_list($sql, $p, "ORDER BY r.updated_at DESC, r.id DESC LIMIT 5000");
     // 묶어 보기(고객 > 사이트 > 장비)용: 보고서마다 들어간 장비와 사이트. 사이트 = 장비의 설치 위치, 없으면 고객의 사이트
     $eq = []; $site = [];
-    foreach (array_chunk(array_column($rows, 'id'), 500) as $ids) foreach (all("SELECT x.report_id, e.id, e.name, e.model, e.location FROM mrs_report_equipment x JOIN mrs_equipment e ON e.id=x.equipment_id WHERE x.report_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY x.report_id, e.name") as $e)
-        $eq[(int)$e['report_id']][] = ['id' => (int)$e['id'], 'name' => $e['name'], 'model' => (string)$e['model'], 'site' => trim((string)$e['location'])];
+    foreach (array_chunk(array_column($rows, 'id'), 500) as $ids) foreach (all("SELECT x.report_id, e.id, e.name, e.model, e.location, s.name site_name FROM mrs_report_equipment x JOIN mrs_equipment e ON e.id=x.equipment_id LEFT JOIN mrs_site s ON s.id=e.site_id WHERE x.report_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY x.report_id, e.name") as $e)
+        $eq[(int)$e['report_id']][] = ['id' => (int)$e['id'], 'name' => $e['name'], 'model' => (string)$e['model'], 'site' => trim((string)($e['site_name'] ?? '')) ?: trim((string)$e['location'])]; // 사이트 = 장비의 소속 사이트, 정하지 않았으면 설치 위치 글자
     foreach (array_chunk(array_values(array_unique(array_column($rows, 'customer_id'))), 500) as $ids) foreach (all("SELECT id, site FROM mrs_customer WHERE id IN (" . implode(',', array_map('intval', $ids)) . ")") as $c) $site[(int)$c['id']] = trim((string)$c['site']);
     foreach ($rows as &$r) { $r['equipments'] = $eq[$r['id']] ?? []; $r['customer_site'] = $site[$r['customer_id']] ?? ''; } unset($r);
     out($rows);
@@ -1684,6 +1710,8 @@ function report_apply($rid, $in, $isNew) {
     foreach ($eids as $i => $e) ins('mrs_report_equipment', ['report_id' => $rid, 'equipment_id' => $e, 'seq' => $i + 1]);
     q("DELETE FROM mrs_report_log WHERE report_id=?", [$rid]);
     foreach ($lids as $l) ins('mrs_report_log', ['report_id' => $rid, 'log_id' => $l]);
+    // 점검 이력 대장: 화면에서 고른 대장, 없으면(새 점검 건) 장비의 소속 사이트 대장. 작업계획서는 이력에 쌓이지 않으므로 정하지 않음
+    if ($type !== 'workplan') { if (!empty($in['site_id'])) report_site_set(['id' => $rid, 'customer_id' => $cust['id']], (int)$in['site_id']); elseif ($isNew) report_site(['id' => $rid, 'customer_id' => $cust['id'], 'site_id' => null]); }
     return $rid;
 }
 route('POST', 'reports', function () use ($in) {
@@ -2028,7 +2056,7 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
     $d = ['company' => $co['name'], 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
         'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
-        'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'blank' => $blank, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
+        'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'blank' => $blank, 'history' => !empty($m['history']) ? ($hist ?? history_table(($s0 = site_for_eqs((int)$cust['id'], array_column($eqs, 'id'), false)) ? $s0['id'] : 0, $date ?: today())) : null];
     if ($rep && sheet_diag_ok($rep, $blank)) $d['diagnosis'] = trim((string)$rep['diagnosis']); // 출력 창에서 [진단 의견 넣기]를 켰고, 엔지니어가 검토·확정한 의견일 때만
     { // 고른 명령어(순서대로): 빈 양식, 그리고 로그 포함일 때 로그를 고르지 않은 장비의 빈칸 표에 씁니다
         $cm = array_values(array_filter($items, function ($it) { return $it['cmd'] && $it['on']; })); $l = [];

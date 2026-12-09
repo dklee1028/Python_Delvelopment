@@ -1,3 +1,4 @@
+-- v30 에서 올릴 때 자동으로 추가: mrs_site 테이블 (사이트 = 점검 이력 대장), mrs_equipment.site_id · mrs_inspect_history.site_id · mrs_report.site_id. 이미 있던 고객별 점검 이력은 그 고객의 '기본' 대장으로 옮김
 -- v29 에서 올릴 때 자동으로 추가: mrs_report.field_out_at · field_out_mode · field_out_n (현장용 출력 기록) · std_form_id · std_form_name (고른 고객 표준 양식), mrs_report_file.ai_read (스캔 자동 판독 제안과 반영 기록)
 -- v28 에서 올릴 때 자동으로 추가: mrs_customer_scan 테이블 (보고서 없이 고객에 붙여 둔 스캔), mrs_report_file.uploaded_by (올린 사람) · pages (쪽수) · note (메모)
 -- v27 에서 올릴 때 자동으로 추가: mrs_vendor 테이블 (제출 회사), mrs_customer.vendor_id (고객 기본 제출 회사), mrs_report.vendor_id (이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
@@ -87,6 +88,8 @@ CREATE TABLE IF NOT EXISTS mrs_inspect_history (id INT AUTO_INCREMENT PRIMARY KE
     report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date);
 CREATE INDEX ix_mrs_ihist_r ON mrs_inspect_history (report_id);
+CREATE TABLE IF NOT EXISTS mrs_site (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_site_c ON mrs_site (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT, name VARCHAR(100) NOT NULL, spec MEDIUMTEXT, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_spreset_c ON mrs_sheet_preset (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_vendor (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, address VARCHAR(300) NOT NULL DEFAULT '', tel VARCHAR(50) NOT NULL DEFAULT '', email VARCHAR(200) NOT NULL DEFAULT '',

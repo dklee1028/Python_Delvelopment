@@ -1016,6 +1016,8 @@ table.hx td { vertical-align: top; }
 .eq-logs-in > .eq-hist { margin-top: 12px; margin-bottom: 0; }
 .eq-hist-one { margin-top: 12px; }
 /* 점검 이력: 넣는 과정 안내와 이번 점검 줄 */
+.hx-sitebar { gap: 8px; flex-wrap: wrap; align-items: center; } .hx-siteinfo { gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+.hx-led { gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--line, #dfe5ec); border-radius: 8px; } .hx-led select { width: auto; min-width: 180px; }
 .hx-how { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; } .hx-how li { margin: 2px 0; }
 .t.hx tr.hx-cur td { background: rgba(25,105,165,.07); border-top: 2px solid var(--blue); }
 .arch-eq .eq-log-t tr.grp td { background: var(--soft); font-weight: 600; font-size: 12.5px; padding-top: 5px; padding-bottom: 5px; }

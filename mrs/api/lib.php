@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '29';
+const SCHEMA_V = '30';
 
 function cfg() {
     static $c = false;
@@ -145,6 +145,8 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_inspect_history (id $pk, customer_id INT NOT NULL, inspect_date VARCHAR(10) NOT NULL DEFAULT '', kind VARCHAR(40) NOT NULL DEFAULT '', target VARCHAR(300) NOT NULL DEFAULT '',
         engineer VARCHAR(100) NOT NULL DEFAULT '', result VARCHAR(10) NOT NULL DEFAULT '', summary VARCHAR(300) NOT NULL DEFAULT '', note VARCHAR(500) NOT NULL DEFAULT '', src VARCHAR(10) NOT NULL DEFAULT 'manual',
         report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    // 사이트 = 점검 이력 대장 (v30): 고객마다 보통 1개, 지역별로 나뉘면 2개 이상. 장비(mrs_equipment.site_id)·점검 이력 줄(mrs_inspect_history.site_id)·점검 건(mrs_report.site_id)이 사이트에 속함
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_site (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 현장 점검표 빈 양식 구성 저장 (v26): customer_id 가 비면 공용(모든 고객). spec = 고른 항목(순서)·표별 칸 이름·빈 줄 수·추가 표 JSON
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id $pk, customer_id INT, name VARCHAR(100) NOT NULL, spec $T, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
     // 제출 회사 (v27): 점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 낼 때 쓰는 회사 목록. logo = data 아래 상대 경로
@@ -159,7 +161,7 @@ function schema_sql($driver) {
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
         'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ix_mrs_rep_eq_e ON mrs_report_equipment (equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
-        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)', 'ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date)', 'ix_mrs_ihist_r ON mrs_inspect_history (report_id)', 'ix_mrs_spreset_c ON mrs_sheet_preset (customer_id)', 'ix_mrs_cscan_c ON mrs_customer_scan (customer_id)',
+        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)', 'ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date)', 'ix_mrs_ihist_r ON mrs_inspect_history (report_id)', 'ix_mrs_site_c ON mrs_site (customer_id)', 'ix_mrs_spreset_c ON mrs_sheet_preset (customer_id)', 'ix_mrs_cscan_c ON mrs_customer_scan (customer_id)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
     return $t;
@@ -207,6 +209,9 @@ function install_schema($pdo, $driver) {
     // v28 → v29: 점검 건 하나로 잇기 (mrs_report.field_out_at = 현장용으로 마지막 출력한 때, field_out_mode = blank 빈 양식 / log 로그 값 포함, field_out_n = 출력 횟수)
     $add['mrs_report'] += ['field_out_at' => 'VARCHAR(19)', 'field_out_mode' => 'VARCHAR(10)', 'field_out_n' => 'INT NOT NULL DEFAULT 0',
         'std_form_id' => 'INT', 'std_form_name' => 'VARCHAR(100)']; // std_form_* = 이 점검 건에 고른 고객 표준 양식 (mrs_sheet_preset). 고른 때의 구성은 include_sel 에 복사해 둠
+    // v29 → v30: 사이트별 점검 이력 대장 (mrs_site 테이블, 장비·이력 줄·점검 건의 site_id). 이미 있던 고객별 이력은 그 고객의 '기본' 대장으로 옮김
+    $add['mrs_equipment']['site_id'] = 'INT'; $add['mrs_report']['site_id'] = 'INT'; $add['mrs_inspect_history'] = ['site_id' => 'INT'];
+    $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
@@ -249,6 +254,15 @@ function install_schema($pdo, $driver) {
     // v17 → v18: NetApp 부품 기준 자료 표 (mrs_part_disk·disk_model·adapter·shelf) + 기준 자료 넣기
     // v24 → v25: 이미 최종 확정한 점검 보고서를 점검 이력에 한 번 채움
     if ($v25 && function_exists('history_backfill') && has_table('mrs_report')) { try { history_backfill(); } catch (Throwable $e) { error_log('MRS 점검 이력 채우기: ' . $e->getMessage()); } }
+    // v29 → v30: 고객별로 쌓여 있던 점검 이력을 그 고객의 '기본' 대장으로 옮기고, 그 고객의 점검 건도 같은 대장을 가리키게 함 (줄은 하나도 지우지 않음)
+    if ($v30 && has_table('mrs_inspect_history') && has_table('mrs_site')) {
+        foreach (all("SELECT DISTINCT customer_id FROM mrs_inspect_history WHERE site_id IS NULL") as $x) {
+            $cid = (int)$x['customer_id']; $sid = (int)val("SELECT id FROM mrs_site WHERE customer_id=? ORDER BY id LIMIT 1", [$cid]);
+            if (!$sid) $sid = (int)ins('mrs_site', ['customer_id' => $cid, 'name' => '기본', 'note' => '', 'created_at' => now(), 'updated_at' => now()]);
+            q("UPDATE mrs_inspect_history SET site_id=? WHERE customer_id=? AND site_id IS NULL", [$sid, $cid]);
+            if (has_table('mrs_report')) q("UPDATE mrs_report SET site_id=? WHERE customer_id=? AND site_id IS NULL", [$sid, $cid]);
+        }
+    }
     if (function_exists('parts_ready')) parts_ready();
     set_setting('schema_v', SCHEMA_V);
 }

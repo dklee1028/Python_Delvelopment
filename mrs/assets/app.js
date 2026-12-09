@@ -492,7 +492,28 @@ async function pageNew(v, arg) {
   const wzKeep = () => { if (W.step === 4 && $("#dt")) { if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value; if ($("#ti")) W.title = $("#ti").value; } }; // 단계를 옮겨도 4단계에 적은 값 유지
   const wzBody = () => { wzKeep();
     return { customer_id: W.customer.id, report_type: W.type, work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti") ? $("#ti").value.trim() : "",
-          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null }; };
+          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null, site_id: W.type !== "workplan" ? (W.site || null) : null }; };
+  // 점검 이력 대장: 고른 장비의 소속 사이트가 하나면 그 대장, 아니면 첫 대장 (2개 이상이면 4단계에서 고름)
+  const wzSites = async () => { W.sites = await api(`customers/${W.customer.id}/sites`).catch(() => []); const key = W.eq.join(",");
+    if (W.siteKey === key && W.sites.find((x) => x.id === W.site)) return;
+    const ids = [...new Set(W.eq.map((id) => (W.customer.equipment.find((e) => e.id === id) || {}).site_id).filter((x) => x && W.sites.find((y) => y.id === x)))];
+    W.siteKey = key; W.site = ids.length === 1 ? ids[0] : (W.sites[0] || {}).id || null; W.siteWhy = ids.length === 1 ? "eq" : ids.length > 1 ? "mixed" : "none"; };
+  const wzSiteOpen = () => { wzKeep(); historyDialog(W.customer, { siteId: W.site, done: async () => { wzKeep(); W.customer = await api("customers/" + W.customer.id); draw(); } }); };
+  const wzSiteCard = () => { const st = W.sites.find((x) => x.id === W.site);
+    return `<div class="card" style="margin-top:16px" id="wz-site"><h3>점검 이력 대장</h3>
+      ${!st ? `<div class="small">이 고객은 아직 사이트(점검 이력 대장)가 없습니다. 그대로 시작하면 <b>'기본'</b> 대장이 만들어지고, 최종 확정 때 이번 점검이 첫 줄로 쌓입니다. 과거 점검이 있으면 먼저 넣어 두세요.</div>`
+        : `<div class="row" style="gap:8px;flex-wrap:wrap">${W.sites.length > 1 ? `<select id="wz-site-sel" style="width:auto;min-width:200px">${W.sites.map((x) => `<option value="${x.id}" ${x.id === W.site ? "selected" : ""}>${esc(x.name)} (이력 ${x.rows}줄)</option>`).join("")}</select>` : `<b>${esc(st.name)}</b>`}
+            <span class="small muted">${st.rows ? `이력 ${st.rows}줄${st.last ? ` · 마지막 점검 ${esc(st.last)}` : ""}` : "아직 이력이 없습니다"}</span></div>
+          <div class="small muted" style="margin-top:6px">${W.siteWhy === "eq" ? "고른 장비의 소속 사이트 대장입니다. " : W.siteWhy === "mixed" ? "<b>고른 장비의 소속 사이트가 서로 다릅니다.</b> 이번 점검을 쌓을 대장을 골라 주세요. " : W.sites.length > 1 ? "<b>고른 장비에 소속 사이트가 정해져 있지 않습니다.</b> 이번 점검을 쌓을 대장을 골라 주세요. " : ""}최종 확정하면 이 대장에 이번 점검이 한 줄 쌓이고, 문서에는 이 대장의 최근 3년 이력이 들어갑니다.</div>`}
+      <div class="row" style="margin-top:10px"><button class="btn sm" id="wz-site-open">${st && st.rows ? "대장 보기 · 고치기" : "과거 이력 먼저 넣기"}</button></div></div>`; };
+  // 이력이 없는 대장으로 시작할 때 한 번 묻습니다: 과거 이력을 먼저 넣을지, 건너뛸지
+  const wzHistAsk = () => new Promise((res) => { const st = (W.sites || []).find((x) => x.id === W.site);
+    if (W.type === "workplan" || W.histAsked || (st && st.rows)) return res(true);
+    W.histAsked = true;
+    const m = modal(`<h3>과거 점검 이력을 먼저 넣을까요?</h3><p class="small">${st ? `'${esc(st.name)}' 대장` : "이 고객의 점검 이력 대장"}에 아직 이력이 없습니다. MRS 를 쓰기 전의 점검이 있으면 지금 한 줄씩 직접 넣어 두세요. 건너뛰어도 되고, 나중에 고객 화면이나 점검 건 화면에서 넣을 수 있습니다.</p>
+      <div class="actions"><button class="btn" id="ha-skip">건너뛰고 시작</button><button class="btn primary" id="ha-go">과거 이력 먼저 넣기</button></div>`);
+    $("#ha-skip", m).onclick = () => { m.remove(); res(true); };
+    $("#ha-go", m).onclick = () => { m.remove(); res(false); wzSiteOpen(); }; });
   const wzLogEq = () => W.eq.filter((id) => (W.curEq || []).includes(id) || W.logs.some((l) => (W.logMap || {})[l] === id)); // 고른 장비 중 로그가 있는 장비
   const draw = async () => {
     v.innerHTML = `<div class="steps">${steps.map((s, i) => i + 1 < W.step ? `<button type="button" class="s done back" data-wzgo="${i + 1}" title="이 단계로 돌아갑니다. 고른 값은 그대로입니다"><i>✓</i>${s}<span class="small muted"> ↩ 돌아가기</span></button>` : `<div class="s ${i + 1 === W.step ? "on" : ""}"><i>${i + 1}</i>${s}</div>`).join("")}</div>${W.step > 1 ? '<div class="small muted" style="margin:-12px 0 12px">끝난 단계(✓)를 누르거나 아래 [← 이전]으로 돌아갈 수 있습니다. 고르고 적은 값은 그대로 남습니다.</div>' : ""}<div id="wz"></div>
@@ -501,9 +522,10 @@ async function pageNew(v, arg) {
         : `<b>고른 장비에 로그가 없습니다.</b> 현장에 먼저 가신다면 [빈 양식 현장 출력]으로 점검 건(번호)을 만들고 손으로 적을 양식을 뽑으세요. 분석 전이라 진단·의견 칸은 빈칸으로 나옵니다. 현장에서 돌아와 로그를 넣으면 같은 점검 건에서 분석과 진단이 이어집니다.`}</span></div>` : ""}
       <div class="row" style="margin-top:20px"><button class="btn" id="wz-prev" ${W.step === 1 ? "disabled" : ""}>← 이전</button><span class="right"></span>
       ${W.step === 4 && W.type !== "custom" && !wzLogEq().length ? `<button class="btn" id="wz-field" title="아직 로그가 없을 때: 점검 건(번호)을 만들고, 현장에서 손으로 적을 빈 양식을 출력합니다. 진단·의견 칸은 빈칸입니다">🖨️ 빈 양식 현장 출력</button>` : ""}<button class="btn primary" id="wz-next">${W.step === 4 ? "✨ 분석 시작 & 보고서 초안 만들기" : "다음 →"}</button></div>`;
-    $("#wz-field") && ($("#wz-field").onclick = (e) => { // 현장에 먼저 갈 때: 점검 건(초안·번호)을 바로 만들고, 그 번호가 찍힌 현장용 문서를 출력합니다
+    $("#wz-field") && ($("#wz-field").onclick = async (e) => { // 현장에 먼저 갈 때: 점검 건(초안·번호)을 바로 만들고, 그 번호가 찍힌 현장용 문서를 출력합니다
       if (!W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err");
-      busy(e.target, async () => { const r = await api("reports", { method: "POST", body: wzBody() }); S.openSheet = r.id; S.openSheetBlank = true; toast(`점검 건 ${r.report_no} 을 만들었습니다. 빈 양식을 출력하세요.`, "ok"); location.hash = "#/report/" + r.id; });
+      const btn = e.currentTarget; if (!(await wzHistAsk())) return;
+      busy(btn, async () => { const r = await api("reports", { method: "POST", body: wzBody() }); S.openSheet = r.id; S.openSheetBlank = true; toast(`점검 건 ${r.report_no} 을 만들었습니다. 빈 양식을 출력하세요.`, "ok"); location.hash = "#/report/" + r.id; });
     });
     const z = $("#wz");
     if (W.step === 1) {
@@ -664,6 +686,7 @@ async function pageNew(v, arg) {
         draw();
       });
     } else if (W.step === 4) {
+      if (W.type !== "workplan") await wzSites();
       if (W.type === "workplan" && !W.plan.steps) W.plan = { steps: JSON.parse(JSON.stringify(C.default_steps[W.subtype] || C.default_steps.etc)), rollback: C.default_rollback[W.subtype] || "", schedule: "", purpose: "", target: "", workers: [{ company: "", name: S.me.full_name, role: "작업 책임", phone: S.me.phone, email: S.me.email }] };
       z.innerHTML = `<div class="card"><h3>기본 정보</h3><div class="grid g3">
         <div><label class="f">${W.type === "workplan" ? "작성일" : "점검일 <span class=\"small muted\">(비우면 로그 수집일자)</span>"}</label><input type="date" id="dt" value="${W.type === "workplan" ? W.date : (W.idate || "")}">${W.type === "workplan" ? "" : '<div class="small muted" style="margin-top:4px">로그 파일 안의 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 점검일로 씁니다. 보고서 생성일은 따로 기록됩니다.</div>'}</div>
@@ -671,7 +694,9 @@ async function pageNew(v, arg) {
         ${W.type !== "workplan" ? `<label class="f">Service Code</label><div class="row">${C.service_codes.map((s) => `<label class="chip ${W.codes.includes(s) ? "" : "gray"}" style="cursor:pointer"><input type="checkbox" data-sc="${s}" ${W.codes.includes(s) ? "checked" : ""} hidden>${s}${C.service_profile?.[s] ? ` <span class="small" style="opacity:.75">${esc(C.service_profile[s].label)}</span>` : ""}</label>`).join("")}</div>
           <div class="small muted" style="margin-top:6px">${svcHint(W.codes)}</div>` : ""}
         <label class="sg-toggle row"><input type="checkbox" id="wz-sign" ${W.sign ?? signDefault(W.customer, W.type) ? "checked" : ""}> <span><b>고객 서명 받기</b> <span class="small muted">— 최종 확정 뒤 운영담당자에게 서명을 받고, 서명본을 유지보수 담당자에게 보냅니다. ${W.customer.report_mode === "sign" ? "이 고객은 '서명 확인 필요'로 설정되어 있습니다." : "이 고객은 '일반(바로 메일)'입니다."}</span></span></label>
-        </div>${W.type === "workplan" ? `<div class="card" style="margin-top:16px" id="planbox"></div>` : ""}`;
+        </div>${W.type === "workplan" ? `<div class="card" style="margin-top:16px" id="planbox"></div>` : wzSiteCard()}`;
+      $("#wz-site-sel") && ($("#wz-site-sel").onchange = (e) => { wzKeep(); W.site = +e.target.value; W.siteWhy = "pick"; draw(); });
+      $("#wz-site-open") && ($("#wz-site-open").onclick = wzSiteOpen);
       $$("[data-sc]", z).forEach((c) => c.parentElement.onclick = (e) => { e.preventDefault(); c.checked = !c.checked; W.codes = c.checked ? [...W.codes, c.dataset.sc] : W.codes.filter((x) => x !== c.dataset.sc); c.parentElement.classList.toggle("gray", !c.checked); const h = c.closest(".row").nextElementSibling; if (h) h.innerHTML = svcHint(W.codes); });
       if (W.type === "workplan") planEditor($("#planbox"), W.plan);
       $("#wz-sign").onchange = (e) => { W.sign = e.target.checked; };
@@ -684,8 +709,9 @@ async function pageNew(v, arg) {
       if (W.step === 3 && !W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err");
       if (W.step === 4) {
         if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value;
+        const btn = e.currentTarget; if (!(await wzHistAsk())) return;
         const body = wzBody();
-        return busy(e.target, async () => { const r = await api("reports", { method: "POST", body }); toast("로그 분석 완료! 이제 AI 진단 조언을 받아 보세요.", "ok"); location.hash = "#/report/" + r.id; });
+        return busy(btn, async () => { const r = await api("reports", { method: "POST", body }); toast("로그 분석 완료! 이제 AI 진단 조언을 받아 보세요.", "ok"); location.hash = "#/report/" + r.id; });
       }
       W.step++; draw();
     };
@@ -1819,78 +1845,69 @@ async function incDefaultDialog(c) {
   $("#incd-reset", m).onclick = (e) => busy(e.target, async () => { await api(`customers/${c.id}/include`, { method: "PUT", body: { type, reset: true } }); toast("표준 양식으로 되돌렸습니다.", "ok"); await load(); });
   await load();
 }
-/* 점검 이력: 고객마다 한 표(mrs_inspect_history)에 쌓입니다.
-   · 과거(MRS 이전) 이력 = 직접 넣기(한 줄씩 또는 엑셀에서 여러 줄 붙여 넣기), 고치고 지울 수 있음
-   · 이번 점검 = 보고서를 최종 확정하면 자동으로 한 줄 (주요 내용은 점검 건 화면에서 미리 적어 둘 수 있음)
-   · 문서(보고서·현장 점검표)의 '점검 이력' 표 = 점검일 기준 최근 3년 + 이번 점검 줄
-   고객 화면의 [점검 이력] 창과 점검 건 화면의 '점검 이력' 카드가 같은 자료를 봅니다 */
+/* 사이트 = 점검 이력 대장 (mrs_site). 고객마다 보통 1개, 지역별로 나뉘면 2개 이상.
+   · 처음에는 대장부터: 지난 점검(MRS 이전)은 한 줄씩 직접 쳐서 넣고, 고치고 지울 수 있음 (엑셀 올리기·여러 줄 붙여 넣기는 없음)
+   · 점검할 때: [점검 시작]에서 장비의 소속 사이트 대장이 자동으로 골라지고, 2개 이상이면 고름. 최종 확정하면 고른 대장에 한 줄 자동
+   · 문서(보고서·현장 점검표)의 '점검 이력' 표 = 고른 대장의 점검일 기준 최근 3년 + 이번 점검 줄
+   고객 화면의 [사이트 · 점검 이력] 창과 점검 건 화면의 '점검 이력' 카드가 같은 자료를 봅니다 */
 const HX_RESULT = [["", "기록 없음"], ["normal", "정상"], ["warning", "주의"], ["critical", "위험"]];
 const hxCanEdit = () => can("customer.edit") || can("report.edit");
-// 한 줄 넣기·고치기. c = {id, name, equipment?}
-function historyForm(c, h, done) {
+// 한 줄 넣기·고치기. sid = 넣을 대장, sites = 이 고객의 대장 목록 (2개 이상이면 고칠 때 다른 대장으로 옮길 수 있음)
+function historyForm(c, h, done, sid, sites = []) {
+  const mv = h && sites.length > 1 ? [["site_id", "대장 (다른 사이트의 대장으로 옮기려면 바꿉니다)", sites.map((x) => [x.id, x.name])]] : [];
   return formModal(h ? (h.auto ? "이력 수정 (보고서에서 온 줄은 주요 내용만)" : "이력 수정") : "과거 이력 넣기",
-    h?.auto ? [["note", `주요 내용 (비우면 보고서 요약 '${esc(h.summary || "-")}' 을 씁니다)`, "textarea", false, true]]
-      : [["date", "점검일", "date", true], ["kind", "구분 (정기점검·특별점검·장애 처리 등)", "text", true], ["engineer", "점검자"], ["result", "결과", HX_RESULT], ["note", "주요 내용", "textarea", false, true]],
-    h || { kind: "정기점검", target: (c.equipment || []).filter((e) => !e.disposed).map((e) => e.name).join(", ") },
-    async (d) => { await api(h ? "history/" + h.id : `customers/${c.id}/history`, { method: h ? "PUT" : "POST", body: d }); await done(); });
+    (h?.auto ? [["note", `주요 내용 (비우면 보고서 요약 '${esc(h.summary || "-")}' 을 씁니다. 고쳐도 보고서 원본은 바뀌지 않습니다)`, "textarea", false, true]]
+      : [["date", "점검일", "date", true], ["kind", "구분 (정기점검·특별점검·장애 처리 등)", "text", true], ["engineer", "점검자"], ["result", "결과", HX_RESULT], ["note", "주요 내용", "textarea", false, true]]).concat(mv),
+    h ? { ...h, site_id: sid } : { kind: "정기점검" },
+    async (d) => { await api(h ? "history/" + h.id : `sites/${sid}/history`, { method: h ? "PUT" : "POST", body: d }); await done(); });
 }
 async function historyDelete(h, done) {
-  if (!await confirmBox(`${h.date} ${h.kind} 이력을 지울까요?${h.auto ? `\n\n보고서${h.report_no ? " " + h.report_no : ""} 확정으로 자동으로 쌓인 줄입니다. 이력 표에서만 지워지고 보고서는 그대로 남습니다.` : ""}`, "지우기")) return;
+  if (!await confirmBox(`${h.date} ${h.kind} 이력을 지울까요?${h.auto ? `\n\n보고서${h.report_no ? " " + h.report_no : ""} 확정으로 자동으로 쌓인 줄입니다. 대장에서만 지워지고 보고서는 그대로 남습니다.` : ""}`, "지우기")) return;
   await api("history/" + h.id, { method: "DELETE" }); toast("지웠습니다.", "ok"); await done();
 }
-// 붙여 넣은 글 → 줄 목록. 칸은 탭(엑셀에서 복사), | 또는 쉼표로 나눕니다: 점검일, 구분, 점검자, 결과, 주요 내용
-function hxParse(text) {
-  const RES = { "정상": "normal", "양호": "normal", "normal": "normal", "주의": "warning", "요주의": "warning", "warning": "warning", "위험": "critical", "critical": "critical" };
-  return String(text || "").split(/\r?\n/).map((ln) => ln.trim()).filter((ln) => ln).map((ln) => {
-    const cells = (ln.includes("\t") ? ln.split("\t") : ln.includes("|") ? ln.replace(/^\||\|$/g, "").split("|") : ln.split(",")).map((x) => x.trim());
-    const m = (cells[0] || "").match(/^(\d{4})[-./년\s]*(\d{1,2})[-./월\s]*(\d{1,2})일?$/);
-    const date = m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : "";
-    const head = !m && /점검일|일자|날짜|date/i.test(cells[0] || "");
-    const rk = (cells[3] || "").toLowerCase();
-    return { raw: ln, head, date, kind: cells[1] || "정기점검", engineer: cells[2] || "", result: RES[rk] || "", note: cells.slice(4).join(", "),
-      err: head ? "" : !date ? "점검일을 읽지 못했습니다 (예: 2024-08-14)" : date > new Date().toISOString().slice(0, 10) ? "점검일이 오늘보다 뒤입니다" : (cells[3] || "") && !(rk in RES) && rk !== "-" ? `결과 '${cells[3]}' 은 정상·주의·위험 중 하나가 아니라 비워 둡니다` : "", warn: !!date && !!(cells[3] || "") && !(rk in RES) && rk !== "-" };
-  }).filter((r) => !r.head);
-}
-function historyBulk(c, done) {
-  const m = modal(`<h3>과거 이력 여러 줄 넣기 · ${esc(c.name)}</h3>
-    <p class="small muted" style="margin-top:0">엑셀에서 <b>점검일, 구분, 점검자, 결과, 주요 내용</b> 순서의 칸을 복사해 붙여 넣으세요. 한 줄이 이력 한 건입니다. 결과는 정상·주의·위험 중 하나이거나 비워 둡니다. 같은 줄(점검일·구분·점검자·주요 내용이 같음)이 이미 있으면 넣지 않습니다.</p>
-    <div class="fm-body"><textarea id="hb-tx" rows="7" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px" placeholder="2024-08-14	정기점검	홍길동	정상	이상 없음&#10;2025-02-20	장애 처리	김철수	주의	디스크 1개 교체"></textarea>
-    <div id="hb-pv" style="margin-top:10px"></div></div>
-    <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="hb-ok" disabled>넣기</button></div>`, "wide fm");
-  let rows = [];
-  const draw = () => { rows = hxParse($("#hb-tx", m).value); const ok = rows.filter((r) => !r.err || r.warn), bad = rows.filter((r) => r.err && !r.warn);
-    $("#hb-pv", m).innerHTML = rows.length ? `<div class="small" style="margin-bottom:6px">읽은 줄 <b>${rows.length}</b> · 넣을 줄 <b>${ok.length}</b>${bad.length ? ` · <span style="color:var(--red-t)">못 넣는 줄 ${bad.length}</span>` : ""}</div>
-      <div class="table-wrap"><table class="t hx"><thead><tr><th>점검일</th><th>구분</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>확인</th></tr></thead><tbody>${rows.map((r) => `<tr${r.err && !r.warn ? ' style="opacity:.6"' : ""}><td class="mono">${esc(r.date || r.raw.slice(0, 16))}</td><td>${esc(r.kind)}</td><td>${esc(r.engineer)}</td><td>${r.result ? chip(r.result, HX_RESULT.find((x) => x[0] === r.result)[1]) : '<span class="muted">-</span>'}</td><td>${esc(r.note)}</td><td class="small">${r.err ? `<span style="color:var(--${r.warn ? "amber-t, #9a6700" : "red-t"})">${esc(r.err)}</span>` : "✓"}</td></tr>`).join("")}</tbody></table></div>` : "";
-    $("#hb-ok", m).disabled = !ok.length; $("#hb-ok", m).textContent = ok.length ? `${ok.length}줄 넣기` : "넣기"; };
-  $("#hb-tx", m).oninput = draw;
-  $("#hb-ok", m).onclick = (e) => busy(e.target, async () => { const r = await api(`customers/${c.id}/history/bulk`, { method: "POST", body: { rows: rows.filter((x) => !x.err || x.warn).map(({ date, kind, engineer, result, note }) => ({ date, kind, engineer, result, note })) } });
-    toast(`${r.added}줄 넣었습니다.${r.skipped ? ` 이미 있는 ${r.skipped}줄은 건너뛰었습니다.` : ""}`, "ok"); m.remove(); await done(); });
-  setTimeout(() => $("#hb-tx", m).focus(), 50);
-}
 const hxSrc = (h) => h.auto ? `<span class="chip normal" title="보고서 확정으로 자동 입력">자동</span>${h.report_id ? ` <a class="small" href="#/report/${h.report_id}" data-hxgo>${esc(h.report_no)}</a>` : ""}` : '<span class="chip gray">직접 입력</span>';
-async function historyDialog(c) {
-  const ed = hxCanEdit(); let all = false;
-  const m = modal(`<h3>점검 이력 · ${esc(c.name)}</h3>
-    <ol class="small muted hx-how"><li><b>지난 점검(MRS 를 쓰기 전)</b>은 [과거 이력 넣기]로 한 줄씩, 또는 [여러 줄 넣기]로 엑셀에서 복사해 한꺼번에 넣습니다. 넣은 줄은 언제든 [수정] [삭제]합니다.</li>
-      <li><b>이번 점검부터</b>는 보고서를 <b>최종 확정</b>하면 자동으로 한 줄 쌓입니다. 주요 내용은 점검 건 화면의 '점검 이력' 카드에서 미리 적을 수 있습니다.</li>
-      <li>보고서·현장 점검표의 '점검 이력' 표에는 점검일 기준 <b>최근 3년</b>과 이번 점검 줄이 들어갑니다.</li></ol>
-    <div class="fm-body" id="hx-body"></div>
-    <div class="actions"><button class="btn" data-close>닫기</button>${ed ? '<button class="btn" id="hx-bulk">여러 줄 넣기 (엑셀에서 붙여 넣기)</button><button class="btn primary" id="hx-add">＋ 과거 이력 넣기</button>' : ""}</div>`, "wide fm");
+// 사이트 만들기·고치기
+function siteForm(c, st, done) {
+  return formModal(st ? "사이트 수정" : "사이트 만들기", [["name", "사이트 이름 (예: 본사, 대전센터)", "text", true], ["note", "메모 (선택)"]], st || {},
+    async (d) => { const r = await api(st ? "sites/" + st.id : `customers/${c.id}/sites`, { method: st ? "PUT" : "POST", body: d }); await done(r); });
+}
+// 고객의 사이트와 대장. opt.siteId = 처음 열 대장, opt.done = 무엇이든 바뀐 뒤 부름
+async function historyDialog(c, opt = {}) {
+  const ed = hxCanEdit(); let all = false, sites = [], sid = opt.siteId || null;
+  const m = modal(`<h3>사이트 · 점검 이력 대장 · ${esc(c.name)}</h3>
+    <ol class="small muted hx-how"><li><b>사이트마다 점검 이력 대장이 하나</b>입니다. 보통 1개이고, 지역별로 나뉘면 사이트를 더 만듭니다. 장비가 어느 사이트인지는 장비 수정 창의 '소속 사이트'에서 고릅니다.</li>
+      <li><b>처음에는 대장부터</b> 씁니다. 지난 점검은 [＋ 과거 이력 넣기]로 한 줄씩 직접 넣고, 넣은 줄은 언제든 [수정] [삭제]합니다.</li>
+      <li><b>점검할 때</b> [점검 시작]에서 대장을 고르면, 보고서를 <b>최종 확정</b>할 때 그 대장에 이번 점검이 한 줄 쌓입니다. 문서에는 고른 대장의 <b>최근 3년</b>이 들어갑니다.</li></ol>
+    <div id="hx-sites"></div><div class="fm-body" id="hx-body"></div>
+    <div class="actions"><button class="btn" data-close>닫기</button>${ed ? '<button class="btn primary" id="hx-add">＋ 과거 이력 넣기</button>' : ""}</div>`, "wide fm");
+  const after = async () => { await load(); if (opt.done) opt.done(); };
   const load = async () => {
-    const d = await api(`customers/${c.id}/history${all ? "?all=1" : ""}`);
+    sites = await api(`customers/${c.id}/sites`); if (!sites.find((x) => x.id === sid)) sid = (sites[0] || {}).id || null;
+    const cur = sites.find((x) => x.id === sid);
+    $("#hx-add", m) && ($("#hx-add", m).hidden = !sid);
+    $("#hx-sites", m).innerHTML = !sites.length ? "" : `<div class="row hx-sitebar"><div class="tabs" style="margin:0">${sites.map((x) => `<button data-hs="${x.id}" class="${x.id === sid ? "on" : ""}">${esc(x.name)} <span class="eqf-n">${x.rows}</span></button>`).join("")}</div>${ed ? '<button class="btn sm ghost" id="hs-add">＋ 사이트 추가</button>' : ""}</div>
+      <div class="row small muted hx-siteinfo"><span>장비 <b>${cur.eq}</b>대 · 이 대장을 쓰는 점검 건 <b>${cur.reports}</b>건${cur.last ? ` · 마지막 점검 ${esc(cur.last)}` : ""}${cur.note ? ` · ${esc(cur.note)}` : ""}</span>
+        ${ed ? '<span class="right"></span><button class="btn sm ghost" id="hs-ed">사이트 이름 고치기</button><button class="btn sm ghost danger" id="hs-rm">사이트 지우기</button>' : ""}</div>`;
+    $$("[data-hs]", m).forEach((b) => b.onclick = () => { sid = +b.dataset.hs; all = false; load(); });
+    $("#hs-add", m) && ($("#hs-add", m).onclick = () => siteForm(c, null, async (r) => { sid = r.id; await after(); }));
+    $("#hs-ed", m) && ($("#hs-ed", m).onclick = () => siteForm(c, cur, after));
+    $("#hs-rm", m) && ($("#hs-rm", m).onclick = async () => { if (!await confirmBox(`'${cur.name}' 사이트를 지울까요?\n\n이력 줄이 있거나 이 대장을 쓰는 점검 건이 있으면 지워지지 않습니다. 속한 장비 ${cur.eq}대는 '사이트 정하지 않음'이 됩니다.`, "지우기")) return;
+      try { await api("sites/" + cur.id, { method: "DELETE" }); toast("사이트를 지웠습니다.", "ok"); sid = null; await after(); } catch (e) { toast(e.message, "err"); } });
+    if (!sid) { $("#hx-body", m).innerHTML = `<div class="empty"><div class="big">🗓️</div>아직 사이트가 없습니다. 사이트를 만들면 그 사이트의 점검 이력 대장이 생깁니다.${ed ? '<div style="margin-top:10px"><button class="btn sm primary" id="hs-first">＋ 사이트 만들기</button></div>' : ""}</div>`;
+      $("#hs-first", m) && ($("#hs-first", m).onclick = () => siteForm(c, null, async (r) => { sid = r.id; await after(); })); return; }
+    const d = await api(`sites/${sid}/history${all ? "?all=1" : ""}`);
     $("#hx-body", m).innerHTML = (d.rows.length ? `<div class="table-wrap"><table class="t hx"><thead><tr><th>점검일</th><th>구분</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>입력</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
       ${d.rows.map((h, i) => `<tr><td class="mono">${esc(h.date || "미확인")}</td><td>${esc(h.kind)}</td><td>${esc(h.engineer)}</td><td>${h.result ? chip(h.result, h.result_label) : '<span class="muted">-</span>'}</td><td>${esc(h.note || h.summary)}</td>
         <td>${hxSrc(h)}</td>
         ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button><button class="btn sm ghost danger" data-hxd="${i}">삭제</button></td>` : ""}</tr>`).join("")}</tbody></table></div>`
-      : '<div class="empty"><div class="big">🗓️</div>아직 점검 이력이 없습니다. 지난 점검은 아래 버튼으로 넣고, 이번 점검부터는 보고서를 최종 확정하면 자동으로 쌓입니다.</div>')
+      : `<div class="empty"><div class="big">🗓️</div>'${esc(cur.name)}' 대장에 아직 이력이 없습니다. 지난 점검은 아래 [＋ 과거 이력 넣기]로 넣고, 이번 점검부터는 보고서를 최종 확정하면 자동으로 쌓입니다.</div>`)
       + `<div class="row small muted" style="margin-top:8px">${all ? "전체 이력을 보고 있습니다." : `최근 ${d.years}년 (${esc(d.from)} 이후)`}${d.older && !all ? ` · 그 전 이력 ${d.older}건 <button class="btn sm ghost" id="hx-all">모두 보기</button>` : ""}</div>`;
     $("#hx-all", m) && ($("#hx-all", m).onclick = () => { all = true; load(); });
-    $$("[data-hxgo]", m).forEach((a) => a.onclick = () => m.remove());
-    $$("[data-hxe]", m).forEach((b) => b.onclick = () => historyForm(c, d.rows[+b.dataset.hxe], load));
-    $$("[data-hxd]", m).forEach((b) => b.onclick = () => historyDelete(d.rows[+b.dataset.hxd], load));
+    $$("[data-hxgo]", m).forEach((x) => x.onclick = () => m.remove());
+    $$("[data-hxe]", m).forEach((x) => x.onclick = () => historyForm(c, d.rows[+x.dataset.hxe], after, sid, sites));
+    $$("[data-hxd]", m).forEach((x) => x.onclick = () => historyDelete(d.rows[+x.dataset.hxd], after));
   };
-  $("#hx-add", m) && ($("#hx-add", m).onclick = () => historyForm(c, null, load));
-  $("#hx-bulk", m) && ($("#hx-bulk", m).onclick = () => historyBulk(c, load));
+  $("#hx-add", m) && ($("#hx-add", m).onclick = () => historyForm(c, null, after, sid, sites));
   await load();
 }
 /* 점검 건 화면의 '점검 이력' 카드: 이 문서에 들어갈 이력 표를 그대로 보여 주고, 그 자리에서 과거 줄을 넣고 고치며 이번 점검 줄의 주요 내용을 적습니다 */
@@ -1905,9 +1922,12 @@ async function histCardLoad(R, editable, reload) {
   const box = $("#hist-box"); if (!box) return;
   let d; try { d = await api(`reports/${R.id}/history`); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
   const ed = hxCanEdit() && !R.locked, c = { id: R.customer_id, name: R.customer_name, equipment: R.equipments }, cur = d.cur, again = () => histCardLoad(R, editable, reload);
-  box.innerHTML = `<ol class="small muted hx-how"><li><b>지난 점검</b>은 이 고객의 점검 이력에서 가져옵니다 (점검일 ${esc(d.until)} 기준 최근 ${d.years}년, ${esc(d.from)} 이후). 지금 <b>${d.rows.length}</b>줄${d.older ? `, 그 전 이력 ${d.older}줄은 문서에 넣지 않습니다` : ""}.</li>
-      <li>빠진 점검은 [과거 이력 넣기]나 [여러 줄 넣기]로 넣고, 틀린 줄은 [수정] [삭제]합니다. 여기서 고치면 이 고객의 다음 보고서에도 그대로 나옵니다.</li>
-      <li><b>이번 점검</b> 줄은 맨 아래에 자동으로 붙고, <b>최종 확정</b>하면 이 고객의 점검 이력에 쌓입니다.</li></ol>
+  const pick = editable && ed && d.sites.length > 1; // 대장이 2개 이상이고 확정 전이면 이 점검 건이 쓸 대장을 바꿀 수 있음
+  box.innerHTML = `<div class="row hx-led"><span class="small muted">이 점검 건이 쓰는 대장</span>${pick ? `<select id="hx-site">${d.sites.map((x) => `<option value="${x.id}" ${x.id === d.site.id ? "selected" : ""}>${esc(x.name)} (이력 ${x.rows}줄)</option>`).join("")}</select>` : `<b>${esc(d.site.name)}</b>`}
+      <span class="small muted">${pick ? "대장을 바꾸면 아래 표와 문서가 그 대장의 이력으로 바뀝니다." : d.sites.length > 1 ? "확정한 뒤에는 대장을 바꿀 수 없습니다." : "이 고객은 대장이 하나입니다. 지역별로 나뉘면 [사이트 관리]에서 사이트를 더 만드세요."}</span></div>
+    <ol class="small muted hx-how"><li><b>지난 점검</b>은 '${esc(d.site.name)}' 대장에서 가져옵니다 (점검일 ${esc(d.until)} 기준 최근 ${d.years}년, ${esc(d.from)} 이후). 지금 <b>${d.rows.length}</b>줄${d.older ? `, 그 전 이력 ${d.older}줄은 문서에 넣지 않습니다` : ""}.</li>
+      <li>빠진 점검은 [＋ 과거 이력 넣기]로 한 줄씩 직접 넣고, 틀린 줄은 [수정] [삭제]합니다. 여기서 고치면 이 대장을 쓰는 다음 보고서에도 그대로 나옵니다.</li>
+      <li><b>이번 점검</b> 줄은 맨 아래에 자동으로 붙고, <b>최종 확정</b>하면 '${esc(d.site.name)}' 대장에 한 줄 쌓입니다.</li></ol>
     <div class="table-wrap"><table class="t hx"><thead><tr><th style="width:44px">No.</th><th>점검일</th><th>구분</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>입력</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
       ${d.rows.map((h, i) => `<tr><td class="mono">${i + 1}</td><td class="mono">${esc(h.date || "미확인")}</td><td>${esc(h.kind)}</td><td>${esc(h.engineer)}</td><td>${h.result ? chip(h.result, h.result_label) : '<span class="muted">-</span>'}</td><td>${esc(h.note || h.summary)}</td><td>${hxSrc(h)}</td>
         ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button><button class="btn sm ghost danger" data-hxd="${i}">삭제</button></td>` : ""}</tr>`).join("")}
@@ -1915,12 +1935,12 @@ async function histCardLoad(R, editable, reload) {
         <td>${editable ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><input id="hx-cur-note" maxlength="500" value="${esc(cur.note)}" placeholder="${esc(cur.summary ? "비우면: " + cur.summary : "이번 점검의 주요 내용 (예: 디스크 1개 교체, 이상 없음)")}" style="min-width:180px;flex:1"><button class="btn sm" id="hx-cur-save">저장</button></div>
           <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑤ 의 엔지니어 최종 Comment 첫 줄을 가져옵니다">최종 Comment 에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
         <td><span class="chip sent">이번 점검</span></td>${ed ? "<td></td>" : ""}</tr>` : ""}</tbody></table></div>
-    ${ed ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="hx-add2">＋ 과거 이력 넣기</button><button class="btn sm" id="hx-bulk2">여러 줄 넣기 (엑셀에서 붙여 넣기)</button><button class="btn sm ghost" id="hx-all2">이 고객의 전체 이력 보기</button></div>` : ""}`;
-  $$("[data-hxe]", box).forEach((b) => b.onclick = () => historyForm(c, d.rows[+b.dataset.hxe], again));
+    ${ed ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="hx-add2">＋ 과거 이력 넣기</button><button class="btn sm ghost" id="hx-all2">대장 전체 보기 · 사이트 관리</button></div>` : ""}`;
+  $$("[data-hxe]", box).forEach((b) => b.onclick = () => historyForm(c, d.rows[+b.dataset.hxe], again, d.site.id, d.sites));
   $$("[data-hxd]", box).forEach((b) => b.onclick = () => historyDelete(d.rows[+b.dataset.hxd], again));
-  $("#hx-add2") && ($("#hx-add2").onclick = () => historyForm(c, null, again));
-  $("#hx-bulk2") && ($("#hx-bulk2").onclick = () => historyBulk(c, again));
-  $("#hx-all2") && ($("#hx-all2").onclick = () => historyDialog(c));
+  $("#hx-add2") && ($("#hx-add2").onclick = () => historyForm(c, null, again, d.site.id, d.sites));
+  $("#hx-all2") && ($("#hx-all2").onclick = () => historyDialog(c, { siteId: d.site.id, done: again }));
+  $("#hx-site") && ($("#hx-site").onchange = async (e) => { try { await api(`reports/${R.id}/site`, { method: "PUT", body: { site_id: +e.target.value } }); toast("이 점검 건의 대장을 바꿨습니다.", "ok"); } catch (x) { toast(x.message, "err"); } await again(); });
   const save = (b) => busy(b, async () => { await api(`reports/${R.id}/history-note`, { method: "PUT", body: { note: $("#hx-cur-note").value } }); toast("이번 점검 줄의 주요 내용을 저장했습니다.", "ok"); await again(); });
   $("#hx-cur-save") && ($("#hx-cur-save").onclick = (e) => save(e.currentTarget));
   $("#hx-cur-note") && ($("#hx-cur-note").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save($("#hx-cur-save")); } });
@@ -2156,7 +2176,7 @@ async function customerDetail(box, id) {
       <p class="small muted" style="margin:8px 0 0">정 담당을 바꾸거나 다른 사람에게 옮겨도 이 고객의 장비·로그·보고서는 그대로 유지됩니다.</p></div>
     <div class="card" style="margin-top:16px" id="c-eq"><div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">장비 등록현황</h3>
       <span class="small muted">운영 ${c.equipment_count}대${c.disposed_count ? ` · 파기 ${c.disposed_count}대` : ""}</span>
-      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="scan-c" title="이 고객의 스캔 파일 전체: 현장 점검표·빈 양식 스캔, 종이 서명본. 보고서가 없어도 올려 두고 나중에 연결">📎 스캔 파일${c.scan_count ? ` (${c.scan_count})` : ""}</button><button class="btn sm" id="hist-c" title="점검 이력: 보고서 확정 시 자동 누적, 과거 이력은 직접 입력·수정">🗓️ 점검 이력</button>${can("report.create") && !c.ended ? `<a class="btn sm primary" id="start-c" href="#/new/${c.id}" title="점검 건을 시작합니다. 문서 종류와 양식, 장비·로그를 고른 뒤 현장용으로 먼저 출력하거나 바로 보고서 초안을 만듭니다">▶ 점검 시작</a>` : ""}${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
+      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="scan-c" title="이 고객의 스캔 파일 전체: 현장 점검표·빈 양식 스캔, 종이 서명본. 보고서가 없어도 올려 두고 나중에 연결">📎 스캔 파일${c.scan_count ? ` (${c.scan_count})` : ""}</button><button class="btn sm" id="hist-c" title="사이트마다 점검 이력 대장이 하나입니다. 사이트 만들기·고치기, 과거 이력 직접 입력·수정·삭제. 보고서를 확정하면 고른 대장에 자동으로 쌓입니다">🗓️ 사이트 · 점검 이력${(c.sites || []).length ? ` (${c.sites.length})` : ""}</button>${can("report.create") && !c.ended ? `<a class="btn sm primary" id="start-c" href="#/new/${c.id}" title="점검 건을 시작합니다. 문서 종류와 양식, 장비·로그를 고른 뒤 현장용으로 먼저 출력하거나 바로 보고서 초안을 만듭니다">▶ 점검 시작</a>` : ""}${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
       <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px"><div class="tabs eqf-tabs" style="margin:0;border:0" id="eqf">${eqSvc.map(([k, l]) => `<button data-sv="${k}" class="${S.eqSvc === k ? "on" : ""}">${l} <span class="eqf-n">${eqCnt(k)}</span></button>`).join("")}</div>
         <span class="small muted right">장비 줄을 누르면 그 장비의 로그 보관함 · 이력으로 이동합니다.</span></div>
       <div style="overflow:auto"><table class="t mlist eqd-t" style="margin-top:8px"><thead><tr><th>시스템</th><th>서비스</th><th>모델</th><th>S/N</th><th>OS</th><th>최신 로그 상태</th><th></th></tr></thead><tbody id="eqd-b"></tbody></table></div></div>
@@ -2170,7 +2190,7 @@ async function customerDetail(box, id) {
   const drawEq = () => {
     const list = c.equipment.filter((e) => !S.eqSvc || svcOf(e) === S.eqSvc);
     $("#eqd-b").innerHTML = list.map((e) => `<tr class="eqd-r${e.maint_off ? " off" : ""}${e.disposed ? " is-off" : ""}" data-go="${e.id}" tabindex="0" title="눌러서 이 장비의 로그 보관함 · 이력 보기">
-        <td data-l="시스템"><b>${esc(e.name)}</b>${e.disposed ? `<div class="small"><span class="chip gray">파기 ${esc(e.disposed_at)}</span> ${esc(e.dispose_note)}</div>` : ""}${e.maint_off ? `<div class="small eqd-why">⛔ ${esc(e.maint_off_at || "")} 중단 · ${esc(e.maint_off_reason || "")}</div>` : ""}</td>
+        <td data-l="시스템"><b>${esc(e.name)}</b>${e.site_name ? ` <span class="chip gray" title="소속 사이트 (점검 이력 대장)">${esc(e.site_name)}</span>` : ""}${e.disposed ? `<div class="small"><span class="chip gray">파기 ${esc(e.disposed_at)}</span> ${esc(e.dispose_note)}</div>` : ""}${e.maint_off ? `<div class="small eqd-why">⛔ ${esc(e.maint_off_at || "")} 중단 · ${esc(e.maint_off_reason || "")}</div>` : ""}</td>
         <td data-l="서비스">${eqClassChip(e)}${maintOffChip(e)}</td><td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
         <td class="small" data-l="최신 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td>
         <td class="eqd-act">${eqEd ? (e.disposed ? `<button class="btn sm" data-rst="${e.id}">복원</button><button class="btn sm danger" data-req="${e.id}">완전 삭제</button>`
@@ -2212,7 +2232,7 @@ async function customerDetail(box, id) {
   $("#rm-c") && ($("#rm-c").onclick = async () => { if (await delCustomer(c)) location.hash = "#/customers"; });
   $("#add-ct") && ($("#add-ct").onclick = () => contactForm(id, null, refresh));
   $("#sheet-c") && ($("#sheet-c").onclick = () => sheetDialog(c));
-  $("#hist-c") && ($("#hist-c").onclick = () => historyDialog(c));
+  $("#hist-c") && ($("#hist-c").onclick = () => historyDialog(c, { done: refresh }));
   $("#scan-c") && ($("#scan-c").onclick = () => scanDialog(c, { done: () => route() }));
   $("#incd-c") && ($("#incd-c").onclick = () => incDefaultDialog(c));
   $$("[data-ect]", box).forEach((b) => b.onclick = () => contactForm(id, c.contacts.find((x) => x.id === +b.dataset.ect), refresh));
@@ -2295,15 +2315,17 @@ function maintToggle(e, done) {
   });
 }
 const eqClassChip = (e) => { const c = e.equip_class || "maint", x = EQ_CLASS.find((y) => y[0] === c) || EQ_CLASS[0]; return `<span class="chip eqc-${x[0]}" title="장비 구분: ${esc(x[1])}">${esc(x[1].replace(" 대상장비", ""))}</span>`; };
-const equipmentForm = (cid, e, done) => formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", "장비 구분", { radio: EQ_CLASS }, false, 2], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표 구분, * 가능 · 예: svm01, svm02:vol_tmp* · SVM 루트·vol0 는 자동 제외)", "text", false, true], ["memo", "메모", "textarea", false, true],
+const equipmentForm = async (cid, e, done) => { const sites = await api(`customers/${cid}/sites`).catch(() => []); // 소속 사이트 = 점검 이력 대장. 사이트는 고객 화면의 [사이트 · 점검 이력]에서 만듭니다
+  return formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", "장비 구분", { radio: EQ_CLASS }, false, 2],
+  ["site_id", sites.length ? "소속 사이트 (점검 이력 대장)" : "소속 사이트 (고객 화면의 [사이트 · 점검 이력]에서 사이트를 먼저 만듭니다)", [["", "정하지 않음"], ...sites.map((x) => [x.id, x.name])]], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표 구분, * 가능 · 예: svm01, svm02:vol_tmp* · SVM 루트·vol0 는 자동 제외)", "text", false, true], ["memo", "메모", "textarea", false, true],
   // 수정할 때만: 기한 만료·중도 해지로 유지보수 대상이 아니게 되면 체크 + 사유 → 비활성 (새 점검 건 불가)
-  ...(e ? [["maint_off", "유지보수 중단 (기한 만료·중도 해지 등 — 새 점검 건에 넣을 수 없음)", "check", false, 2], ["maint_off_reason", "중단 사유 (체크하면 필수)"]] : [])], e || { vendor: "NetApp", equip_class: "maint" },
+  ...(e ? [["maint_off", "유지보수 중단 (기한 만료·중도 해지 등 — 새 점검 건에 넣을 수 없음)", "check", false, 2], ["maint_off_reason", "중단 사유 (체크하면 필수)"]] : [])], e ? { ...e, site_id: e.site_id || "" } : { vendor: "NetApp", equip_class: "maint", site_id: sites.length === 1 ? sites[0].id : "" },
   async (d) => {
     const { maint_off: off, maint_off_reason: why, ...body } = d;
     if (e && off && !why) throw new Error("유지보수 중단 사유를 입력하세요.");
     await api(e ? "equipment/" + e.id : `customers/${cid}/equipment`, { method: e ? "PUT" : "POST", body: { ...body, is_active: true } });
     if (e && (!!off !== !!e.maint_off || (off && why !== (e.maint_off_reason || "")))) await api(`equipment/${e.id}/maint`, { method: "POST", body: { off: !!off, reason: why } });
-    done(); }, { cls: "wide eq-form", cols: 3 });
+    done(); }, { cls: "wide eq-form", cols: 3 }); };
 // 장비 삭제: 이력(로그·보고서·성능 아카이브)이 없으면 완전히 지우고, 있으면 기록을 지키려고 '파기'로 처리 (서버가 판단)
 function removeEquipment(e, done) {
   const used = e.n_logs > 0 || e.last_perf;

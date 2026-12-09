@@ -215,15 +215,25 @@ t('② AI 조언은 원문 그대로, ③ 진단 의견은 문서형 편집기',
 echo "[17] 보고서 목록은 전체 기간이 기본, 묶음 목록, 장비 화면은 로그 중심\n";
 $src = file_get_contents("$api/index.php");
 t('목록 화면 기본 기간은 전체, 장비 화면에는 보고서 삭제 버튼이 없고 [이 장비 보고서 보기]만 있음', [strpos($js, 'id === "rep" ? "all" : "3"') !== false, strpos($js, 'data-hrd'), strpos($js, 'data-eqrep="${h.id}"') !== false], [true, false, true]);
-t('보고서 목록 응답에 장비와 사이트가 들어감 (사이트 = 장비 설치 위치, 없으면 고객 사이트)', [strpos($src, "\$r['equipments'] = \$eq[\$r['id']] ?? []; \$r['customer_site']") !== false, strpos($js, '(e && e.site) || r.customer_site || "사이트 미지정"') !== false], [true, true]);
+t('보고서 목록 응답에 장비와 사이트가 들어감 (사이트 = 장비의 소속 사이트, 정하지 않았으면 설치 위치, 없으면 고객 사이트)', [strpos($src, "\$r['equipments'] = \$eq[\$r['id']] ?? []; \$r['customer_site']") !== false, strpos($js, '(e && e.site) || r.customer_site || "사이트 미지정"') !== false], [true, true]);
 t('묶는 기준 네 가지와 같은 묶음 안의 이전·다음', [strpos($js, '[["eq", "장비별"], ["ym", "시점별"], ["cust", "고객별"], ["flat", "묶지 않음"]]') !== false, strpos($js, 'id="pv-prev"') !== false, strpos($js, 'function eqLogMonths(ls)') !== false], [true, true, true]);
 t('잠긴 보고서 삭제는 관리자만 (삭제 경로의 잠금 검사 유지)', strpos($src, "if (report_locked(\$r) && !is_admin_u(\$me)) fail('최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다.', 403);") !== false, true);
 
 echo "[18] 점검 이력 넣는 과정\n";
 $src = file_get_contents("$api/index.php"); $inc = file_get_contents("$api/inc/include.php"); $js = file_get_contents(dirname($api) . '/assets/app.js');
-t('확정 전 이번 점검 메모 줄(wait)은 이력 목록·건수에 안 나오고, 최종 확정 때 자동 줄이 됨', [strpos($inc, "WHERE h.customer_id=? AND h.src<>'wait'") !== false, strpos($inc, "\$d + ['src' => 'auto', 'updated_at' => now()]") !== false, strpos($src, "DELETE FROM mrs_inspect_history WHERE report_id=? AND src='wait'") !== false], [true, true, true]);
-t('이번 점검 주요 내용 저장은 잠금 검사를 거치고, 여러 줄 넣기·점검 건 이력 경로가 있음', [(bool)preg_match("#reports/\\(\\\\d\\+\\)/history-note'.{0,120}report_lock_check#s", $src), strpos($src, "'customers/(\\d+)/history/bulk'") !== false, strpos($src, "'reports/(\\d+)/history'") !== false], [true, true, true]);
-t('점검 건 화면에 이력 카드, 고객 창에 여러 줄 넣기', [strpos($js, '${histCard(R)}') !== false, strpos($js, 'function historyBulk(c, done)') !== false, strpos($js, 'id="hx-cur-note"') !== false], [true, true, true]);
+t('확정 전 이번 점검 메모 줄(wait)은 이력 목록·건수에 안 나오고, 최종 확정 때 자동 줄이 됨', [strpos($inc, "WHERE h.site_id=? AND h.src<>'wait'") !== false, strpos($inc, "\$d + ['src' => 'auto', 'site_id' => \$site['id'], 'updated_at' => now()]") !== false, strpos($src, "DELETE FROM mrs_inspect_history WHERE report_id=? AND src='wait'") !== false], [true, true, true]);
+t('이번 점검 주요 내용 저장은 잠금 검사를 거치고, 점검 건 이력 경로가 있음. 여러 줄 넣기(일괄)는 없음', [(bool)preg_match("#reports/\\(\\\\d\\+\\)/history-note'.{0,120}report_lock_check#s", $src), strpos($src, "history/bulk"), strpos($src, "'reports/(\\d+)/history'") !== false], [true, false, true]);
+t('점검 건 화면에 이력 카드, 여러 줄 붙여 넣기 화면은 없음', [strpos($js, '${histCard(R)}') !== false, strpos($js, 'historyBulk'), strpos($js, 'hxParse'), strpos($js, 'id="hx-cur-note"') !== false], [true, false, false, true]);
+
+echo "[19] 사이트별 점검 이력 대장\n";
+$lib = file_get_contents("$api/lib.php");
+t('사이트 표와 장비·이력 줄·점검 건의 site_id, 기존 이력은 기본 대장으로 옮김', [strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_site') !== false, strpos($lib, "\$add['mrs_equipment']['site_id'] = 'INT'; \$add['mrs_report']['site_id'] = 'INT'; \$add['mrs_inspect_history'] = ['site_id' => 'INT'];") !== false,
+    strpos($lib, 'UPDATE mrs_inspect_history SET site_id=? WHERE customer_id=? AND site_id IS NULL') !== false, strpos($lib, 'DELETE FROM mrs_inspect_history')], [true, true, true, false]);
+t('사이트 경로: 목록·만들기·고치기·지우기, 대장 줄 보기·넣기', array_map(function ($x) use ($src) { return strpos($src, $x) !== false; }, ["route('GET', 'customers/(\\d+)/sites'", "route('POST', 'customers/(\\d+)/sites'", "route('PUT', 'sites/(\\d+)'", "route('DELETE', 'sites/(\\d+)'", "route('GET', 'sites/(\\d+)/history'", "route('POST', 'sites/(\\d+)/history'"]), [true, true, true, true, true, true]);
+t('이력 줄이나 점검 건이 있는 사이트는 지울 수 없음', [strpos($src, '줄이 있어 지울 수 없습니다') !== false, strpos($src, '이 대장을 쓰는 점검 건이') !== false], [true, true]);
+t('점검 건의 대장 바꾸기는 잠금 검사를 거치고, 그 점검 건의 줄도 같이 옮김', [(bool)preg_match("#reports/\\(\\\\d\\+\\)/site'.{0,120}report_lock_check#s", $src), strpos($inc, 'UPDATE mrs_inspect_history SET site_id=? WHERE report_id=?') !== false], [true, true]);
+t('대장은 장비의 소속 사이트로 자동 선택, 섞였거나 없으면 첫 대장, 하나도 없으면 기본 대장을 만듦', [strpos($inc, 'return count($ids) === 1 ? site_get($ids[0]) : site_default($cid, $create);') !== false, strpos($inc, "'name' => '기본'") !== false], [true, true]);
+t('화면: 점검 시작 4단계 대장 칸과 과거 이력 먼저 넣기 물음, 장비 창의 소속 사이트, 점검 건 카드의 대장 고르기', [strpos($js, 'id="wz-site-sel"') !== false, strpos($js, '과거 점검 이력을 먼저 넣을까요?') !== false, strpos($js, '["site_id", sites.length ? "소속 사이트 (점검 이력 대장)"') !== false, strpos($js, 'id="hx-site"') !== false], [true, true, true, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

@@ -236,6 +236,51 @@ function sheet_presets($cid) {
     return array_map('sheet_preset_out', all("SELECT * FROM mrs_sheet_preset WHERE customer_id=? OR customer_id IS NULL ORDER BY CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END, name, id", [(int)$cid]));
 }
 
+/* ---------- 사이트 = 점검 이력 대장 (v30) ----------
+   고객마다 사이트를 만들면 그 사이트의 점검 이력 대장이 하나 생깁니다 (보통 1개, 지역별로 나뉘면 2개 이상).
+   장비는 사이트에 속하고(mrs_equipment.site_id), 점검 건은 대장 하나를 골라 씁니다(mrs_report.site_id). 이력 줄은 대장에 속합니다(mrs_inspect_history.site_id). */
+function site_out($s) { return ['id' => (int)$s['id'], 'customer_id' => (int)$s['customer_id'], 'name' => (string)$s['name'], 'note' => (string)$s['note']]; }
+function site_get($sid, $cid = 0) { $s = $sid ? one("SELECT * FROM mrs_site WHERE id=?" . ($cid ? " AND customer_id=" . (int)$cid : ''), [(int)$sid]) : null; return $s ? site_out($s) : null; }
+/* 고객의 사이트 목록: 줄 수(rows), 마지막 점검일(last), 속한 장비 수(eq), 이 대장을 쓰는 점검 건 수(reports) */
+function site_list($cid) {
+    $out = [];
+    foreach (all("SELECT * FROM mrs_site WHERE customer_id=? ORDER BY id", [(int)$cid]) as $s) {
+        $d = site_out($s);
+        $d['rows'] = (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE site_id=? AND src<>'wait'", [$d['id']]);
+        $d['last'] = (string)val("SELECT MAX(inspect_date) FROM mrs_inspect_history WHERE site_id=? AND src<>'wait'", [$d['id']]);
+        $d['eq'] = (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE site_id=? AND disposed_at IS NULL", [$d['id']]);
+        $d['reports'] = (int)val("SELECT COUNT(*) FROM mrs_report WHERE site_id=?", [$d['id']]);
+        $out[] = $d;
+    }
+    return $out;
+}
+/* 고객의 첫 사이트. 하나도 없으면 '기본' 사이트를 만듭니다 ($create 가 거짓이면 만들지 않고 null) */
+function site_default($cid, $create = true) {
+    $s = one("SELECT * FROM mrs_site WHERE customer_id=? ORDER BY id LIMIT 1", [(int)$cid]); if ($s) return site_out($s); if (!$create) return null;
+    $id = ins('mrs_site', ['customer_id' => (int)$cid, 'name' => '기본', 'note' => '', 'created_by' => me()['id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+    return site_get($id);
+}
+/* 장비들이 속한 사이트: 모두 같은 사이트면 그 사이트, 아니면(섞였거나 정하지 않았으면) 고객의 첫 사이트 */
+function site_for_eqs($cid, $eids, $create = true) {
+    $eids = array_values(array_filter(array_map('intval', (array)$eids)));
+    $ids = $eids ? array_values(array_unique(array_map('intval', array_column(all("SELECT DISTINCT e.site_id FROM mrs_equipment e JOIN mrs_site s ON s.id=e.site_id AND s.customer_id=e.customer_id WHERE e.customer_id=? AND e.id IN (" . implode(',', $eids) . ")", [(int)$cid]), 'site_id')))) : [];
+    return count($ids) === 1 ? site_get($ids[0]) : site_default($cid, $create);
+}
+/* 이 점검 건이 쓰는 대장: 고른 대장(mrs_report.site_id), 없으면 장비의 사이트로 정해 적어 둡니다 */
+function report_site($r, $create = true) {
+    $s = site_get((int)($r['site_id'] ?? 0), (int)$r['customer_id']); if ($s) return $s;
+    $s = site_for_eqs((int)$r['customer_id'], array_column(report_eq_links($r['id']), 'id'), $create);
+    if ($s && $create) q("UPDATE mrs_report SET site_id=?, updated_at=updated_at WHERE id=?", [$s['id'], (int)$r['id']]);
+    return $s;
+}
+/* 점검 건의 대장을 바꿈: 이 점검 건이 넣은 줄(확정 전 메모·자동 줄)도 새 대장으로 옮깁니다 */
+function report_site_set($r, $sid) {
+    $s = site_get((int)$sid, (int)$r['customer_id']); if (!$s) fail('이 고객의 점검 이력 대장이 아닙니다.');
+    q("UPDATE mrs_report SET site_id=?, updated_at=? WHERE id=?", [$s['id'], now(), (int)$r['id']]);
+    q("UPDATE mrs_inspect_history SET site_id=? WHERE report_id=?", [$s['id'], (int)$r['id']]);
+    return $s;
+}
+
 /* ---------- 점검 이력 ---------- */
 const HISTORY_RESULT = ['normal' => '정상', 'warning' => '주의', 'critical' => '위험', '' => ''];
 const HISTORY_HEAD = ['No.', '점검일', '구분', '점검자', '결과', '주요 내용'];
@@ -244,10 +289,10 @@ function history_out($h) {
         'result' => (string)$h['result'], 'result_label' => HISTORY_RESULT[$h['result']] ?? '', 'summary' => (string)$h['summary'], 'note' => (string)$h['note'],
         'auto' => $h['src'] === 'auto', 'report_id' => $h['report_id'] ? (int)$h['report_id'] : null, 'report_no' => (string)($h['report_no'] ?? '')];
 }
-/* 고객의 이력 (점검일 순). $from 이후만 */
-function history_list($cid, $from = '') {
-    return array_map('history_out', all("SELECT h.*, r.report_no FROM mrs_inspect_history h LEFT JOIN mrs_report r ON r.id=h.report_id WHERE h.customer_id=? AND h.src<>'wait'" . ($from !== '' ? " AND (h.inspect_date>=? OR h.inspect_date='')" : '')
-        . " ORDER BY CASE WHEN h.inspect_date='' THEN substr(h.created_at,1,10) ELSE h.inspect_date END, h.id", $from !== '' ? [(int)$cid, $from] : [(int)$cid]));
+/* 대장(사이트)의 이력 (점검일 순). $from 이후만 */
+function history_list($sid, $from = '') {
+    return array_map('history_out', all("SELECT h.*, r.report_no FROM mrs_inspect_history h LEFT JOIN mrs_report r ON r.id=h.report_id WHERE h.site_id=? AND h.src<>'wait'" . ($from !== '' ? " AND (h.inspect_date>=? OR h.inspect_date='')" : '')
+        . " ORDER BY CASE WHEN h.inspect_date='' THEN substr(h.created_at,1,10) ELSE h.inspect_date END, h.id", $from !== '' ? [(int)$sid, $from] : [(int)$sid]));
 }
 function history_from($until = '') { $d = DateTime::createFromFormat('!Y-m-d', substr((string)$until, 0, 10)) ?: new DateTime('today'); return $d->modify('-' . INC_HISTORY_YEARS . ' year')->format('Y-m-d'); }
 function history_kind($r) { return ['regular' => '정기점검', 'special' => '특별점검', 'custom' => '점검'][$r['report_type']] ?? ''; }
@@ -268,15 +313,15 @@ function user_name_of($id) { return $id ? (string)val("SELECT COALESCE(NULLIF(fu
 /* 최종 확정한 점검 보고서 → 이력 한 줄 (이미 있으면 보고서 내용으로 갱신. 직접 적은 '주요 내용'(note)은 그대로) */
 function history_sync_report($r) {
     if (history_kind($r) === '') return;
-    $d = history_from_report($r); $old = one("SELECT id FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
-    if ($old) upd('mrs_inspect_history', $d + ['src' => 'auto', 'updated_at' => now()], $old['id']); // 확정 전에 적어 둔 주요 내용 줄(src=wait)도 여기서 정식 이력이 됨
-    else ins('mrs_inspect_history', $d + ['customer_id' => (int)$r['customer_id'], 'note' => '', 'src' => 'auto', 'report_id' => (int)$r['id'], 'created_by' => $r['engineer_id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+    $d = history_from_report($r); $old = one("SELECT id FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]); $site = report_site($r); // 이 점검 건이 고른 대장에 쌓음
+    if ($old) upd('mrs_inspect_history', $d + ['src' => 'auto', 'site_id' => $site['id'], 'updated_at' => now()], $old['id']); // 확정 전에 적어 둔 주요 내용 줄(src=wait)도 여기서 정식 이력이 됨
+    else ins('mrs_inspect_history', $d + ['customer_id' => (int)$r['customer_id'], 'site_id' => $site['id'], 'note' => '', 'src' => 'auto', 'report_id' => (int)$r['id'], 'created_by' => $r['engineer_id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
 }
 function history_backfill() { foreach (all("SELECT * FROM mrs_report r WHERE r.status IN ('completed','sent') AND r.report_type IN ('regular','special','custom') AND NOT EXISTS (SELECT 1 FROM mrs_inspect_history h WHERE h.report_id=r.id)") as $r) history_sync_report($r); }
 /* 문서에 넣는 이력 표: 최근 3년 + (점검 보고서면) 이번 점검 줄을 맨 아래에. 돌려주는 값: ['rows' => [[No, 점검일, 구분, 대상, 점검자, 결과, 주요 내용], ...], 'cur' => 이번 점검 줄 번호|null, 'from' => 시작일] */
-function history_table($cid, $until, $cur = null, $skipReport = 0) {
+function history_table($sid, $until, $cur = null, $skipReport = 0) {
     $from = history_from($until); $rows = []; $ci = null;
-    foreach (history_list($cid, $from) as $h) {
+    foreach ($sid ? history_list($sid, $from) : [] as $h) {
         if ($skipReport && $h['report_id'] === (int)$skipReport) continue;
         if ((string)$until !== '' && $h['date'] !== '' && $h['date'] > substr((string)$until, 0, 10)) continue; // 이 문서의 점검일 뒤 이력은 넣지 않음
         $rows[] = [$h['date'], $h['kind'], $h['engineer'], $h['result_label'], $h['note'] !== '' ? $h['note'] : $h['summary']];
@@ -290,12 +335,12 @@ function history_note_set($r, $note) {
     if (history_kind($r) === '') fail('작업계획서는 점검 이력에 쌓이지 않습니다.');
     $old = one("SELECT id FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
     if ($old) upd('mrs_inspect_history', ['note' => $note, 'updated_at' => now()], $old['id']);
-    else ins('mrs_inspect_history', history_from_report($r) + ['customer_id' => (int)$r['customer_id'], 'note' => $note, 'src' => 'wait', 'report_id' => (int)$r['id'], 'created_by' => me()['id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+    else ins('mrs_inspect_history', history_from_report($r) + ['customer_id' => (int)$r['customer_id'], 'site_id' => report_site($r)['id'], 'note' => $note, 'src' => 'wait', 'report_id' => (int)$r['id'], 'created_by' => me()['id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
 }
 /* 점검 건 화면의 이력 카드: 이 문서에 들어갈 과거 줄(수정할 수 있게 id 포함)과 이번 점검 줄 */
 function history_report_view($r) {
-    $until = substr((string)($r['inspection_date'] ?: today()), 0, 10); $from = history_from($until); $rows = [];
-    foreach (history_list((int)$r['customer_id'], $from) as $h) {
+    $until = substr((string)($r['inspection_date'] ?: today()), 0, 10); $from = history_from($until); $rows = []; $site = report_site($r);
+    foreach (history_list($site['id'], $from) as $h) {
         if ($h['report_id'] === (int)$r['id']) continue;
         if ($h['date'] !== '' && $h['date'] > $until) continue;
         $rows[] = $h;
@@ -305,8 +350,8 @@ function history_report_view($r) {
         $c = history_from_report($r); $own = one("SELECT note FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
         $cur = ['date' => $c['inspect_date'], 'kind' => $c['kind'], 'engineer' => $c['engineer'], 'result' => $c['result'], 'result_label' => HISTORY_RESULT[$c['result']] ?? '', 'summary' => $c['summary'], 'note' => $own ? (string)$own['note'] : ''];
     }
-    return ['rows' => $rows, 'cur' => $cur, 'from' => $from, 'until' => $until, 'years' => INC_HISTORY_YEARS,
-        'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE customer_id=? AND src<>'wait' AND inspect_date<>'' AND inspect_date<?", [(int)$r['customer_id'], $from])];
+    return ['rows' => $rows, 'cur' => $cur, 'from' => $from, 'until' => $until, 'years' => INC_HISTORY_YEARS, 'site' => $site, 'sites' => site_list((int)$r['customer_id']),
+        'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE site_id=? AND src<>'wait' AND inspect_date<>'' AND inspect_date<?", [$site['id'], $from])];
 }
 function history_for_report($r, $ctx) {
     $cur = null;
@@ -314,7 +359,7 @@ function history_for_report($r, $ctx) {
         $cur = history_from_report($r); $cur['engineer'] = $ctx['engineer']['name'] ?: $cur['engineer'];
         $own = one("SELECT note FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]); if ($own && $own['note'] !== '') $cur['note'] = $own['note'];
     }
-    return history_table((int)$r['customer_id'], $ctx['report']['date'] ?: today(), $cur, (int)$r['id']);
+    return history_table(report_site($r)['id'], $ctx['report']['date'] ?: today(), $cur, (int)$r['id']);
 }
 /* 출력 창에서 고른 로그: "장비ID:로그ID.로그ID;장비ID:" (로그 ID 가 없으면 그 장비는 로그 없이 = 빈칸으로) → [장비ID => [로그ID…]] */
 function sheet_pick_parse($s) {
