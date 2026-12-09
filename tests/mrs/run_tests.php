@@ -147,5 +147,10 @@ file_put_contents("$tmp.x", 'not a pdf'); t('쪽을 세지 못하면 0(모름)',
 @unlink("$tmp.pdf"); @unlink("$tmp.x");
 t('스캔 종류 이름', [SCAN_KINDS['sheet'], SCAN_KINDS['scan']], ['현장 점검표 스캔', '고객 서명본 (종이 스캔)']);
 
+echo "[11] 현장 점검표: 장비별로 고른 로그\n";
+t('고른 로그 풀기', sheet_pick_parse('12:5.6;13:;14:7'), [12 => [5, 6], 13 => [], 14 => [7]]);
+t('고르지 않으면 빈 목록(기본 로그를 씀)', sheet_pick_parse(''), []);
+t('숫자가 아닌 값은 버림', sheet_pick_parse("1:2 OR 1=1;x:3;4:9.9.0"), [4 => [9]]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

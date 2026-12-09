@@ -275,3 +275,9 @@ function history_for_report($r, $ctx) {
     }
     return history_table((int)$r['customer_id'], $ctx['report']['date'] ?: today(), $cur, (int)$r['id']);
 }
+/* 출력 창에서 고른 로그: "장비ID:로그ID.로그ID;장비ID:" (로그 ID 가 없으면 그 장비는 로그 없이 = 빈칸으로) → [장비ID => [로그ID…]] */
+function sheet_pick_parse($s) {
+    $out = [];
+    foreach (explode(';', (string)$s) as $part) { if (!preg_match('/^(\d+):([\d.]*)$/', trim($part), $m)) continue; $out[(int)$m[1]] = array_values(array_unique(array_filter(array_map('intval', explode('.', $m[2]))))); }
+    return $out;
+}

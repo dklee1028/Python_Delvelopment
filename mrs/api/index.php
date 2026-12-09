@@ -1425,9 +1425,9 @@ route('GET', 'customers/(\d+)/include', function ($cid) {
     if ($type === 'sheet') {
         $ids = array_filter(array_map('intval', explode(',', (string)g('eq'))));
         $eqs = all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL" . ($ids ? ' AND id IN (' . implode(',', $ids) . ')' : '') . " ORDER BY id", [$cid]);
-        $ce = sheet_eq_ctx($eqs); $avail = inc_avail($ce, (bool)user_sign_path(me())); $modes = inc_modes($ce); $neq = count($eqs);
+        $ce = sheet_eq_ctx($eqs, sheet_pick_parse(g('logs'))); $avail = inc_avail($ce, (bool)user_sign_path(me())); $modes = inc_modes($ce); $neq = count($eqs);
         if (g('blank')) { $avail = null; $modes = $modes ?: ['cdot', '7mode']; } // 빈 양식: 로그가 없어도 모든 항목을 고를 수 있음
-        foreach ($ce as $e) $logs[] = ['id' => $e['id'], 'name' => $e['name'], 'log_at' => $e['log_at']];
+        $logs = sheet_logs_out($ce);
     }
     out(['type' => $type, 'items' => inc_resolve($type, ['PM'], $neq, inc_customer_sel($c, $type), null, $avail, $modes), 'customer_default' => inc_customer_sel($c, $type) !== null, 'logs' => $logs]);
 });
@@ -1825,17 +1825,27 @@ route('GET', 'reports/by-no/([A-Za-z0-9\-]+)', function ($no) {
     if (!$r) fail("보고서 번호 $no 를 찾을 수 없습니다.", 404); out(report_brief(report_get($r['id'])));
 });
 /* 점검표에 넣을 장비별 로그 내용 (보고서가 없을 때): 장비마다 아직 보고서에 안 쓴 '이번 점검' 로그 중 가장 최근 것(같은 때 올린 상대 컨트롤러 로그 포함)을 분석. 로그가 없으면 내용 없음 */
-function sheet_eq_ctx($eqs) {
+/* 점검표에 쓸 장비별 로그. $pick[장비] = 출력 창에서 고른 로그(빈 배열 = 로그 없이), $def[장비] = 기본 로그(보고서에서 열면 그 보고서에 쓴 로그).
+   둘 다 없으면 그 장비의 '이번 점검' 로그 중 수집일이 가장 최근인 것(같은 시각에 수집한 파일은 함께) */
+function sheet_eq_ctx($eqs, $pick = [], $def = []) {
     $out = [];
     foreach (array_values($eqs) as $i => $eq) {
+        $eid = (int)$eq['id'];
+        if (isset($pick[$eid]) || isset($def[$eid])) {
+            $ids = array_map('intval', $pick[$eid] ?? $def[$eid]); // 그 장비의 분석용 로그만 (다른 장비 로그·기타 파일은 빠짐)
+            $mine = $ids ? all("SELECT id, equipment_id, collected_at, collected_src, parsed FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL AND id IN (" . implode(',', $ids) . ") ORDER BY collected_at, id", [$eid]) : [];
+            $lg = null;
+        } else {
         $lg = one("SELECT id, equipment_id, collected_at, collected_src, parsed FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL AND used_report_id IS NULL ORDER BY collected_at DESC, id DESC LIMIT 1", [$eq['id']]);
-        $mine = $lg ? array_merge([$lg], all("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at=? AND id<>? AND kind IS NULL AND used_report_id IS NULL ORDER BY id", [$eq['id'], $lg['collected_at'], $lg['id']])) : [];
+        $mine = $lg ? array_merge([$lg], all("SELECT id, equipment_id, collected_at, collected_src, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at=? AND id<>? AND kind IS NULL AND used_report_id IS NULL ORDER BY id", [$eq['id'], $lg['collected_at'], $lg['id']])) : [];
+        }
+        $known = array_map(function ($l) { return substr((string)$l['collected_at'], 0, 10); }, array_filter($mine, function ($l) { return ($l['collected_src'] ?? '') !== ''; })); // 수집일을 아는 로그만 (모르면 빈칸)
         $parsed = filter_volumes(merge_parsed(array_map('log_parsed', $mine)), (string)($eq['exclude_vols'] ?? ''));
         $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, log_extra_findings($parsed, 'special'));
         $a['parts'] = parts_enrich($parsed); $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']);
         $out[] = ['id' => (int)$eq['id'], 'seq' => $i + 1, 'name' => $eq['name'], 'vendor' => $eq['vendor'] ?: '', 'model' => $eq['model'] ?: '-', 'serial' => (((array)($parsed['system'] ?? []))['serial'] ?? '') ?: ($eq['serial'] ?: '-'),
             'os_version' => log_os($parsed), 'disk_layout' => $parsed['disk_layout'] ?? null, 'parts' => $a['parts'], 'has_log' => (bool)$mine, 'parsed' => $parsed, 'analysis' => $a,
-            'log_at' => $lg && ($lg['collected_src'] ?? '') !== '' ? substr((string)$lg['collected_at'], 0, 10) : '', 'cmd_checks' => cmd_check_rows($parsed, 'special'), 'util' => $parsed['util'] ?? null];
+            'log_at' => $known ? max($known) : '', 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'cmd_checks' => cmd_check_rows($parsed, 'special'), 'util' => $parsed['util'] ?? null];
     }
     return $out;
 }
@@ -1846,7 +1856,7 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
     $eng = eng_for_vendor(engineer_of(['engineer_id' => $engId]), $vd); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
     if (!$ops) foreach (all("SELECT name, position FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id LIMIT 1", [$cust['id']]) as $c) $ops = $c;
     if (!$eqs) fail('점검표에 넣을 장비가 없습니다.');
-    $ce = $ctxEqs ?? sheet_eq_ctx($eqs);
+    $ce = $ctxEqs ?? sheet_eq_ctx($eqs, sheet_pick_parse(g('logs')));
     $blank = (bool)g('blank'); // 빈 양식: 로그 값 없이 손으로 적는 칸만. 로그가 없어도 모든 항목을 고를 수 있음
     $avail = $blank ? null : inc_avail($ce, (bool)$eng['sign']); $modes = inc_modes($ce); if ($blank && !$modes) $modes = ['cdot', '7mode'];
     $items = inc_resolve('sheet', ['PM'], count($eqs), inc_customer_sel($cust, 'sheet'), null, $avail, $modes);
@@ -1863,12 +1873,12 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
         'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
         'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'blank' => $blank, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
-    if ($blank) { // 빈 양식: 고른 명령어(순서대로)와 표별 칸 구성
-        $d['spec'] = blank_spec_clean(base64_decode(strtr((string)g('spec'), '-_', '+/')) ?: '');
+    { // 고른 명령어(순서대로): 빈 양식, 그리고 로그 포함일 때 로그를 고르지 않은 장비의 빈칸 표에 씁니다
         $cm = array_values(array_filter($items, function ($it) { return $it['cmd'] && $it['on']; })); $l = [];
         foreach ($cm as $i => $it) $l[] = [$it['no'] ?: 9999, $i]; sort($l);
         $d['cmd_items'] = array_map(function ($x) use ($cm) { $it = $cm[$x[1]]; return ['group' => $it['tag'], 'point' => $it['label'], 'cmd' => $it['sub']]; }, $l);
     }
+    if ($blank) $d['spec'] = blank_spec_clean(base64_decode(strtr((string)g('spec'), '-_', '+/')) ?: ''); // 빈 양식: 표별 칸 구성
     $tmp = tempnam(sys_get_temp_dir(), 'mrs'); build_pdf_sheet($d, $tmp);
     $name = safe_stem($cust['name'] . ($blank ? '_현장점검표_빈양식_' : '_현장점검표_') . date('Ymd')) . '.pdf';
     register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
@@ -1877,16 +1887,23 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
 route('GET', 'reports/(\d+)/sheet', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][$r['report_type']] ?? '';
-    $ctx = build_context($r); foreach ($ctx['equipments'] as &$e) { $e['log_at'] = ''; $e['cmd_checks'] = cmd_check_rows($e['parsed'], 'special'); } unset($e); // 점검표는 상세 명령어까지 고를 수 있음
-    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', $ctx['equipments'], history_for_report($r, $ctx), $r);
+    $ctx = build_context($r);
+    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r);
 });
+/* 보고서에서 여는 점검표의 장비별 로그: 기본은 그 보고서에 쓴 로그, 출력 창에서 고르면(logs=) 고른 로그. 보고서 자체는 바뀌지 않습니다 */
+function report_sheet_ctx($r) {
+    $def = []; $an = jd($r['analysis'], []);
+    foreach (report_eq_links($r['id']) as $e) $def[(int)$e['id']] = array_map('intval', (array)($an[(string)$e['id']]['log_ids'] ?? []));
+    return sheet_eq_ctx(report_eq_links($r['id']), sheet_pick_parse(g('logs')), $def);
+}
+function sheet_logs_out($ce) { return array_map(function ($e) { return ['id' => $e['id'], 'name' => $e['name'], 'log_at' => $e['log_at'], 'log_ids' => $e['log_ids'], 'has_log' => $e['has_log']]; }, $ce); }
 /* 보고서 기준 점검표의 고를 수 있는 항목 (출력 창) */
 route('GET', 'reports/(\d+)/sheet-include', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
-    $ctx = build_context($r); foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = cmd_check_rows($e['parsed'], 'special'); unset($e);
-    $bl = (bool)g('blank'); $modes = inc_modes($ctx['equipments']); if ($bl && !$modes) $modes = ['cdot', '7mode'];
-    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ctx['equipments']), inc_customer_sel($c, 'sheet'), null, $bl ? null : inc_avail($ctx['equipments'], !empty($ctx['engineer']['sign'])), $modes),
-        'customer_default' => inc_customer_sel($c, 'sheet') !== null, 'logs' => []]);
+    $ce = report_sheet_ctx($r); $sign = (bool)engineer_of($r)['sign'];
+    $bl = (bool)g('blank'); $modes = inc_modes($ce); if ($bl && !$modes) $modes = ['cdot', '7mode'];
+    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ce), inc_customer_sel($c, 'sheet'), null, $bl ? null : inc_avail($ce, $sign), $modes),
+        'customer_default' => inc_customer_sel($c, 'sheet') !== null, 'logs' => sheet_logs_out($ce)]);
 });
 /* 빈 양식 구성 저장·불러오기: 이 고객용 또는 공용(모든 고객). 같은 이름으로 저장하면 덮어씁니다 */
 route('GET', 'customers/(\d+)/sheet-presets', function ($cid) {

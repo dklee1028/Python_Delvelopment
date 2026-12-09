@@ -1497,6 +1497,8 @@ function sheetDialog(c, R = null) {
   const eqs = R ? [] : c.equipment.filter((e) => !e.disposed && !e.maint_off);
   if (!R && !eqs.length) return toast("점검표에 넣을 장비가 없습니다. 장비를 먼저 등록하세요.", "err");
   const canDef = can("customer.edit"), canPs = can("report.edit"), picked = {}, cid = R ? R.customer_id : c.id;
+  // 장비별로 점검표에 쓸 로그: SEL[장비] = 고른 로그 ID들 (비면 그 장비는 빈칸으로 인쇄). 처음에는 서버가 정한 기본(이번 점검 최신 로그 / 보고서에 쓴 로그)
+  const EQ = R ? (R.equipments || []) : eqs, SEL = {}, upOk = can("log.upload"); let ALL = null;
   // 빈 양식 구성: 표별 칸 이름·빈 줄 수, 추가 표. 저장한 구성을 불러오면 고른 항목과 순서도 같이 바뀝니다
   const B = { tables: {}, extra: [] }; let DEF = null, PS = [], LIM = { cols: 10, rows: 40, extra: 8 }, psInc = null;
   const m = modal(`<h3>현장 점검표 출력</h3><p class="small muted" style="margin-top:0">점검표(PDF)에 넣을 내용을 골라 엽니다. <b>점검 정보·점검 대상 정보·서명란</b>은 항상 들어가고, 나머지는 체크한 것만 들어갑니다. 인쇄해서 현장에서 체크하고 서명받은 뒤, 보고서 화면의 <b>[스캔 올리기]</b>로 올려 주세요.</p>
@@ -1505,9 +1507,11 @@ function sheetDialog(c, R = null) {
       <label><input type="radio" name="sh-m" value="log" checked><span>로그 내용 포함</span></label><label><input type="radio" name="sh-m" value="blank"><span>빈 양식 (현장 작성용)</span></label></div>
     <div class="small muted" id="sh-mh" style="margin:4px 0 2px"></div>
     ${R ? "" : `<label class="f">점검 구분</label><div class="seg eqc" role="radiogroup" aria-label="점검 구분">${[["regular", "정기점검"], ["special", "특별점검"], ["workplan", "작업"]].map(([v, t], i) => `<label><input type="radio" name="sh-t" value="${v}" ${i ? "" : "checked"}><span>${t}</span></label>`).join("")}</div>
-    <label class="f">장비 (${eqs.length}대)</label><div class="sheet-eqs">${eqs.map((e) => `<label class="file-row"><input type="checkbox" class="sh-e" value="${e.id}" checked><span class="grow"><b>${esc(e.name)}</b> <span class="small muted">${esc(e.model || "")} ${e.serial ? "· S/N " + esc(e.serial) : ""}</span></span><span class="small muted" data-shlog="${e.id}"></span>${eqClassChip(e)}</label>`).join("")}</div>`}
+`}
+    <label class="f">① 장비 · 로그 (${EQ.length}대)</label><div class="small muted" id="sh-lh" style="margin-bottom:2px"></div>
+    <div class="sheet-eqs">${EQ.map((e) => `<div class="sh-eq"><label class="file-row">${R ? "" : `<input type="checkbox" class="sh-e" value="${e.id}" checked>`}<span class="grow"><b>${esc(e.name)}</b> <span class="small muted">${esc(e.model || "")} ${e.serial ? "· S/N " + esc(e.serial) : ""}</span></span><span class="small muted" data-shlog="${e.id}"></span>${R ? "" : eqClassChip(e)}</label><div class="sh-logs" data-sl="${e.id}" hidden></div></div>`).join("")}</div>
     <div id="sh-ps" hidden></div>
-    <label class="f">포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div>
+    <label class="f">② 포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div>
     <div id="sh-bl" hidden></div></div>
     ${canDef ? `<label class="row small" id="sh-defl" style="margin-top:10px"><input type="checkbox" id="sh-def"> 이 구성을 이 고객의 현장 점검표 기본 구성으로 저장</label>` : ""}
     <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="sh-go">${I.doc} 점검표 PDF 열기</button></div>`, "wide fm");
@@ -1563,18 +1567,44 @@ function sheetDialog(c, R = null) {
       await busy(e.target, async () => { PS = (await api(`customers/${cid}/sheet-presets/${x.id}`, { method: "DELETE" })).presets; psHtml(); toast("지웠습니다."); });
     });
   };
+  const fetchLogs = async () => { ALL = (await api(`customers/${cid}/logs?period=all&per_eq=30`)).filter((l) => !l.etc); };
+  const logQ = () => EQ.filter((e) => SEL[e.id]).map((e) => `${e.id}:${SEL[e.id].join(".")}`).join(";");
+  const upLogs = async (eid, files) => { // 그 자리에서 넣은 로그는 평소처럼 그 장비의 로그 보관함에 보관되고, 이 점검표에는 방금 넣은 로그를 씁니다
+    if (!files.length) return; const st = $(`[data-slst="${eid}"]`, m);
+    try { const r = await dropToEquipment(cid, +eid, files, "", st); await fetchLogs(); const nw = [...new Set(r.logs.filter((l) => !l.etc).map((l) => l.id))]; if (nw.length) SEL[eid] = nw; await load(); }
+    catch (e) { toast(e.message, "err"); st && (st.innerHTML = ""); }
+  };
+  const logsHtml = () => {
+    EQ.forEach((e) => {
+      const box = $(`[data-sl="${e.id}"]`, m), off = blank() || (!R && !$(`.sh-e[value="${e.id}"]`, m).checked); box.hidden = off; if (off) return;
+      const ls = (ALL || []).filter((l) => l.equipment_id === e.id), sel = SEL[e.id] || [];
+      box.innerHTML = `${ls.length ? ls.map((l) => `<label class="sh-log"><input type="checkbox" class="sh-l" data-eq="${e.id}" value="${l.id}" ${sel.includes(l.id) ? "checked" : ""}><span class="grow sh-ln">${esc(l.original_name)}</span><span class="small muted">${l.collected_known ? "수집 " + esc(l.collected_at.slice(0, 10)) : "수집일자 미확인"}</span><span class="chip ${l.past ? "gray" : ""}">${l.past ? "지난 점검" + (l.used_report?.no ? " · " + esc(l.used_report.no) : "") : "이번 점검"}</span></label>`).join("") : '<div class="small muted">이 장비에 올려 둔 로그가 없습니다.</div>'}
+        <div class="sh-lf"><span class="small muted grow">${sel.length ? (sel.length > 1 ? `로그 ${sel.length}개를 합쳐서 씁니다.` : "") : "로그를 고르지 않으면 이 장비는 값 없이 <b>빈칸</b>으로 인쇄됩니다."}</span>${upOk ? `<label class="btn sm" tabindex="0" title="파일을 고르거나 이 칸에 끌어다 놓으세요. 이 장비의 로그 보관함에 보관됩니다">＋ 로그 넣기<input type="file" data-slup="${e.id}" multiple hidden></label>` : ""}</div><div data-slst="${e.id}"></div>`;
+      $$(".sh-l", box).forEach((x) => x.onchange = () => { SEL[e.id] = $$(".sh-l:checked", box).map((y) => +y.value); reload(); });
+      $("[data-slup]", box) && ($("[data-slup]", box).onchange = (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; upLogs(e.id, fs); });
+      if (upOk && !box.dataset.dz) { box.dataset.dz = "1"; // 끌어다 놓기
+        box.addEventListener("dragover", (ev) => { ev.preventDefault(); box.classList.add("over"); }); box.addEventListener("dragleave", () => box.classList.remove("over"));
+        box.addEventListener("drop", (ev) => { ev.preventDefault(); box.classList.remove("over"); upLogs(e.id, [...(ev.dataTransfer?.files || [])]); }); }
+    });
+    $("#sh-lh", m).innerHTML = blank() ? "" : `장비마다 점검표에 쓸 <b>로그를 고르거나 그 자리에서 넣습니다</b>. 처음에는 ${R ? "이 보고서에 쓴 로그" : "이번 점검 로그 중 가장 최근 것"}이 골라져 있습니다.${R ? " 여기서 로그를 바꿔도 보고서 내용은 바뀌지 않습니다." : ""}`;
+  };
   const load = async () => {
     const bl = blank();
+    if (!bl && ALL === null) await fetchLogs();
     if (bl && !DEF) { const r = await api(`customers/${cid}/sheet-presets`); DEF = r.defaults; PS = r.presets; LIM = r.limits; setB(null); }
-    const X = await api(R ? `reports/${R.id}/sheet-include${bl ? "?blank=1" : ""}` : `customers/${c.id}/include?type=sheet&eq=${ids().join(",") || "0"}${bl ? "&blank=1" : ""}`);
+    const lq = bl ? "" : `&logs=${encodeURIComponent(logQ())}`;
+    const X = await api(R ? `reports/${R.id}/sheet-include?v=1${bl ? "&blank=1" : lq}` : `customers/${c.id}/include?type=sheet&eq=${ids().join(",") || "0"}${bl ? "&blank=1" : lq}`);
+    if (!bl) (X.logs || []).forEach((l) => { if (!SEL[l.id]) SEL[l.id] = l.log_ids.slice(); }); // 처음: 서버가 정한 기본 로그
     if (bl && psInc) { const l = psInc; psInc = null; X.items.forEach((it) => { if (!it.locked) { const i = l.indexOf(it.key); it.on = i >= 0; it.no = i >= 0 ? i + 1 : 0; } }); } // 불러온 구성: 고른 항목과 순서
     if (bl) X.items.forEach((it) => { it.verdict = false; it.basis = 0; }); // 빈 양식에는 판정이 없음
     X.items.forEach((it) => { if (it.key in picked && !it.locked) it.on = picked[it.key]; }); // 장비를 바꿔도 방금 고른 것은 그대로
     const box = $("#sh-inc", m); box.innerHTML = incHtml(X.items);
     incBind(box, () => { $$(".inc-c:not(:disabled)", box).forEach((x) => { picked[x.value] = x.checked; }); blankHtml(); });
     $$(".inc-c:not(:disabled)", box).forEach((x) => { picked[x.value] = x.checked; });
-    (X.logs || []).forEach((l) => { const s = $(`[data-shlog="${l.id}"]`, m); if (s) s.textContent = l.log_at ? `로그 ${l.log_at}` : ""; });
-    $("#sh-mh", m).innerHTML = bl ? "로그 값은 넣지 않고 <b>손으로 적을 빈칸</b>만 인쇄합니다. 로그가 없어도 모든 항목을 고를 수 있고, 아래에서 표의 칸을 고치거나 표를 더할 수 있습니다." : `로그 내용은 ${R ? "이 보고서에 쓴 로그" : "장비에 올려 둔 이번 점검 로그"}에 결과가 있는 항목만 고를 수 있습니다.`;
+    $$("[data-shlog]", m).forEach((x) => { x.textContent = ""; });
+    if (!bl) (X.logs || []).forEach((l) => { const s = $(`[data-shlog="${l.id}"]`, m); if (s) s.textContent = l.has_log ? (l.log_at ? `로그 수집 ${l.log_at}` : "로그 수집일자 미확인") : "로그 없음 · 빈칸으로 인쇄"; });
+    logsHtml();
+    $("#sh-mh", m).innerHTML = bl ? "로그 값은 넣지 않고 <b>손으로 적을 빈칸</b>만 인쇄합니다. 로그가 없어도 모든 항목을 고를 수 있고, 아래에서 표의 칸을 고치거나 표를 더할 수 있습니다." : "먼저 <b>① 장비별 로그</b>를 정하면, <b>② 포함 항목</b>은 고른 로그에 결과가 있는 것만 체크할 수 있게 다시 계산됩니다.";
     $("#sh-defl", m) && ($("#sh-defl", m).style.display = bl ? "none" : "");
     psHtml(); blankHtml();
   };
@@ -1587,7 +1617,7 @@ function sheetDialog(c, R = null) {
     if (bl) {
       if (B.extra.some((x) => (x.title && !x.cols.length) || (!x.title && x.cols.length))) return toast("추가 표는 제목과 칸 이름을 모두 넣어 주세요.", "err");
       q += `&blank=1&spec=${btoa(unescape(encodeURIComponent(JSON.stringify(spec())))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
-    } else if ($("#sh-def", m)?.checked) q += "&save=1";
+    } else { q += `&logs=${encodeURIComponent(logQ())}`; if ($("#sh-def", m)?.checked) q += "&save=1"; }
     q += "&view=1";
     window.open(apiUrl(R ? `reports/${R.id}/sheet` : `customers/${c.id}/sheet`) + (R ? `&${q}` : `&eq=${ids().join(",")}&type=${($("[name=sh-t]:checked", m) || {}).value || "regular"}&${q}`), "_blank", "noopener");
   };

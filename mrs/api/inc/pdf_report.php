@@ -446,6 +446,19 @@ function pdf_sheet_blank($F, $d, $on) {
     }
     foreach ($once as $x) pdf_blank_table($F, $x['title'], $x['cols'], $x['rows']);
 }
+/* 로그 포함 점검표에서 로그를 고르지 않은 장비: 다른 장비와 같은 표(고른 항목)를 빈 줄로 넣어 현장에서 손으로 적게 합니다. 값은 넣지 않습니다 */
+function pdf_sheet_nolog($F, $d, $on, $e) {
+    $keys = array_values(array_filter(inc_seq($F->ctx, ['disks', 'aggr', 'vol', 'findings']), $on)); $cmds = $d['cmd_items'] ?? [];
+    if (!$keys && !$cmds) return; $p = $F->pdf;
+    $F->need(130); $p->rect($F->m, $F->y, $F->W, 22, C_LIGHT);
+    [$bt, $bs] = $p->fit("#{$e['seq']}  {$e['name']}  |  " . trim(($e['vendor'] ?? '') . ' ' . $e['model']), $F->W - 190, 9.5, true, 7.5); $p->text($F->m + 10, $F->y + 6 + (9.5 - $bs) / 2, $bt, $bs, true, C_NAVY);
+    $p->text($F->m, $F->y + 7, '로그 없음 · 현장 작성', 8, false, C_GREY_T, 'r', $F->W - 10); $F->y += 28;
+    foreach ($keys as $k) pdf_blank_table($F, BLANK_TABLES[$k][0], BLANK_TABLES[$k][1], BLANK_TABLES[$k][2]);
+    if ($cmds) { $last = ''; $lead = [];
+        foreach ($cmds as $c) { $lead[] = [$c['group'] !== $last ? $c['group'] : ' ', $c['point'], $c['cmd']]; $last = $c['group']; }
+        pdf_blank_table($F, BLANK_TABLES['cmd'][0], array_merge(['구분', '항목', '명령어'], BLANK_TABLES['cmd'][1]), 0, $lead);
+    }
+}
 function build_pdf_sheet($d, $path) {
     $eng = $d['engineer']; $eqs = $d['equipments']; $inc = $d['inc'] ?? ['visual' => true, 'memo' => true];
     $on = function ($k) use ($inc) { return !empty($inc[$k]); };
@@ -464,17 +477,19 @@ function build_pdf_sheet($d, $path) {
         ['col_w' => [1.1, 3.1, 1.1, 2.7], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
     $F->section('점검 대상 장비 (' . count($eqs) . '대)');
     $rows = [['No.', '시스템명', '모델', 'S/N', 'OS 버전', '설치 위치', '로그 수집']];
-    foreach ($eqs as $i => $e) $rows[] = ['#' . ($i + 1), $e['name'], $e['model'] ?: '-', $e['serial'] ?: '-', $e['os'] ?: '', $e['location'] ?: '', $box . ' 완료'];
+    $lc = empty($d['blank']) ? array_values($d['eq_ctx'] ?? []) : []; // 로그 포함: 이 점검표에 쓴 로그의 수집일(로그에서 확인된 날짜만). 로그가 없으면 현장에서 체크
+    foreach (array_values($eqs) as $i => $e) $rows[] = ['#' . ($i + 1), $e['name'], $e['model'] ?: '-', $e['serial'] ?: '-', $e['os'] ?: '', $e['location'] ?: '', !empty($lc[$i]['has_log']) ? (($lc[$i]['log_at'] ?? '') !== '' ? $lc[$i]['log_at'] : '수집일 미확인') : $box . ' 완료'];
     $F->table($rows, ['col_w' => [0.5, 1.6, 1.2, 1.4, 1.0, 1.2, 0.9], 'size' => 7.5, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
     if (!empty($d['blank'])) pdf_sheet_blank($F, $d, $on);
     // 로그 내용 (고른 것만, 로그가 있는 장비만): 장비마다 디스크·Aggregate·볼륨·진단 + 명령어별 결과와 현장 확인 칸
+    $anyLog = (bool)array_filter($d['eq_ctx'] ?? [], function ($e) { return !empty($e['has_log']); });
     foreach (!empty($d['blank']) ? [] : ($d['eq_ctx'] ?? []) as $e) {
-        if (empty($e['has_log'])) continue;
+        if (empty($e['has_log'])) { if ($anyLog) pdf_sheet_nolog($F, $d, $on, $e); continue; } // 로그를 고르지 않은 장비: 같은 표를 빈칸으로 (현장에서 적음)
         $pa = (array)$e['parsed']; $c2 = $ctx; $c2['inc'] = ['disks' => $on('disks') && disk_report_rows($e)['layout'], 'aggr' => $on('aggr') && !empty($pa['aggregates']), 'vol' => $on('vol') && !empty($pa['volumes']), 'findings' => $on('findings')];
         if (!array_filter($c2['inc']) && empty($e['cmd_checks'])) continue;
         $F->need(120); $p->rect($F->m, $F->y, $F->W, 22, C_LIGHT);
         [$bt, $bs] = $p->fit("#{$e['seq']}  {$e['name']}  |  " . trim(($e['vendor'] ?? '') . ' ' . $e['model']), $F->W - 190, 9.5, true, 7.5); $p->text($F->m + 10, $F->y + 6 + (9.5 - $bs) / 2, $bt, $bs, true, C_NAVY);
-        $p->text($F->m, $F->y + 7, '로그 기준' . (($e['log_at'] ?? '') !== '' ? ' · 수집 ' . $e['log_at'] : ''), 8, false, C_GREY_T, 'r', $F->W - 10); $F->y += 28;
+        $p->text($F->m, $F->y + 7, '로그 기준 · 수집 ' . (($e['log_at'] ?? '') !== '' ? $e['log_at'] : '일자 미확인'), 8, false, C_GREY_T, 'r', $F->W - 10); $F->y += 28;
         pdf_eq_data($F, $e, $c2);
         if (!empty($e['cmd_checks'])) {
             $F->section('점검 항목 결과 (로그) · 현장 확인');
