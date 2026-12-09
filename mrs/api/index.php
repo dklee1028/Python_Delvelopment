@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'worklog'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -469,6 +469,7 @@ function eq_log_counts($cid) {
 }
 function eq_out($e) {
     $d = []; foreach (['id', 'customer_id', 'name', 'vendor', 'model', 'serial', 'os_version', 'ha_type', 'disk_info', 'location', 'contract_type', 'memo', 'exclude_vols'] as $k) $d[$k] = in_array($k, ['id', 'customer_id'], true) ? (int)$e[$k] : ($e[$k] ?? '');
+    $d['installed_at'] = (string)($e['installed_at'] ?? ''); $d['installed_age'] = wl_age_text($d['installed_at']); // 설치일 (오래된 장비 판단 기준). 모르면 빈칸
     $d['equip_class'] = eq_class($e['equip_class'] ?? ''); $d['equip_class_label'] = EQ_CLASSES[$d['equip_class']];
     $st0 = !empty($e['site_id']) ? site_get((int)$e['site_id'], (int)$e['customer_id']) : null; $d['site_id'] = $st0 ? $st0['id'] : null; $d['site_name'] = $st0 ? $st0['name'] : ''; // 소속 사이트 (점검 이력 대장)
     $d['maint_off'] = !empty($e['maint_off_at']); $d['maint_off_at'] = $d['maint_off'] ? substr($e['maint_off_at'], 0, 10) : null; $d['maint_off_reason'] = (string)($e['maint_off_reason'] ?? '');
@@ -672,6 +673,7 @@ function eq_class($v) { $v = (string)$v; return isset(EQ_CLASSES[$v]) ? $v : 'ma
 function eq_data($in) {
     $d = ['name' => s($in['name'] ?? '', 100)]; foreach (['vendor' => 50, 'model' => 100, 'serial' => 200, 'os_version' => 100, 'ha_type' => 50, 'disk_info' => 200, 'location' => 200, 'contract_type' => 100, 'memo' => 5000, 'exclude_vols' => 500] as $k => $n) $d[$k] = s($in[$k] ?? '', $n);
     if (array_key_exists('mgmt_host', $in)) $d['mgmt_host'] = s($in['mgmt_host'], 200);
+    if (array_key_exists('installed_at', $in)) { $ia = trim((string)$in['installed_at']); if ($ia !== '' && wl_date($ia) === '') fail('설치일을 YYYY-MM-DD 로 넣어 주세요.'); if ($ia > today()) fail('설치일은 오늘보다 뒤일 수 없습니다.'); $d['installed_at'] = $ia === '' ? null : $ia; }
     if (array_key_exists('equip_class', $in)) $d['equip_class'] = eq_class($in['equip_class']);
     if (array_key_exists('site_id', $in)) $d['site_id'] = (int)$in['site_id'] ?: null; // 소속 사이트 (고객 소속인지는 저장하는 곳에서 확인)
     $d['is_active'] = b($in['is_active'] ?? true) ? 1 : 0; if ($d['name'] === '') fail('시스템명을 입력하세요.'); return $d;
@@ -690,8 +692,8 @@ route('GET', 'equipment/(\d+)/history', function ($id) {
     $AL = ['equipment.create' => '등록', 'equipment.update' => '정보 수정', 'equipment.class' => '구분 변경', 'equipment.dispose' => '파기', 'equipment.restore' => '복원', 'equipment.delete' => '삭제', 'equipment.serial' => 'S/N 변경', 'equipment.maint_off' => '유지보수 중단', 'equipment.maint_on' => '유지보수 재개'];
     $lg = one("SELECT COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur, MIN(collected_at) first_at, MAX(collected_at) last_at FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL", [$id]);
     $c = eq_class($e['equip_class'] ?? '');
-    out(['id' => (int)$e['id'], 'name' => $e['name'], 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c], 'created_at' => substr((string)$e['created_at'], 0, 10), 'updated_at' => substr((string)$e['updated_at'], 0, 10),
-        'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null,
+    out(['id' => (int)$e['id'], 'customer_id' => (int)$e['customer_id'], 'site_id' => $e['site_id'] ? (int)$e['site_id'] : null, 'name' => $e['name'], 'equip_class' => $c, 'equip_class_label' => EQ_CLASSES[$c], 'created_at' => substr((string)$e['created_at'], 0, 10), 'updated_at' => substr((string)$e['updated_at'], 0, 10),
+        'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null, 'installed_at' => (string)($e['installed_at'] ?? ''), 'installed_age' => wl_age_text($e['installed_at'] ?? ''), 'worklog' => wl_for_equipment($id), // 작업 일지 (v31)
         'maint_off' => !empty($e['maint_off_at']), 'maint_off_at' => $e['maint_off_at'] ? substr($e['maint_off_at'], 0, 10) : null, 'maint_off_reason' => (string)($e['maint_off_reason'] ?? ''),
         'logs' => ['total' => (int)$lg['n'], 'cur' => (int)$lg['cur'], 'first' => $lg['first_at'] ? substr($lg['first_at'], 0, 10) : null, 'last' => $lg['last_at'] ? substr($lg['last_at'], 0, 10) : null],
         'reports' => array_map(function ($r) { return ['id' => (int)$r['id'], 'no' => $r['report_no'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'status' => $r['status'], 'date' => $r['inspection_date'] ?: substr((string)$r['updated_at'], 0, 10), 'locked' => report_locked($r), 'eq_count' => (int)$r['eq_count']]; }, $reps), // locked = 최종 확정·발송·서명 (관리자만 삭제)
@@ -1640,7 +1642,7 @@ route('GET', 'dashboard', function () {
         'recent' => report_list("1=1$rsc", [], "ORDER BY r.updated_at DESC, r.id DESC LIMIT 8"),
         'attention' => report_list("r.overall_status='critical'$rsc", [], "ORDER BY r.updated_at DESC LIMIT 8"),
         'scope' => $scope, 'can_team' => is_admin_u($me) || is_leader_u($me),
-        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => ($ap = approval_pending_for($me)) ? report_list('r.id IN (' . implode(',', array_map('intval', array_column(array_slice($ap, 0, 20), 'id'))) . ')', [], 'ORDER BY r.completed_at') : [], 'approvals_total' => count($ap), /* 화면에는 오래된 20건만 */ 'sign_wait' => report_list("r.sign_required=1 AND r.sign_status='wait' AND r.status IN ('completed','sent')" . report_scope_sql($me, $scope, 'r.'), [], 'ORDER BY r.completed_at LIMIT 20'), 'sign_wait_total' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE sign_required=1 AND sign_status='wait' AND status IN ('completed','sent')" . report_scope_sql($me, $scope)), /* 고객 서명 대기 */ 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
+        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => ($ap = approval_pending_for($me)) ? report_list('r.id IN (' . implode(',', array_map('intval', array_column(array_slice($ap, 0, 20), 'id'))) . ')', [], 'ORDER BY r.completed_at') : [], 'approvals_total' => count($ap), /* 화면에는 오래된 20건만 */ 'sign_wait' => report_list("r.sign_required=1 AND r.sign_status='wait' AND r.status IN ('completed','sent')" . report_scope_sql($me, $scope, 'r.'), [], 'ORDER BY r.completed_at LIMIT 20'), 'sign_wait_total' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE sign_required=1 AND sign_status='wait' AND status IN ('completed','sent')" . report_scope_sql($me, $scope)), /* 고객 서명 대기 */ 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope), 'worklog' => wl_dash($me)]);
 });
 route('GET', 'reports', function () {
     $me = need('report.view'); $sql = "1=1" . report_scope_sql($me, g('scope', 'all'), 'r.'); $p = [];
@@ -2296,6 +2298,8 @@ route('GET', 'health', function () use ($https, $base, $sdir) {
     $_SESSION['probe'] = 1;
     out($r);
 });
+
+worklog_routes($in); // 작업 일지 (v31)
 
 /* ---------- 실행 ---------- */
 foreach ($R as [$m, $re, $fn]) {

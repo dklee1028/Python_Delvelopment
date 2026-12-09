@@ -235,5 +235,27 @@ t('점검 건의 대장 바꾸기는 잠금 검사를 거치고, 그 점검 건�
 t('대장은 장비의 소속 사이트로 자동 선택, 섞였거나 없으면 첫 대장, 하나도 없으면 기본 대장을 만듦', [strpos($inc, 'return count($ids) === 1 ? site_get($ids[0]) : site_default($cid, $create);') !== false, strpos($inc, "'name' => '기본'") !== false], [true, true]);
 t('화면: 점검 시작 4단계 대장 칸과 과거 이력 먼저 넣기 물음, 장비 창의 소속 사이트, 점검 건 카드의 대장 고르기', [strpos($js, 'id="wz-site-sel"') !== false, strpos($js, '과거 점검 이력을 먼저 넣을까요?') !== false, strpos($js, '["site_id", sites.length ? "소속 사이트 (점검 이력 대장)"') !== false, strpos($js, 'id="hx-site"') !== false], [true, true, true, true]);
 
+require_once "$api/inc/worklog.php";
+echo "[작업 일지 v31] 분류 여섯 가지, 날짜 확인, 설치일 나이, 달별 표 (사용자 결정 2026-12-09)\n";
+t('분류는 장애지원·작업지원·원격지원·부품교체·메일대응·기타 여섯 가지', array_values(WL_KINDS), ['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '기타']);
+t('모르는 분류는 빈칸', [wl_kind('fault'), wl_kind('전화'), wl_kind('')], ['fault', '', '']);
+t('날짜: YYYY-MM-DD 만', [wl_date('2026-12-09'), wl_date('2026-13-01'), wl_date('2026-02-30'), wl_date('12/09/2026'), wl_date('')], ['2026-12-09', '', '', '', '']);
+t('일시: 화면의 T 형식과 초 없는 값', [wl_datetime('2026-12-09T14:30'), wl_datetime('2026-12-09 14:30:05'), wl_datetime('2026-12-09 24:00'), wl_datetime('어제')], ['2026-12-09 14:30:00', '2026-12-09 14:30:05', '', '']);
+t('설치일 나이: 7년 9개월 미만은 달을 내림', [wl_age_text('2019-03-11', '2026-12-09'), wl_age_text('2019-03-11', '2026-12-11'), wl_age_text('2026-12-01', '2026-12-09'), wl_age_text('2024-12-09', '2026-12-09')], ['7년 8개월', '7년 9개월', '0개월', '2년']);
+t('설치일을 모르거나 오늘보다 뒤면 빈칸 (추정하지 않음)', [wl_age_text('', '2026-12-09'), wl_age_text(null, '2026-12-09'), wl_age_text('2027-01-01', '2026-12-09')], ['', '', '']);
+t('기간의 달 목록', wl_months('2026-11-15', '2027-02-01'), ['2026-11', '2026-12', '2027-01', '2027-02']);
+$mt = wl_month_table([['mo' => '2026-11', 'kind' => 'fault', 'n' => 2], ['mo' => '2026-11', 'kind' => 'mail', 'n' => 1], ['mo' => '2027-01', 'kind' => 'etc', 'n' => 4], ['mo' => '2025-01', 'kind' => 'work', 'n' => 9], ['mo' => '2026-12', 'kind' => 'zzz', 'n' => 9]], '2026-11-01', '2027-01-31');
+t('달별 표: 기록 없는 달도 0 으로 나오고, 기간 밖과 모르는 분류는 세지 않음', array_map(function ($m) { return [$m['month'], $m['fault'], $m['mail'], $m['etc'], $m['total']]; }, $mt), [['2026-11', 2, 1, 0, 3], ['2026-12', 0, 0, 0, 0], ['2027-01', 0, 0, 4, 4]]);
+[$w, $pp] = wl_where(['from' => '2026-01-01', 'to' => '잘못', 'customer_id' => '3', 'kind' => 'part', 'q' => '디스크', 'user_id' => '0']);
+t('조회 조건: 틀린 값은 빼고, 값은 모두 자리표로 넘김', [$w, $pp], [' WHERE w.work_at>=? AND w.customer_id=? AND w.kind=? AND (w.body LIKE ? OR c.name LIKE ? OR e.name LIKE ?)', ['2026-01-01 00:00:00', 3, 'part', '%디스크%', '%디스크%', '%디스크%']]);
+$wsrc = file_get_contents("$api/inc/worklog.php"); $lib = file_get_contents("$api/lib.php"); $js = file_get_contents(dirname($api) . '/assets/app.js');
+t('쓰기·수정·삭제는 작업 일지 권한, 조회·통계는 고객 조회 권한', [substr_count($wsrc, "need('worklog.write')"), strpos($wsrc, "route('GET', 'worklog', function () {\n        need('customer.view')") !== false], [3, true]);
+t('엔지니어·팀장·관리자는 작업 일지 권한이 있고 조회자는 없음', [in_array('worklog.write', role_defaults()['engineer'], true), in_array('worklog.write', role_defaults()['manager'], true), in_array('worklog.write', role_defaults()['admin'], true), in_array('worklog.write', role_defaults()['viewer'], true)], [true, true, true, false]);
+t('지우거나 고치면 감사 기록에 예전 내용이 남음', [strpos($wsrc, "audit('worklog.delete'") !== false, strpos($wsrc, "예전 내용: ") !== false], [true, true]);
+t('작업 일지는 보고서 표를 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $wsrc), false);
+t('스키마 v31: 작업 일지 표와 장비 설치일, 새로 설치할 때도 빠진 열을 채움', [SCHEMA_V >= 31, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_worklog') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false, substr_count($lib, '$addCols();')], [true, true, true, 2]);
+t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '["작업 일지", I.tool, ["wlnew", "worklog", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
+
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

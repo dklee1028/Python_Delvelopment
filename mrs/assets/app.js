@@ -174,6 +174,9 @@ const I = {
 // ───────────────────────── 라우팅 ─────────────────────────
 const ROUTES = [
   ["dashboard", "대시보드", I.dash, "report.view"],
+  ["wlnew", "기록 추가", I.plus, "worklog.write"],
+  ["worklog", "기록 조회", I.doc, "customer.view"],
+  ["wlstats", "통계", I.dash, "customer.view"],
   ["new", "점검 시작", I.plus, "report.create"],
   ["reports", "점검 건 · 보고서", I.doc, "report.view"],
   ["customers", "고객 · 전산담당자", I.users, "customer.view"],
@@ -187,6 +190,7 @@ const ROUTES = [
 // 왼쪽 메뉴: 묶음 제목 + 가는 선으로 이어진 하위 메뉴 (트리 모양)
 const NAV_GROUPS = [
   [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
+  ["작업 일지", I.tool, ["wlnew", "worklog", "wlstats"]], // v31: 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록
   ["점검 · 보고서", I.doc, ["new", "reports"]],
   ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
   ["관리", I.gear, ["fwrules", "users", "settings"]],
@@ -260,6 +264,182 @@ function render() {
   }
 }
 
+// ───────────────────────── 작업 일지 (v31) ─────────────────────────
+// 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록. 내부용 (고객 보고서에는 들어가지 않음)
+const WL_KIND = { fault: "장애지원", work: "작업지원", remote: "원격지원", part: "부품교체", mail: "메일대응", etc: "기타" };
+const wlChip = (k) => `<span class="chip wlk wlk-${esc(k)}">${esc(WL_KIND[k] || k)}</span>`;
+const wlLocal = (d = new Date()) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); }; // 이 기기의 지금 시각 YYYY-MM-DDTHH:mm
+const wlQs = (o) => Object.entries(o).filter(([, v]) => v !== "" && v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+const wlPlace = (r) => esc(r.customer_name) + (r.site_name ? " · " + esc(r.site_name) : "") + (r.customer_ended ? ' <span class="chip gray">계약 종료</span>' : "");
+// 장비 화면 등 다른 화면의 버튼: [이 장비에 기록] [이 장비 기록 모두 보기]
+addEventListener("click", (e) => {
+  const n = e.target.closest("[data-wlnew]"), a = e.target.closest("[data-wlall]");
+  if (n) { e.preventDefault(); const [c, s, q] = n.dataset.wlnew.split(":"); S.wlPre = { customer_id: +c || "", site_id: +s || "", equipment_id: +q || "" }; location.hash = "#/wlnew"; }
+  else if (a) { e.preventDefault(); const [c, q] = a.dataset.wlall.split(":"); S.wlF = { customer_id: +c || "", equipment_id: +q || "", equipment_name: a.dataset.name || "" }; location.hash = "#/worklog"; }
+});
+
+// 기록 추가 · 수정: 고객(최근 간 곳) → 사이트 → 장비 → 분류 → 내용. 일시와 작성자는 자동
+async function pageWlNew(v, id) {
+  const O = await api("worklog/options");
+  if (!O.can_write) { v.innerHTML = '<div class="missing">작업 일지를 쓸 권한이 없습니다. 조회와 통계는 볼 수 있습니다.</div>'; return; }
+  const cur = id ? await api("worklog/" + id) : null;
+  const pre = S.wlPre || {}; S.wlPre = null;
+  const F = { customer_id: cur ? cur.customer_id : pre.customer_id || "", site_id: cur ? cur.site_id || "" : pre.site_id || "", equipment_id: cur ? cur.equipment_id || "" : pre.equipment_id || "",
+    kind: cur ? cur.kind : "", body: cur ? cur.body : "", work_at: cur ? cur.work_at.replace(" ", "T") : wlLocal() };
+  let P = { sites: [], equipment: [] };
+  const loadP = async () => { P = F.customer_id ? await api("worklog/options/" + F.customer_id) : { sites: [], equipment: [] }; };
+  await loadP();
+  if (cur) $("#page-title").textContent = "기록 수정";
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+  const keep = () => { const b = $("#wl-body", v), t = $("#wl-at", v); if (b) F.body = b.value; if (t) F.work_at = t.value; };
+  const draw = () => {
+    const eqs = P.equipment.filter((e) => !F.site_id || !e.site_id || e.site_id === +F.site_id);
+    const cname = (O.customers.find((c) => c.id === +F.customer_id) || {}).name || "";
+    v.innerHTML = `<div class="card wl-form">
+      <div class="wl-f"><label class="f" for="wl-c">고객 <span class="req">*</span></label>
+        ${O.recent.length ? `<div class="small muted" style="margin-bottom:4px">최근 적은 곳</div><div class="wl-picks">${O.recent.map((r, i) => `<button type="button" class="wl-pick ${r.customer_id === +F.customer_id && (r.site_id || "") === (F.site_id || "") ? "on" : ""}" data-rec="${i}">${esc(r.customer_name)}${r.site_name ? " · " + esc(r.site_name) : ""}</button>`).join("")}</div>` : ""}
+        <select id="wl-c"><option value="">고객 고르기</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+      ${F.customer_id && P.sites.length > 1 ? `<div class="wl-f"><span class="f">사이트</span><div class="wl-picks"><button type="button" class="wl-pick ${!F.site_id ? "on" : ""}" data-site="">정하지 않음</button>${P.sites.map((s) => `<button type="button" class="wl-pick ${s.id === +F.site_id ? "on" : ""}" data-site="${s.id}">${esc(s.name)}</button>`).join("")}</div></div>` : ""}
+      ${F.customer_id ? `<div class="wl-f"><span class="f">장비 <span class="small muted" style="font-weight:400">고르지 않아도 됩니다</span></span><div class="wl-picks"><button type="button" class="wl-pick ${!F.equipment_id ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" class="wl-pick ${e.id === +F.equipment_id ? "on" : ""}" data-eq="${e.id}">${esc(e.name)}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>
+        ${!P.equipment.length ? `<div class="small muted" style="margin-top:4px">${esc(cname)}에 등록된 장비가 없습니다. 장비 없이 적을 수 있습니다.</div>` : ""}</div>` : ""}
+      <div class="wl-f"><span class="f">분류 <span class="req">*</span></span><div class="wl-kinds">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div></div>
+      <div class="wl-f"><label class="f" for="wl-body">내용 <span class="req">*</span></label>
+        <textarea id="wl-body" rows="4" placeholder="한 줄이면 됩니다. 예: 디스크 0a.00.5 장애 알림, 스페어로 재구성 중">${esc(F.body)}</textarea>
+        ${SR ? `<button type="button" class="btn sm" id="wl-mic" style="margin-top:6px">${I.info} 말로 입력</button> <span class="small muted" id="wl-mic-s"></span>` : ""}</div>
+      <div class="wl-f"><label class="f" for="wl-at">일시</label><input type="datetime-local" id="wl-at" value="${esc(F.work_at)}" max="${wlLocal(new Date(Date.now() + 600000))}">
+        <div class="small muted" style="margin-top:4px">지금 시각이 들어가 있습니다. 지난 일을 적을 때만 바꾸세요. 작성자는 ${esc(S.me.full_name || S.me.username)}(으)로 남습니다.</div></div>
+      <div class="wl-bar"><a class="btn" href="#/worklog">취소</a>${cur ? "" : '<button class="btn" id="wl-more">저장하고 하나 더</button>'}<button class="btn primary" id="wl-save">${cur ? "고친 내용 저장" : "저장"}</button></div>
+    </div>`;
+    $("#wl-c", v).onchange = async (e) => { keep(); F.customer_id = +e.target.value || ""; F.site_id = ""; F.equipment_id = ""; await loadP(); if (P.sites.length === 1) F.site_id = P.sites[0].id; draw(); };
+    $$("[data-rec]", v).forEach((b) => b.onclick = async () => { keep(); const r = O.recent[+b.dataset.rec]; F.customer_id = r.customer_id; F.site_id = r.site_id || ""; F.equipment_id = ""; await loadP(); draw(); });
+    $$("[data-site]", v).forEach((b) => b.onclick = () => { keep(); F.site_id = +b.dataset.site || ""; const e = P.equipment.find((x) => x.id === +F.equipment_id); if (e && F.site_id && e.site_id && e.site_id !== F.site_id) F.equipment_id = ""; draw(); });
+    $$("[data-eq]", v).forEach((b) => b.onclick = () => { keep(); F.equipment_id = +b.dataset.eq || ""; const e = P.equipment.find((x) => x.id === F.equipment_id); if (e && e.site_id) F.site_id = e.site_id; draw(); });
+    $$("[data-kind]", v).forEach((b) => b.onclick = () => { keep(); F.kind = b.dataset.kind; draw(); $("#wl-body", v).focus(); });
+    const save = (more) => (e) => busy(e.target, async () => {
+      keep();
+      if (!F.customer_id) throw new Error("고객을 골라 주세요."); if (!F.kind) throw new Error("분류를 골라 주세요."); if (!F.body.trim()) throw new Error("내용을 적어 주세요.");
+      const body = { customer_id: F.customer_id, site_id: F.site_id || null, equipment_id: F.equipment_id || null, kind: F.kind, body: F.body, work_at: F.work_at };
+      await api(cur ? "worklog/" + cur.id : "worklog", { method: cur ? "PUT" : "POST", body });
+      toast(cur ? "고친 내용을 저장했습니다." : "기록했습니다.", "ok");
+      if (more) { F.body = ""; F.kind = ""; F.work_at = wlLocal(); draw(); scrollTo(0, 0); } else location.hash = "#/worklog";
+    });
+    $("#wl-save", v).onclick = save(false); if ($("#wl-more", v)) $("#wl-more", v).onclick = save(true);
+    const mic = $("#wl-mic", v);
+    if (mic) mic.onclick = () => {
+      if (rec) { rec.stop(); return; }
+      rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = false; rec.continuous = true;
+      const st = $("#wl-mic-s", v); st.textContent = "듣는 중입니다. 다시 누르면 멈춥니다.";
+      rec.onresult = (ev) => { const ta = $("#wl-body", v); for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + ev.results[i][0].transcript.trim(); };
+      rec.onerror = (ev) => { st.textContent = ev.error === "not-allowed" ? "마이크 사용이 막혀 있습니다. 자판의 마이크로 받아쓰기를 쓸 수 있습니다." : "말을 알아듣지 못했습니다."; };
+      rec.onend = () => { rec = null; if (st.textContent.startsWith("듣는")) st.textContent = ""; };
+      try { rec.start(); } catch (_) { rec = null; }
+    };
+  };
+  draw();
+}
+
+// 기록 조회: 기간·고객·분류·작성자·찾는 말로 거르고, 고치고 지우고, 엑셀로 내려받기
+async function pageWorklog(v) {
+  const O = await api("worklog/options");
+  const F = S.wlF = Object.assign({ from: "", to: "", customer_id: "", equipment_id: "", equipment_name: "", kind: "", user_id: "", q: "", page: 1 }, S.wlF || {});
+  const qs = (page) => wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, equipment_id: F.equipment_id, kind: F.kind, user_id: F.user_id, q: F.q, page });
+  const load = async () => {
+    const D = await api("worklog?" + qs(F.page));
+    const any = F.from || F.to || F.customer_id || F.equipment_id || F.kind || F.user_id || F.q;
+    v.innerHTML = `<div class="card wl-filter">
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div><label class="f" for="wf-from">기간</label><div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="wf-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="wf-to" value="${esc(F.to)}" aria-label="끝일"></div></div>
+        <div><label class="f" for="wf-c">고객</label><select id="wf-c"><option value="">전체</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+        <div><label class="f" for="wf-k">분류</label><select id="wf-k"><option value="">전체</option>${Object.entries(WL_KIND).map(([k, l]) => `<option value="${k}" ${F.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label class="f" for="wf-u">작성자</label><select id="wf-u"><option value="">전체</option>${O.users.map((u) => `<option value="${u.id}" ${u.id === +F.user_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
+        <div class="grow" style="min-width:160px"><label class="f" for="wf-q">찾는 말</label><input type="search" id="wf-q" value="${esc(F.q)}" placeholder="내용, 고객, 장비 이름"></div>
+        <button class="btn primary" id="wf-go">${I.search} 찾기</button>${any ? '<button class="btn" id="wf-clr">조건 지우기</button>' : ""}
+      </div>
+      ${F.equipment_id ? `<div class="hint-box" style="margin-top:8px">장비 <b>${esc(F.equipment_name || "#" + F.equipment_id)}</b>의 기록만 보고 있습니다. <button class="btn sm" id="wf-eqx">장비 조건 풀기</button></div>` : ""}
+    </div>
+    <div class="card">
+      <div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">기록 <span class="muted" style="font-weight:400">${D.total.toLocaleString()}건</span></h3>
+        <span class="wl-cnt">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-cntb ${F.kind === k ? "on" : ""}" data-fk="${k}">${wlChip(k)} <b>${D.by_kind[k] || 0}</b></button>`).join("")}</span>
+        <span class="right"></span>${D.total ? `<a class="btn sm" href="${apiUrl("worklog/export?" + qs(""))}" download>${I.down} 엑셀</a>` : ""}${O.can_write ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
+      ${D.rows.length ? `<table class="t mlist wl-t" style="margin-top:10px"><thead><tr><th>일시</th><th>분류</th><th>고객 · 사이트</th><th>장비</th><th>내용</th><th>작성자</th>${O.can_write ? "<th></th>" : ""}</tr></thead><tbody>
+        ${D.rows.map((r) => `<tr><td data-l="일시" class="nowrap">${dt(r.work_at)}</td><td data-l="분류">${wlChip(r.kind)}</td><td data-l="고객">${wlPlace(r)}</td><td data-l="장비" class="${r.equipment_name ? "" : "wl-none"}">${r.equipment_name ? esc(r.equipment_name) : '<span class="muted">-</span>'}</td>
+          <td data-l="내용" class="wl-body">${esc(r.body)}${r.edited ? ` <span class="small muted">(고침 ${dt(r.updated_at)})</span>` : ""}</td><td data-l="작성자" class="nowrap">${esc(r.created_name)}</td><td class="wl-brk" aria-hidden="true"></td>
+          ${O.can_write ? `<td class="nowrap wl-act"><a class="btn sm" href="#/wlnew/${r.id}">수정</a> <button class="btn sm danger" data-del="${r.id}">삭제</button></td>` : ""}</tr>`).join("")}</tbody></table>
+        ${D.pages > 1 ? `<div class="row" style="justify-content:center;gap:8px;margin-top:12px"><button class="btn sm" id="wf-prev" ${D.page <= 1 ? "disabled" : ""}>이전</button><span class="small muted">${D.page} / ${D.pages}</span><button class="btn sm" id="wf-next" ${D.page >= D.pages ? "disabled" : ""}>다음</button></div>` : ""}`
+        : `<div class="empty"><div class="big">${I.folder}</div>${any ? "조건에 맞는 기록이 없습니다." : "아직 기록이 없습니다."}${O.can_write && !any ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/wlnew">${I.plus} 첫 기록 남기기</a></div>` : ""}</div>`}
+    </div>`;
+    const read = () => { F.from = $("#wf-from", v).value; F.to = $("#wf-to", v).value; F.customer_id = +$("#wf-c", v).value || ""; F.kind = $("#wf-k", v).value; F.user_id = +$("#wf-u", v).value || ""; F.q = $("#wf-q", v).value.trim(); F.page = 1; };
+    const go = async () => { read(); try { await load(); } catch (e) { toast(e.message, "err"); } };
+    $("#wf-go", v).onclick = go; ["#wf-c", "#wf-k", "#wf-u", "#wf-from", "#wf-to"].forEach((s) => $(s, v).onchange = go);
+    $("#wf-q", v).onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go(); } };
+    if ($("#wf-clr", v)) $("#wf-clr", v).onclick = () => { S.wlF = null; pageWorklog(v); };
+    if ($("#wf-eqx", v)) $("#wf-eqx", v).onclick = () => { F.equipment_id = ""; F.equipment_name = ""; go(); };
+    $$("[data-fk]", v).forEach((b) => b.onclick = () => { read(); F.kind = F.kind === b.dataset.fk ? "" : b.dataset.fk; load(); });
+    if ($("#wf-prev", v)) $("#wf-prev", v).onclick = () => { F.page--; load(); }; if ($("#wf-next", v)) $("#wf-next", v).onclick = () => { F.page++; load(); };
+    $$("[data-del]", v).forEach((b) => b.onclick = async () => {
+      const r = D.rows.find((x) => x.id === +b.dataset.del);
+      if (!await confirmBox(`이 기록을 지울까요?\n\n${r.work_at} · ${WL_KIND[r.kind]} · ${r.customer_name}\n${r.body.slice(0, 120)}\n\n지운 내용은 감사 기록에 남습니다.`, "지우기")) return;
+      try { await api("worklog/" + r.id, { method: "DELETE" }); toast("지웠습니다.", "ok"); await load(); } catch (e) { toast(e.message, "err"); }
+    });
+  };
+  await load();
+}
+
+// 통계: 기간 안의 분류별 건수, 달별 추이, 고객별·장비별·작성자별
+async function pageWlStats(v) {
+  const O = await api("worklog/options");
+  const now = new Date(), y = now.getFullYear(), ymd = (d) => wlLocal(d).slice(0, 10);
+  const PRE = { year: ["올해", `${y}-01-01`, ymd(now)], m12: ["최근 12개월", ymd(new Date(y, now.getMonth() - 11, 1)), ymd(now)], last: ["작년", `${y - 1}-01-01`, `${y - 1}-12-31`], month: ["이번 달", ymd(new Date(y, now.getMonth(), 1)), ymd(now)] };
+  const F = S.wlSF = Object.assign({ pre: "year", from: PRE.year[1], to: PRE.year[2], customer_id: "" }, S.wlSF || {});
+  const toList = (extra) => { S.wlF = Object.assign({ from: F.from, to: F.to, customer_id: F.customer_id }, extra); location.hash = "#/worklog"; };
+  const load = async () => {
+    const D = await api("worklog/stats?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }));
+    const K = Object.keys(WL_KIND), mx = Math.max(1, ...D.months.map((m) => m.total));
+    const kcells = (r) => K.map((k) => `<td data-l="${WL_KIND[k]}" class="num">${r[k] || '<span class="muted">0</span>'}</td>`).join("");
+    const khead = K.map((k) => `<th class="num">${WL_KIND[k]}</th>`).join("");
+    v.innerHTML = `<div class="card wl-filter"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div><span class="f">기간</span><div class="tabs" style="margin:0;border:0" id="ws-pre">${Object.entries(PRE).map(([k, p]) => `<button data-pre="${k}" class="${F.pre === k ? "on" : ""}">${p[0]}</button>`).join("")}</div></div>
+        <div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="ws-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="ws-to" value="${esc(F.to)}" aria-label="끝일"></div>
+        <div><label class="f" for="ws-c">고객</label><select id="ws-c"><option value="">전체</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+        <span class="right"></span><a class="btn sm" href="${apiUrl("worklog/export?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }))}" download>${I.down} 기록 엑셀</a></div>
+      <div class="small muted" style="margin-top:6px">${esc(D.from)} ~ ${esc(D.to)} · 내부용입니다. 기록된 것만 셉니다. 숫자를 누르면 그 기록을 조회합니다.</div></div>
+    <div class="wl-kpis">
+      <button type="button" class="card kpi click" data-kk=""><div class="l">전체 기록</div><div class="v">${D.total.toLocaleString()}</div></button>
+      ${K.map((k) => `<button type="button" class="card kpi click" data-kk="${k}"><div class="l">${wlChip(k)}</div><div class="v">${(D.by_kind[k] || 0).toLocaleString()}</div></button>`).join("")}</div>
+    <div class="card"><h3>달별 기록 수</h3>
+      <div class="legend" style="margin-bottom:8px">${K.map((k) => `<span><i class="wlb-${k}"></i>${WL_KIND[k]}</span>`).join("")}</div>
+      <div style="overflow:auto"><table class="t wl-mt"><thead><tr><th>달</th><th style="min-width:160px">추이</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.months.map((m) => `<tr><td class="nowrap">${esc(m.month)}</td><td><div class="wl-stack" style="width:${Math.round(m.total / mx * 100)}%" role="img" aria-label="${esc(m.month)} ${m.total}건">${K.map((k) => m[k] ? `<span class="wlb-${k}" style="flex:${m[k]}" title="${WL_KIND[k]} ${m[k]}"></span>` : "").join("")}</div></td>${K.map((k) => `<td class="num">${m[k] || '<span class="muted">0</span>'}</td>`).join("")}<td class="num"><b>${m.total}</b></td></tr>`).join("")}
+        </tbody></table></div></div>
+    <div class="grid g2" style="margin-top:var(--sp-4)">
+      <div class="card"><h3>고객별</h3>${D.customers.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>고객</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.customers.map((r) => `<tr><td><a href="#" data-sc="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
+      <div class="card"><h3>작성자별</h3>${D.users.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>작성자</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.users.map((r) => `<tr><td><a href="#" data-su="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
+    </div>
+    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 <span class="small muted" style="font-weight:400">장애지원이 많은 순 · 설치일은 장비 등록 값</span></h3>${D.equipment.length ? `<div style="overflow:auto"><table class="t"><thead><tr><th>장비</th><th>고객</th><th>설치일</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.equipment.map((r) => `<tr><td><a href="#" data-se="${r.id}" data-name="${esc(r.name)}">${esc(r.name)}</a>${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}</td><td>${esc(r.customer_name)}</td><td class="nowrap">${r.installed_at ? `${esc(r.installed_at)} <span class="small muted">(${esc(r.age)})</span>` : '<span class="muted">-</span>'}</td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">장비를 고른 기록이 없습니다.</div>'}</div>`;
+    const re = async () => { try { await load(); } catch (e) { toast(e.message, "err"); } };
+    $$("[data-pre]", v).forEach((b) => b.onclick = () => { F.pre = b.dataset.pre; F.from = PRE[F.pre][1]; F.to = PRE[F.pre][2]; re(); });
+    $("#ws-from", v).onchange = (e) => { F.from = e.target.value; F.pre = ""; re(); }; $("#ws-to", v).onchange = (e) => { F.to = e.target.value; F.pre = ""; re(); };
+    $("#ws-c", v).onchange = (e) => { F.customer_id = +e.target.value || ""; re(); };
+    $$("[data-kk]", v).forEach((b) => b.onclick = () => toList({ kind: b.dataset.kk }));
+    $$("[data-sc]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ customer_id: +a.dataset.sc }); });
+    $$("[data-su]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ user_id: +a.dataset.su }); });
+    $$("[data-se]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ equipment_id: +a.dataset.se, equipment_name: a.dataset.name }); });
+    animate(v);
+  };
+  await load();
+}
+// 장비 이력 화면에 넣는 작업 일지 묶음 (최근 8줄)
+function wlEquipHtml(h) {
+  const w = h.worklog; if (!w) return "";
+  const bk = w.by_kind || {};
+  return `<div class="eq-hist-one"><div><div class="eq-hist-h">작업 일지 <span class="small muted" style="font-weight:400">${w.total}건${w.total ? " · " + Object.keys(WL_KIND).filter((k) => bk[k]).map((k) => `${WL_KIND[k]} ${bk[k]}`).join(", ") : ""}</span>
+    ${can("worklog.write") ? ` <button class="btn sm" data-wlnew="${h.customer_id}:${h.site_id || ""}:${h.id}">${I.plus} 이 장비에 기록</button>` : ""}${w.total ? ` <button class="btn sm" data-wlall="${h.customer_id}:${h.id}" data-name="${esc(h.name)}">모두 보기</button>` : ""}</div>
+    ${w.rows.length ? `<ul class="eq-hist-ev">${w.rows.slice(0, 8).map((r) => `<li><span class="muted nowrap">${dt(r.work_at)}</span> ${wlChip(r.kind)} ${esc(r.body)} <span class="small muted">· ${esc(r.created_name)}</span></li>`).join("")}</ul>` : '<div class="small muted">아직 기록이 없습니다.</div>'}</div></div>`;
+}
+
 async function route() {
   if (!S.me) return;
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
@@ -270,7 +450,7 @@ async function route() {
   view.innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:70%"></div>';
   view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules };
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats };
   const title = { report: "점검 건 · 보고서 상세" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); animate(view); a11yHeadings(view); } catch (e) { view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
@@ -343,7 +523,9 @@ async function pageDashboard(v) {
   v.innerHTML = `
   <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
     <div class="tabs right" style="margin:0;border:0" id="dsc">${[["all", "전체"], ...(d.can_team ? [["team", "우리 부서"]] : []), ["mine", "내 담당"]].map(([k, l]) => `<button data-ds="${k}" class="${S.dashScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    ${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 점검 시작</a>' : ""}</div>
+    ${can("worklog.write") ? `<a class="btn primary sm wl-dashbtn" href="#/wlnew">${I.plus} 기록</a>` : ""}${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 점검 시작</a>' : ""}</div>
+  ${d.worklog && d.worklog.today_mine_n ? `<div class="card wl-today"><div class="row" style="gap:8px"><h3 style="margin:0">오늘 내 기록 <span class="muted" style="font-weight:400">${d.worklog.today_mine_n}건</span></h3><span class="small muted">이번 달 전체 ${d.worklog.month_n}건</span><a class="btn sm right" href="#/worklog">기록 조회</a></div>
+    <ul class="eq-hist-ev" style="margin-top:8px">${d.worklog.today_mine.map((r) => `<li><span class="muted nowrap">${esc(r.work_at.slice(11))}</span> ${wlChip(r.kind)} <b>${esc(r.customer_name)}</b>${r.equipment_name ? " · " + esc(r.equipment_name) : ""} ${esc(r.body)}</li>`).join("")}</ul></div>` : ""}
   ${d.unassigned ? `<a class="hint-box dash-warn" href="#/customers" data-unas>${I.warn}<span>정 담당이 정해지지 않은 고객이 <b>${d.unassigned}곳</b> 있습니다. 점검이 빠지지 않도록 담당을 정해 주세요. <u>고객 보기</u></span></a>` : ""}
   <div class="grid g5 dash-kpi" style="margin-top:10px">
     ${[["위험 · 요주의 장비", risky.length, "risk"], ["고객", d.customers, "customers"], ["관리 장비", d.equipment, "eq"], ["보관 로그 · 최근 3개월", d.logs, "logs"], ["보고서 · 3개월+진행 중", d.reports, "reports"]].map(([l, n, k]) =>
@@ -2317,7 +2499,7 @@ function maintToggle(e, done) {
 const eqClassChip = (e) => { const c = e.equip_class || "maint", x = EQ_CLASS.find((y) => y[0] === c) || EQ_CLASS[0]; return `<span class="chip eqc-${x[0]}" title="장비 구분: ${esc(x[1])}">${esc(x[1].replace(" 대상장비", ""))}</span>`; };
 const equipmentForm = async (cid, e, done) => { const sites = await api(`customers/${cid}/sites`).catch(() => []); // 소속 사이트 = 점검 이력 대장. 사이트는 고객 화면의 [사이트 · 점검 이력]에서 만듭니다
   return formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", "장비 구분", { radio: EQ_CLASS }, false, 2],
-  ["site_id", sites.length ? "소속 사이트 (점검 이력 대장)" : "소속 사이트 (고객 화면의 [사이트 · 점검 이력]에서 사이트를 먼저 만듭니다)", [["", "정하지 않음"], ...sites.map((x) => [x.id, x.name])]], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표 구분, * 가능 · 예: svm01, svm02:vol_tmp* · SVM 루트·vol0 는 자동 제외)", "text", false, true], ["memo", "메모", "textarea", false, true],
+  ["site_id", sites.length ? "소속 사이트 (점검 이력 대장)" : "소속 사이트 (고객 화면의 [사이트 · 점검 이력]에서 사이트를 먼저 만듭니다)", [["", "정하지 않음"], ...sites.map((x) => [x.id, x.name])]], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["installed_at", "설치일 (오래된 장비 판단 기준 · 모르면 비워 둠)", "date"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표 구분, * 가능 · 예: svm01, svm02:vol_tmp* · SVM 루트·vol0 는 자동 제외)", "text", false, true], ["memo", "메모", "textarea", false, true],
   // 수정할 때만: 기한 만료·중도 해지로 유지보수 대상이 아니게 되면 체크 + 사유 → 비활성 (새 점검 건 불가)
   ...(e ? [["maint_off", "유지보수 중단 (기한 만료·중도 해지 등 — 새 점검 건에 넣을 수 없음)", "check", false, 2], ["maint_off_reason", "중단 사유 (체크하면 필수)"]] : [])], e ? { ...e, site_id: e.site_id || "" } : { vendor: "NetApp", equip_class: "maint", site_id: sites.length === 1 ? sites[0].id : "" },
   async (d) => {
@@ -2604,10 +2786,11 @@ function eqHistoryHtml(h) {
   if (!h) return "";
   const lg = h.logs || {};
   return `<div class="eq-hist">
-    <div class="eq-hist-top">${eqClassChip(h)}${maintOffChip(h)}<span class="small">등록 <b>${esc(h.created_at || "-")}</b></span>${h.disposed_at ? `<span class="chip gray">파기 ${esc(h.disposed_at)}</span>` : ""}
+    <div class="eq-hist-top">${eqClassChip(h)}${maintOffChip(h)}<span class="small">설치 <b>${h.installed_at ? esc(h.installed_at) : "-"}</b>${h.installed_age ? ` <span class="muted">(${esc(h.installed_age)})</span>` : ""}</span><span class="small">등록 <b>${esc(h.created_at || "-")}</b></span>${h.disposed_at ? `<span class="chip gray">파기 ${esc(h.disposed_at)}</span>` : ""}
       <span class="small">로그 <b>${lg.total || 0}</b>건 <span class="muted">(이번 점검 ${lg.cur || 0}${lg.first ? ` · ${esc(lg.first)} ~ ${esc(lg.last)}` : ""})</span></span>
       <span class="small">보고서 <b>${h.reports.length}</b>건${h.reports.length ? ` · 마지막 ${esc(h.reports[0].date || "-")}` : ""}</span>${h.reports.length && can("report.view") ? `<button class="btn sm" data-eqrep="${h.id}">이 장비 보고서 보기</button>` : ""}</div>
     ${h.maint_off ? `<div class="eq-excl-note" style="margin-top:8px">⛔ 유지보수 중단 ${esc(h.maint_off_at || "")} · 사유: ${esc(h.maint_off_reason || "-")} — 새 점검 건에 넣을 수 없습니다.</div>` : ""}
+    ${wlEquipHtml(h)}
     <div class="eq-hist-one">
       <div><div class="eq-hist-h">등록 · 변경 기록</div>${h.events.length ? `<ul class="eq-hist-ev">${h.events.slice(0, 10).map((e) => `<li><span class="muted nowrap">${esc(e.at)}</span> <b>${esc(e.action)}</b>${e.detail ? ` <span class="muted">${esc(e.detail)}</span>` : ""} <span class="small muted">· ${esc(e.user)}</span></li>`).join("")}</ul>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
     </div></div>`;

@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '30';
+const SCHEMA_V = '31';
 
 function cfg() {
     static $c = false;
@@ -147,6 +147,13 @@ function schema_sql($driver) {
         report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 사이트 = 점검 이력 대장 (v30): 고객마다 보통 1개, 지역별로 나뉘면 2개 이상. 장비(mrs_equipment.site_id)·점검 이력 줄(mrs_inspect_history.site_id)·점검 건(mrs_report.site_id)이 사이트에 속함
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_site (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    // 작업 일지 (v31): 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록 한 줄. kind = fault/work/remote/part/mail/etc, work_at = 일이 있었던 일시
+    //   incident_id·case_id = 장애 건·벤더 케이스에 덧붙인 줄일 때 그 번호 (2·3단계에서 씀)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_worklog (id $pk, customer_id INT NOT NULL, site_id INT, equipment_id INT, kind VARCHAR(10) NOT NULL DEFAULT 'etc', body TEXT, work_at VARCHAR(19) NOT NULL DEFAULT '',
+        incident_id INT, case_id INT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX idx_worklog_cust ON mrs_worklog (customer_id, work_at)";
+    $t[] = "CREATE INDEX idx_worklog_eq ON mrs_worklog (equipment_id, work_at)";
+    $t[] = "CREATE INDEX idx_worklog_at ON mrs_worklog (work_at)";
     // 현장 점검표 빈 양식 구성 저장 (v26): customer_id 가 비면 공용(모든 고객). spec = 고른 항목(순서)·표별 칸 이름·빈 줄 수·추가 표 JSON
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id $pk, customer_id INT, name VARCHAR(100) NOT NULL, spec $T, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
     // 제출 회사 (v27): 점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 낼 때 쓰는 회사 목록. logo = data 아래 상대 경로
@@ -211,15 +218,20 @@ function install_schema($pdo, $driver) {
         'std_form_id' => 'INT', 'std_form_name' => 'VARCHAR(100)']; // std_form_* = 이 점검 건에 고른 고객 표준 양식 (mrs_sheet_preset). 고른 때의 구성은 include_sel 에 복사해 둠
     // v29 → v30: 사이트별 점검 이력 대장 (mrs_site 테이블, 장비·이력 줄·점검 건의 site_id). 이미 있던 고객별 이력은 그 고객의 '기본' 대장으로 옮김
     $add['mrs_equipment']['site_id'] = 'INT'; $add['mrs_report']['site_id'] = 'INT'; $add['mrs_inspect_history'] = ['site_id' => 'INT'];
+    // v30 → v31: 작업 일지 (mrs_worklog 테이블), 장비 설치일 (mrs_equipment.installed_at = YYYY-MM-DD, 오래된 장비 판단 기준)
+    $add['mrs_equipment']['installed_at'] = 'VARCHAR(10)';
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
-    foreach ($add as $tb => $cols) {
-        if (!has_table($tb)) continue;
-        $have = table_columns($tb);
-        foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
-    }
+    $addCols = function () use ($add, $pdo) {
+        foreach ($add as $tb => $cols) {
+            if (!has_table($tb)) continue;
+            $have = table_columns($tb);
+            foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
+        }
+    };
+    $addCols();
     if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
@@ -235,6 +247,7 @@ function install_schema($pdo, $driver) {
             if (stripos($sql, 'CREATE TABLE') === 0) throw $e;
         }
     }
+    $addCols(); // 새로 설치할 때: 방금 만든 표에 CREATE 문에 없는 열(site_id·installed_at 등)을 채움 (v30 새 설치가 'no such column: site_id' 로 멈추던 문제)
     if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록
     // v19 → v20: 이미 올린 로그는 보관 파일 내용에서 수집 일시를 다시 읽음 (30MB 이하, 처음 접속 때 최대 25초). 못 읽은 것은 업로드 때 입력한 값(input)으로 둠
     if ($v20 && function_exists('log_time_detect') && function_exists('extract_text')) {
@@ -334,6 +347,7 @@ const PERMISSIONS = [
     'customer.view' => '고객 조회', 'customer.edit' => '고객·담당자 등록/수정/삭제', 'equipment.edit' => '장비 등록/수정/삭제',
     'log.upload' => '로그 업로드', 'log.delete' => '로그 삭제', 'report.view' => '보고서 조회', 'report.create' => '보고서 생성',
     'report.edit' => '보고서 수정', 'report.delete' => '보고서 삭제', 'report.send' => '보고서 메일 발송',
+    'worklog.write' => '작업 일지 쓰기·수정·삭제',
     'template.manage' => '고객 양식 관리', 'user.manage' => '사용자·권한 관리', 'settings.manage' => '시스템 설정(SMTP·회사정보·AI 키)',
 ];
 const ROLE_LABELS = ['admin' => '관리자', 'manager' => '팀장', 'engineer' => '엔지니어', 'viewer' => '조회자'];
@@ -342,7 +356,7 @@ function role_defaults() {
     return [
         'admin' => $all,
         'manager' => array_values(array_diff($all, ['user.manage', 'settings.manage'])),
-        'engineer' => ['customer.view', 'customer.edit', 'equipment.edit', 'log.upload', 'report.view', 'report.create', 'report.edit', 'report.send'],
+        'engineer' => ['customer.view', 'customer.edit', 'equipment.edit', 'log.upload', 'report.view', 'report.create', 'report.edit', 'report.send', 'worklog.write'],
         'viewer' => ['customer.view', 'report.view'],
     ];
 }
