@@ -132,6 +132,9 @@ function run_xml($t, $size, $bold, $color) {
 }
 /* 고객 서명 칸: 고객 담당자 이름이 있든 없든 "(서명)"이 칸 오른쪽 끝에 오도록 오른쪽 정렬 (PPT·엑셀·PDF 공통). 점검자 칸은 쓰지 않음 */
 function sign_cell($name) { $name = trim((string)$name); return ['v' => $name === '' ? '(서명)' : "$name   (서명)", 'align' => 'r']; }
+/* 서명 아래 '서명 일시': 실제로 서명(확정)한 시각이 있으면 그 값, 없으면 손으로 적을 빈 칸 */
+function sign_when($at) { return (string)$at !== '' ? '서명 일시 ' . $at : '서명 일시          년      월      일'; }
+function sign_when_v($at) { return (string)$at !== "" ? (string)$at : "        년      월      일"; } // 표 칸용: 머리말 없이 값만
 function customer_signer($ctx) { if (!empty($ctx['sign_signer'])) return $ctx['sign_signer']; return trim(($ctx['customer']['contact_name'] ?? '') . ' ' . ($ctx['customer']['contact_position'] ?? '')); }
 function para_xml($t, $size, $bold, $color, $align = 'l', $ls = 1.15) {
     $al = ['l' => 'l', 'c' => 'ctr', 'r' => 'r'][$align] ?? 'l';

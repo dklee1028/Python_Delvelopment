@@ -1,0 +1,207 @@
+<?php
+/* 보고서·현장 점검표 '포함 항목' 고르기 + 점검 이력.
+   - 포함 항목: 점검표와 보고서가 같은 목록을 씁니다. 점검 정보·점검 대상 장비·진단 의견·최종 Comment·서명은 항상 들어가고(해제 불가),
+     나머지는 표지·점검 이력·종합 판정·장비별 현황·점검 명령어별 결과를 골라 넣습니다.
+     로그에 결과가 있는 항목만 고를 수 있습니다 (없는 항목은 '로그 없음', 보고서에 넣지 않음 — 사실만 기록).
+     고른 내용은 고객별·보고서 종류별 기본 구성으로 저장하고(mrs_customer.include_sel), 보고서마다 따로 바꿀 수 있습니다(mrs_report.include_sel).
+     고객 점검양식(mrs_form)·고객 양식 파일에는 적용하지 않습니다 (양식이 구성을 정함).
+   - 점검 이력: mrs_inspect_history. 보고서를 최종 확정하면 그 점검이 한 줄 자동으로 쌓이고(src=auto), MRS 이전 이력은 고객 화면에서 직접 넣고 고칩니다(src=manual).
+     보고서·점검표의 '점검 이력' 쪽에는 점검일 기준 최근 3년까지만 보여 줍니다. */
+
+const INC_TYPES = ['regular' => '정기점검 보고서', 'special' => '특별점검 보고서', 'workplan' => '작업계획서', 'custom' => '고객 양식 보고서', 'sheet' => '현장 점검표'];
+const INC_HISTORY_YEARS = 3;
+const INC_G_BASE = '기본 (항상 포함)'; const INC_G_DOC = '문서 구성'; const INC_G_SUM = '종합'; const INC_G_EQ = '장비별 현황 (로그)';
+/* [key, 이름, 설명, 쓰는 종류] — 쓰는 종류: r = 정기·특별·고객양식 종류 보고서, w = 작업계획서, s = 현장 점검표 */
+const INC_BASE = [
+    ['info', '점검 정보', '고객·점검일·보고서 번호', 'rws'], ['target', '점검 대상 정보', '장비 목록 (모델·S/N·OS·디스크)', 'rws'],
+    ['opinion', '엔지니어 진단 의견', 'AI 조언 검토 후 확정한 의견', 'rw'], ['final', '최종 Comment · 서명란', '엔지니어 최종 의견과 확인 서명', 'rw'], ['sign', '확인 및 서명란', '점검자·고객 서명', 's'],
+];
+const INC_ITEMS = [
+    ['cover', '표지', '맨 앞 한 쪽: 제목·고객명·점검일·제출 회사', INC_G_DOC, 'rws'],
+    ['history', '점검 이력', '전용 쪽: 최근 3년 점검 이력 (자동 누적 + 직접 입력)', INC_G_DOC, 'rws'],
+    ['eng_sign', '엔지니어 등록 서명', '점검자 서명란에 미리 등록한 서명 이미지를 넣음', INC_G_DOC, 'rws'],
+    ['health', '종합 판정 · 장비 헬스', '종합 판정 카드와 장비 × 영역 신호등 표', INC_G_SUM, 'r'],
+    ['criteria', '판정 기준', '영역별 정상·주의·위험 기준 표', INC_G_SUM, 'r'],
+    ['scope', '점검 범위', '점검 범위 표', INC_G_SUM, 'r'],
+    ['visual', '육안 점검', '육안 점검 항목 (점검표에서는 체크 칸)', INC_G_SUM, 'rws'],
+    ['memo', '특이사항 · 조치 내용', '손으로 적는 빈 칸', INC_G_SUM, 's'],
+    ['kpi', '장비 요약 지표', '건강 점수·용량 사용률·진단 건수·영역별 신호등', INC_G_EQ, 'r'],
+    ['disks', '디스크 구성', '로그 RAID 구성 기준 디스크 구성표', INC_G_EQ, 'rs'],
+    ['aggr', 'Aggregate 현황', 'Aggregate 용량·사용률', INC_G_EQ, 'rs'],
+    ['vol', '볼륨 현황', '볼륨 사용률 (상위)', INC_G_EQ, 'rs'],
+    ['findings', '로그 분석 진단', '로그에서 확인한 이상과 권고 조치', INC_G_EQ, 'rs'],
+    ['util', '시스템 사용률', 'CPU·디스크·네트워크 사용률', INC_G_EQ, 'r'],
+];
+const INC_HEALTH_KEYS = ['health', 'findings']; // 빼면 종합 판정 근거가 보고서에 안 보이는 항목 (명령어 항목은 결과가 주의·위험일 때)
+
+function inc_kind($type) { return $type === 'sheet' ? 's' : ($type === 'workplan' ? 'w' : 'r'); }
+function inc_sel_clean($v) {
+    $v = is_string($v) ? jd($v, []) : (array)$v; $o = [];
+    foreach (['on', 'off'] as $k) $o[$k] = array_values(array_unique(array_filter(array_map(function ($x) { return is_string($x) && preg_match('/^[a-z_]+(:[A-Za-z0-9_]+)?$/', $x) ? $x : ''; }, (array)($v[$k] ?? [])), 'strlen')));
+    $o['off'] = array_values(array_diff($o['off'], $o['on']));
+    return $o;
+}
+/* 고객 기본 구성 (종류별) */
+function inc_customer_sel($cust, $type) { $all = jd($cust['include_sel'] ?? '', []); return isset($all[$type]) ? inc_sel_clean($all[$type]) : null; }
+/* 점검 명령어 항목: 장비 로그의 OS 모드(cDOT·7-Mode)에 맞는 목록. 로그가 없으면 cDOT 목록 */
+function inc_cmd_items($type, $modes) {
+    $kind = inc_kind($type); if ($kind === 'w') return [];
+    $want = $type === 'regular' ? 'regular' : 'special'; // 정기 = 평시, 특별·점검표 = 평시 + 상세
+    $out = [];
+    foreach ($modes ?: ['cdot'] as $mode) foreach (cdot_items_for($want, $mode) as $c) {
+        $k = 'cmd:' . $c['id'];
+        if (isset($out[$k])) { if (strpos($out[$k]['sub'], $c['cmd']) === false) $out[$k]['sub'] .= '  /  ' . $c['cmd']; continue; }
+        $out[$k] = ['key' => $k, 'label' => $c['point'], 'sub' => $c['cmd'], 'group' => '점검 명령어 결과' . ($c['kind'] === 'detail' ? ' · 상세 점검' : ' · 평시 점검'), 'tag' => $c['group'], 'locked' => false, 'cmd' => true];
+    }
+    $base = []; $det = []; foreach ($out as $x) { if (strpos($x['group'], '상세') !== false) $det[] = $x; else $base[] = $x; } // 평시 → 상세 (묶음 안은 목록 순서 그대로)
+    return array_merge($base, $det);
+}
+function inc_catalog($type, $modes = []) {
+    $k = inc_kind($type); $out = [];
+    foreach (INC_BASE as [$key, $label, $sub, $use]) if (strpos($use, $k) !== false) $out[] = ['key' => $key, 'label' => $type === 'workplan' && $key === 'info' ? '작업 개요' : $label, 'sub' => $sub, 'group' => INC_G_BASE, 'locked' => true, 'cmd' => false];
+    foreach (INC_ITEMS as [$key, $label, $sub, $group, $use]) if (strpos($use, $k) !== false) $out[] = ['key' => $key, 'label' => $type === 'workplan' && $key === 'visual' ? '사전 점검 (육안)' : $label, 'sub' => $sub, 'group' => $group, 'locked' => false, 'cmd' => false];
+    return array_merge($out, inc_cmd_items($type, $modes));
+}
+/* 아무것도 고르지 않았을 때의 기본값 — 지금까지의 보고서 구성(서비스 코드별 구역)을 그대로 따릅니다 */
+function inc_default($key, $type, $codes, $neq) {
+    if ($key === 'cover' || $key === 'eng_sign') return true;
+    if ($key === 'history') return $type !== 'workplan';
+    if ($type === 'sheet') return in_array($key, ['visual', 'memo'], true); // 점검표: 로그 내용은 골라야 들어감
+    if ($type === 'workplan') return $key === 'visual';
+    $S = service_sections($codes);
+    if (in_array($key, ['health', 'criteria', 'scope'], true)) return true;
+    if ($key === 'visual') return !empty($S['visual']);
+    if ($key === 'util') return !empty($S['util']);
+    if ($key === 'vol') return !empty($S['system']) && ($neq > 1 || $type === 'special');
+    if (in_array($key, ['kpi', 'disks', 'aggr', 'findings'], true)) return !empty($S['system']);
+    if (strpos($key, 'cmd:') === 0) return !empty($S['checks']);
+    return false;
+}
+/* 장비 내용(build_context 의 equipments)에서 '로그에 있는 항목'을 찾음: [key => 근거 건수(주의·위험)] — 키가 없으면 로그 없음 */
+function inc_avail($eqs, $engSign = false) {
+    $a = [];
+    foreach ($eqs as $e) {
+        $has = !empty($e['has_log']); $pa = (array)($e['parsed'] ?? []);
+        if ($has) { $a['health'] = $a['health'] ?? 0; $a['criteria'] = 0; $a['kpi'] = 0;
+            $bad = count(array_filter((array)($e['analysis']['findings'] ?? []), function ($f) { return in_array($f['severity'] ?? '', ['critical', 'warning'], true); }));
+            $a['findings'] = ($a['findings'] ?? 0) + $bad; }
+        if (!empty($e['disk_layout']) && disk_report_rows($e)['layout']) $a['disks'] = 0;
+        if (!empty($pa['aggregates'])) $a['aggr'] = 0;
+        if (!empty($pa['volumes'])) $a['vol'] = 0;
+        if (!empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 1); if ($un || $ui) $a['util'] = 0; }
+        foreach ((array)($e['cmd_checks'] ?? []) as $c) { $k = 'cmd:' . $c['id']; $a[$k] = ($a[$k] ?? 0) + (in_array($c['status'], ['critical', 'warning'], true) ? 1 : 0); }
+    }
+    foreach (['cover', 'history', 'scope', 'visual', 'memo'] as $k) $a[$k] = 0;
+    if ($engSign) $a['eng_sign'] = 0;
+    return $a;
+}
+/* 항목별 최종 상태. $avail = null 이면 로그와 무관하게 모두 고를 수 있음(고객 기본 구성 화면) */
+function inc_resolve($type, $codes, $neq, $custSel, $repSel, $avail, $modes = []) {
+    $out = [];
+    foreach (inc_catalog($type, $modes) as $it) {
+        $k = $it['key']; $src = 'default';
+        if ($it['locked']) { $on = true; $src = 'locked'; }
+        elseif ($repSel && in_array($k, $repSel['on'], true)) { $on = true; $src = 'report'; }
+        elseif ($repSel && in_array($k, $repSel['off'], true)) { $on = false; $src = 'report'; }
+        elseif ($custSel && in_array($k, $custSel['on'], true)) { $on = true; $src = 'customer'; }
+        elseif ($custSel && in_array($k, $custSel['off'], true)) { $on = false; $src = 'customer'; }
+        else $on = inc_default($k, $type, $codes, $neq);
+        $av = $it['locked'] || $avail === null || array_key_exists($k, $avail);
+        $basis = $avail !== null ? (int)($avail[$k] ?? 0) : 0;
+        $out[] = $it + ['on' => $on, 'avail' => $av, 'basis' => $basis, 'src' => $src,
+            'verdict' => in_array($k, INC_HEALTH_KEYS, true) || ($it['cmd'] && $basis > 0)]; // 빼면 종합 판정 근거가 안 보임
+    }
+    return $out;
+}
+function inc_map($items) { $m = []; foreach ($items as $it) $m[$it['key']] = $it['on'] && $it['avail']; return $m; }
+function inc_on($ctx, $key) { return !isset($ctx['inc']) || !array_key_exists($key, $ctx['inc']) || !empty($ctx['inc'][$key]); }
+function inc_modes($eqs) { $m = []; foreach ($eqs as $e) { $x = $e['parsed']['os_mode'] ?? ''; if (in_array($x, ['cdot', '7mode'], true) && !in_array($x, $m, true)) $m[] = $x; } return $m; }
+/* 보고서 한 건의 항목 상태 */
+function inc_report_items($r, $ctx) {
+    $cust = one("SELECT include_sel FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    return inc_resolve($r['report_type'], jd($r['service_codes'], []), count($ctx['equipments']), inc_customer_sel($cust ?: [], $r['report_type']),
+        ($r['include_sel'] ?? '') !== '' && $r['include_sel'] !== null ? inc_sel_clean($r['include_sel']) : null, inc_avail($ctx['equipments'], !empty($ctx['engineer']['sign'])), inc_modes($ctx['equipments']));
+}
+/* 표준 보고서(PPT·엑셀·PDF)에 포함 항목을 적용한 컨텍스트: 뺀 명령어는 표에서 빠지고, 구역(sections)은 고른 항목으로 다시 계산 */
+function inc_apply($ctx, $r) {
+    $items = inc_report_items($r, $ctx); $m = inc_map($items); $ctx['inc'] = $m;
+    $ctx['inc_off'] = array_values(array_map(function ($i) { return $i['key']; }, array_filter($items, function ($i) { return !$i['on'] && in_array($i['src'], ['report', 'customer'], true); }))); // 직접 끈 항목
+    foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); }));
+    unset($e);
+    $anyCmd = false; foreach ($m as $k => $v) if ($v && strpos($k, 'cmd:') === 0) { $anyCmd = true; break; }
+    $ctx['report']['sections'] = ['system' => !empty($m['kpi']) || !empty($m['disks']) || !empty($m['aggr']) || !empty($m['vol']) || !empty($m['findings']),
+        'util' => !empty($m['util']), 'checks' => $anyCmd, 'visual' => !empty($m['visual'])];
+    // 엔지니어 서명 일시 = 이 보고서를 최종 확정한 시각 (검토본에는 없음)
+    $ctx['engineer']['signed_at'] = in_array($r['status'] ?? '', ['completed', 'sent'], true) && !empty($r['completed_at']) ? substr((string)$r['completed_at'], 0, 16) : '';
+    if (empty($m['eng_sign']) || $ctx['engineer']['signed_at'] === '') $ctx['engineer']['sign'] = null; // 등록 서명은 최종 확정본에만 (검토본에 서명이 먼저 찍히지 않게)
+    $ctx['cover'] = !empty($m['cover']) ? report_cover($ctx) : null;
+    $ctx['history'] = !empty($m['history']) ? history_for_report($r, $ctx) : null;
+    return $ctx;
+}
+/* 표지 내용: 제목 · [고객명] · 덧붙일 줄 · 제출 회사 */
+function report_cover($ctx) {
+    $r = $ctx['report']; $wp = $r['type'] === 'workplan'; $lines = [];
+    if ((string)$r['date'] !== '') $lines[] = ($wp ? '작성일  ' : '점검일  ') . $r['date'];
+    if ((string)($r['no'] ?? '') !== '') $lines[] = '문서 번호  ' . $r['no'];
+    return ['title' => $wp ? $ctx['plan_title'] : $r['type_label'], 'customer' => $ctx['customer']['name'], 'lines' => $lines, 'company' => $ctx['company']['name'] ?: 'DATANEX',
+        // 표지의 확인란: 담당 엔지니어 확인(등록 서명) · 고객 확인(서명 확인 보고서면 서명할 운영담당자 이름)
+        'confirm' => ['eng_org' => $ctx['company']['name'] ?: 'DATANEX', 'eng_name' => trim(($ctx['engineer']['name'] ?? '') . ' ' . ($ctx['engineer']['title'] ?? '')), 'eng_sign' => $ctx['engineer']['sign'] ?? null, 'cust_name' => customer_signer($ctx)]];
+}
+
+/* ---------- 점검 이력 ---------- */
+const HISTORY_RESULT = ['normal' => '정상', 'warning' => '주의', 'critical' => '위험', '' => ''];
+const HISTORY_HEAD = ['No.', '점검일', '구분', '대상 장비', '점검자', '결과', '주요 내용'];
+function history_out($h) {
+    return ['id' => (int)$h['id'], 'date' => (string)$h['inspect_date'], 'kind' => (string)$h['kind'], 'target' => (string)$h['target'], 'engineer' => (string)$h['engineer'],
+        'result' => (string)$h['result'], 'result_label' => HISTORY_RESULT[$h['result']] ?? '', 'summary' => (string)$h['summary'], 'note' => (string)$h['note'],
+        'auto' => $h['src'] === 'auto', 'report_id' => $h['report_id'] ? (int)$h['report_id'] : null, 'report_no' => (string)($h['report_no'] ?? '')];
+}
+/* 고객의 이력 (점검일 순). $from 이후만 */
+function history_list($cid, $from = '') {
+    return array_map('history_out', all("SELECT h.*, r.report_no FROM mrs_inspect_history h LEFT JOIN mrs_report r ON r.id=h.report_id WHERE h.customer_id=?" . ($from !== '' ? " AND (h.inspect_date>=? OR h.inspect_date='')" : '')
+        . " ORDER BY CASE WHEN h.inspect_date='' THEN substr(h.created_at,1,10) ELSE h.inspect_date END, h.id", $from !== '' ? [(int)$cid, $from] : [(int)$cid]));
+}
+function history_from($until = '') { $d = DateTime::createFromFormat('!Y-m-d', substr((string)$until, 0, 10)) ?: new DateTime('today'); return $d->modify('-' . INC_HISTORY_YEARS . ' year')->format('Y-m-d'); }
+function history_kind($r) { return ['regular' => '정기점검', 'special' => '특별점검', 'custom' => '점검'][$r['report_type']] ?? ''; }
+/* 보고서에서 읽은 이력 한 줄 (판정·건수는 로그 분석 결과가 있을 때만) */
+function history_from_report($r) {
+    $an = (array)jd($r['analysis'] ?? '', []); $c = 0; $w = 0; $judged = 0; $names = [];
+    foreach (report_eq_links($r['id']) as $e) {
+        $names[] = $e['name']; $a = $an[(string)$e['id']]['analysis'] ?? null; if (!$a) continue;
+        if (!empty($a['health']['judged']) || (!isset($a['health']) && !empty($an[(string)$e['id']]['log_ids']))) $judged++;
+        $c += (int)($a['counts']['critical'] ?? 0); $w += (int)($a['counts']['warning'] ?? 0);
+    }
+    $st = $judged ? ($r['overall_status'] ?: 'normal') : '';
+    $sum = !$judged ? '' : ($c || $w ? implode(' · ', array_filter([$c ? "위험 {$c}건" : '', $w ? "주의 {$w}건" : ''])) : '이상 없음');
+    return ['inspect_date' => substr((string)$r['inspection_date'], 0, 10), 'kind' => history_kind($r), 'target' => mb_substr(implode(', ', $names), 0, 300),
+        'engineer' => mb_substr(user_name_of($r['engineer_id'] ?? null), 0, 100), 'result' => isset(HISTORY_RESULT[$st]) ? $st : '', 'summary' => $sum];
+}
+function user_name_of($id) { return $id ? (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [(int)$id]) : ''; }
+/* 최종 확정한 점검 보고서 → 이력 한 줄 (이미 있으면 보고서 내용으로 갱신. 직접 적은 '주요 내용'(note)은 그대로) */
+function history_sync_report($r) {
+    if (history_kind($r) === '') return;
+    $d = history_from_report($r); $old = one("SELECT id FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
+    if ($old) upd('mrs_inspect_history', $d + ['updated_at' => now()], $old['id']);
+    else ins('mrs_inspect_history', $d + ['customer_id' => (int)$r['customer_id'], 'note' => '', 'src' => 'auto', 'report_id' => (int)$r['id'], 'created_by' => $r['engineer_id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+}
+function history_backfill() { foreach (all("SELECT * FROM mrs_report r WHERE r.status IN ('completed','sent') AND r.report_type IN ('regular','special','custom') AND NOT EXISTS (SELECT 1 FROM mrs_inspect_history h WHERE h.report_id=r.id)") as $r) history_sync_report($r); }
+/* 문서에 넣는 이력 표: 최근 3년 + (점검 보고서면) 이번 점검 줄을 맨 아래에. 돌려주는 값: ['rows' => [[No, 점검일, 구분, 대상, 점검자, 결과, 주요 내용], ...], 'cur' => 이번 점검 줄 번호|null, 'from' => 시작일] */
+function history_table($cid, $until, $cur = null, $skipReport = 0) {
+    $from = history_from($until); $rows = []; $ci = null;
+    foreach (history_list($cid, $from) as $h) {
+        if ($skipReport && $h['report_id'] === (int)$skipReport) continue;
+        if ((string)$until !== '' && $h['date'] !== '' && $h['date'] > substr((string)$until, 0, 10)) continue; // 이 문서의 점검일 뒤 이력은 넣지 않음
+        $rows[] = [$h['date'], $h['kind'], $h['target'], $h['engineer'], $h['result_label'], $h['note'] !== '' ? $h['note'] : $h['summary']];
+    }
+    if ($cur) { $rows[] = [$cur['inspect_date'], $cur['kind'], $cur['target'], $cur['engineer'], HISTORY_RESULT[$cur['result']] ?? '', $cur['note'] ?? $cur['summary']]; $ci = count($rows) - 1; }
+    foreach ($rows as $i => &$x) array_unshift($x, (string)($i + 1)); unset($x);
+    return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD];
+}
+function history_for_report($r, $ctx) {
+    $cur = null;
+    if (history_kind($r) !== '') {
+        $cur = history_from_report($r); $cur['engineer'] = $ctx['engineer']['name'] ?: $cur['engineer'];
+        $own = one("SELECT note FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]); if ($own && $own['note'] !== '') $cur['note'] = $own['note'];
+    }
+    return history_table((int)$r['customer_id'], $ctx['report']['date'] ?: today(), $cur, (int)$r['id']);
+}

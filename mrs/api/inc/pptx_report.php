@@ -28,6 +28,50 @@ function p_page_header($s, $ctx, $title, $sw) {
     k_line($s, M_(), cm(1.55), $sw - M_(), cm(1.55), C_LINE, 0.75);
     return cm(1.9);
 }
+/* 표지 한 장: 큰 제목 · [고객명] · 덧붙일 줄 · (확인란) · 제출 회사. 고객 양식과 표준 보고서가 함께 씁니다 */
+function p_cover($prs, $cv, $acc = C_BLUE, $brand = null, $ctx = null) {
+    $sw = $prs->w; $sh = $prs->h; $L = cm(1.5); $W = $sw - 2 * $L; $wide = $sw > $sh; $t0 = (int)($sh * ($wide ? 0.16 : 0.26));
+    $s = $prs->slide(); k_rect($s, 0, 0, $sw, $sh, 'FFFFFF'); k_rect($s, 0, 0, $sw, cm(0.35), $acc); k_rect($s, 0, $sh - cm(0.35), $sw, cm(0.35), $acc);
+    k_text($s, $L, $t0, $W, cm(2.0), $cv['title'], $wide ? 32 : 36, true, C_NAVY, 'c', 'm', 1.0);
+    k_text($s, $L, $t0 + cm(2.3), $W, cm(1.3), '[' . $cv['customer'] . ']', 22, true, $acc, 'c', 'm', 1.0);
+    if ($cv['lines']) k_text($s, $L, $t0 + cm(4.0), $W, cm(0.7 * count($cv['lines']) + 0.3), implode("\n", $cv['lines']), 12, false, C_GREY, 'c', 't', 1.3);
+    if (!empty($cv['confirm'])) { // 담당 엔지니어 확인 · 고객 확인
+        $cs = $ctx['customer_sign'] ?? null; $bw = cm(6.6); $g = cm(0.6); $bh = cm(3.2); $x0 = (int)(($sw - 2 * $bw - $g) / 2); $y = $wide ? $t0 + cm(6.2) : (int)($sh * 0.56);
+        $boxes = [['담당 엔지니어 확인', $cv['confirm']['eng_org'], $cv['confirm']['eng_name'], $cv['confirm']['eng_sign'] ?? null, sign_when($ctx['engineer']['signed_at'] ?? '')],
+            ['고객 확인', $cv['customer'], $cs ? trim($cs['name'] . ' ' . $cs['title']) : $cv['confirm']['cust_name'], $cs['image'] ?? null, sign_when($cs['at'] ?? '')]];
+        foreach ($boxes as $i => [$t, $org, $name, $img, $when]) { $x = $x0 + $i * ($bw + $g);
+            k_rect($s, $x, $y, $bw, $bh, C_WHITE, C_LINE); k_rect($s, $x, $y, $bw, cm(0.7), C_LIGHT);
+            k_text($s, $x, $y, $bw, cm(0.7), $t, 9.5, true, C_NAVY, 'c', 'm', 1.0);
+            k_text($s, $x + cm(0.3), $y + cm(0.85), $bw - cm(0.6), cm(0.5), clip($org, 30), 8, false, C_GREY, 'l', 'm', 1.0);
+            k_text($s, $x + cm(0.3), $y + cm(1.4), (int)($bw * 0.55), cm(0.7), $name, 11, true, C_INK, 'l', 'm', 1.0);
+            if ($img && is_file($img)) k_image_fit($s, $img, $x + (int)($bw * 0.5), $y + cm(0.9), (int)($bw * 0.45), cm(1.5));
+            else k_text($s, $x + $bw - cm(1.6), $y + cm(1.5), cm(1.3), cm(0.6), '(인)', 9, false, C_SKY, 'r', 'm', 1.0);
+            k_line($s, $x + cm(0.3), $y + $bh - cm(0.62), $x + $bw - cm(0.3), $y + $bh - cm(0.62), C_SKY, 0.75);
+            k_text($s, $x + cm(0.3), $y + $bh - cm(0.58), $bw - cm(0.6), cm(0.5), $when, 7.5, false, C_GREY, 'l', 'm', 1.0);
+        }
+    }
+    $by = $sh - ($wide ? cm(2.0) : cm(3.2));
+    if ($brand && !empty($brand['logo'])) k_brand($s, (int)(($sw - cm(6)) / 2), $by, cm(6), cm(1.6), $brand, 'c', 16);
+    elseif ($brand) k_text($s, $L, $by - cm(0.7), $W, cm(1.2), $brand['name'], 16, true, C_INK, 'c', 'm', 1.0);
+    else k_logo($s, (int)(($sw - cm(4.2)) / 2), $by, cm(4.2), 'color');
+    return $s;
+}
+/* 그림을 상자 안에 비율대로 (오른쪽 정렬) */
+function k_image_fit($s, $path, $x, $y, $w, $h) {
+    $sz = @getimagesize($path); if (!$sz) return; $k = min($w / $sz[0], $h / $sz[1]); $iw = (int)($sz[0] * $k); $ih = (int)($sz[1] * $k);
+    k_image($s, $path, $x + $w - $iw, $y + intdiv($h - $ih, 2), $ih);
+}
+/* 점검 이력 표 한 장 분량 ($from 번째 줄부터 $lim 줄) */
+function p_history($s, $ctx, $y, $sw, $from = 0, $lim = 30, $m = null) {
+    $m = $m ?? M_(); $W = $sw - 2 * $m; $H = $ctx['history'];
+    $y = k_section($s, $m, $y, $W, '점검 이력 (Inspection History)' . ($from ? ' (계속)' : ''));
+    $rows = [$H['head']];
+    foreach (array_slice($H['rows'], $from, $lim, true) as $i => $r) $rows[] = $i === $H['cur'] ? array_map(function ($v) { return ['v' => clip($v, 60), 'bold' => true]; }, $r) : array_map(function ($v) { return clip($v, 60); }, $r);
+    if (count($rows) === 1) $rows[] = ['-', '', '', '기록된 점검 이력이 없습니다.', '', '', ''];
+    $y = k_table($s, $m, $y, $W, $rows, ['col_w' => [0.5, 1.1, 1.0, 2.2, 0.9, 0.7, 2.6], 'size' => 7.5, 'row_h' => cm(0.55), 'align' => ['c', 'c', 'c', 'l', 'c', 'c', 'l']]);
+    k_text($s, $m, $y + cm(0.08), $W, cm(0.4), '점검일 기준 최근 ' . INC_HISTORY_YEARS . '년(' . $H['from'] . ' 이후) 이력입니다.' . ($H['cur'] !== null ? ' 굵은 줄이 이번 점검입니다.' : ''), 7, false, C_GREY);
+    return $y + cm(0.6);
+}
 function p_customer($s, $ctx, $y, $sw) {
     $W = $sw - 2 * M_();
     $y = k_section($s, M_(), $y, $W, '고객 정보 (Customer Info)');
@@ -200,7 +244,11 @@ function p_sign($s, $ctx, $y, $sw) {
     $eng = $ctx['engineer'];
     $rows = [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
         ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '고객확인', sign_cell(customer_signer($ctx))]];
-    return k_table($s, M_(), $y, $sw - 2 * M_(), $rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.65)]);
+    $cs = $ctx['customer_sign'] ?? null; $W = $sw - 2 * M_();
+    $rows[] = ['서명 일시', sign_when_v($eng['signed_at'] ?? ''), '서명 일시', sign_when_v($cs['at'] ?? '')]; // 서명 아래에 실제 확정·서명 시각 (없으면 빈 칸)
+    $b = k_table($s, M_(), $y, $W, $rows, ['col_w' => [1.2, 3.0, 1.2, 2.6], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.65)]);
+    if (!empty($eng['sign']) && is_file($eng['sign'])) k_image_fit($s, $eng['sign'], M_() + (int)($W * 4.2 / 8) - cm(2.6), $y + cm(0.68), cm(2.0), cm(0.58)); // 미리 등록한 엔지니어 서명
+    return $b;
 }
 /* 의견 글 한 문단이 상자 폭에서 차지하는 줄 수 (글자 폭을 재서) */
 function op_lines($ln, $wemu, $sz = 8.5) { return max(1, (int)ceil(text_pt($ln, $sz) * 1.04 / max(10, $wemu / 12700 - 6))); }
@@ -260,18 +308,21 @@ function p_system_detail($s, $ctx, $e, $y, $sw, $vl = 10, $al = 6, $fl = 5) {
     $st = $e['analysis']['status'];
     k_pill($s, $m + $W - cm(3.0), $y + cm(0.22), cm(2.7), cm(0.56), STATUS_TEXT[$st], STATUS_COLOR[$st]);
     $y += cm(1.3);
-    $y = p_kpis($s, $e, $m, $y, $W);
-    $y = k_section($s, $m, $y, $W, 'Aggregate 현황');
+    if (inc_on($ctx, 'kpi')) $y = p_kpis($s, $e, $m, $y, $W);
     $aggs = array_slice($e['parsed']['aggregates'] ?? [], 0, $al);
     $ao = ['col_w' => [1.7, 1.8, 0.9, 0.9, 0.8, 0.9], 'size' => 7, 'row_h' => cm(0.55)];
-    if ($aggs) {
+    if (inc_on($ctx, 'aggr')) $y = k_section($s, $m, $y, $W, 'Aggregate 현황');
+    if (!inc_on($ctx, 'aggr')) { /* Aggregate 현황을 뺌 */ } elseif ($aggs) {
         $tw = (int)($W * 0.6);
         $b = k_table($s, $m, $y, $tw, p_aggr_rows($e, $al), $ao);
         $ch = max($b - $y, cm(2.6));
         k_bars($s, $m + $tw + cm(0.3), $y, $W - $tw - cm(0.3), $ch, array_column($aggs, 'name'), array_column($aggs, 'pct'));
         $y = max($b, $y + $ch) + cm(0.3);
     } else $y = k_table($s, $m, $y, $W, p_aggr_rows($e, $al), $ao) + cm(0.3);
-    // 1대 보고서에는 SVM 볼륨 현황 표를 넣지 않습니다 (요청 사항). 볼륨 상세는 엑셀 보고서에 있습니다.
+    // 1대 보고서에는 SVM 볼륨 현황 표를 기본으로 넣지 않습니다 (요청 사항). 포함 항목에서 '볼륨 현황'을 켜면 들어갑니다
+    if (!empty($ctx['inc']['vol'])) { $y = k_section($s, $m, $y, $W, '볼륨 현황 (사용률 상위)');
+        $y = k_table($s, $m, $y, $W, p_vol_rows($e, $vl), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7, 'row_h' => cm(0.46), 'status_col' => 6]) + cm(0.3); }
+    if (!inc_on($ctx, 'findings')) return $y;
     $y = k_section($s, $m, $y, $W, '로그 분석 진단 (Diagnostic Findings)');
     return k_table($s, $m, $y, $W, p_find_rows($e, $fl), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'row_h' => cm(0.62), 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]) + cm(0.3);
 }
@@ -447,6 +498,11 @@ function build_inspection($ctx, $path) {
     $variant = $ctx['report']['variant'];
     $title = str_replace(' 보고서', '', $ctx['report']['type_label']) . ' 보고서';
     $F = ['prs' => $prs, 'pages' => [], 's' => null, 'y' => 0, 'bottom' => $sh - cm(1.25), 'sw' => $sw, 'sh' => $sh, 'ctx' => $ctx, 'title' => '종합 점검 결과 (Summary)'];
+    $front = 0;
+    if (!empty($ctx['cover'])) { p_cover($prs, $ctx['cover'], C_BLUE, null, $ctx); $front = 1; } // 표지 (쪽 번호·바닥글 없음)
+    if (!empty($ctx['history'])) { $hn = count($ctx['history']['rows']); $F['title'] = '점검 이력';
+        for ($i = 0; $i < max(1, $hn); $i += 34) { flow_new($F); p_history($F['s'], $ctx, $F['y'], $sw, $i, 34); } }
+    $F['title'] = '종합 점검 결과 (Summary)';
     $s = $prs->slide(); $F['pages'][] = $s; $F['s'] = $s;
     $F['y'] = p_header($s, $ctx, $title, 'Storage Service Report', $sw);
     $F['y'] = p_customer($s, $ctx, $F['y'], $sw);
@@ -455,8 +511,8 @@ function build_inspection($ctx, $path) {
     if ($variant === 'single') {
         $e = $eqs[0];
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw) - cm(0.05);
-        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
-        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
+        if (inc_on($ctx, 'health')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
+        if (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         if ($SEC['visual'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_visual_single($s, $ctx, $e, $y, $sw); });
         $op = "엔지니어 진단 의견 (Engineer's Opinion)";
@@ -473,10 +529,10 @@ function build_inspection($ctx, $path) {
         }
     } else {
         $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw, $variant === 'fleet');
-        if ($variant === 'multi') $F['y'] = p_scope($s, $ctx, $F['y'], $sw);
+        if ($variant === 'multi') { if (inc_on($ctx, 'scope')) $F['y'] = p_scope($s, $ctx, $F['y'], $sw); }
         else $F['y'] = p_fleet_dash($s, $ctx, $F['y'], $sw, $sh);
-        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
-        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
+        if (inc_on($ctx, 'health')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
+        if (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
         flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_key_issues($s, $ctx, $y, $sw); });
         $need = measure_h($sw, $sh, function ($s, $y) use ($ctx, $sw) { return p_result_side($s, $ctx, $y, $sw, cm(200), false); });
@@ -489,11 +545,11 @@ function build_inspection($ctx, $path) {
         flow_new($F);
         if ($SEC['system'] ?? false) {
             flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_detail($s, $ctx, $e, $y, $sw, 8, 6, 6); });
-            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); });
+            if (inc_on($ctx, 'disks')) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); });
         }
         if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); });
         if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
-        if (($SEC['checks'] ?? false)) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
+        if (($SEC['checks'] ?? false) && !empty($e['cmd_checks'])) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
     }
     // 3) 마지막 장비 내용 바로 아래에 최종 Comment + 서명 (자리가 모자라면 다음 장으로 이어짐)
     flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_final($s, $ctx, $y + cm(0.2), $sw); });
@@ -527,6 +583,7 @@ function build_workplan($ctx, $path) {
     $eng = $ctx['engineer']; $steps = $plan['steps'] ?? []; $tm = 0; foreach ($steps as $x) $tm += (int)($x['minutes'] ?? 0);
     $bottom = $sh - cm(1.1); $gap = cm(0.6); $hw = (int)(($W - $gap) / 2);
 
+    if (!empty($ctx['cover'])) p_cover($prs, $ctx['cover'], C_BLUE, null, $ctx); // 표지 (확인란 포함, 쪽 번호 없음)
     // 1. 표지 + 작업 개요 + 대상 장비 + 작업자 (한 장)
     $s = $prs->slide(); $pages[] = $s;
     k_rect($s, 0, 0, $sw, cm(4.4), C_LIGHT);
@@ -620,13 +677,18 @@ function build_workplan($ctx, $path) {
     k_text($s, $L + cm(0.25), $ly + cm(0.1), $hw - cm(0.5), $ch - cm(0.2), fit_lines($ctx['final_comment'], (int)(($ch - cm(0.2)) / cm(0.45)), (int)($hw / cm(0.3))), 9);
     k_table($s, $L, $ly + $ch + cm(0.25), $hw, [['작성자', trim($eng['name'] . ' ' . $eng['title']), '연락처', $eng['phone']], ['이메일', $eng['email'], '고객 승인', sign_cell(customer_signer($ctx))]],
         ['col_w' => [0.9, 2.1, 0.9, 2.1], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5, 'row_h' => cm(0.62), 'align' => ['c', 'l', 'c', 'l']]);
-    $rx = $L + $hw + $gap; $ry = wide_sub($s, $rx, $y, $hw, '사전 점검 (육안) 결과');
-    $eqs = $ctx['equipments'];
+    $rx = $L + $hw + $gap; $eqs = $ctx['equipments'];
+    if (inc_on($ctx, 'visual')) {
+    $ry = wide_sub($s, $rx, $y, $hw, '사전 점검 (육안) 결과');
     $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq']; }, $eqs))];
     foreach (VISUAL_ITEMS as [$k, $label]) { $r = [$label]; foreach ($eqs as $e) $r[] = vis_mark($e['visual'][$k] ?? ''); $rows[] = $r; }
     $rh = min(cm(0.85), (int)(($bottom - $ry) / (count(VISUAL_ITEMS) + 1.3)));
     k_table($s, $rx, $ry, $hw, $rows, ['col_w' => array_merge([2.4], array_fill(0, count($eqs), 1)), 'size' => 8, 'row_h' => $rh, 'label_cols' => [0],
         'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'vis_tint']);
+    }
+    if (!empty($eng['sign']) && is_file($eng['sign'])) k_image_fit($s, $eng['sign'], $L + (int)($hw * 3 / 6) - cm(2.4), $ly + $ch + cm(0.27), cm(2.0), cm(0.56)); // 작성자 칸: 미리 등록한 엔지니어 서명
+    if (!empty($ctx['history'])) { $hn = count($ctx['history']['rows']); // 점검 이력 (맨 뒤 전용 장)
+        for ($i = 0; $i < max(1, $hn); $i += 16) { $s = $prs->slide(); $pages[] = $s; $y = wide_title($s, $ctx, '점검 이력', ''); p_history($s, $ctx, $y, $sw, $i, 16, $L); } }
 
     foreach ($pages as $i => $p) wide_footer($p, $ctx, $i + 1);
     $prs->save($path);

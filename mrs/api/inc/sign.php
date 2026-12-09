@@ -140,7 +140,7 @@ function sign_store_image($dataUrl, $stem) {
 }
 /* 서명본 PDF: 표준 보고서 PDF 에 고객 서명 그림 + 전자 서명 기록을 넣어 다시 만듭니다 */
 function sign_build_pdf($r, $req) {
-    $ctx = build_context($r); $ctx['sign_qr'] = '';
+    $ctx = inc_apply(build_context($r), $r); $ctx['sign_qr'] = '';
     $ctx['customer_sign'] = ['name' => $req['signed_name'], 'title' => $req['signed_title'] ?: '', 'at' => substr($req['signed_at'], 0, 16), 'ip' => $req['sign_ip'], 'email' => $req['signer_email'] ?: '',
         'image' => $req['sign_image'] ? data_dir() . '/' . $req['sign_image'] : null, 'method' => SIGN_METHOD_KO[$req['method']] ?? '', 'doc_sha' => substr((string)$req['doc_sha256'], 0, 16)];
     $dir = report_dir($r['report_no']); $doc = $req['doc_file_id'] ? one("SELECT filename FROM mrs_report_file WHERE id=?", [$req['doc_file_id']]) : null;

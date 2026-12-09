@@ -237,7 +237,7 @@ function render() {
           ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
           <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
           <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="av" aria-hidden="true">${esc([...(S.me.full_name || S.me.username || "?")][0])}</i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
-          ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm ghost" id="pw-btn">비밀번호</button><button class="btn sm ghost" id="logout-btn">로그아웃</button>'}
+          ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm ghost" id="mysign-btn" title="보고서·점검표 서명란에 넣을 내 서명을 미리 등록합니다">내 서명</button><button class="btn sm ghost" id="pw-btn">비밀번호</button><button class="btn sm ghost" id="logout-btn">로그아웃</button>'}
         </div>
       </header>
       <main class="content" id="view" tabindex="-1"></main>
@@ -249,6 +249,7 @@ function render() {
   $("#skip").onclick = (e) => { e.preventDefault(); $("#view").focus(); }; // 메뉴를 건너뛰고 본문으로 (주소 # 경로는 건드리지 않음)
   $("#install-btn") && ($("#install-btn").onclick = async () => { if (!deferredInstall) return toast("브라우저 메뉴 › '앱 설치'를 이용하세요."); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $("#install-btn").hidden = true; });
   $("#pw-btn") && ($("#pw-btn").onclick = changePassword);
+  $("#mysign-btn") && ($("#mysign-btn").onclick = mySignDialog);
   route();
   if (S.offline) return;
   OFF.prep();
@@ -785,6 +786,7 @@ async function pageReport(v, id) {
     <h3 style="margin:20px 0 10px">① 로그 분석 결과</h3>
     <div class="grid ${R.equipments.length === 1 ? "" : R.equipments.length === 2 ? "g2" : R.equipments.length === 3 ? "g3" : "g4"}">${R.equipments.map((e) => eqCard(e, R.equipments.length === 1)).join("")}</div>
     ${R.report_type !== "workplan" ? svcCard(R, editable) : ""}
+    ${incCard(R, editable)}
 
     <div class="grid g2 pair" style="margin-top:16px">
       <div class="card"><h3>② Claude AI 진단 조언 <span class="chip critical">필수</span></h3>
@@ -830,7 +832,7 @@ async function pageReport(v, id) {
         ${(R.revisions || []).length ? `<details class="revs"><summary>이전 판 ${R.revisions.length}개 (정정 전 파일)</summary>${R.revisions.map((x) => `<div class="rev"><div class="small"><b>R${x.revision === 0 ? "0 (처음 판)" : x.revision}</b> · ${dt(x.at)} · ${esc(x.by)}<div class="muted">정정 사유: ${esc(x.reason)}</div></div>
           ${x.files.map((f) => `<a class="small" href="${apiUrl(`reports/${R.id}/revisions/${x.id}/${f.idx}`)}">${esc(f.filename)}</a>`).join("<br>")}</div>`).join("")}</details>` : ""}
         <div class="sheet-line"><span class="grow small"><b>현장 점검표</b> <span class="muted">인쇄해서 현장에서 체크·서명 → 스캔(사진)을 올리면 이 보고서에 붙습니다</span></span>
-          <a class="btn sm" href="${apiUrl(`reports/${R.id}/sheet`)}&view=1" target="_blank" rel="noopener">🖨️ 점검표 출력</a>${can("report.edit") ? `<label class="btn sm" tabindex="0">📎 스캔 올리기<input type="file" id="sheet-up" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div></div>
+          <button class="btn sm" id="sheet-open">🖨️ 점검표 출력</button>${can("report.edit") ? `<label class="btn sm" tabindex="0">📎 스캔 올리기<input type="file" id="sheet-up" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div></div>
       <div class="card"><h3>⑥ ${SG.required ? "고객 서명 · 메일 발송" : "고객 담당자 메일 발송"}</h3>
         ${R.approval?.required && ["completed", "sent"].includes(R.status) ? (R.approval.pending
           ? `<div class="hint-box" style="margin-bottom:10px">${I.warn}<span><b>팀장 승인 필요</b> · 종합 판정이 '위험'인 보고서는 팀장(또는 관리자)이 승인해야 고객에게 보낼 수 있습니다.${R.approval.can_approve ? "" : " 하루가 지나도 승인이 없으면 팀장에게 알림 메일이 갑니다."}</span></div>${R.approval.can_approve ? `<button class="btn" id="appr-btn">${I.ok} 내용 확인 · 승인</button> ` : ""}`
@@ -951,6 +953,8 @@ async function pageReport(v, id) {
     }));
     $("#send-btn") && ($("#send-btn").onclick = () => sendMail(R, reload, !!R.sign?.required && R.sign.status !== "done"));
     bindSign(R, reload);
+    $("#inc-edit") && ($("#inc-edit").onclick = () => incDialog(R, reload));
+    $("#sheet-open") && ($("#sheet-open").onclick = () => sheetDialog(null, R));
     if (S.pendingScan && S.pendingScan.id === R.id) { const f = S.pendingScan.file; S.pendingScan = null; if ($("#sg-paper")) signPaperDialog(R, reload, f); else toast("이 보고서는 지금 종이 서명본을 올릴 수 없는 상태입니다.", "err"); }
     $("#sheet-up") && ($("#sheet-up").onchange = (e) => busy(e.target.parentElement, async () => {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f);
@@ -1276,18 +1280,148 @@ async function pageCustomers(v, id) {
   await load();
 }
 
-/* 현장 점검표 (인쇄용 PDF): 장비를 골라 빈 점검표를 엽니다. 현장에서 체크·서명한 종이는 보고서 화면에서 스캔으로 올립니다 */
-function sheetDialog(c) {
-  const eqs = c.equipment.filter((e) => !e.disposed && !e.maint_off);
-  if (!eqs.length) return toast("점검표에 넣을 장비가 없습니다. 장비를 먼저 등록하세요.", "err");
-  const m = modal(`<h3>현장 점검표 출력</h3><p class="small muted" style="margin-top:0">고른 장비로 빈 점검표(PDF)를 만듭니다. 점검 정보·장비 목록·육안 점검 체크칸·특이사항·점검자/고객 서명란·QR이 들어갑니다. 인쇄해서 현장에서 체크하고 서명받은 뒤, 보고서 화면의 <b>[현장 점검표 스캔 올리기]</b>로 올려 주세요.</p>
-    <label class="f">점검 구분</label><div class="seg eqc" role="radiogroup" aria-label="점검 구분">${[["regular", "정기점검"], ["special", "특별점검"], ["workplan", "작업"]].map(([v, t], i) => `<label><input type="radio" name="sh-t" value="${v}" ${i ? "" : "checked"}><span>${t}</span></label>`).join("")}</div>
-    <label class="f">장비 (${eqs.length}대)</label><div class="sheet-eqs">${eqs.map((e) => `<label class="file-row"><input type="checkbox" class="sh-e" value="${e.id}" checked><span class="grow"><b>${esc(e.name)}</b> <span class="small muted">${esc(e.model || "")} ${e.serial ? "· S/N " + esc(e.serial) : ""}</span></span>${eqClassChip(e)}</label>`).join("")}</div>
-    <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="sh-go">${I.doc} 점검표 PDF 열기</button></div>`);
-  $("#sh-go", m).onclick = () => {
-    const ids = $$(".sh-e:checked", m).map((x) => x.value); if (!ids.length) return toast("장비를 1대 이상 고르세요.", "err");
-    window.open(apiUrl(`customers/${c.id}/sheet?eq=${ids.join(",")}&type=${($("[name=sh-t]:checked", m) || {}).value || "regular"}&view=1`), "_blank", "noopener");
+/* ---------- 포함 항목 고르기 (보고서·현장 점검표 공용) ----------
+   점검 정보·점검 대상 등 '필수'는 항상 들어가고, 나머지는 체크한 것만 문서에 들어갑니다. 로그에 결과가 없는 항목은 고를 수 없습니다 */
+function incHtml(items) {
+  const groups = [], by = {};
+  items.forEach((it) => { if (!by[it.group]) { by[it.group] = []; groups.push(it.group); } by[it.group].push(it); });
+  const row = (it) => `<label class="inc-i${it.avail ? "" : " na"}${it.locked ? " lock" : ""}"><input type="checkbox" class="inc-c" value="${esc(it.key)}" data-g="${esc(it.group)}" data-l="${esc(it.label)}" ${it.locked || (it.on && it.avail) ? "checked" : ""} ${it.locked || !it.avail ? "disabled" : ""} ${it.verdict && it.avail ? 'data-v="1"' : ""}>
+        <span class="grow">${it.tag ? `<span class="inc-tag">${esc(it.tag)}</span> ` : ""}<b>${esc(it.label)}</b> <span class="small muted">${it.cmd ? `<code>${esc(it.sub)}</code>` : esc(it.sub)}</span></span>
+        ${it.locked ? '<span class="chip">필수</span>' : !it.avail ? `<span class="chip gray">${it.key === "eng_sign" ? "등록된 서명 없음" : "로그 없음"}</span>` : it.basis ? `<span class="chip warning" title="이 항목에서 주의·위험으로 판정한 결과 수">판정 근거 ${it.basis}건</span>` : ""}</label>`;
+  return `<div class="inc-list">${groups.map((g) => {
+    const its = by[g], sel = its.filter((i) => !i.locked && i.avail);
+    return `<fieldset class="inc-g"><legend><span>${esc(g)}</span>${sel.length > 1 ? `<button type="button" class="btn sm ghost" data-incg="${esc(g)}">모두 켜기/끄기</button>` : ""}</legend>
+      ${its.filter((it) => !it.cmd || it.avail).map(row).join("")}${its.some((it) => it.cmd && !it.avail) ? `<details class="inc-na"><summary>로그에 없는 명령어 ${its.filter((it) => it.cmd && !it.avail).length}개 보기 (고를 수 없음)</summary><div class="inc-g2">${its.filter((it) => it.cmd && !it.avail).map(row).join("")}</div></details>` : ""}</fieldset>`;
+  }).join("")}</div><div class="hint-box inc-warn" hidden></div>`;
+}
+const incOn = (root) => $$(".inc-c:checked:not(:disabled)", root).map((x) => x.value);
+function incBind(root, onChange) {
+  const warn = () => {
+    const off = $$('.inc-c[data-v="1"]:not(:checked)', root).map((x) => x.dataset.l), w = $(".inc-warn", root); if (!w) return;
+    w.hidden = !off.length; w.innerHTML = off.length ? `${I.info}<span><b>종합 판정의 근거가 되는 항목을 뺐습니다</b> · ${off.map(esc).join(", ")}<br>판정 결과는 그대로지만 그 근거가 문서에 보이지 않습니다.</span>` : "";
   };
+  $$("[data-incg]", root).forEach((b) => b.onclick = () => { const cs = $$(`.inc-c:not(:disabled)`, root).filter((x) => x.dataset.g === b.dataset.incg); const all = cs.every((x) => x.checked); cs.forEach((x) => { x.checked = !all; }); warn(); onChange && onChange(); });
+  $$(".inc-c", root).forEach((x) => x.addEventListener("change", () => { warn(); onChange && onChange(); }));
+  warn();
+}
+/* 보고서 화면 카드: 지금 구성 요약 + [포함 항목 고르기] */
+function incCard(R, editable) {
+  const X = R.include; if (!X) return "";
+  const sel = X.items.filter((i) => !i.locked), on = sel.filter((i) => i.on && i.avail), off = sel.filter((i) => i.avail && !i.on), na = sel.filter((i) => !i.avail && !i.cmd);
+  const names = (l, n = 6) => l.slice(0, n).map((i) => esc(i.label)).join(", ") + (l.length > n ? ` 외 ${l.length - n}` : "");
+  return `<div class="card inc-card" style="margin-top:16px"><div class="row"><h3 style="margin:0">📑 보고서 포함 항목</h3><span class="small muted grow">표지·점검 이력·종합 판정·장비별 현황·점검 명령어 결과 중 문서에 넣을 것을 고릅니다 (PPT·엑셀·PDF 공통)</span>
+      ${editable ? '<button class="btn sm" id="inc-edit">포함 항목 고르기</button>' : ""}</div>
+    <div class="inc-sum small"><span class="chip">필수 ${X.items.filter((i) => i.locked).length}</span><span class="chip normal">포함 ${on.length}</span>${off.length ? `<span class="chip warning">제외 ${off.length}</span>` : ""}
+      <span class="chip gray">${X.custom ? "이 보고서에서 고름" : X.customer_default ? "고객 기본 구성" : "MRS 기본 구성"}</span>
+      ${off.length ? `<span class="muted">제외: ${names(off)}</span>` : ""}${na.length ? `<span class="muted">로그 없음: ${names(na, 4)}</span>` : ""}</div>
+    ${X.has_form ? `<div class="small muted" style="margin-top:6px">※ 고객 점검양식 파일은 양식이 구성을 정하므로 이 선택을 따르지 않습니다. 표준 보고서에만 적용됩니다.</div>` : ""}</div>`;
+}
+function incDialog(R, reload) {
+  const X = R.include, canDef = can("customer.edit");
+  const m = modal(`<h3>보고서 포함 항목</h3><p class="small muted" style="margin-top:0">체크한 항목만 보고서(PPT·엑셀·PDF)에 들어갑니다. <b>필수</b> 항목은 뺄 수 없고, 이번 로그에 결과가 없는 항목은 <b>로그 없음</b>으로 표시되어 고를 수 없습니다.</p>
+    <div class="fm-body">${incHtml(X.items)}</div>
+    ${canDef ? `<label class="row small" style="margin-top:10px"><input type="checkbox" id="inc-def"> 이 구성을 <b>${esc(R.customer_name)}</b>의 ${esc(R.report_type_label)} 기본 구성으로 저장 (다음 보고서부터 이렇게 체크되어 나옵니다)</label>` : ""}
+    <div class="actions">${X.custom ? '<button class="btn ghost" id="inc-reset">기본 구성으로 되돌리기</button>' : ""}<button class="btn" data-close>취소</button><button class="btn primary" id="inc-save">저장</button></div>`, "wide fm");
+  incBind(m);
+  const done = "포함 항목을 저장했습니다. [보고서 생성]을 다시 누르면 파일에 반영됩니다.";
+  $("#inc-save", m).onclick = (e) => busy(e.target, async () => { await api(`reports/${R.id}/include`, { method: "PUT", body: { on: incOn(m), save_default: !!$("#inc-def", m)?.checked } }); m.remove(); await reload(done); });
+  $("#inc-reset", m) && ($("#inc-reset", m).onclick = (e) => busy(e.target, async () => { await api(`reports/${R.id}/include`, { method: "PUT", body: { reset: true } }); m.remove(); await reload("기본 구성으로 되돌렸습니다."); }));
+}
+/* 고객 화면: 보고서 종류별 기본 구성 (로그와 무관하게 미리 정해 둠) */
+async function incDefaultDialog(c) {
+  const T = [["regular", "정기점검"], ["special", "특별점검"], ["workplan", "작업계획서"], ["sheet", "현장 점검표"]]; let type = "regular", X = null;
+  const m = modal(`<h3>보고서 기본 구성 · ${esc(c.name)}</h3><p class="small muted" style="margin-top:0">이 고객의 보고서·현장 점검표에 기본으로 넣을 항목을 미리 정해 둡니다. 새 보고서는 이 구성대로 체크되어 나오고, 보고서마다 따로 바꿀 수 있습니다. 실제 문서에는 그때 로그에 결과가 있는 항목만 들어갑니다.</p>
+    <div class="seg eqc" role="radiogroup" aria-label="종류">${T.map(([v, t], i) => `<label><input type="radio" name="incd-t" value="${v}" ${i ? "" : "checked"}><span>${t}</span></label>`).join("")}</div>
+    <div class="fm-body" id="incd-body" style="margin-top:10px"></div>
+    <div class="actions"><button class="btn ghost" id="incd-reset">MRS 기본으로</button><button class="btn" data-close>닫기</button><button class="btn primary" id="incd-save">저장</button></div>`, "wide fm");
+  const load = async () => { X = await api(`customers/${c.id}/include?type=${type}`); $("#incd-body", m).innerHTML = `<div class="small muted" style="margin-bottom:6px">${X.customer_default ? "저장된 고객 기본 구성입니다." : "아직 저장한 구성이 없어 MRS 기본 구성을 보여 줍니다."}</div>` + incHtml(X.items); incBind($("#incd-body", m)); };
+  $$("[name=incd-t]", m).forEach((r) => r.onchange = () => { type = r.value; load(); });
+  $("#incd-save", m).onclick = (e) => busy(e.target, async () => { await api(`customers/${c.id}/include`, { method: "PUT", body: { type, on: incOn(m) } }); toast("기본 구성을 저장했습니다.", "ok"); await load(); });
+  $("#incd-reset", m).onclick = (e) => busy(e.target, async () => { await api(`customers/${c.id}/include`, { method: "PUT", body: { type, reset: true } }); toast("MRS 기본 구성으로 되돌렸습니다.", "ok"); await load(); });
+  await load();
+}
+/* 점검 이력: 보고서를 확정하면 자동으로 쌓이고(자동), MRS 이전 이력은 직접 넣고 고칩니다. 보고서·점검표의 '점검 이력' 쪽에 최근 3년이 들어갑니다 */
+const HX_RESULT = [["", "기록 없음"], ["normal", "정상"], ["warning", "주의"], ["critical", "위험"]];
+async function historyDialog(c) {
+  const ed = can("customer.edit"); let all = false;
+  const m = modal(`<h3>점검 이력 · ${esc(c.name)}</h3><p class="small muted" style="margin-top:0">보고서를 <b>최종 확정</b>하면 그 점검이 자동으로 한 줄 쌓입니다. MRS 를 쓰기 전의 이력은 <b>[과거 이력 넣기]</b>로 직접 넣고 고칠 수 있습니다. 보고서·현장 점검표의 '점검 이력' 쪽에는 점검일 기준 최근 3년까지 들어갑니다.</p>
+    <div class="fm-body" id="hx-body"></div>
+    <div class="actions"><button class="btn" data-close>닫기</button>${ed ? '<button class="btn primary" id="hx-add">＋ 과거 이력 넣기</button>' : ""}</div>`, "wide fm");
+  const form = (h) => formModal(h ? (h.auto ? "이력 수정 (자동 줄은 주요 내용만)" : "이력 수정") : "과거 이력 넣기",
+    h?.auto ? [["note", `주요 내용 (비우면 보고서 요약 '${esc(h.summary || "-")}' 을 씁니다)`, "textarea", false, true]]
+      : [["date", "점검일", "date", true], ["kind", "구분 (정기점검·특별점검·장애 처리 등)", "text", true], ["target", "대상 장비", "text", false, true], ["engineer", "점검자"], ["result", "결과", HX_RESULT], ["note", "주요 내용", "textarea", false, true]],
+    h || { kind: "정기점검", target: (c.equipment || []).filter((e) => !e.disposed).map((e) => e.name).join(", ") },
+    async (d) => { await api(h ? "history/" + h.id : `customers/${c.id}/history`, { method: h ? "PUT" : "POST", body: d }); await load(); });
+  const load = async () => {
+    const d = await api(`customers/${c.id}/history${all ? "?all=1" : ""}`);
+    $("#hx-body", m).innerHTML = (d.rows.length ? `<div class="table-wrap"><table class="t hx"><thead><tr><th>점검일</th><th>구분</th><th>대상 장비</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>입력</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
+      ${d.rows.map((h, i) => `<tr><td class="mono">${esc(h.date || "미확인")}</td><td>${esc(h.kind)}</td><td>${esc(h.target)}</td><td>${esc(h.engineer)}</td><td>${h.result ? chip(h.result, h.result_label) : '<span class="muted">-</span>'}</td><td>${esc(h.note || h.summary)}</td>
+        <td>${h.auto ? `<span class="chip normal" title="보고서 확정으로 자동 입력">자동</span>${h.report_id ? ` <a class="small" href="#/report/${h.report_id}" data-hxgo>${esc(h.report_no)}</a>` : ""}` : '<span class="chip gray">직접 입력</span>'}</td>
+        ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button>${h.auto ? "" : `<button class="btn sm ghost danger" data-hxd="${i}">삭제</button>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>`
+      : '<div class="empty"><div class="big">🗓️</div>아직 점검 이력이 없습니다. 보고서를 최종 확정하면 자동으로 쌓입니다.</div>')
+      + `<div class="row small muted" style="margin-top:8px">${all ? "전체 이력을 보고 있습니다." : `최근 ${d.years}년 (${esc(d.from)} 이후)`}${d.older && !all ? ` · 그 전 이력 ${d.older}건 <button class="btn sm ghost" id="hx-all">모두 보기</button>` : ""}</div>`;
+    $("#hx-all", m) && ($("#hx-all", m).onclick = () => { all = true; load(); });
+    $$("[data-hxgo]", m).forEach((a) => a.onclick = () => m.remove());
+    $$("[data-hxe]", m).forEach((b) => b.onclick = () => form(d.rows[+b.dataset.hxe]));
+    $$("[data-hxd]", m).forEach((b) => b.onclick = async () => { const h = d.rows[+b.dataset.hxd]; if (!await confirmBox(`${h.date} ${h.kind} 이력을 지울까요?`, "지우기")) return; await api("history/" + h.id, { method: "DELETE" }); toast("지웠습니다.", "ok"); load(); });
+  };
+  $("#hx-add", m) && ($("#hx-add", m).onclick = () => form(null));
+  await load();
+}
+/* 내 서명 등록: 그림 파일을 올리거나 화면에 직접 그려 미리 등록해 두면 보고서·점검표의 점검자(담당 엔지니어) 서명란에 들어갑니다 */
+function mySignDialog() {
+  const u = S.me;
+  const m = modal(`<h3>내 서명 등록</h3><p class="small muted" style="margin-top:0">미리 등록해 두면 내가 담당 엔지니어인 보고서·현장 점검표의 <b>점검자(담당 엔지니어) 서명란</b>에 자동으로 들어갑니다. 보고서는 <b>최종 확정본</b>부터 들어가고 검토본에는 넣지 않습니다. 보고서마다 [포함 항목]에서 '엔지니어 등록 서명'을 끌 수 있습니다. 서명 아래에는 보고서를 최종 확정한 일시가 찍힙니다.</p>
+    <label class="f">지금 등록된 서명</label><div class="sign-pv" id="ms-pv">${u.has_sign ? `<img src="${apiUrl(`users/${u.id}/sign`)}&v=${u.sign_v}" alt="등록된 서명">` : '<span class="small muted">등록된 서명 없음</span>'}</div>
+    <label class="f">직접 그리기 <span class="small muted">(마우스·손가락·펜)</span></label>
+    <div class="ms-pad"><canvas id="ms-cv" width="600" height="220" aria-label="서명을 그리는 칸"></canvas></div>
+    <div class="row" style="margin-top:6px"><button class="btn sm ghost" id="ms-clear">다시 그리기</button><span class="small muted grow">또는 그림 파일(PNG·JPG, 흰 바탕이나 투명 바탕)</span><input type="file" id="ms-file" accept="image/png,image/jpeg"></div>
+    <div class="actions">${u.has_sign ? '<button class="btn ghost danger" id="ms-del">등록한 서명 지우기</button>' : ""}<button class="btn" data-close>닫기</button><button class="btn primary" id="ms-save">서명 등록</button></div>`);
+  const cv = $("#ms-cv", m), g = cv.getContext("2d"); let drawn = false, down = false;
+  g.lineWidth = 3; g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = "#111827";
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.addEventListener("pointerdown", (e) => { down = true; drawn = true; cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 0.1, y + 0.1); g.stroke(); e.preventDefault(); });
+  cv.addEventListener("pointermove", (e) => { if (!down) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); e.preventDefault(); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach((t) => cv.addEventListener(t, () => { down = false; }));
+  $("#ms-clear", m).onclick = () => { g.clearRect(0, 0, cv.width, cv.height); drawn = false; };
+  const after = async (nu, msg) => { S.me = { ...S.me, has_sign: nu.has_sign, sign_v: nu.sign_v }; m.remove(); toast(msg, "ok"); };
+  $("#ms-save", m).onclick = (e) => busy(e.target, async () => {
+    const f = $("#ms-file", m).files[0]; let blob = f;
+    if (!f) { if (!drawn) throw new Error("서명을 그리거나 그림 파일을 골라 주세요."); blob = await new Promise((ok) => cv.toBlob(ok, "image/png")); }
+    const fd = new FormData(); fd.append("file", blob, f ? f.name : "sign.png");
+    await after(await api(`users/${u.id}/sign`, { method: "POST", form: fd }), "서명을 등록했습니다. 다음에 만드는 보고서부터 들어갑니다.");
+  });
+  $("#ms-del", m) && ($("#ms-del", m).onclick = async () => { if (!await confirmBox("등록한 서명을 지울까요?", "지우기")) return; await after(await api(`users/${u.id}/sign`, { method: "DELETE" }), "서명을 지웠습니다."); });
+}
+
+/* 현장 점검표 (인쇄용 PDF): 장비와 넣을 내용을 골라 점검표를 엽니다. 현장에서 체크·서명한 종이는 보고서 화면에서 스캔으로 올립니다.
+   c = 고객(장비 기준) 또는 R = 보고서(보고서 장비 기준). 점검 정보·점검 대상은 항상 들어가고, 나머지는 로그에 있는 내용 중 체크한 것만 들어갑니다 */
+function sheetDialog(c, R = null) {
+  const eqs = R ? [] : c.equipment.filter((e) => !e.disposed && !e.maint_off);
+  if (!R && !eqs.length) return toast("점검표에 넣을 장비가 없습니다. 장비를 먼저 등록하세요.", "err");
+  const canDef = can("customer.edit"), picked = {};
+  const m = modal(`<h3>현장 점검표 출력</h3><p class="small muted" style="margin-top:0">점검표(PDF)에 넣을 내용을 골라 엽니다. <b>점검 정보·점검 대상 정보·서명란</b>은 항상 들어가고, 나머지는 체크한 것만 들어갑니다. 로그 내용은 ${R ? "이 보고서에 쓴 로그" : "장비에 올려 둔 이번 점검 로그"}에 결과가 있는 항목만 고를 수 있습니다. 인쇄해서 현장에서 체크하고 서명받은 뒤, 보고서 화면의 <b>[스캔 올리기]</b>로 올려 주세요.</p>
+    <div class="fm-body">
+    ${R ? "" : `<label class="f">점검 구분</label><div class="seg eqc" role="radiogroup" aria-label="점검 구분">${[["regular", "정기점검"], ["special", "특별점검"], ["workplan", "작업"]].map(([v, t], i) => `<label><input type="radio" name="sh-t" value="${v}" ${i ? "" : "checked"}><span>${t}</span></label>`).join("")}</div>
+    <label class="f">장비 (${eqs.length}대)</label><div class="sheet-eqs">${eqs.map((e) => `<label class="file-row"><input type="checkbox" class="sh-e" value="${e.id}" checked><span class="grow"><b>${esc(e.name)}</b> <span class="small muted">${esc(e.model || "")} ${e.serial ? "· S/N " + esc(e.serial) : ""}</span></span><span class="small muted" data-shlog="${e.id}"></span>${eqClassChip(e)}</label>`).join("")}</div>`}
+    <label class="f">포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div></div>
+    ${canDef ? `<label class="row small" style="margin-top:10px"><input type="checkbox" id="sh-def"> 이 구성을 이 고객의 현장 점검표 기본 구성으로 저장</label>` : ""}
+    <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="sh-go">${I.doc} 점검표 PDF 열기</button></div>`, "wide fm");
+  const ids = () => $$(".sh-e:checked", m).map((x) => x.value);
+  const load = async () => {
+    const X = await api(R ? `reports/${R.id}/sheet-include` : `customers/${c.id}/include?type=sheet&eq=${ids().join(",") || "0"}`);
+    X.items.forEach((it) => { if (it.key in picked && !it.locked) it.on = picked[it.key]; }); // 장비를 바꿔도 방금 고른 것은 그대로
+    const box = $("#sh-inc", m); box.innerHTML = incHtml(X.items);
+    incBind(box, () => $$(".inc-c:not(:disabled)", box).forEach((x) => { picked[x.value] = x.checked; }));
+    (X.logs || []).forEach((l) => { const s = $(`[data-shlog="${l.id}"]`, m); if (s) s.textContent = l.log_at ? `로그 ${l.log_at}` : ""; });
+  };
+  $$(".sh-e", m).forEach((x) => x.addEventListener("change", load));
+  $("#sh-go", m).onclick = () => {
+    if (!R && !ids().length) return toast("장비를 1대 이상 고르세요.", "err");
+    const q = `inc=${encodeURIComponent(incOn(m).join(","))}${$("#sh-def", m)?.checked ? "&save=1" : ""}&view=1`;
+    window.open(apiUrl(R ? `reports/${R.id}/sheet` : `customers/${c.id}/sheet`) + (R ? `&${q}` : `&eq=${ids().join(",")}&type=${($("[name=sh-t]:checked", m) || {}).value || "regular"}&${q}`), "_blank", "noopener");
+  };
+  load().catch((e) => { $("#sh-inc", m).innerHTML = `<div class="missing">${esc(e.message)}</div>`; });
 }
 async function customerDetail(box, id) {
   S.showDisposed = !!S.showDisposed;
@@ -1317,7 +1451,7 @@ async function customerDetail(box, id) {
       <p class="small muted" style="margin:8px 0 0">정 담당을 바꾸거나 다른 사람에게 옮겨도 이 고객의 장비·로그·보고서는 그대로 유지됩니다.</p></div>
     <div class="card" style="margin-top:16px" id="c-eq"><div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">장비 등록현황</h3>
       <span class="small muted">운영 ${c.equipment_count}대${c.disposed_count ? ` · 파기 ${c.disposed_count}대` : ""}</span>
-      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="sheet-c" title="이 고객 장비로 현장에서 체크·서명할 빈 점검표(PDF)를 만듭니다">${I.doc} 현장 점검표 출력</button>${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
+      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="hist-c" title="점검 이력: 보고서 확정 시 자동 누적, 과거 이력은 직접 입력·수정">🗓️ 점검 이력</button><button class="btn sm" id="incd-c" title="이 고객의 보고서·점검표에 기본으로 넣을 항목">📑 보고서 기본 구성</button><button class="btn sm" id="sheet-c" title="이 고객 장비로 현장에서 체크·서명할 점검표(PDF)를 만듭니다">${I.doc} 현장 점검표 출력</button>${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
       <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px"><div class="tabs eqf-tabs" style="margin:0;border:0" id="eqf">${eqSvc.map(([k, l]) => `<button data-sv="${k}" class="${S.eqSvc === k ? "on" : ""}">${l} <span class="eqf-n">${eqCnt(k)}</span></button>`).join("")}</div>
         <span class="small muted right">장비 줄을 누르면 그 장비의 로그 보관함 · 이력으로 이동합니다.</span></div>
       <div style="overflow:auto"><table class="t mlist eqd-t" style="margin-top:8px"><thead><tr><th>시스템</th><th>서비스</th><th>모델</th><th>S/N</th><th>OS</th><th>최신 로그 상태</th><th></th></tr></thead><tbody id="eqd-b"></tbody></table></div></div>
@@ -1372,6 +1506,8 @@ async function customerDetail(box, id) {
   $("#rm-c") && ($("#rm-c").onclick = async () => { if (await delCustomer(c)) location.hash = "#/customers"; });
   $("#add-ct") && ($("#add-ct").onclick = () => contactForm(id, null, refresh));
   $("#sheet-c") && ($("#sheet-c").onclick = () => sheetDialog(c));
+  $("#hist-c") && ($("#hist-c").onclick = () => historyDialog(c));
+  $("#incd-c") && ($("#incd-c").onclick = () => incDefaultDialog(c));
   $$("[data-ect]", box).forEach((b) => b.onclick = () => contactForm(id, c.contacts.find((x) => x.id === +b.dataset.ect), refresh));
   $$("[data-rct]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("담당자를 삭제할까요?")) { await api("contacts/" + b.dataset.rct, { method: "DELETE" }); refresh(); } });
   $("#add-eq") && ($("#add-eq").onclick = () => equipmentForm(id, null, refresh));
@@ -2353,7 +2489,7 @@ async function pageUsers(v) {
       <div><label class="f">이름</label><input type="text" id="uf" value="${esc(u?.full_name || "")}"></div><div><label class="f">직급</label><input type="text" id="ut" value="${esc(u?.title || "")}"></div>
       <div><label class="f">이메일</label><input type="email" id="ue" value="${esc(u?.email || "")}"></div><div><label class="f">연락처</label><input type="text" id="uph" value="${esc(u?.phone || "")}"></div>
       <p class="small muted" style="grid-column:1/-1;margin:0">이 사용자가 담당 엔지니어인 보고서에는 위 연락처와 이메일이 회사 연락처로 표시됩니다.</p>
-      <div style="grid-column:1/-1"><label class="f" for="usg">서명 이미지 <span class="small muted">(PNG·JPG, 흰 바탕이나 투명 바탕. 고객 양식의 서명 칸에 들어갑니다)</span></label>
+      <div style="grid-column:1/-1"><label class="f" for="usg">서명 이미지 <span class="small muted">(PNG·JPG, 흰 바탕이나 투명 바탕. 보고서·점검표의 점검자 서명란에 들어갑니다. 본인은 위쪽 [내 서명]에서 직접 그려 등록할 수도 있습니다)</span></label>
         <div class="row" style="gap:10px;align-items:center"><div class="sign-pv" id="usg-pv">${u?.has_sign ? `<img src="${apiUrl(`users/${u.id}/sign`)}&v=${u.sign_v}" alt="등록된 서명">` : '<span class="small muted">등록된 서명 없음</span>'}</div>
           <input type="file" id="usg" accept="image/png,image/jpeg">${u?.has_sign ? '<button class="btn sm ghost danger" id="usg-del">서명 지우기</button>' : ""}</div></div>
       <div><label class="f">부서</label><select id="ud">${deptOpts(u?.dept_id || null)}</select></div><div></div>

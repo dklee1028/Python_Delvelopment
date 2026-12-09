@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -1280,10 +1280,87 @@ function report_detail($rid) {
     $d['form_tables'] = $fsp ? fb_extra_tables($fsp, $fx, $feq) : []; $d['form_inputs'] = $fsp ? fb_inputs_out($fsp, $fx, $feq) : ['report' => [], 'eq' => []];
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
+    $d['include'] = report_include_out($r);
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
     return $d;
 }
+/* 포함 항목 (보고서): 항목별 켬/끔·로그 유무·근거 건수 + 고객 기본 구성이 있는지 */
+function report_include_out($r) {
+    $ctx = build_context($r); $items = inc_report_items($r, $ctx);
+    $cust = one("SELECT include_sel FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    return ['type' => $r['report_type'], 'items' => $items, 'custom' => ($r['include_sel'] ?? '') !== '' && $r['include_sel'] !== null, 'customer_default' => inc_customer_sel($cust ?: [], $r['report_type']) !== null,
+        'has_form' => !empty($r['form_id']) || !empty($r['template_id'])];
+}
+/* 화면에서 받은 켠 항목 목록 → 저장 형식(on/off). 목록에 없는 항목·고정 항목은 버립니다 */
+function inc_sel_from_input($in, $items) {
+    $on = array_flip(array_map('strval', (array)($in['on'] ?? []))); $sel = ['on' => [], 'off' => []];
+    foreach ($items as $it) { if ($it['locked']) continue; if (!$it['avail']) { if ($it['src'] !== 'default') $sel[$it['on'] ? 'on' : 'off'][] = $it['key']; continue; } // 로그가 없어 못 고른 항목은 지금 설정 그대로
+        $sel[isset($on[$it['key']]) ? 'on' : 'off'][] = $it['key']; }
+    return $sel;
+}
+function inc_customer_save($cid, $type, $sel) {
+    $all = jd((string)val("SELECT include_sel FROM mrs_customer WHERE id=?", [$cid]), []); if ($sel === null) unset($all[$type]); else $all[$type] = $sel;
+    upd('mrs_customer', ['include_sel' => $all ? je((object)$all) : null, 'updated_at' => now()], $cid);
+}
+route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    if (b($in['reset'] ?? false)) $sel = null; // 고객 기본 구성(없으면 MRS 기본)으로 되돌림
+    else $sel = inc_sel_from_input($in, inc_report_items($r, build_context($r)));
+    upd('mrs_report', ['include_sel' => $sel === null ? null : je($sel), 'updated_at' => now()], $id);
+    if ($sel !== null && b($in['save_default'] ?? false)) { need('customer.edit'); inc_customer_save((int)$r['customer_id'], $r['report_type'], $sel); }
+    if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '포함 항목 변경'); } // 문서 내용이 바뀌므로 최종 확정을 다시
+    audit('report.include', $r['report_no'], $sel === null ? '기본 구성으로' : '포함 ' . count($sel['on']) . ' · 제외 ' . count($sel['off']) . (b($in['save_default'] ?? false) ? ' · 고객 기본으로 저장' : ''));
+    out(report_detail($id));
+});
+/* 고객 기본 구성: type = regular·special·workplan·custom·sheet. sheet 는 장비(eq)의 이번 점검 로그 기준으로 고를 수 있는 항목을 표시 */
+route('GET', 'customers/(\d+)/include', function ($cid) {
+    need('customer.view'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $type = (string)g('type', 'regular'); if (!isset(INC_TYPES[$type])) fail('알 수 없는 종류입니다.');
+    $avail = null; $modes = ['cdot', '7mode']; $neq = 2; $logs = [];
+    if ($type === 'sheet') {
+        $ids = array_filter(array_map('intval', explode(',', (string)g('eq'))));
+        $eqs = all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL" . ($ids ? ' AND id IN (' . implode(',', $ids) . ')' : '') . " ORDER BY id", [$cid]);
+        $ce = sheet_eq_ctx($eqs); $avail = inc_avail($ce, (bool)user_sign_path(me())); $modes = inc_modes($ce); $neq = count($eqs);
+        foreach ($ce as $e) $logs[] = ['id' => $e['id'], 'name' => $e['name'], 'log_at' => $e['log_at']];
+    }
+    out(['type' => $type, 'items' => inc_resolve($type, ['PM'], $neq, inc_customer_sel($c, $type), null, $avail, $modes), 'customer_default' => inc_customer_sel($c, $type) !== null, 'logs' => $logs]);
+});
+route('PUT', 'customers/(\d+)/include', function ($cid) use ($in) {
+    need('customer.edit'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $type = (string)($in['type'] ?? ''); if (!isset(INC_TYPES[$type])) fail('알 수 없는 종류입니다.');
+    $sel = b($in['reset'] ?? false) ? null : inc_sel_from_input($in, inc_resolve($type, ['PM'], 2, inc_customer_sel($c, $type), null, null, ['cdot', '7mode']));
+    inc_customer_save((int)$cid, $type, $sel); audit('customer.include', $c['name'], INC_TYPES[$type] . ($sel === null ? ' 기본 구성 지움' : ' 기본 구성 저장'));
+    out(['ok' => true]);
+});
+/* 점검 이력: 자동 줄(보고서 확정)은 '주요 내용'만 고칠 수 있고, 직접 넣은 줄은 모두 고치고 지울 수 있습니다 */
+function history_input($in) {
+    $d = s($in['date'] ?? '', 10); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) || !strtotime($d)) fail('점검일을 YYYY-MM-DD 로 넣어 주세요.');
+    if ($d > today()) fail('점검일은 오늘보다 뒤일 수 없습니다.');
+    $res = (string)($in['result'] ?? ''); if (!isset(HISTORY_RESULT[$res])) $res = '';
+    return ['inspect_date' => $d, 'kind' => s($in['kind'] ?? '', 40) ?: '정기점검', 'target' => s($in['target'] ?? '', 300), 'engineer' => s($in['engineer'] ?? '', 100), 'result' => $res, 'note' => s($in['note'] ?? '', 500)];
+}
+route('GET', 'customers/(\d+)/history', function ($cid) {
+    need('customer.view'); if (!one("SELECT id FROM mrs_customer WHERE id=?", [$cid])) fail('고객을 찾을 수 없습니다.', 404);
+    $rows = history_list($cid, g('all') ? '' : history_from());
+    out(['rows' => array_reverse($rows), 'from' => history_from(), 'years' => INC_HISTORY_YEARS, 'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE customer_id=? AND inspect_date<>'' AND inspect_date<?", [$cid, history_from()])]);
+});
+route('POST', 'customers/(\d+)/history', function ($cid) use ($in) {
+    $me = need('customer.edit'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $d = history_input($in); ins('mrs_inspect_history', $d + ['customer_id' => (int)$cid, 'summary' => '', 'src' => 'manual', 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
+    audit('history.add', $c['name'], $d['inspect_date'] . ' ' . $d['kind']); out(['ok' => true]);
+});
+route('PUT', 'history/(\d+)', function ($id) use ($in) {
+    need('customer.edit'); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
+    if ($h['src'] === 'auto') upd('mrs_inspect_history', ['note' => s($in['note'] ?? '', 500), 'updated_at' => now()], $id); // 보고서에서 온 줄: 날짜·판정은 보고서를 따름
+    else upd('mrs_inspect_history', history_input($in) + ['updated_at' => now()], $id);
+    audit('history.edit', $h['cname'], $h['inspect_date'] . ' ' . $h['kind']); out(['ok' => true]);
+});
+route('DELETE', 'history/(\d+)', function ($id) {
+    need('customer.edit'); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
+    if ($h['src'] === 'auto') fail('보고서를 확정해 자동으로 쌓인 이력은 지울 수 없습니다. 보고서를 지우면 직접 입력 줄로 바뀌어 지울 수 있습니다.');
+    q("DELETE FROM mrs_inspect_history WHERE id=?", [$id]); audit('history.delete', $h['cname'], $h['inspect_date'] . ' ' . $h['kind']); out(['ok' => true]);
+});
 /* 보고서 범위: 담당 엔지니어 기준 mine(내 것) / team(팀) / all(전체, 기본) */
 function report_scope_sql($me, $scope, $alias = '') {
     $col = $alias . 'engineer_id';
@@ -1501,7 +1578,7 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
     $warn = generate_files(report_get($id), true);
-    upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id);
+    upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id)); // 점검 이력에 이번 점검 한 줄 (자동)
     // 서명 확인 보고서: 최종본이 바뀌었으므로 이전 서명 링크는 닫고 '서명 대기'로
     $rr = report_get($id); sign_revoke_open((int)$id, '최종본 다시 만듦'); upd('mrs_report', ['sign_status' => (int)$rr['sign_required'] ? 'wait' : null], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
@@ -1642,14 +1719,40 @@ route('GET', 'reports/by-no/([A-Za-z0-9\-]+)', function ($no) {
     need('report.view'); $base = preg_replace('/-R\d+$/', '', $no); $r = one("SELECT id FROM mrs_report WHERE report_no=?", [$base]);
     if (!$r) fail("보고서 번호 $no 를 찾을 수 없습니다.", 404); out(report_brief(report_get($r['id'])));
 });
-/* 현장 점검표 (인쇄용 PDF): 보고서 장비 기준 / 고객 장비 기준 */
-function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '') {
+/* 점검표에 넣을 장비별 로그 내용 (보고서가 없을 때): 장비마다 아직 보고서에 안 쓴 '이번 점검' 로그 중 가장 최근 것(같은 때 올린 상대 컨트롤러 로그 포함)을 분석. 로그가 없으면 내용 없음 */
+function sheet_eq_ctx($eqs) {
+    $out = [];
+    foreach (array_values($eqs) as $i => $eq) {
+        $lg = one("SELECT id, equipment_id, collected_at, collected_src, parsed FROM mrs_log_file WHERE equipment_id=? AND kind IS NULL AND used_report_id IS NULL ORDER BY collected_at DESC, id DESC LIMIT 1", [$eq['id']]);
+        $mine = $lg ? array_merge([$lg], all("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at=? AND id<>? AND kind IS NULL AND used_report_id IS NULL ORDER BY id", [$eq['id'], $lg['collected_at'], $lg['id']])) : [];
+        $parsed = filter_volumes(merge_parsed(array_map('log_parsed', $mine)), (string)($eq['exclude_vols'] ?? ''));
+        $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, log_extra_findings($parsed, 'special'));
+        $a['parts'] = parts_enrich($parsed); $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']);
+        $out[] = ['id' => (int)$eq['id'], 'seq' => $i + 1, 'name' => $eq['name'], 'vendor' => $eq['vendor'] ?: '', 'model' => $eq['model'] ?: '-', 'serial' => (((array)($parsed['system'] ?? []))['serial'] ?? '') ?: ($eq['serial'] ?: '-'),
+            'os_version' => log_os($parsed), 'disk_layout' => $parsed['disk_layout'] ?? null, 'parts' => $a['parts'], 'has_log' => (bool)$mine, 'parsed' => $parsed, 'analysis' => $a,
+            'log_at' => $lg && ($lg['collected_src'] ?? '') !== '' ? substr((string)$lg['collected_at'], 0, 10) : '', 'cmd_checks' => cmd_check_rows($parsed, 'special'), 'util' => $parsed['util'] ?? null];
+    }
+    return $out;
+}
+/* 현장 점검표 (인쇄용 PDF): 보고서 장비 기준 / 고객 장비 기준.
+   포함 항목: inc=켠 항목(쉼표) 를 주면 그대로, 없으면 고객의 점검표 기본 구성. save=1 이면 고른 구성을 고객 기본으로 저장 */
+function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '', $ctxEqs = null, $hist = null) {
     $eng = engineer_of(['engineer_id' => $engId]); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
     if (!$ops) foreach (all("SELECT name, position FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id LIMIT 1", [$cust['id']]) as $c) $ops = $c;
+    if (!$eqs) fail('점검표에 넣을 장비가 없습니다.');
+    $ce = $ctxEqs ?? sheet_eq_ctx($eqs);
+    $items = inc_resolve('sheet', ['PM'], count($eqs), inc_customer_sel($cust, 'sheet'), null, inc_avail($ce, (bool)$eng['sign']), inc_modes($ce));
+    if (isset($_GET['inc'])) { // 출력 창에서 고른 항목
+        $sel = inc_sel_from_input(['on' => array_filter(explode(',', (string)g('inc')), 'strlen')], $items);
+        if (g('save') && in_array('customer.edit', me()['perms'], true)) inc_customer_save((int)$cust['id'], 'sheet', $sel);
+        $items = inc_resolve('sheet', ['PM'], count($eqs), null, $sel, inc_avail($ce, (bool)$eng['sign']), inc_modes($ce));
+    }
+    $m = inc_map($items); if (empty($m['eng_sign'])) $eng['sign'] = null;
+    foreach ($ce as &$e) $e['cmd_checks'] = array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })); unset($e);
     $d = ['company' => conf('company_name') ?: 'DATANEX', 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
-        'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs)];
-    if (!$d['equipments']) fail('점검표에 넣을 장비가 없습니다.');
+        'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
+        'inc' => $m, 'eq_ctx' => $ce, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
     $tmp = tempnam(sys_get_temp_dir(), 'mrs'); build_pdf_sheet($d, $tmp);
     $name = safe_stem($cust['name'] . '_현장점검표_' . date('Ymd')) . '.pdf';
     register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
@@ -1658,7 +1761,15 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
 route('GET', 'reports/(\d+)/sheet', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][$r['report_type']] ?? '';
-    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '');
+    $ctx = build_context($r); foreach ($ctx['equipments'] as &$e) { $e['log_at'] = ''; $e['cmd_checks'] = cmd_check_rows($e['parsed'], 'special'); } unset($e); // 점검표는 상세 명령어까지 고를 수 있음
+    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', $ctx['equipments'], history_for_report($r, $ctx));
+});
+/* 보고서 기준 점검표의 고를 수 있는 항목 (출력 창) */
+route('GET', 'reports/(\d+)/sheet-include', function ($id) {
+    need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    $ctx = build_context($r); foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = cmd_check_rows($e['parsed'], 'special'); unset($e);
+    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ctx['equipments']), inc_customer_sel($c, 'sheet'), null, inc_avail($ctx['equipments'], !empty($ctx['engineer']['sign'])), inc_modes($ctx['equipments'])),
+        'customer_default' => inc_customer_sel($c, 'sheet') !== null, 'logs' => []]);
 });
 route('GET', 'customers/(\d+)/sheet', function ($cid) {
     $me = need('customer.view'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
@@ -1706,6 +1817,7 @@ route('DELETE', 'reports/(\d+)', function ($id) {
     foreach (all("SELECT sign_image FROM mrs_sign_request WHERE report_id=? AND sign_image IS NOT NULL", [$id]) as $x) if (preg_match('#^signs/c_[\w.\-]+$#', $x['sign_image'])) @unlink(data_dir() . '/' . $x['sign_image']);
     foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_report_log_used', 'mrs_mail_log', 'mrs_sign_request'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
     foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=0 WHERE used_report_id=?", [$id]); // 이 보고서로 초기화한 로그는 지난 점검으로 남김
+    q("UPDATE mrs_inspect_history SET report_id=NULL, src='manual' WHERE report_id=?", [$id]); // 점검 이력은 남김 (직접 입력 줄로 바뀌어 고치거나 지울 수 있음)
     q("DELETE FROM mrs_report WHERE id=?", [$id]); audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
 });
 

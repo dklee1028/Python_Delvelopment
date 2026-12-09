@@ -1,3 +1,4 @@
+-- v25 에서 올릴 때 자동으로 추가: mrs_report.include_sel, mrs_customer.include_sel (보고서 포함 항목 선택), mrs_inspect_history 테이블 (점검 이력: 최종 확정 때 자동 한 줄 + 직접 입력)
 -- v24 에서 올릴 때 자동으로 추가: mrs_form.ai_analysis (양식 깊은 AI 분석 결과)
 -- v13·v14 에서 올릴 때 자동으로 추가: mrs_log_file(used_report_id, used_at), mrs_perf_archive.used_report_id (보고서에 쓴 로그·성능 파일). v13 의 mrs_equipment(cycle_from, cycle_prev)는 옮긴 뒤 지움
 -- v12 에서 올릴 때 자동으로 추가: mrs_report.form_extra
@@ -77,6 +78,11 @@ CREATE TABLE IF NOT EXISTS mrs_os_risk (id INT AUTO_INCREMENT PRIMARY KEY, seed_
 CREATE TABLE IF NOT EXISTS mrs_ignore_rule (id INT AUTO_INCREMENT PRIMARY KEY, equipment_id INT, rule_key VARCHAR(300) NOT NULL, category VARCHAR(50), title VARCHAR(300), reason VARCHAR(500),
         created_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS mrs_inspect_history (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, inspect_date VARCHAR(10) NOT NULL DEFAULT '', kind VARCHAR(40) NOT NULL DEFAULT '', target VARCHAR(300) NOT NULL DEFAULT '',
+    engineer VARCHAR(100) NOT NULL DEFAULT '', result VARCHAR(10) NOT NULL DEFAULT '', summary VARCHAR(300) NOT NULL DEFAULT '', note VARCHAR(500) NOT NULL DEFAULT '', src VARCHAR(10) NOT NULL DEFAULT 'manual',
+    report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date);
+CREATE INDEX ix_mrs_ihist_r ON mrs_inspect_history (report_id);
 CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id);

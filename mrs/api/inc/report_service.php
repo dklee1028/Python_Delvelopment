@@ -160,7 +160,7 @@ function build_context($r) {
             'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => disk_layout_text($data['parsed']['disk_layout'] ?? null) ?: ($e['disk_info'] ?: '-'),
             'disk_layout' => $data['parsed']['disk_layout'] ?? null, 'parts' => $data['analysis']['parts'] ?? null,
             'cells' => equip_cells((array)($data['parsed'] ?? []), (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), log_os($data['parsed']), $e['disk_info'] ?: '-'),
-            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
+            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'has_log' => !empty($data['log_ids']), 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
             'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
@@ -192,7 +192,8 @@ function report_dir($no) { $d = data_dir() . '/reports/' . preg_replace('/[^A-Za
 function report_no_disp($r) { $v = (int)($r['revision'] ?? 0); return $r['report_no'] . ($v ? '-R' . $v : ''); }
 
 function generate_files($r, $final) {
-    $ctx = build_context($r);
+    $full = build_context($r); if ($final) { $r['status'] = 'completed'; $r['completed_at'] = now(); } $ctx = inc_apply($full, $r); // 최종본: 지금이 엔지니어 확정(서명) 시각
+    // 표준 보고서에는 고른 포함 항목을 적용. 고객 양식(아래)은 양식이 구성을 정하므로 전체 내용($full)으로
     $dir = report_dir($r['report_no']);
     // 다시 만드는 파일만 지움 (서명본·종이 서명 스캔·현장 점검표 스캔은 그대로)
     foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind IN ('standard','custom','form')", [$r['id']]) as $f) @unlink(data_dir() . '/' . $f['stored_path']);
@@ -210,13 +211,13 @@ function generate_files($r, $final) {
         $t = one("SELECT * FROM mrs_report_template WHERE id=?", [$r['template_id']]);
         if ($t && is_file(data_dir() . '/' . $t['stored_path'])) {
             $name = "{$stem}_고객양식.{$t['file_format']}";
-            tpl_fill(data_dir() . '/' . $t['stored_path'], $t['file_format'], $ctx, "$dir/$name");
+            tpl_fill(data_dir() . '/' . $t['stored_path'], $t['file_format'], $full, "$dir/$name");
             $made[] = [$t['file_format'], 'custom', $name];
         }
     }
     if (!empty($r['form_id']) && ($fm = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { // 고객이 고른 점검양식으로 PPT·엑셀·PDF
-        $ctx['form_extra'] = jd($r['form_extra'] ?? '', []);
-        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $ctx, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
+        $full['form_extra'] = jd($r['form_extra'] ?? '', []);
+        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $full, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
         foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn);
     }
     $rel = 'reports/' . basename($dir);

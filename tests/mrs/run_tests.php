@@ -4,7 +4,7 @@
    규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
 $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts'] as $f) require_once "$api/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
 
 $fail = 0; $n = 0;
@@ -83,6 +83,22 @@ $r = cdot_eval(str_replace('Takeover Possible: true', 'Takeover Possible: false'
 echo "[5] 볼륨: vol show 와 df 에 같은 볼륨이 있어도 한 번만\n";
 $v = "c::*> vol show\nVserver   Volume       Aggregate    State      Type       Size  Available Used%\n--------- ------------ ------------ ---------- ---- ---------- ---------- -----\nsvm01     mdata01      aggr1        online     RW         40TB     2.40TB   94%\n\nc::*> df -g\nFilesystem               total       used      avail capacity  Mounted on                 Vserver\n/vol/mdata01/          40960GB    38500GB     2460GB      94%  /mdata01                   svm01\n";
 $P = parse_text($v); t('mdata01 한 번', count(array_filter($P['volumes'], function ($x) { return $x['name'] === 'mdata01'; })), 1);
+
+echo "[6] 보고서 포함 항목: 기본은 항상 포함, 고른 순서는 보고서 > 고객 기본 > 처음 기본\n";
+$av = ['cover' => 0, 'history' => 0, 'visual' => 0, 'health' => 0, 'aggr' => 0, 'cmd:df' => 2];
+$pick = function ($items, $k) { foreach ($items as $i) if ($i['key'] === $k) return $i; return null; };
+$it = inc_resolve('regular', ['PM'], 2, ['on' => [], 'off' => ['aggr', 'health']], ['on' => ['health'], 'off' => ['info', 'cover']], $av, ['cdot']);
+t('점검 정보는 빼도 항상 포함', $pick($it, 'info')['on'], true);
+t('보고서에서 뺀 표지', [$pick($it, 'cover')['on'], $pick($it, 'cover')['src']], [false, 'report']);
+t('보고서 선택이 고객 기본보다 먼저', [$pick($it, 'health')['on'], $pick($it, 'health')['src']], [true, 'report']);
+t('고객 기본으로 뺀 항목', [$pick($it, 'aggr')['on'], $pick($it, 'aggr')['src']], [false, 'customer']);
+t('로그에 없는 명령어는 고를 수 없음', $pick($it, 'cmd:lif')['avail'], false);
+t('이상이 있는 명령어는 판정 근거로 표시', [$pick($it, 'cmd:df')['basis'], $pick($it, 'cmd:df')['verdict']], [2, true]);
+t('로그에 없으면 켜져 있어도 출력 안 함', inc_map($it)['cmd:lif'], false);
+t('선택값 정리: 이상한 키 버림, on 이 off 보다 먼저', inc_sel_clean(['on' => ['cover', '<x>', 'cmd:df'], 'off' => ['cover', 'aggr']]), ['on' => ['cover', 'cmd:df'], 'off' => ['aggr']]);
+t('점검 이력은 3년 전부터', history_from('2026-12-09'), '2023-12-09');
+t('서명 일시: 실제 시각만', sign_when('2026-12-09 11:03'), '서명 일시 2026-12-09 11:03');
+t('서명 일시: 없으면 날짜 빈칸', strpos(sign_when(''), '20') === false, true);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

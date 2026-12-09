@@ -142,12 +142,13 @@ function x_table($x, $ws, $r, $rows, $o = []) {
     $o += ['header' => true, 'label_cols' => [], 'status_col' => null, 'tint' => null];
     foreach ($rows as $i => $row) {
         foreach (array_values($row) as $j => $v) {
-            $h = null; $rs = 1; $cont = false;
+            $h = null; $rs = 1; $cont = false; $vb = is_array($v) && !empty($v['bold']);
             if (is_array($v)) { $h = ['l' => 'left', 'c' => 'center', 'r' => 'right'][$v['align'] ?? ''] ?? null; $rs = (int)($v['rs'] ?? 1); $cont = !empty($v['cont']); $v = $cont ? null : ($v['v'] ?? ''); } // 칸별 정렬 (서명 칸 등), 여러 행 합친 칸
             if ($rs > 1) $ws->merges[] = col_letter($j + 1) . ($r + $i) . ':' . col_letter($j + 1) . ($r + $i + $rs - 1);
             $head = $o['header'] && $i === 0;
             $long = is_string($v) && mb_strlen($v) >= 25;
             $st = ['size' => 9.5, 'border' => true, 'wrap' => true, 'h' => ($head || !$long) ? 'center' : null];
+            if ($vb) $st['bold'] = true;
             if ($head) $st += ['fill' => C_HEAD, 'bold' => true, 'color' => C_NAVY];
             elseif (in_array($j, $o['label_cols'], true)) $st += ['fill' => C_LIGHT, 'bold' => true, 'color' => C_NAVY];
             if (!$head && $o['status_col'] === $j && ($t = status_tint($v))) { $st['color'] = $t; $st['bold'] = true; }
@@ -166,6 +167,37 @@ function x_note($x, $ws, $r, $text, $fill = null, $wc = 8) {
     for ($c = 1; $c <= $wc; $c++) $ws->set($r, $c, $c === 1 ? $text : null, $st);
     $ws->heights[$r] = min(409, 15 * (substr_count($text, "\n") + 2 + intdiv(mb_strlen($text), 90)));
     return $r + 2;
+}
+/* 표지 시트 (맨 앞): 큰 제목 · [고객명] · 덧붙일 줄 · (확인란) · 제출 회사. 고객 양식과 표준 보고서가 함께 씁니다 */
+function x_cover($x, $cv, $acc = C_BLUE, $ctx = null) {
+    $cs = $x->sheet('표지', 0); for ($c = 1; $c <= 8; $c++) $cs->widths[$c] = 13;
+    $put = function ($r, $v, $st, $h, $a = 'A', $b = 'H') use ($cs, $x) { $cs->merges[] = "$a$r:$b$r"; $cs->set($r, ord($a) - 64, $v, $x->st->get($st + ['h' => 'center', 'v' => 'center'])); $cs->heights[$r] = $h; };
+    for ($c = 1; $c <= 8; $c++) { $cs->set(2, $c, null, $x->st->get(['fill' => $acc])); $cs->set(30, $c, null, $x->st->get(['fill' => $acc])); } $cs->heights[2] = 5; $cs->heights[30] = 5;
+    $put(10, $cv['title'], ['size' => 30, 'bold' => true, 'color' => C_NAVY], 60); $put(12, '[' . $cv['customer'] . ']', ['size' => 20, 'bold' => true, 'color' => $acc], 40);
+    foreach ($cv['lines'] as $i => $ln) $put(14 + $i, $ln, ['size' => 11, 'color' => C_GREY], 22);
+    if (!empty($cv['confirm'])) { // 담당 엔지니어 확인(B~D) · 고객 확인(E~G)
+        $sg = $ctx['customer_sign'] ?? null; $k = $cv['confirm'];
+        $boxes = [['B', 'D', '담당 엔지니어 확인', $k['eng_org'], $k['eng_name'], sign_when($ctx['engineer']['signed_at'] ?? ''), $k['eng_sign'] ?? null, 4],
+            ['E', 'G', '고객 확인', $cv['customer'], $sg ? trim($sg['name'] . ' ' . $sg['title']) : $k['cust_name'], sign_when($sg['at'] ?? ''), $sg['image'] ?? null, 7]];
+        foreach ($boxes as [$a, $b, $t, $org, $name, $when, $img, $ic]) {
+            $put(19, $t, ['size' => 10, 'bold' => true, 'color' => C_NAVY, 'fill' => C_LIGHT, 'border' => true], 20, $a, $b); $put(20, $org, ['size' => 9, 'color' => C_GREY, 'border' => true], 18, $a, $b);
+            $put(21, ($name !== '' ? $name : '') . ($img && is_file($img) ? '' : '   (인)'), ['size' => 12, 'bold' => true, 'color' => C_INK, 'border' => true], 44, $a, $b);
+            $put(22, $when, ['size' => 8, 'color' => C_GREY, 'border' => true], 16, $a, $b);
+            if ($img && is_file($img)) $cs->images[] = [$img, $ic, 21, 40, 4, 8];
+        }
+    }
+    $put(26, $cv['company'] ?? 'DATANEX', ['size' => 15, 'bold' => true, 'color' => C_INK], 32); $cs->landscape = false;
+    return $cs;
+}
+/* 점검 이력 시트 (최근 3년, 이번 점검 줄은 굵게) */
+function x_history($x, $ctx, $at = null) {
+    $H = $ctx['history']; $ws = $x->sheet('점검 이력', $at);
+    $r = x_title($x, $ws, '점검 이력', "{$ctx['customer']['name']} · 점검일 기준 최근 " . INC_HISTORY_YEARS . "년 ({$H['from']} 이후)", 7);
+    $ws->widths = [1 => 6, 13, 12, 34, 12, 9, 44];
+    $rows = [$H['head']]; foreach ($H['rows'] as $i => $rw) $rows[] = $i === $H['cur'] ? array_map(function ($v) { return ['v' => $v, 'bold' => true]; }, $rw) : $rw;
+    if (count($rows) === 1) $rows[] = ['-', '', '', '기록된 점검 이력이 없습니다.', '', '', ''];
+    $r = x_table($x, $ws, $r, $rows);
+    if ($H['cur'] !== null) $ws->set($r, 1, '※ 굵은 줄이 이번 점검입니다.', $x->st->get(['size' => 8, 'color' => C_GREY]));
 }
 function x_summary($x, $ctx) {
     $ws = $x->sheet('요약');
@@ -188,8 +220,8 @@ function x_summary($x, $ctx) {
     foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16;
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
-    $r = x_health($x, $ws, $r, $ctx);
-    if (count($ctx['equipments']) >= 2) {
+    if (inc_on($ctx, 'health')) $r = x_health($x, $ws, $r, $ctx);
+    if (count($ctx['equipments']) >= 2 && inc_on($ctx, 'kpi')) {
         $r = x_section($x, $ws, $r, '장비별 Data 용량 사용률 / 건강 점수');
         $s0 = $r; $rows = [['System', 'Data 사용률(%)', '건강 점수', '판정']];
         foreach ($ctx['equipments'] as $e) $rows[] = ['#' . $e['seq'] . ' ' . $e['model'], $e['analysis']['capacity']['pct'], $e['analysis']['score'] ?? '-', !empty($e['analysis']['health']['judged']) || !isset($e['analysis']['health']) ? STATUS_TEXT[$e['analysis']['status']] : '판정 불가'];
@@ -245,36 +277,44 @@ function x_final($x, $ctx, $ws = null, $r = 0) {
     $eng = $ctx['engineer'];
     x_table($x, $ws, $r, [['회사명', $ctx['company']['name'], '연락처', $eng['phone'] ?: ($ctx['company']['tel'] ?? '')],
         ['점검자', trim($eng['name'] . ' ' . $eng['title']) . ' (서명)', '이메일', $eng['email'] ?: ($ctx['company']['email'] ?? '')],
-        ['회사 주소', $ctx['company']['address'], '고객확인', sign_cell(customer_signer($ctx))]], ['header' => false, 'label_cols' => [0, 2]]);
+        ['회사 주소', $ctx['company']['address'], '고객확인', sign_cell(customer_signer($ctx))],
+        ['서명 일시', sign_when_v($eng['signed_at'] ?? ''), '서명 일시', sign_when_v($ctx['customer_sign']['at'] ?? '')]], ['header' => false, 'label_cols' => [0, 2]]); // 서명 아래에 실제 확정·서명 시각 (없으면 빈 칸)
+    if (!empty($eng['sign']) && is_file($eng['sign'])) { $ws->heights[$r + 1] = 30; $ws->images[] = [$eng['sign'], 2, $r + 1, 34, 150, 3]; } // 점검자 칸: 미리 등록한 엔지니어 서명
 }
 function x_system($x, $ctx, $e) {
     $ws = $x->sheet("System {$e['seq']}");
     $r = x_title($x, $ws, "System {$e['seq']} · {$e['vendor']} {$e['model']}", "S/N {$e['serial']} · OS {$e['os_version']} · {$e['analysis']['status_label']} · Health {$e['analysis']['score']}");
     $ws->widths = [1 => 16, 22, 14, 14, 11, 11, 14, 16];
     $d = disk_report_rows($e);
-    if ($d['layout']) {
+    if ($d['layout'] && inc_on($ctx, 'disks')) {
         $r = x_section($x, $ws, $r, '디스크 구성 (Disk Configuration)');
         $r = x_table($x, $ws, $r, $d['layout']);
         if ($d['aggrs']) { $ws->set($r, 1, '애그리거트별: ' . $d['aggrs'], $x->st->get(['size' => 9])); $r++; }
         $ws->set($r, 1, $d['note'], $x->st->get(['size' => 8, 'color' => C_GREY])); $r += 2;
     }
+    if (inc_on($ctx, 'aggr')) {
     $r = x_section($x, $ws, $r, 'Aggregate 현황'); $a0 = $r;
     $rows = [['Node', 'Aggr Name', 'Total(GB)', 'Used(GB)', 'Used(%)', 'Avail(GB)', 'State']];
     foreach ($e['parsed']['aggregates'] ?? [] as $a) $rows[] = $a['total_gb'] === null ? [$a['node'] ?? '', $a['name'], '', '', '', '', $a['state'] ?? '']
         : [$a['node'] ?? '', $a['name'], round($a['total_gb'], 1), round($a['used_gb'], 1), (int)$a['pct'], round($a['avail_gb'], 1), $a['state'] ?? ''];
     $r = x_table($x, $ws, $r, $rows);
     if (count($rows) > 1) { $ref = 'E' . ($a0 + 1) . ':E' . ($a0 + count($rows) - 1); $ws->cf[] = [$ref, 'databar']; $ws->cf[] = [$ref, 'ge95']; }
+    }
+    // 엑셀은 볼륨 전체 목록을 싣는 문서라, '볼륨 현황'을 직접 끈 경우(포함 항목에서 해제)에만 뺍니다
+    if (!isset($ctx['inc_off']) || !in_array('vol', $ctx['inc_off'], true)) {
     $r = x_section($x, $ws, $r, 'Volume 현황 (전체)'); $v0 = $r;
     $rows = [['Node/SVM', 'Volume', 'Total(GB)', 'Used(GB)', 'Used(%)', 'Inode(%)', 'Remarks', 'Aggregate']];
     foreach ($e['parsed']['volumes'] ?? [] as $v) $rows[] = [$v['node'] ?? '', $v['name'], round($v['total_gb'], 1), round($v['used_gb'], 1), (int)$v['pct'], isset($v['inode_pct']) ? (int)$v['inode_pct'] : '-', vol_remark($v['pct']), $v['aggr'] ?? ''];
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     if (count($rows) > 1) $ws->cf[] = ['E' . ($v0 + 1) . ':E' . ($v0 + count($rows) - 1), 'databar'];
     if (!empty($e['parsed']['volumes_hidden'])) { $ws->set($r, 1, "※ 루트·제외 볼륨 {$e['parsed']['volumes_hidden']}개는 표에서 뺐습니다.", $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
-    if (!empty($e['util'])) {
+    }
+    if (!empty($e['util']) && inc_on($ctx, 'util')) {
         [$n, $i] = util_tables($e['util'], 50);
         if ($n) { $r = x_section($x, $ws, $r, '시스템 사용률 – 노드별 CPU · 디스크 · 네트워크'); $r = x_table($x, $ws, $r, $n, ['status_col' => 4]); }
         if ($i) { $r = x_section($x, $ws, $r, '시스템 사용률 – 인터페이스별 네트워크'); $r = x_table($x, $ws, $r, $i, ['status_col' => 6]); }
     }
+    if (inc_on($ctx, 'findings')) {
     $r = x_section($x, $ws, $r, '로그 분석 진단 (Diagnostic Findings)');
     $rows = [['등급', '구분', '진단', '상세', '권고 조치']];
     foreach ($e['analysis']['findings'] as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], $f['title'], $f['detail'], $f['recommendation']];
@@ -289,6 +329,7 @@ function x_system($x, $ctx, $e) {
         $r = x_section($x, $ws, $r, '주요 이벤트 (Top Events)');
         $rows = [['Severity', 'Event', 'Count']]; foreach ($top as $t) $rows[] = [strtoupper($t['severity']), $t['event'], (int)$t['count']];
         $r = x_table($x, $ws, $r, $rows, ['tint' => function ($j, $v) { return $j === 0 ? (in_array($v, ['EMERGENCY', 'ALERT'], true) ? C_RED : C_AMBER) : null; }]);
+    }
     }
     if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) {
         $r = x_section($x, $ws, $r, '점검 항목 결과');
@@ -373,10 +414,12 @@ function build_xlsx($ctx, $path) {
     if ($SEC['visual'] ?? false) x_visual($x, $ctx);
     $last = [null, 0];
     foreach ($ctx['equipments'] as $e) {
-        if (($SEC['system'] ?? false) || ($SEC['checks'] ?? false)) $last = x_system($x, $ctx, $e);
+        if (($SEC['system'] ?? false) || ($SEC['checks'] ?? false) || ($SEC['util'] ?? false)) $last = x_system($x, $ctx, $e);
         x_perf($x, $ctx, $e);
     }
     x_final($x, $ctx, $last[0], $last[1]); // 마지막 장비 시트 맨 아래
+    if (!empty($ctx['history'])) x_history($x, $ctx, 0); // 맨 앞: 표지 → 점검 이력 → 요약 …
+    if (!empty($ctx['cover'])) x_cover($x, $ctx['cover'], C_BLUE, $ctx);
     $x->save($path);
 }
 /* 엑셀 '조치 방법' 칸: 단계 + 참고 문서 URL */

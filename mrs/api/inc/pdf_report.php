@@ -6,7 +6,7 @@
 /* PDF 는 흰 종이에 읽는 글자라 글자용 진한 색(pptx_kit.php 의 *_T)을 씁니다 */
 
 class PdfFlow {
-    public $pdf, $y, $ctx, $m = 40, $top = 70, $bottom = 800; public $W;
+    public $pdf, $y, $ctx, $m = 40, $top = 70, $bottom = 800; public $W; public $cover = false; // cover = 맨 앞이 표지 (바닥글 없음, 쪽 번호는 다음 쪽부터)
     function __construct($ctx) { $this->pdf = new Pdf(); $this->ctx = $ctx; $this->W = $this->pdf->W - 2 * $this->m; }
     function page($cover = false) {
         $p = $this->pdf; $p->addPage(); $c = $this->ctx; $m = $this->m;
@@ -138,9 +138,10 @@ class PdfFlow {
         $bh = 98; $this->need($bh + ($cs ? 40 : 14)); $y = $this->y; $g = 10; $qw = $qr ? 78 : 0;
         $bw = ($this->W - $qw - ($qr ? $g : 0) - $g) / 2;
         $cn = $cs ? trim($cs['name'] . ' ' . $cs['title']) : customer_signer($c);
-        $boxes = [['점검자', $c['company']['name'], trim($e['name'] . ' ' . ($e['title'] ?? '')), trim(($e['phone'] ?: ($c['company']['tel'] ?? '')) . ($e['email'] ? '  ' . $e['email'] : '')), $e['sign'] ?? null, ''],
-            ['고객 확인', $c['customer']['name'], $cn, $cs ? '서명 일시 ' . $cs['at'] : '확인일          년        월        일', $cs['image'] ?? null, $cs ? ($cs['method'] ?? '') : '']];
-        foreach ($boxes as $i => [$label, $org, $name, $sub, $img, $tag]) {
+        $boxes = [['점검자', $c['company']['name'], trim($e['name'] . ' ' . ($e['title'] ?? '')), trim(($e['phone'] ?: ($c['company']['tel'] ?? '')) . ($e['email'] ? '  ' . $e['email'] : '')), $e['sign'] ?? null, '', $e['signed_at'] ?? ''],
+            ['고객 확인', $c['customer']['name'], $cn, $cs ? (string)($cs['email'] ?? '') : '', $cs['image'] ?? null, $cs ? ($cs['method'] ?? '') : '', $cs['at'] ?? '']];
+        // 서명 아래에 서명한 일시: 실제로 확정·서명한 시각만 (아직이면 손으로 적을 빈 칸)
+        foreach ($boxes as $i => [$label, $org, $name, $sub, $img, $tag, $at]) {
             $x = $this->m + $i * ($bw + $g);
             $p->rect($x, $y, $bw, $bh, C_WHITE, C_LINE, 0.6); $p->rect($x, $y, $bw, 19, C_HEAD);
             $p->text($x + 9, $y + 5.5, $label, 8.5, true, C_NAVY);
@@ -148,7 +149,7 @@ class PdfFlow {
             [$nt, $ns] = $p->fit($name !== '' ? $name : ' ', $bw - 18, 10, true, 8); $p->text($x + 9, $y + 27, $nt, $ns, true, C_INK);
             [$st, $ss] = $p->fit($sub, $bw - 18, 7.5, false, 6); $p->text($x + 9, $y + 42, $st, $ss, false, C_GREY_T);
             $p->line($x + 9, $y + $bh - 15, $x + $bw - 9, $y + $bh - 15, C_SKY, 0.6);
-            $p->text($x + 9, $y + $bh - 12, '서명', 7, false, C_GREY_T); if ($tag) $p->text($x + 9, $y + $bh - 12, $tag, 7, false, C_BLUE, 'r', $bw - 18);
+            $p->text($x + 9, $y + $bh - 12, sign_when($at), 7, false, $at !== '' ? C_INK : C_GREY_T); if ($tag) $p->text($x + 9, $y + $bh - 12, $tag, 7, false, C_BLUE, 'r', $bw - 18);
             if (!$img || !$p->imageFit($img, $x + $bw * 0.36, $y + 52, $bw * 0.6, 30, 'r')) $p->text($x + 9, $y + $bh - 30, '(인)', 9, false, C_SKY, 'r', $bw - 18);
         }
         if ($qr) {
@@ -164,15 +165,52 @@ class PdfFlow {
         }
     }
     function footers() {
-        $p = $this->pdf; $n = count($p->pages);
-        foreach ($p->pages as $i => $_) { $p->p = $i;
+        $p = $this->pdf; $skip = $this->cover ? 1 : 0; $n = count($p->pages) - $skip;
+        foreach ($p->pages as $i => $_) { if ($i < $skip) continue; $p->p = $i;
             $p->line($this->m, 816, $this->m + $this->W, 816, C_LINE, 0.5);
             $p->text($this->m, 821, ($this->ctx['company']['name'] ?: 'DATANEX') . '  ·  ' . $this->ctx['report']['no'], 7, false, C_GREY_T);
-            $p->text($this->m, 821, ($i + 1) . ' / ' . $n, 7, false, C_GREY_T, 'r', $this->W);
+            $p->text($this->m, 821, ($i + 1 - $skip) . ' / ' . $n, 7, false, C_GREY_T, 'r', $this->W);
         }
     }
 }
 
+/* 표지 한 쪽: 큰 제목 · [고객명] · 덧붙일 줄 · 제출 회사(로고가 있으면 로고). 고객 양식과 표준 보고서·현장 점검표가 함께 씁니다 */
+function pdf_cover($F, $cv, $acc = C_BLUE, $logo = null) {
+    $p = $F->pdf; $p->addPage(); $p->rect(0, 0, $p->W, 10, $acc); $p->rect(0, $p->H - 10, $p->W, 10, $acc);
+    [$tt, $ts] = $p->fit($cv['title'], $F->W, 34, true, 18); $p->text($F->m, 250, $tt, $ts, true, C_NAVY, 'c', $F->W);
+    [$ct, $cs] = $p->fit('[' . $cv['customer'] . ']', $F->W, 22, true, 12); $p->text($F->m, 312, $ct, $cs, true, $acc, 'c', $F->W);
+    foreach ($cv['lines'] as $i => $ln) $p->text($F->m, 362 + $i * 18, $p->fit($ln, $F->W, 11, false, 8)[0], 11, false, C_GREY_T, 'c', $F->W);
+    if (!$logo || !$p->imageFit($logo, $F->m + $F->W / 2 - 90, 640, 180, 46, 'c')) $p->text($F->m, 655, $cv['company'] ?? 'DATANEX', 15, true, C_INK, 'c', $F->W);
+    if (!empty($cv['confirm'])) { // 담당 엔지니어 확인 · 고객 확인 (등록한 엔지니어 서명, 고객 서명본이면 고객 서명 그림)
+        $cs = $F->ctx['customer_sign'] ?? null; $bw = 190; $g = 16; $x0 = $F->m + ($F->W - 2 * $bw - $g) / 2; $y = 470; $bh = 92;
+        $boxes = [['담당 엔지니어 확인', $cv['confirm']['eng_org'], $cv['confirm']['eng_name'], $cv['confirm']['eng_sign'] ?? null, sign_when($F->ctx['engineer']['signed_at'] ?? '')],
+            ['고객 확인', $cv['customer'], $cs ? trim($cs['name'] . ' ' . $cs['title']) : $cv['confirm']['cust_name'], $cs['image'] ?? null, sign_when($cs['at'] ?? '')]];
+        foreach ($boxes as $i => [$t, $org, $name, $img, $sub]) { $x = $x0 + $i * ($bw + $g);
+            $p->rect($x, $y, $bw, $bh, C_WHITE, C_LINE, 0.8); $p->rect($x, $y, $bw, 20, C_LIGHT); $p->text($x, $y + 5.5, $t, 9, true, C_NAVY, 'c', $bw);
+            $p->text($x + 10, $y + 28, $p->fit($org, $bw - 20, 8, false, 6.5)[0], 8, false, C_GREY_T);
+            $p->text($x + 10, $y + 44, $p->fit($name !== '' ? $name : ' ', $bw * 0.55, 11, true, 8)[0], 11, true, C_INK);
+            $p->line($x + 10, $y + $bh - 16, $x + $bw - 10, $y + $bh - 16, C_SKY, 0.6);
+            $p->text($x + 10, $y + $bh - 12.5, $sub, 7, false, C_GREY_T);
+            if (!$img || !$p->imageFit($img, $x + $bw * 0.5, $y + 26, $bw * 0.45, 46, 'r')) $p->text($x + 10, $y + 52, '(인)', 9, false, C_SKY, 'r', $bw - 20);
+        }
+    }
+    $F->cover = true;
+}
+/* 점검 이력 전용 쪽 (최근 3년, 이번 점검 줄은 굵게) */
+function pdf_history($F, $H, $blank = 0) {
+    $F->page(); $F->section('점검 이력 (Inspection History)');
+    $rows = [$H['head']];
+    foreach ($H['rows'] as $i => $r) $rows[] = $i === $H['cur'] ? array_map(function ($v) { return ['v' => $v, 'bold' => true]; }, $r) : $r;
+    for ($i = 0; $i < $blank; $i++) $rows[] = [(string)(count($H['rows']) + $i + 1), ' ', '', '', '', '', ''];
+    if (count($rows) === 1) $rows[] = ['-', '', '', '기록된 점검 이력이 없습니다.', '', '', ''];
+    $F->table($rows, ['col_w' => [0.5, 1.1, 1.0, 2.2, 0.9, 0.7, 2.6], 'size' => 7.5, 'align' => ['c', 'c', 'c', 'l', 'c', 'c', 'l'], 'status_col' => null]);
+    $F->y -= 4; $F->para('점검일 기준 최근 ' . INC_HISTORY_YEARS . '년(' . $H['from'] . ' 이후) 이력입니다.' . ($H['cur'] !== null ? ' 굵은 줄이 이번 점검입니다.' : ''), 7, C_GREY_T);
+}
+function pdf_front($F) { // 표지 → 점검 이력 → 본문 첫 쪽
+    $c = $F->ctx; if (!empty($c['cover'])) pdf_cover($F, $c['cover']);
+    if (!empty($c['history'])) pdf_history($F, $c['history']);
+    $F->page(true);
+}
 function pdf_vis_tint($r, $c, $v) { return vis_tint($r, $c, $v, C_RED_T, C_GREEN_T); }
 function pdf_find_rows($e) { // PPT 와 달리 잘라 내지 않고 전체 문장
     $rows = [['등급', '구분', '진단 내용', '권고 조치']];
@@ -256,11 +294,20 @@ function pdf_domain_chips($F, $e) {
     $F->y += 34;
 }
 /* 구성: 1) 종합(판정·고객·장비·범위·육안·서비스·진단 의견) 2) 장비마다 새 페이지에서 그 장비 내용만 3) 마지막 페이지에 최종 Comment·점검자 서명 */
+/* 장비 한 대의 로그 내용: 디스크 구성 · Aggregate · 볼륨 · 로그 분석 진단 (고른 것만). 보고서와 현장 점검표가 함께 씁니다 */
+function pdf_eq_data($F, $e, $ctx) {
+    if (inc_on($ctx, 'disks')) pdf_disks($F, $e);
+    if (inc_on($ctx, 'aggr')) { $F->section('Aggregate 현황'); $F->table(p_aggr_rows($e, 12), ['col_w' => [1.3, 1.8, 1.0, 1.0, 0.8, 1.0], 'size' => 7.5, 'align' => ['l', 'l', 'r', 'r', 'r', 'r']]); }
+    if (inc_on($ctx, 'vol')) { $F->section('볼륨 현황 (사용률 상위)'); $F->table(p_vol_rows($e, 10), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7.5, 'status_col' => 6, 'align' => ['l', 'l', 'r', 'r', 'r', 'r', 'c']]); }
+    if (inc_on($ctx, 'findings')) { $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]); }
+}
 function build_pdf_inspection($ctx, $path) {
-    $F = new PdfFlow($ctx); $F->page(true); $r = $ctx['report']; $st = $r['overall_status'] ?: 'normal';
-    pdf_customer($F); pdf_equipment_list($F); pdf_health($F); pdf_health_criteria($F);
+    $F = new PdfFlow($ctx); pdf_front($F); $r = $ctx['report']; $st = $r['overall_status'] ?: 'normal';
+    pdf_customer($F); pdf_equipment_list($F);
+    if (inc_on($ctx, 'health')) pdf_health($F);
+    if (inc_on($ctx, 'criteria')) pdf_health_criteria($F);
     $S = $r['sections'];
-    $F->section('점검 범위 (Scope)'); $F->table($ctx['scope'], ['col_w' => [1.4, 6.6], 'header' => false, 'label_cols' => [0], 'size' => 8.5]);
+    if (inc_on($ctx, 'scope')) { $F->section('점검 범위 (Scope)'); $F->table($ctx['scope'], ['col_w' => [1.4, 6.6], 'header' => false, 'label_cols' => [0], 'size' => 8.5]); }
     $eqs = $ctx['equipments'];
     if ($eqs && !empty($S['visual'])) {
         $F->section('육안 점검 (Visual Inspection)');
@@ -284,16 +331,13 @@ function build_pdf_inspection($ctx, $path) {
         $F->table([['시스템명', $e['name'], 'OS 버전 (로그)', $e['os_version'] !== '' ? $e['os_version'] : '']], ['col_w' => [1.0, 3.0, 1.2, 2.8], 'header' => false, 'label_cols' => [0, 2], 'size' => 8]);
         if (!empty($S['system'])) {
             $failed = count($pa['disks']['failed'] ?? []); $L = $e['disk_layout'] ?? null;
-            $F->kpis([[($a['score'] ?? '-') . '', '건강 점수', !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_BLUE) : C_GREY_T],
+            if (inc_on($ctx, 'kpi')) { $F->kpis([[($a['score'] ?? '-') . '', '건강 점수', !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_BLUE) : C_GREY_T],
                 [$cap['total_gb'] ? $cap['pct'] . '%' : '-', '데이터 용량 사용률', ($cap['pct'] ?? 0) >= 95 ? C_RED_T : (($cap['pct'] ?? 0) >= 85 ? C_AMBER_T : C_BLUE)],
                 [(string)$a['counts']['critical'], 'Critical 진단', $a['counts']['critical'] ? C_RED_T : C_GREEN_T],
                 [(string)$a['counts']['warning'], 'Warning 진단', $a['counts']['warning'] ? C_AMBER_T : C_GREEN_T],
                 [(string)$failed, 'Failed Disk · Spare ' . ($L ? $L['spare'] : ($pa['disks']['spare'] ?? 0)), $failed ? C_RED_T : C_GREEN_T]]);
-            pdf_domain_chips($F, $e);
-            pdf_disks($F, $e);
-            $F->section('Aggregate 현황'); $F->table(p_aggr_rows($e, 12), ['col_w' => [1.3, 1.8, 1.0, 1.0, 0.8, 1.0], 'size' => 7.5, 'align' => ['l', 'l', 'r', 'r', 'r', 'r']]);
-            if (count($eqs) > 1 || $r['type'] === 'special') { $F->section('볼륨 현황 (사용률 상위)'); $F->table(p_vol_rows($e, 10), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7.5, 'status_col' => 6, 'align' => ['l', 'l', 'r', 'r', 'r', 'r', 'c']]); }
-            $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]);
+            pdf_domain_chips($F, $e); }
+            pdf_eq_data($F, $e, $ctx);
         }
         if (!empty($S['checks']) && !empty($e['cmd_checks'])) {
             $F->section('점검 항목 결과');
@@ -310,7 +354,7 @@ function build_pdf_inspection($ctx, $path) {
     file_put_contents($path, $F->pdf->output());
 }
 function build_pdf_workplan($ctx, $path) {
-    $F = new PdfFlow($ctx); $F->page(true); $pl = $ctx['plan']; $c = $ctx['customer'];
+    $F = new PdfFlow($ctx); pdf_front($F); $pl = $ctx['plan']; $c = $ctx['customer'];
     $F->section('작업 개요');
     $rows = [['고객사', $c['name'], '작업 일정', $pl['schedule'] ?? $ctx['report']['date']], ['작업 장소', $pl['location'] ?? ($c['site'] ?: $c['address']), '작업 종류', $ctx['report']['subtype_label'] ?: '-'],
         ['작업 목적', ['v' => $pl['purpose'] ?? '-']], ['작업 대상', ['v' => $pl['target'] ?? '-']], ['작업자', $pl['workers'] ?? ($ctx['engineer']['name'] ?? ''), '의사 결정자', $pl['decision_maker'] ?? '-'],
@@ -325,7 +369,7 @@ function build_pdf_workplan($ctx, $path) {
     $F->section('롤백 계획'); $F->para(trim(($pl['rollback'] ?? '') . (!empty($pl['rollback_criteria']) ? "\n\n롤백 기준: " . $pl['rollback_criteria'] : '')) ?: '-', 8.5, C_INK, ['fill' => C_PALE]);
     foreach ($ctx['report']['service'] as $sv) { $F->section('서비스 작업 내역 – ' . $sv['title']); $F->table($sv['rows'], ['col_w' => [1.3, 6.7], 'header' => false, 'label_cols' => [0], 'size' => 8]); }
     $eqs = $ctx['equipments'];
-    if ($eqs) { $F->section('사전 점검 (육안)'); $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
+    if ($eqs && inc_on($ctx, 'visual')) { $F->section('사전 점검 (육안)'); $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
         foreach (VISUAL_ITEMS as [$k, $label]) { $rw = [$label]; foreach ($eqs as $e) $rw[] = vis_mark($e['visual'][$k] ?? ''); $rows[] = $rw; }
         $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint']); }
     if (trim($ctx['diagnosis']) !== '') { $F->section('작업 리스크 진단 · 의견'); $F->para($ctx['diagnosis'], 9, C_INK, ['fill' => C_PALE, 'bar' => C_BLUE]); }
@@ -335,14 +379,21 @@ function build_pdf_workplan($ctx, $path) {
 }
 function build_pdf($ctx, $path) { $ctx['report']['type'] === 'workplan' ? build_pdf_workplan($ctx, $path) : build_pdf_inspection($ctx, $path); }
 
-/* 현장 점검표 (인쇄용): 고객에 등록된 장비 기준 빈 점검표. 현장에서 체크·서명한 뒤 스캔해 보고서에 붙입니다.
-   $d: company, customer{name,address,site}, equipments[{name,model,serial,os,location}], engineer, signer, qr, no, type_label */
+/* 현장 점검표 (인쇄용): 고객에 등록된 장비 기준 점검표. 현장에서 체크·서명한 뒤 스캔해 보고서에 붙입니다.
+   $d: company, customer{name,address,site}, equipments[{name,model,serial,os,location}], engineer, signer, qr, no, type_label,
+       inc[항목 => 켬] (없으면 예전처럼 육안 점검·특이사항만), eq_ctx[장비별 로그 내용], history[점검 이력 표]
+   점검 정보·점검 대상 장비·서명란은 항상 들어가고, 표지·점검 이력·육안 점검·특이사항과 로그 내용(디스크·Aggregate·볼륨·진단·명령어별 결과)은 고른 것만 들어갑니다 */
 function build_pdf_sheet($d, $path) {
-    $eng = $d['engineer']; $eqs = $d['equipments'];
+    $eng = $d['engineer']; $eqs = $d['equipments']; $inc = $d['inc'] ?? ['visual' => true, 'memo' => true];
+    $on = function ($k) use ($inc) { return !empty($inc[$k]); };
     $ctx = ['report' => ['type' => 'sheet', 'type_label' => '현장 점검표', 'en' => 'Field Inspection Checklist', 'no' => $d['no'], 'date' => $d['date'] ?: '', 'variant_label' => ''],
         'customer' => ['name' => $d['customer']['name'], 'contact_name' => $d['signer']['name'] ?? '', 'contact_position' => $d['signer']['position'] ?? ''],
-        'company' => ['name' => $d['company'], 'tel' => $eng['phone'] ?? ''], 'engineer' => $eng, 'sign_qr' => $d['qr']];
-    $F = new PdfFlow($ctx); $F->page(true); $p = $F->pdf; $box = '□';
+        'company' => ['name' => $d['company'], 'tel' => $eng['phone'] ?? ''], 'engineer' => $eng, 'sign_qr' => $d['qr'], 'inc' => $inc];
+    $F = new PdfFlow($ctx); $p = $F->pdf; $box = '□';
+    if ($on('cover')) pdf_cover($F, ['title' => '현장 점검표', 'customer' => $d['customer']['name'], 'lines' => array_values(array_filter([$d['type_label'], $d['date'] ? '점검일  ' . $d['date'] : '', '문서 번호  ' . $d['no']], 'strlen')), 'company' => $d['company'],
+        'confirm' => ['eng_org' => $d['company'], 'eng_name' => trim(($eng['name'] ?? '') . ' ' . ($eng['title'] ?? '')), 'eng_sign' => $eng['sign'] ?? null, 'cust_name' => trim(($d['signer']['name'] ?? '') . ' ' . ($d['signer']['position'] ?? ''))]]);
+    if ($on('history') && !empty($d['history'])) pdf_history($F, $d['history'], $d['history']['cur'] === null ? 1 : 0); // 이번 점검을 손으로 적을 빈 줄
+    $F->page(true);
     $F->section('점검 정보');
     $F->table([['고객사', $d['customer']['name'], '점검 일시', '20     .      .      .        :'],
         ['설치 위치', $d['customer']['site'] ?: ($d['customer']['address'] ?: '-'), '점검 구분', implode('   ', array_map(function ($t) use ($d, $box) { return ($t === $d['type_label'] ? '■' : $box) . ' ' . $t; }, ['정기점검', '특별점검', '작업']))],
@@ -352,17 +403,35 @@ function build_pdf_sheet($d, $path) {
     $rows = [['No.', '시스템명', '모델', 'S/N', 'OS 버전', '설치 위치', '로그 수집']];
     foreach ($eqs as $i => $e) $rows[] = ['#' . ($i + 1), $e['name'], $e['model'] ?: '-', $e['serial'] ?: '-', $e['os'] ?: '', $e['location'] ?: '', $box . ' 완료'];
     $F->table($rows, ['col_w' => [0.5, 1.6, 1.2, 1.4, 1.0, 1.2, 0.9], 'size' => 7.5, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
+    // 로그 내용 (고른 것만, 로그가 있는 장비만): 장비마다 디스크·Aggregate·볼륨·진단 + 명령어별 결과와 현장 확인 칸
+    foreach ($d['eq_ctx'] ?? [] as $e) {
+        if (empty($e['has_log'])) continue;
+        $pa = (array)$e['parsed']; $c2 = $ctx; $c2['inc'] = ['disks' => $on('disks') && disk_report_rows($e)['layout'], 'aggr' => $on('aggr') && !empty($pa['aggregates']), 'vol' => $on('vol') && !empty($pa['volumes']), 'findings' => $on('findings')];
+        if (!array_filter($c2['inc']) && empty($e['cmd_checks'])) continue;
+        $F->need(120); $p->rect($F->m, $F->y, $F->W, 22, C_LIGHT);
+        [$bt, $bs] = $p->fit("#{$e['seq']}  {$e['name']}  |  " . trim(($e['vendor'] ?? '') . ' ' . $e['model']), $F->W - 190, 9.5, true, 7.5); $p->text($F->m + 10, $F->y + 6 + (9.5 - $bs) / 2, $bt, $bs, true, C_NAVY);
+        $p->text($F->m, $F->y + 7, '로그 기준' . (($e['log_at'] ?? '') !== '' ? ' · 수집 ' . $e['log_at'] : ''), 8, false, C_GREY_T, 'r', $F->W - 10); $F->y += 28;
+        pdf_eq_data($F, $e, $c2);
+        if (!empty($e['cmd_checks'])) {
+            $F->section('점검 항목 결과 (로그) · 현장 확인');
+            $rows = [['구분', '항목', '명령어', '결과', '확인 내용', '현장 확인']]; $last = '';
+            foreach ($e['cmd_checks'] as $c) { $rows[] = [($c['group'] !== $last ? $c['group'] : ''), $c['point'], $c['cmd'], STATUS_TEXT[$c['status']] ?? '', $c['summary'], $box . ' 확인']; $last = $c['group']; }
+            $F->table($rows, ['col_w' => [1.1, 1.9, 2.2, 0.8, 2.7, 0.8], 'size' => 6.8, 'status_col' => 3, 'align' => ['l', 'l', 'l', 'c', 'l', 'c']]);
+        }
+    }
     // 육안 점검: 한 표에 장비 3대씩 (칸마다 정상/비정상/N/A 체크)
-    foreach (array_chunk($eqs, 3, true) as $ci => $chunk) {
+    if ($on('visual')) foreach (array_chunk($eqs, 3, true) as $ci => $chunk) {
         $F->section('육안 점검 (Visual Inspection)' . (count($eqs) > 3 ? ' · ' . ($ci + 1) . '/' . ceil(count($eqs) / 3) : ''));
         $rows = [array_merge(['점검 항목'], array_map(function ($i) use ($eqs) { return '#' . ($i + 1) . ' ' . $eqs[$i]['name']; }, array_keys($chunk)))];
         foreach (VISUAL_ITEMS as [, $label]) { $rw = [$label]; foreach ($chunk as $_) $rw[] = "$box 정상   $box 비정상   $box N/A"; $rows[] = $rw; }
         $F->table($rows, ['col_w' => array_merge([2.2], array_fill(0, count($chunk), 2.0)), 'size' => 7.5, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($chunk), 'c'))]);
     }
-    $F->section('특이사항 · 조치 내용');
-    $nl = count($eqs) <= 3 ? 3 : 5; $bh = $nl * 20 + 8; $F->need($bh + 6); $y = $F->y; $p->rect($F->m, $y, $F->W, $bh, C_WHITE, C_LINE, 0.6);
-    for ($i = 1; $i <= $nl; $i++) $p->line($F->m + 10, $y + $i * 20, $F->m + $F->W - 10, $y + $i * 20, C_TRACK, 0.5);
-    $F->y += $bh + 8;
+    if ($on('memo')) {
+        $F->section('특이사항 · 조치 내용');
+        $nl = count($eqs) <= 3 ? 3 : 5; $bh = $nl * 20 + 8; $F->need($bh + 6); $y = $F->y; $p->rect($F->m, $y, $F->W, $bh, C_WHITE, C_LINE, 0.6);
+        for ($i = 1; $i <= $nl; $i++) $p->line($F->m + 10, $y + $i * 20, $F->m + $F->W - 10, $y + $i * 20, C_TRACK, 0.5);
+        $F->y += $bh + 8;
+    }
     $F->need(150); $F->section('확인 및 서명'); $F->sign();
     $F->para('이 점검표는 현장 점검 기록용입니다. 점검 후 서명받은 점검표를 사진이나 스캔으로 MRS 보고서 화면의 [현장 점검표 스캔 올리기]에 올려 주세요. 오른쪽 QR 로 ' . ($d['qr_kind'] === 'report' ? '보고서를' : '고객·점검일을') . ' 확인할 수 있습니다.', 7, C_GREY_T);
     $F->footers();

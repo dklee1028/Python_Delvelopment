@@ -379,13 +379,7 @@ function fb_build_pptx($spec, $ctx, $path) {
     };
     $blocks = fb_blocks($spec, $ctx); $cover = ($blocks[0]['t'] ?? '') === 'cover' ? array_shift($blocks) : null;
     if ($cover) { // 표지 한 장
-        $s = $prs->slide(); $slides[] = $s; k_rect($s, 0, 0, $sw, $sh, 'FFFFFF'); k_rect($s, 0, 0, $sw, cm(0.35), $acc); k_rect($s, 0, $sh - cm(0.35), $sw, cm(0.35), $acc);
-        k_text($s, $L, (int)($sh * 0.26), $W, cm(2.0), $cover['title'], 36, true, C_NAVY, 'c', 'm', 1.0);
-        k_text($s, $L, (int)($sh * 0.26) + cm(2.3), $W, cm(1.3), '[' . $cover['customer'] . ']', 22, true, $acc, 'c', 'm', 1.0);
-        if ($cover['lines']) k_text($s, $L, (int)($sh * 0.26) + cm(4.0), $W, cm(0.7 * count($cover['lines']) + 0.3), implode("\n", $cover['lines']), 12, false, C_GREY, 'c', 't', 1.3);
-        if ($brand && $brand['logo']) k_brand($s, (int)(($sw - cm(6)) / 2), $sh - cm(3.2), cm(6), cm(1.6), $brand, 'c', 16);
-        elseif ($brand) k_text($s, $L, $sh - cm(3.9), $W, cm(1.2), $brand['name'], 16, true, C_INK, 'c', 'm', 1.0);
-        else k_logo($s, (int)(($sw - cm(4.2)) / 2), $sh - cm(3.2), cm(4.2), 'color');
+        $slides[] = p_cover($prs, $cover, $acc, $brand);
         $new();
     } else $new(true);
     foreach ($blocks as $b) {
@@ -448,12 +442,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
     $x = new Xlsx(); $x->title = $spec['title']; $ws = $x->sheet(mb_substr($spec['title'], 0, 28) ?: '보고서'); $acc = fb_accent($spec);
     $blocks = fb_blocks($spec, $ctx);
     if (($blocks[0]['t'] ?? '') === 'cover') { // 표지 시트
-        $cv = array_shift($blocks); $cs = $x->sheet('표지', 0); for ($c = 1; $c <= 8; $c++) $cs->widths[$c] = 13;
-        $put = function ($r, $v, $st, $h) use ($cs, $x) { $cs->merges[] = "A$r:H$r"; $cs->set($r, 1, $v, $x->st->get($st + ['h' => 'center', 'v' => 'center'])); $cs->heights[$r] = $h; };
-        for ($c = 1; $c <= 8; $c++) { $cs->set(2, $c, null, $x->st->get(['fill' => $acc])); $cs->set(30, $c, null, $x->st->get(['fill' => $acc])); } $cs->heights[2] = 5; $cs->heights[30] = 5;
-        $put(10, $cv['title'], ['size' => 30, 'bold' => true, 'color' => C_NAVY], 60); $put(12, '[' . $cv['customer'] . ']', ['size' => 20, 'bold' => true, 'color' => $acc], 40);
-        foreach ($cv['lines'] as $i => $ln) $put(14 + $i, $ln, ['size' => 11, 'color' => C_GREY], 22);
-        $put(26, $ctx['company']['name'] ?: 'DATANEX', ['size' => 15, 'bold' => true, 'color' => C_INK], 32); $cs->landscape = false;
+        $cv = array_shift($blocks); x_cover($x, $cv + ['company' => $ctx['company']['name'] ?: 'DATANEX'], $acc);
     }
     $wc = 8; foreach ($blocks as $b) if ($b['t'] === 'table') $wc = max($wc, min(12, count($b['rows'][0])));
     for ($c = 1; $c <= $wc; $c++) $ws->widths[$c] = 13;
@@ -511,16 +500,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
 
 /* ---------- PDF (A4 세로, 쪽이 넘치면 이어서) ---------- */
 class FormFlow extends PdfFlow {
-    public $acc = C_BLUE; public $y0 = 0; public $cover = false;
-    function footers() { // 표지에는 바닥글을 넣지 않고 쪽 번호는 표지 다음부터
-        if (!$this->cover) return parent::footers();
-        $p = $this->pdf; $n = count($p->pages) - 1;
-        foreach ($p->pages as $i => $_) { if ($i === 0) continue; $p->p = $i;
-            $p->line($this->m, 816, $this->m + $this->W, 816, C_LINE, 0.5);
-            $p->text($this->m, 821, ($this->ctx['company']['name'] ?: 'DATANEX') . '  ·  ' . $this->ctx['report']['no'], 7, false, C_GREY_T);
-            $p->text($this->m, 821, $i . ' / ' . $n, 7, false, C_GREY_T, 'r', $this->W);
-        }
-    }
+    public $acc = C_BLUE; public $y0 = 0;
     function page($cover = false) { $this->page0($cover); $this->y0 = $this->y; }
     function page0($cover = false) {
         $b = $this->ctx['brand'] ?? null;
@@ -535,14 +515,8 @@ function fb_build_pdf($spec, $ctx, $path) {
     $F = new FormFlow($c2); $F->acc = fb_accent($spec);
     $blocks = fb_blocks($spec, $ctx); $cover = ($blocks[0]['t'] ?? '') === 'cover' ? array_shift($blocks) : null;
     if ($cover) { // 표지 한 쪽
-        $p = $F->pdf; $p->addPage(); $p->rect(0, 0, $p->W, 10, $F->acc); $p->rect(0, $p->H - 10, $p->W, 10, $F->acc);
-        [$tt, $ts] = $p->fit($cover['title'], $F->W, 34, true, 18); $p->text($F->m, 250, $tt, $ts, true, C_NAVY, 'c', $F->W);
-        [$ct, $cs] = $p->fit('[' . $cover['customer'] . ']', $F->W, 22, true, 12); $p->text($F->m, 312, $ct, $cs, true, $F->acc, 'c', $F->W);
-        foreach ($cover['lines'] as $i => $ln) $p->text($F->m, 362 + $i * 18, $p->fit($ln, $F->W, 11, false, 8)[0], 11, false, C_GREY_T, 'c', $F->W);
-        $b0 = $ctx['brand'] ?? null;
-        if ($b0 && $b0['logo']) $p->imageFit($b0['logo'], $F->m + $F->W / 2 - 90, 640, 180, 46, 'c');
-        else $p->text($F->m, 655, $ctx['company']['name'] ?: 'DATANEX', 15, true, C_INK, 'c', $F->W);
-        $F->cover = true; $F->page(false);
+        $b0 = $ctx['brand'] ?? null; pdf_cover($F, $cover + ['company' => $ctx['company']['name'] ?: 'DATANEX'], $F->acc, $b0 && $b0['logo'] ? $b0['logo'] : null);
+        $F->page(false);
     } else {
         $F->page(true);
         if ($spec['subtitle']) { $F->pdf->text($F->m, $F->y - 8, $spec['subtitle'], 8.5, false, C_GREY_T); $F->gap(8); }
