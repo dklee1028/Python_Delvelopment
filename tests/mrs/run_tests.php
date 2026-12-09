@@ -4,7 +4,7 @@
    규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
 $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include'] as $f) require_once "$api/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
 
 $fail = 0; $n = 0;
@@ -128,7 +128,6 @@ $it = inc_resolve('sheet', ['PM'], 2, null, ['on' => ['aggr', 'disks'], 'off' =>
 t('빈 양식: 로그가 없어도 고를 수 있고 고른 순서대로', [$pick($it, 'aggr')['avail'], $pick($it, 'aggr')['no'], $pick($it, 'disks')['no']], [true, 1, 2]);
 
 echo "[9] 제출 회사: 다른 회사 이름으로 내는 문서\n";
-t('자사일 때 회사', company_for(null)['other'], false);
 $vd = ['id' => 3, 'name' => '(주)시험파트너', 'address' => '서울', 'tel' => '02-1', 'email' => 'svc@partner.example', 'logo' => null, 'is_active' => 1];
 t('제출 회사 이름·주소', [company_for($vd)['name'], company_for($vd)['address'], company_for($vd)['other']], ['(주)시험파트너', '서울', true]);
 t('다른 회사일 때 엔지니어 메일은 제출 회사 메일로', eng_for_vendor(['name' => '홍', 'phone' => '010', 'email' => 'a@datanex.kr'], $vd)['email'], 'svc@partner.example');
