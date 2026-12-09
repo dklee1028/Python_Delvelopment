@@ -874,3 +874,18 @@ table.t td.small { font-size: var(--fs-sm); } table.t td .small { font-size: var
   .flow .n::before { top: 13px; }
 }
 [data-ign] { align-self: flex-start; }
+
+/* ── 고객 양식: 깊은 AI 분석 단계, 분석 결과, 작성 시 입력 ── */
+.fdeep { display: grid; gap: var(--sp-2); margin-top: var(--sp-3); }
+.fd-step { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: 8px; }
+.fd-step > i { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: var(--fs-sm); background: var(--soft); color: var(--muted); }
+.fd-step.run { border-color: var(--blue); } .fd-step.run > i { background: rgba(25,105,165,.12); color: var(--blue); }
+.fd-step.done > i { background: rgba(46,158,106,.15); color: var(--green-t); }
+.fd-step.err { border-color: var(--red); } .fd-step.err > i { background: rgba(214,69,69,.12); color: var(--red-t); }
+.fdeep-view { margin-top: var(--sp-4); background: var(--soft); }
+.fdeep-view details { margin-top: var(--sp-1); } .fdeep-view summary { cursor: pointer; }
+.feq { font-size: 9px; font-weight: 700; border-top: 1.5px dashed; padding: 2px 0; margin: 4px 0; }
+.fx-eq { border: 1px solid var(--line); border-radius: 8px; padding: var(--sp-2) var(--sp-3); margin-top: var(--sp-3); }
+.fx-eq > summary { cursor: pointer; }
+input.fx-new, textarea.fx-new { border-color: var(--amber); background: rgba(224,154,43,.06); }
+.fd-step.run .spin { border-color: rgba(25,105,165,.25); border-top-color: var(--blue); }
