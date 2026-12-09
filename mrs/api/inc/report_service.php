@@ -182,6 +182,7 @@ function build_context($r) {
         'engineer' => $eng, 'equipments' => $eqs,
         'scope' => INSPECTION_SCOPE[$r['report_type']] ?? INSPECTION_SCOPE['regular'],
         'diagnosis' => $r['diagnosis'] ?: '', 'final_comment' => $r['final_comment'] ?: '(최종 Comment 미입력)',
+        'sign_signer' => (int)($r['sign_required'] ?? 0) ? (function ($cs) { foreach ($cs as $x) if (($x['sign_role'] ?? '') === 'ops') return trim($x['name'] . ' ' . ($x['position'] ?: '')); return ''; })($contacts) : '', 'sign_qr' => (int)($r['sign_required'] ?? 0) ? report_no_disp($r) : '', // 서명 확인 보고서: 종이 서명 시 보고서를 찾는 QR
         'plan' => $plan, 'plan_title' => ($plan['title'] ?? '') ?: ((WORK_SUBTYPES[$r['work_subtype']] ?? '작업') . ' 작업계획서'),
     ];
 }
@@ -193,8 +194,9 @@ function report_no_disp($r) { $v = (int)($r['revision'] ?? 0); return $r['report
 function generate_files($r, $final) {
     $ctx = build_context($r);
     $dir = report_dir($r['report_no']);
-    foreach (all("SELECT * FROM mrs_report_file WHERE report_id=?", [$r['id']]) as $f) @unlink(data_dir() . '/' . $f['stored_path']);
-    q("DELETE FROM mrs_report_file WHERE report_id=?", [$r['id']]);
+    // 다시 만드는 파일만 지움 (서명본·종이 서명 스캔·현장 점검표 스캔은 그대로)
+    foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind IN ('standard','custom','form')", [$r['id']]) as $f) @unlink(data_dir() . '/' . $f['stored_path']);
+    q("DELETE FROM mrs_report_file WHERE report_id=? AND kind IN ('standard','custom','form')", [$r['id']]);
     $date = str_replace('-', '', $ctx['report']['date'] ?: $ctx['report']['made']); // 점검일을 확인 못 했으면 파일 이름은 생성일로
     $wp = $r['report_type'] === 'workplan';
     $rev = (int)($r['revision'] ?? 0);

@@ -2,7 +2,7 @@
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide', 'parts'] as $f) require __DIR__ . "/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page'] as $f) require __DIR__ . "/inc/$f.php";
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -39,7 +39,9 @@ try { ensure_schema(); } catch (Throwable $e) { error_log('MRS DB: ' . $e->getMe
 
 /* ---------- 세션 (PMS 와 같은 방식: 설치 경로에만 쿠키, 전용 세션 폴더) ---------- */
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-$base = rtrim(str_replace('\\', '/', dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'))), '/') . '/';
+$base = rtrim(str_replace('\\', '/', defined('MRS_PUBLIC_ENTRY') ? dirname($_SERVER['SCRIPT_NAME'] ?? '/sign.php') : dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'))), '/') . '/';
+define('MRS_BASE', $base);
+$public = defined('MRS_PUBLIC_ENTRY'); // 고객 서명 페이지(sign.php): 로그인·세션 없이 토큰으로만
 $sdir = data_dir() . '/sess';
 if (!is_dir($sdir)) { protect_dir(data_dir()); @mkdir($sdir, 0700, true); @file_put_contents("$sdir/index.html", ''); }
 if (is_dir($sdir) && is_writable($sdir)) { session_save_path($sdir); @ini_set('session.gc_probability', '1'); @ini_set('session.gc_divisor', '100'); }
@@ -47,7 +49,7 @@ if (is_dir($sdir) && is_writable($sdir)) { session_save_path($sdir); @ini_set('s
 @ini_set('session.use_strict_mode', '1');
 session_name('MRSSESS');
 session_set_cookie_params(['lifetime' => 0, 'path' => $base, 'httponly' => true, 'samesite' => 'Lax', 'secure' => $https]);
-session_start();
+if (!$public) session_start();
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 if ($method === 'POST' && !empty($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'])) $method = strtoupper($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE']);
@@ -57,6 +59,7 @@ $raw = (string)file_get_contents('php://input');
 if (strncmp($raw, 'b64:', 4) === 0) $raw = (string)base64_decode(substr($raw, 4));
 $in = json_decode($raw, true) ?: [];
 $path = trim((string)($_GET['p'] ?? ''), '/');
+if ($public && strpos($path, 'public/') !== 0) fail('잘못된 요청입니다.', 404); // sign.php 로는 서명 기능만
 if ($path !== 'health') perf_cleanup(); // 보관 기한 지난 성능 아카이브 원본 자동 삭제 (6시간에 한 번)
 // 매달 5일 이후 첫 요청: 응답을 먼저 보낸 뒤 월간 백업을 만들어 관리자 메일로 보냅니다 (cron 없이)
 // 하루 첫 요청: 정기점검 예정 7일 전·기한 초과 알림, 하루 넘은 승인 대기 알림 메일
@@ -456,7 +459,7 @@ route('POST', 'legacy/sync', function () {
 });
 
 /* ===== 고객 · 전산담당자 · 장비 ===== */
-function contact_out($c) { return ['id' => (int)$c['id'], 'name' => $c['name'], 'department' => $c['department'] ?: '', 'position' => $c['position'] ?: '', 'email' => $c['email'] ?: '', 'phone' => $c['phone'] ?: '', 'receive_reports' => (bool)(int)$c['receive_reports'], 'is_primary' => (bool)(int)$c['is_primary']]; }
+function contact_out($c) { return ['id' => (int)$c['id'], 'name' => $c['name'], 'department' => $c['department'] ?: '', 'position' => $c['position'] ?: '', 'email' => $c['email'] ?: '', 'phone' => $c['phone'] ?: '', 'receive_reports' => (bool)(int)$c['receive_reports'], 'is_primary' => (bool)(int)$c['is_primary'], 'sign_role' => sign_role($c['sign_role'] ?? ''), 'sign_role_label' => ($c['sign_role'] ?? '') ? SIGN_ROLES[sign_role($c['sign_role'])] : '']; }
 function eq_log_counts($cid) {
     static $memo = []; $cid = (int)$cid;
     if (!isset($memo[$cid])) { $memo[$cid] = []; foreach (all("SELECT equipment_id, COUNT(*) n, SUM(CASE WHEN used_report_id IS NULL THEN 1 ELSE 0 END) cur FROM mrs_log_file WHERE customer_id=? AND equipment_id IS NOT NULL AND kind IS NULL GROUP BY equipment_id", [$cid]) as $r) $memo[$cid][(int)$r['equipment_id']] = [(int)$r['n'], (int)$r['cur']]; }
@@ -529,7 +532,7 @@ function can_archive_logs($me, $cid) {
 function customer_out($cid, $detail = false) {
     $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     [$main, $subs] = cust_assign($cid); $uid = (int)(me()['id'] ?? 0);
-    $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null, 'ended' => retention_info($c),
+    $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'report_mode' => report_mode($c['report_mode'] ?? ''), 'sign_types' => sign_types_clean($c['sign_types'] ?? ''), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null, 'ended' => retention_info($c),
         'main' => $main, 'subs' => $subs, 'my_role' => $main && $main['id'] === $uid ? 'main' : 'sub', // 정이 아니면 모두 부
         'can_archive_logs' => can_archive_logs(me(), $cid),
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
@@ -580,7 +583,7 @@ route('GET', 'customers', function () {
             'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'maint_off_count' => (int)($eq[$c['id']]['mo'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
             'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
-            'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c)];
+            'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c), 'report_mode' => report_mode($c['report_mode'] ?? '')];
     }, $rows));
 });
 route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
@@ -597,7 +600,9 @@ route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
     out(customer_out($cid));
 });
 route('GET', 'customers/(\d+)', function ($id) { need('customer.view'); out(customer_out($id, true)); });
-function cust_data($in) { $d = ['name' => s($in['name'] ?? '', 200), 'address' => s($in['address'] ?? '', 500), 'site' => s($in['site'] ?? '', 200), 'memo' => s($in['memo'] ?? '', 5000), 'ai_off' => b($in['ai_off'] ?? false) ? 1 : 0, 'inspect_cycle' => inspect_cycle($in['inspect_cycle'] ?? 0)]; if ($d['name'] === '') fail('고객명을 입력하세요.'); return $d; }
+function cust_data($in) { $d = ['name' => s($in['name'] ?? '', 200), 'address' => s($in['address'] ?? '', 500), 'site' => s($in['site'] ?? '', 200), 'memo' => s($in['memo'] ?? '', 5000), 'ai_off' => b($in['ai_off'] ?? false) ? 1 : 0, 'inspect_cycle' => inspect_cycle($in['inspect_cycle'] ?? 0)]; if ($d['name'] === '') fail('고객명을 입력하세요.');
+    if (array_key_exists('report_mode', $in)) { $d['report_mode'] = report_mode($in['report_mode']); $t = sign_types_clean($in['sign_types'] ?? []); $d['sign_types'] = $t && count($t) < count(REPORT_TYPES) ? je($t) : null; }
+    return $d; }
 route('POST', 'customers', function () use ($in) {
     need('customer.edit'); $d = cust_data($in); $lid = s($in['legacy_customer_id'] ?? '', 64) ?: null;
     if ($lid && ($src = legacy_get($lid))) { $d['name'] = $src['name']; $d['address'] = $src['address']; }
@@ -633,7 +638,8 @@ route('DELETE', 'customers/(\d+)', function ($id) {
 });
 function contact_data($in) {
     $d = ['name' => s($in['name'] ?? '', 100), 'department' => s($in['department'] ?? '', 100), 'position' => s($in['position'] ?? '', 100), 'email' => s($in['email'] ?? '', 200),
-        'phone' => s($in['phone'] ?? '', 50), 'receive_reports' => b($in['receive_reports'] ?? true) ? 1 : 0, 'is_primary' => b($in['is_primary'] ?? false) ? 1 : 0];
+        'phone' => s($in['phone'] ?? '', 50), 'receive_reports' => b($in['receive_reports'] ?? true) ? 1 : 0, 'is_primary' => b($in['is_primary'] ?? false) ? 1 : 0, 'sign_role' => sign_role($in['sign_role'] ?? '')];
+    if ($d['sign_role'] && !$d['email']) fail('운영담당자·유지보수 담당자는 서명 링크나 서명본을 메일로 받으므로 이메일이 필요합니다.');
     if ($d['name'] === '') fail('담당자 이름을 입력하세요.');
     if ($d['email'] && !filter_var($d['email'], FILTER_VALIDATE_EMAIL)) fail('이메일 형식이 올바르지 않습니다.');
     return $d;
@@ -1193,7 +1199,7 @@ route('GET', 'catalog', function () {
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 /* 목록용 열: 큰 열(analysis·plan 등)은 빼고, 고객명과 장비 수는 같은 쿼리에서 함께 가져옵니다 */
 const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at,
-    r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count";
+    r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, r.sign_required, r.sign_status, r.signed_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count";
 function report_list($where, $p = [], $tail = '') { return array_map('report_brief', all("SELECT " . REPORT_LIST_COLS . " FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE $where $tail", $p)); }
 function report_brief($r) {
     $cn = array_key_exists('customer_name', $r) ? $r['customer_name'] : val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
@@ -1203,7 +1209,8 @@ function report_brief($r) {
         'status' => $r['status'], 'status_label' => STATUS_KO[$r['status']] ?? $r['status'], 'overall_status' => $r['overall_status'] ?: '', 'overall_label' => STATUS_LONG[$r['overall_status'] ?: 'normal'] ?? '',
         'inspection_date' => (string)$r['inspection_date'], 'inspection_src' => (string)($r['inspection_src'] ?? ''), 'created_date' => substr((string)($r['created_at'] ?? ''), 0, 10), 'equipment_count' => (int)(array_key_exists('eq_count', $r) ? $r['eq_count'] : val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']])),
         'engineer_id' => $r['engineer_id'] ? (int)$r['engineer_id'] : null, 'engineer_name' => user_name($r['engineer_id']), 'created_by_name' => user_name($r['created_by']),
-        'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null];
+        'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null,
+        'sign_required' => (bool)(int)($r['sign_required'] ?? 0), 'sign_status' => (string)($r['sign_status'] ?? ''), 'sign_label' => SIGN_STATUS_KO[$r['sign_status'] ?? ''] ?? ''];
 }
 function report_revisions($rid) {
     return array_map(function ($v) { return ['id' => (int)$v['id'], 'revision' => (int)$v['revision'], 'reason' => $v['reason'], 'by' => user_name($v['created_by']), 'at' => substr($v['created_at'], 0, 16),
@@ -1239,7 +1246,7 @@ function report_detail($rid) {
     $d['can_log_reset'] = can_log_reset(me(), $r);
     $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
     $d['form_tables'] = $fm ? fb_extra_tables(report_form_spec($r), jd($r['form_extra'] ?? '', [])) : [];
-    $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me());
+    $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
     return $d;
@@ -1307,7 +1314,7 @@ route('GET', 'dashboard', function () {
         'recent' => report_list("1=1$rsc", [], "ORDER BY r.updated_at DESC, r.id DESC LIMIT 8"),
         'attention' => report_list("r.overall_status='critical'$rsc", [], "ORDER BY r.updated_at DESC LIMIT 8"),
         'scope' => $scope, 'can_team' => is_admin_u($me) || is_leader_u($me),
-        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => ($ap = approval_pending_for($me)) ? report_list('r.id IN (' . implode(',', array_map('intval', array_column(array_slice($ap, 0, 20), 'id'))) . ')', [], 'ORDER BY r.completed_at') : [], 'approvals_total' => count($ap), /* 화면에는 오래된 20건만 */ 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
+        'unassigned' => is_admin_u($me) || is_leader_u($me) ? (int)val("SELECT COUNT(*) FROM mrs_customer c WHERE (c.contract_ended_at IS NULL OR c.contract_ended_at='') AND NOT EXISTS (SELECT 1 FROM mrs_customer_assign a WHERE a.customer_id=c.id AND a.kind='main')") : 0, /* 정 담당 미지정 고객 수 */ 'inspect' => inspect_board($me, $scope), 'approvals' => ($ap = approval_pending_for($me)) ? report_list('r.id IN (' . implode(',', array_map('intval', array_column(array_slice($ap, 0, 20), 'id'))) . ')', [], 'ORDER BY r.completed_at') : [], 'approvals_total' => count($ap), /* 화면에는 오래된 20건만 */ 'sign_wait' => report_list("r.sign_required=1 AND r.sign_status='wait' AND r.status IN ('completed','sent')" . report_scope_sql($me, $scope, 'r.'), [], 'ORDER BY r.completed_at LIMIT 20'), 'sign_wait_total' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE sign_required=1 AND sign_status='wait' AND status IN ('completed','sent')" . report_scope_sql($me, $scope)), /* 고객 서명 대기 */ 'purge_candidates' => is_admin_u($me) ? count(retention_candidates()) : 0, 'team' => team_status($me), 'eq_status' => eq_status_rows($me, $scope)]);
 });
 route('GET', 'reports', function () {
     $me = need('report.view'); $sql = "1=1" . report_scope_sql($me, g('scope', 'all'), 'r.'); $p = [];
@@ -1349,7 +1356,9 @@ function report_apply($rid, $in, $isNew) {
         'service_codes' => je(array_values(array_intersect((array)($in['service_codes'] ?? []), SERVICE_CODES))), 'plan' => je((object)$plan), 'variant' => variant_for(count($eids)),
         'title' => s($in['title'] ?? '', 300) ?: "{$cust['name']} $label", 'include_perf' => b($in['include_perf'] ?? true) ? 1 : 0, 'updated_at' => now()];
     if (!empty($in['engineer_id']) && one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [(int)$in['engineer_id']])) $d['engineer_id'] = (int)$in['engineer_id'];
-    if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id']; } // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)
+    if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id']; }
+    // 고객 서명 확인: 새 보고서는 고객 '보고 방식' 기본값, 화면에서 이번 한 건만 켜고 끌 수 있음 (서명이 끝난 보고서는 바꿀 수 없음)
+    if (array_key_exists('sign_required', $in)) $d['sign_required'] = b($in['sign_required']) ? 1 : 0; elseif ($isNew) $d['sign_required'] = sign_needed_for($cust, $type) ? 1 : 0; // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)
     if ($isNew) { $u = me(); $rid = ins('mrs_report', $d + ['report_no' => next_report_no(), 'status' => 'draft', 'created_by' => $u['id'], 'engineer_id' => $d['engineer_id'] ?? $u['id'], 'created_at' => now(), 'analysis' => '{}', 'visual_inspection' => '{}']); }
     else upd('mrs_report', $d, $rid);
     q("DELETE FROM mrs_report_equipment WHERE report_id=?", [$rid]);
@@ -1364,13 +1373,13 @@ route('POST', 'reports', function () use ($in) {
 });
 route('GET', 'reports/(\d+)', function ($id) { need('report.view'); out(report_detail($id)); });
 route('PUT', 'reports/(\d+)', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false);
-    if (in_array($r['status'], ['completed', 'sent'], true)) upd('mrs_report', ['status' => 'review'], $id); // 내용이 바뀌었으므로 최종 확정을 다시 받음
+    need('report.edit'); $r = report_get($id); sign_lock_check($r); db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false);
+    if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '보고서 수정'); } // 내용이 바뀌었으므로 최종 확정을 다시 받음 (보낸 서명 링크는 닫음)
     db()->commit(); audit('report.update', $r['report_no']); out(report_detail($id));
 });
 /* 진단 의견을 AI 와 대화로 다듬기 (질문·수정 지시). 수정안은 화면에서 엔지니어가 [③에 넣기]로 골라 넣고 검토·확정합니다 */
 route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
-    $u = need('report.edit'); $r = report_get($id); $q = s($in['message'] ?? '', 3000); if ($q === '') fail('AI 에게 할 말을 적어 주세요.');
+    $u = need('report.edit'); $r = report_get($id); sign_lock_check($r); $q = s($in['message'] ?? '', 3000); if ($q === '') fail('AI 에게 할 말을 적어 주세요.');
     if (!ai_key()) fail('AI 키가 설정되지 않아 대화를 쓸 수 없습니다. [시스템 설정 › Claude AI]에서 키를 넣어 주세요.');
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 AI 와 대화할 수 없습니다.');
     $ctx = build_context($r); $svc = [];
@@ -1385,14 +1394,14 @@ route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
 function report_form_spec($r) { if (empty($r['form_id'])) return null; $f = one("SELECT spec FROM mrs_form WHERE id=?", [$r['form_id']]); return $f ? fb_clean(jd($f['spec'], [])) : null; }
 /* 고객 점검양식 표에 이 보고서만 넣을 줄 (점검 이력: 날짜·담당자 등). 다시 [보고서 생성]하면 파일에 들어갑니다 */
 route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
+    need('report.edit'); $r = report_get($id); sign_lock_check($r); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
     $x = fb_extra_clean((array)($in['extra'] ?? []), $sp); upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
     audit('report.form_extra', $r['report_no'], array_sum(array_map(function ($v) { return count($v['rows']); }, $x)) . '줄');
     out(['form_tables' => fb_extra_tables($sp, $x)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);
-    need('report.edit'); $r = report_get($id); run_analysis($r); $ctx = build_context($r);
+    need('report.edit'); $r = report_get($id); sign_lock_check($r); run_analysis($r); $ctx = build_context($r);
     // 서비스 코드별 중점과 엔지니어가 적은 작업 내역을 AI 에 함께 전달
     $svc = [];
     foreach ($ctx['report']['service_codes'] ?: ['PM'] as $c) if (isset(SERVICE_PROFILE[$c])) $svc[] = "[$c · " . SERVICE_PROFILE[$c]['label'] . '] 중점: ' . SERVICE_PROFILE[$c]['focus'];
@@ -1408,20 +1417,21 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; $o['ai_seconds'] = $secs; out($o);
 });
 route('PUT', 'reports/(\d+)/diagnosis', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); $txt = (string)($in['diagnosis'] ?? ''); $rev = b($in['reviewed'] ?? false);
+    need('report.edit'); $r = report_get($id); sign_lock_check($r); $txt = (string)($in['diagnosis'] ?? ''); $rev = b($in['reviewed'] ?? false);
     if ($rev && trim($txt) === '') fail('진단 의견을 입력하세요.');
     if ($rev && !$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     upd('mrs_report', ['diagnosis' => $txt, 'diagnosis_reviewed' => $rev ? 1 : 0, 'updated_at' => now()], $id);
     audit('report.diagnosis', $r['report_no'], $rev ? '검토 확정' : '임시 저장'); out(report_detail($id));
 });
-route('PUT', 'reports/(\d+)/plan', function ($id) use ($in) { need('report.edit'); report_get($id); upd('mrs_report', ['plan' => je((object)($in['plan'] ?? [])), 'updated_at' => now()], $id); out(report_detail($id)); });
+route('PUT', 'reports/(\d+)/plan', function ($id) use ($in) { need('report.edit'); sign_lock_check(report_get($id)); upd('mrs_report', ['plan' => je((object)($in['plan'] ?? [])), 'updated_at' => now()], $id); out(report_detail($id)); });
 route('POST', 'reports/(\d+)/generate', function ($id) {
-    need('report.edit'); $r = report_get($id);
+    need('report.edit'); $r = report_get($id); sign_lock_check($r);
     if (!$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     if (!(int)$r['diagnosis_reviewed'] || trim($r['diagnosis']) === '') fail('엔지니어가 진단 의견을 검토·확정해야 보고서를 생성할 수 있습니다.');
     if (!class_exists('ZipArchive')) fail('서버에 PHP zip 확장이 없어 PPT/엑셀을 만들 수 없습니다. 호스팅 관리 화면에서 zip 확장을 켜 주세요.', 500);
     run_analysis($r); $warn = generate_files(report_get($id), false);
     if ($r['status'] === 'draft') upd('mrs_report', ['status' => 'review'], $id);
+    elseif (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '검토본 다시 만듦'); } // 최종본 대신 검토본이 되었으므로 최종 확정을 다시
     audit('report.generate', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
 function can_log_reset($me, $r) { return $me && in_array('log.upload', $me['perms'], true) && ((int)$me['id'] === (int)($r['engineer_id'] ?? 0) || can_approve($me, $r)); }
@@ -1438,7 +1448,7 @@ route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
     out(report_detail($id));
 });
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id);
+    need('report.edit'); $r = report_get($id); sign_lock_check($r);
     if ($r['status'] === 'draft') fail('먼저 보고서(검토본)를 생성하세요.');
     $vis = []; foreach ((array)($in['visual_inspection'] ?? []) as $eid => $items) foreach ((array)$items as $k => $v) if (in_array($v, VISUAL_CHOICES, true)) $vis[(string)$eid][$k] = $v;
     upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id); // 입력값은 임시 저장
@@ -1446,6 +1456,8 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
     $warn = generate_files(report_get($id), true);
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id);
+    // 서명 확인 보고서: 최종본이 바뀌었으므로 이전 서명 링크는 닫고 '서명 대기'로
+    $rr = report_get($id); sign_revoke_open((int)$id, '최종본 다시 만듦'); upd('mrs_report', ['sign_status' => (int)$rr['sign_required'] ? 'wait' : null], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
 route('POST', 'reports/(\d+)/approve', function ($id) {
@@ -1465,12 +1477,12 @@ route('POST', 'reports/(\d+)/reopen', function ($id) use ($in) {
     $rev = (int)$r['revision'] + 1;
     $dir = report_dir($r['report_no']); $keep = "$dir/revisions/R" . ($rev - 1); if (!is_dir($keep)) @mkdir($keep, 0775, true);
     $kept = [];
-    foreach (all("SELECT * FROM mrs_report_file WHERE report_id=?", [$id]) as $f) {
+    foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind<>'sheet'", [$id]) as $f) { // 현장 점검표 스캔은 점검 기록이라 새 판에도 그대로
         $src = data_dir() . '/' . $f['stored_path']; if (!is_file($src)) continue;
         $dst = "$keep/" . basename($f['stored_path']);
         if (@rename($src, $dst) || (@copy($src, $dst) && @unlink($src))) $kept[] = ['format' => $f['file_format'], 'filename' => $f['filename'], 'path' => substr($dst, strlen(data_dir()) + 1), 'size' => (int)$f['size_bytes']];
     }
-    q("DELETE FROM mrs_report_file WHERE report_id=?", [$id]);
+    q("DELETE FROM mrs_report_file WHERE report_id=? AND kind<>'sheet'", [$id]); sign_reset($r, '정정본');
     ins('mrs_report_revision', ['report_id' => (int)$id, 'revision' => $rev - 1, 'reason' => $why, 'files' => je($kept), 'created_by' => $me['id'], 'created_at' => now()]);
     upd('mrs_report', ['revision' => $rev, 'revision_note' => $why, 'status' => 'review', 'completed_at' => null, 'approved_by' => null, 'approved_at' => null, 'approval_reminded_at' => null, 'updated_at' => now()], $id); // 정정본은 승인을 다시 받습니다
     audit('report.reopen', $r['report_no'] . '-R' . $rev, $why);
@@ -1484,11 +1496,12 @@ route('GET', 'reports/(\d+)/revisions/(\d+)/(\d+)', function ($rid, $rowId, $idx
 });
 route('GET', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
     need('report.view'); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);
-    send_file(data_dir() . '/' . $f['stored_path'], $f['filename'], ['pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'pdf' => 'application/pdf'][$f['file_format']] ?? 'application/octet-stream', $f['file_format'] === 'pdf' && g('view'));
+    send_file(data_dir() . '/' . $f['stored_path'], $f['filename'], ['pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'][$f['file_format']] ?? 'application/octet-stream', in_array($f['file_format'], ['pdf', 'jpg', 'jpeg', 'png'], true) && g('view'));
 });
 route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
     $me = need('report.send'); $r = report_get($id);
     if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 완료된 보고서만 발송할 수 있습니다.');
+    if ((int)$r['sign_required'] && ($r['sign_status'] ?? '') !== 'done' && !b($in['skip_sign'] ?? false)) fail('고객 서명을 받아야 하는 보고서입니다. [서명 요청]으로 서명을 받으면 서명본이 자동으로 발송됩니다. 서명 없이 보내려면 [서명 없이 보내기]를 고르세요.', 409);
     if (approval_needed($r)) { // 위험 판정: 팀장·관리자 승인 뒤에만. 승인할 수 있는 사람이 보내면 그 자리에서 승인으로 기록
         if (!can_approve($me, $r)) fail('위험 판정 보고서는 팀장 승인 뒤에 보낼 수 있습니다. 팀장에게 승인을 요청하세요.', 409);
         approval_set($r, $me);
@@ -1523,10 +1536,129 @@ route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
     if ($status === 'failed') fail("메일 발송 실패: $err", 502);
     out(report_detail($id));
 });
+/* ===== 고객 서명 확인 ===== */
+/* 이번 보고서만 서명 받기 켜기/끄기 (서명이 끝난 보고서는 바꿀 수 없음) */
+route('PUT', 'reports/(\d+)/sign-required', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); sign_lock_check($r); $on = b($in['on'] ?? false);
+    if (!$on) sign_revoke_open((int)$id, '서명 받기 끔');
+    upd('mrs_report', ['sign_required' => $on ? 1 : 0, 'sign_status' => $on && in_array($r['status'], ['completed', 'sent'], true) ? 'wait' : null, 'updated_at' => now()], $id);
+    audit('report.sign_required', $r['report_no'], $on ? '서명 받기 켬' : '서명 받기 끔'); out(report_detail($id));
+});
+/* 서명 요청: method=web → 운영담당자에게 서명 링크 메일 / onsite → 이 기기에서 바로 서명 (링크를 돌려줌, 하루 유효) */
+route('POST', 'reports/(\d+)/sign-request', function ($id) use ($in) {
+    $me = need('report.send'); $r = report_get($id); $method = ($in['method'] ?? '') === 'onsite' ? 'onsite' : 'web';
+    if (approval_needed($r)) { if (!can_approve($me, $r)) fail('위험 판정 보고서는 팀장 승인 뒤에 고객에게 서명을 요청할 수 있습니다.', 409); approval_set($r, $me); $r = report_get($id); }
+    if ($method === 'web' && !mail_ready()) fail('메일 발송 설정이 없어 서명 링크를 보낼 수 없습니다. [시스템 설정 › 메일 발송]을 먼저 설정하거나 [현장에서 바로 서명]을 쓰세요.');
+    $cid = (int)($in['contact_id'] ?? 0); $ct = $cid ? one("SELECT * FROM mrs_customer_contact WHERE id=? AND customer_id=?", [$cid, $r['customer_id']]) : null;
+    $signer = ['name' => $in['name'] ?? ($ct['name'] ?? ''), 'email' => $in['email'] ?? ($ct['email'] ?? ''), 'contact_id' => $ct ? (int)$ct['id'] : null];
+    [$req, $token, $doc] = sign_request_create($r, $signer, $method, $me);
+    $o = ['method' => $method];
+    if ($method === 'web') {
+        [$st, $err] = sign_request_mail(report_get($id), $req, $token, $doc, $me, (string)($in['message'] ?? ''));
+        audit('report.sign_request', $r['report_no'], "$st: {$req['signer_name']} <{$req['signer_email']}>");
+        if ($st === 'failed') { sign_revoke_open((int)$id, '메일 발송 실패'); upd('mrs_report', ['sign_status' => 'wait'], $id); fail("서명 요청 메일 발송 실패: $err", 502); }
+    } else { $o['link'] = sign_link($token); audit('report.sign_request', $r['report_no'], "현장 서명: {$req['signer_name']}"); }
+    out(report_detail($id) + ['sign_result' => $o]);
+});
+route('POST', 'reports/(\d+)/sign-cancel', function ($id) {
+    need('report.send'); $r = report_get($id); sign_revoke_open((int)$id, '엔지니어가 취소'); audit('report.sign_cancel', $r['report_no']); out(report_detail($id));
+});
+/* 종이 서명본(스캔·사진) 올리기 → 서명 완료 + (기본) 서명본 자동 발송 */
+route('POST', 'reports/(\d+)/sign-paper', function ($id) {
+    $me = need('report.send'); $r = report_get($id); $f = upload_list('file')[0] ?? null;
+    if (approval_needed($r)) { if (!can_approve($me, $r)) fail('위험 판정 보고서는 팀장 승인 뒤에 등록할 수 있습니다.', 409); approval_set($r, $me); $r = report_get($id); }
+    [$q, $file, $mail] = sign_paper($r, $f, $_POST, $me);
+    out(report_detail($id) + ['mail' => ['status' => $mail[0], 'error' => $mail[1]]]);
+});
+/* 서명본 다시 보내기 (자동 발송이 실패했거나 받는 사람을 고친 뒤) */
+route('POST', 'reports/(\d+)/sign-deliver', function ($id) {
+    $me = need('report.send'); $r = report_get($id); if (!sign_locked($r)) fail('아직 서명을 받지 않은 보고서입니다.');
+    $q = one("SELECT * FROM mrs_sign_request WHERE report_id=? AND status='signed' ORDER BY id DESC", [$id]); if (!$q) fail('서명 기록을 찾을 수 없습니다.', 404);
+    $file = $q['signed_file_id'] ? one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$q['signed_file_id'], $id]) : null;
+    if (!$file && $q['method'] !== 'paper') { $file = sign_build_pdf($r, $q); upd('mrs_sign_request', ['signed_file_id' => (int)$file['id']], $q['id']); }
+    if (!$file) fail('서명본 파일이 없습니다.', 404);
+    [$st, $err] = sign_deliver($r, $file, $q, $me); audit('report.sign_deliver', $r['report_no'], $st);
+    if ($st === 'failed') fail("서명본 발송 실패: $err", 502);
+    out(report_detail($id));
+});
+/* 현장 점검표 스캔 올리기 / 지우기 */
+route('POST', 'reports/(\d+)/sheet-scan', function ($id) {
+    need('report.edit'); $r = report_get($id); $f = report_scan_store($r, upload_list('file')[0] ?? null, 'sheet', '현장점검표');
+    audit('report.sheet_scan', $r['report_no'], $f['filename']); out(report_detail($id));
+});
+route('DELETE', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
+    need('report.edit'); $r = report_get($rid); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);
+    if ($f['kind'] !== 'sheet') fail('현장 점검표 스캔만 지울 수 있습니다. 보고서 파일은 다시 만들면 바뀌고, 서명본은 정정본으로만 바꿀 수 있습니다.');
+    @unlink(data_dir() . '/' . $f['stored_path']); q("DELETE FROM mrs_report_file WHERE id=?", [$fid]); audit('report.sheet_scan_delete', $r['report_no'], $f['filename']); out(report_detail($rid));
+});
+/* 보고서 번호로 찾기 (스캔본 QR·파일 이름) */
+route('GET', 'reports/by-no/([A-Za-z0-9\-]+)', function ($no) {
+    need('report.view'); $base = preg_replace('/-R\d+$/', '', $no); $r = one("SELECT id FROM mrs_report WHERE report_no=?", [$base]);
+    if (!$r) fail("보고서 번호 $no 를 찾을 수 없습니다.", 404); out(report_brief(report_get($r['id'])));
+});
+/* 현장 점검표 (인쇄용 PDF): 보고서 장비 기준 / 고객 장비 기준 */
+function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '') {
+    $eng = engineer_of(['engineer_id' => $engId]); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
+    if (!$ops) foreach (all("SELECT name, position FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id LIMIT 1", [$cust['id']]) as $c) $ops = $c;
+    $d = ['company' => conf('company_name') ?: 'DATANEX', 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
+        'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
+        'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs)];
+    if (!$d['equipments']) fail('점검표에 넣을 장비가 없습니다.');
+    $tmp = tempnam(sys_get_temp_dir(), 'mrs'); build_pdf_sheet($d, $tmp);
+    $name = safe_stem($cust['name'] . '_현장점검표_' . date('Ymd')) . '.pdf';
+    register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
+    send_file($tmp, $name, 'application/pdf', (bool)g('view'));
+}
+route('GET', 'reports/(\d+)/sheet', function ($id) {
+    need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][$r['report_type']] ?? '';
+    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '');
+});
+route('GET', 'customers/(\d+)/sheet', function ($cid) {
+    $me = need('customer.view'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $ids = array_filter(array_map('intval', explode(',', (string)g('eq'))));
+    $eqs = all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL AND maint_off_at IS NULL" . ($ids ? ' AND id IN (' . implode(',', $ids) . ')' : '') . " ORDER BY id", [$cid]);
+    $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][g('type')] ?? '정기점검';
+    $code = 'MRS-SHEET-C' . (int)$cid . '-' . date('Ymd');
+    $main = cust_assign($cid)[0];
+    sheet_send($c, $eqs, $code, $code, 'customer', $type, $main['id'] ?? $me['id']);
+});
+
+/* ----- 고객 서명 페이지 (로그인 없음, sign.php → public/...) ----- */
+function public_sign_load() {
+    [$q, $err] = sign_find((string)($_GET['t'] ?? '')); if (!$q) { usleep(300000); return [null, null, $err]; }
+    $r = one("SELECT * FROM mrs_report WHERE id=?", [$q['report_id']]); if (!$r) return [null, null, '보고서를 찾을 수 없습니다.'];
+    return [$q, $r, ''];
+}
+route('GET', 'public/sign', function () {
+    [$q, $r, $err] = public_sign_load();
+    if ($q && !$q['opened_at'] && sign_req_state($q) === 'open') { upd('mrs_sign_request', ['opened_at' => now()], $q['id']); $q['opened_at'] = now(); }
+    sign_page($q, $r, $err, (string)($_GET['t'] ?? ''));
+});
+route('GET', 'public/sign/file', function () {
+    [$q, $r, $err] = public_sign_load(); if (!$q) fail($err, 404);
+    $st = sign_req_state($q); $kind = g('kind') === 'signed' ? 'signed' : 'doc';
+    if ($kind === 'signed') { // 서명본: 서명 뒤 30일까지 내려받기
+        if ($st !== 'signed' || strtotime($q['signed_at']) < time() - 30 * 86400) fail('서명본 내려받기 기간이 지났습니다. 담당 엔지니어에게 요청해 주세요.', 410);
+        $f = $q['signed_file_id'] ? one("SELECT * FROM mrs_report_file WHERE id=?", [$q['signed_file_id']]) : null;
+    } else {
+        if ($st !== 'open' && $st !== 'signed') fail('이 링크로는 더 이상 보고서를 볼 수 없습니다.', 410);
+        $f = $q['doc_file_id'] ? one("SELECT * FROM mrs_report_file WHERE id=?", [$q['doc_file_id']]) : null;
+    }
+    if (!$f) fail('파일이 없습니다.', 404);
+    send_file(data_dir() . '/' . $f['stored_path'], $f['filename'], 'application/pdf', !g('dl'));
+});
+route('POST', 'public/sign', function () use ($in) {
+    [$q, $r, $err] = public_sign_load(); if (!$q) fail($err, 404);
+    [$q2, $file, $mail] = sign_complete($q, $in);
+    out(['ok' => true, 'signed_at' => substr($q2['signed_at'], 0, 16), 'name' => $q2['signed_name'], 'file' => (bool)$file, 'mail' => $mail[0]]);
+});
+
 route('DELETE', 'reports/(\d+)', function ($id) {
     need('report.delete'); $r = report_get($id);
     rrmdir(data_dir() . '/reports/' . preg_replace('/[^A-Za-z0-9\-]/', '', $r['report_no']));
-    foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_report_log_used', 'mrs_mail_log'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
+    foreach (all("SELECT sign_image FROM mrs_sign_request WHERE report_id=? AND sign_image IS NOT NULL", [$id]) as $x) if (preg_match('#^signs/c_[\w.\-]+$#', $x['sign_image'])) @unlink(data_dir() . '/' . $x['sign_image']);
+    foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_report_log_used', 'mrs_mail_log', 'mrs_sign_request'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
     foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=0 WHERE used_report_id=?", [$id]); // 이 보고서로 초기화한 로그는 지난 점검으로 남김
     q("DELETE FROM mrs_report WHERE id=?", [$id]); audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
 });
@@ -1562,6 +1694,8 @@ route('PUT', 'settings', function () use ($in) {
         if ($k === 'legacy_table' && $v !== '' && !preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $v)) fail('테이블 이름 형식이 올바르지 않습니다.');
         if (in_array($k, ['m365_tenant', 'm365_client_id'], true) && $v !== '' && !preg_match('/^[A-Za-z0-9.\-]{3,100}$/', $v)) fail("{$label} 형식이 올바르지 않습니다. Azure 화면의 값을 그대로 복사해 주세요.");
         if ($k === 'mail_from' && $v !== '' && !filter_var($v, FILTER_VALIDATE_EMAIL)) fail('보내는 사람 주소 형식이 올바르지 않습니다.');
+        if ($k === 'site_url' && $v !== '' && !preg_match('#^https?://[^\s/]+(/[^\s]*)?$#i', $v)) fail('MRS 접속 주소는 https://www.datanex.io.kr/mrs/ 처럼 http(s):// 로 시작하는 전체 주소로 넣어 주세요.');
+        if ($k === 'sign_days' && ((int)$v < 1 || (int)$v > 60)) fail('서명 링크 유효 기간은 1~60일로 정해 주세요.');
         if ($k === 'anthropic_key') { $v = preg_replace('/[\s"\'`]+/', '', $v); if (!preg_match('/^sk-ant-[A-Za-z0-9_\-]{20,}$/', $v)) fail('Anthropic API 키 형식이 아닙니다. Claude Console(platform.claude.com) › API Keys 에서 만든 sk-ant- 로 시작하는 키 전체를 붙여 넣으세요.'); }
         set_setting($k, $v, $secret, $me['id']); $changed[] = $k;
     }
