@@ -1391,8 +1391,14 @@ function report_apply($rid, $in, $isNew) {
     if (!empty($in['engineer_id']) && one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [(int)$in['engineer_id']])) $d['engineer_id'] = (int)$in['engineer_id'];
     if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id'];
         // 같은 고객·같은 양식의 지난 보고서에 넣은 입력 칸·표 줄(점검 이력, IP, LUN 등)을 이어받음. 엔지니어가 이번 값으로 고칩니다
-        if (!empty($d['form_id']) && ($pv = one("SELECT report_no, form_extra FROM mrs_report WHERE customer_id=? AND form_id=? AND form_extra IS NOT NULL AND form_extra NOT IN ('', '{}') ORDER BY id DESC LIMIT 1", [$cust['id'], $d['form_id']]))) {
-            $px = jd($pv['form_extra'], []); if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)$px); } }
+        if (!empty($d['form_id']) && ($pv = one("SELECT * FROM mrs_report WHERE customer_id=? AND form_id=? ORDER BY id DESC LIMIT 1", [$cust['id'], $d['form_id']]))) {
+            $px = jd($pv['form_extra'] ?? '', []); unset($px['_from']); $psp = report_form_spec($pv);
+            // 점검 이력 표: 지난 보고서의 '이번 점검' 줄(자동으로 붙던 줄)을 과거 줄로 남김
+            if ($psp && (string)$pv['inspection_date'] !== '') foreach ($psp['sections'] as $si => $sec) if ($sec['type'] === 'table' && !empty($sec['history'])) {
+                $rows = fb_history_merge($sec['columns'], fb_extra_rows($px, (string)$si, $sec), $pv['inspection_date'], engineer_of($pv)['name'], fb_history_what($pv['inspection_date'], REPORT_TYPES[$pv['report_type']] ?? ''));
+                if ($rows) $px[(string)$si] = ['title' => (string)($sec['title'] ?? ''), 'rows' => array_slice($rows, -100)];
+            }
+            if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)$px); } }
     }
     // 고객 서명 확인: 새 보고서는 고객 '보고 방식' 기본값, 화면에서 이번 한 건만 켜고 끌 수 있음 (서명이 끝난 보고서는 바꿀 수 없음)
     if (array_key_exists('sign_required', $in)) $d['sign_required'] = b($in['sign_required']) ? 1 : 0; elseif ($isNew) $d['sign_required'] = sign_needed_for($cust, $type) ? 1 : 0; // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)

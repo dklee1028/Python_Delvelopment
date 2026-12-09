@@ -16,11 +16,13 @@
    company { mode:'self'|'other', name, address, tel, email, logo }  이 양식을 제출하는 회사 (self = 설정의 자사 정보)
      spacer { size }  빈 여백 (size = cm, 0.2~30)
      page_break {}                                        다음 장(PPT)·다음 쪽(PDF)에서 시작
+     cover { title, lines:[...] }                         표지 (맨 앞 한 장: 큰 제목·[고객명]·덧붙일 줄·제출 회사). 본문은 다음 장부터
+     table 의 history:true                                점검 이력 표: 엔지니어가 넣은 과거 줄 + 이번 점검 줄 자동 (일자·작업자·작업내용 열을 머리글로 찾음)
      eq_start { title } … eq_end {}                       사이 섹션을 장비마다 새 장에 되풀이 ({{eq.*}} 사용, 자동 표는 그 장비만)
    inputs [{key, label, scope:'report'|'eq', multi, default}]  로그로 채울 수 없는 칸: 보고서 작성 때 엔지니어가 입력 ({{in.key}} / 장비별 {{eq.in.key}})
    aggr·volumes 의 columns [[머리글, 필드], ...] unit:'gb'  고객 양식의 열 순서대로 (로그에 없는 필드는 빈칸) */
 
-const FB_TYPES = ['heading', 'kv', 'table', 'visual', 'findings', 'health', 'aggr', 'volumes', 'disks', 'steps', 'text', 'signature', 'spacer', 'page_break', 'eq_start', 'eq_end'];
+const FB_TYPES = ['heading', 'kv', 'table', 'visual', 'findings', 'health', 'aggr', 'volumes', 'disks', 'steps', 'text', 'signature', 'spacer', 'page_break', 'eq_start', 'eq_end', 'cover'];
 /* aggr·volumes 표에 고를 수 있는 필드 (로그에서 읽은 값만. snapshot·usage 처럼 로그에 없는 칸은 'blank' 로 빈칸) */
 const FB_COLS = ['aggr' => ['name' => 'Aggregate 이름', 'node' => '노드', 'total' => '전체', 'used' => '사용', 'avail' => '가용', 'pct' => '사용률', 'state' => '상태', 'blank' => '빈칸'],
     'volumes' => ['name' => '볼륨 이름', 'node' => 'SVM/노드', 'aggr' => 'Aggregate', 'total' => '전체', 'used' => '사용', 'avail' => '가용', 'pct' => '사용률', 'inode' => 'inode 사용률', 'state' => '상태', 'blank' => '빈칸']];
@@ -52,12 +54,13 @@ function fb_clean($spec) {
         } elseif ($t === 'table') {
             $x['columns'] = fb_row($s['columns'] ?? []); $n = count($x['columns']);
             if (($s['repeat'] ?? '') === 'equipment') { $x['repeat'] = 'equipment'; $x['row'] = fb_row($s['row'] ?? [], max(1, $n ?: 8)); }
-            $x['rows'] = array_map('fb_row', array_slice((array)($s['rows'] ?? []), 0, 80));
+            $x['rows'] = array_map('fb_row', array_slice((array)($s['rows'] ?? []), 0, 80)); if (!empty($s['history'])) $x['history'] = true;
             $w = array_map('floatval', array_slice((array)($s['widths'] ?? []), 0, 8)); if ($w && count($w) === max($n, count($x['rows'][0] ?? [])) && min($w) > 0) $x['widths'] = $w;
             if (!$n && !$x['rows'] && empty($x['row'])) continue;
         } elseif ($t === 'visual') {
             $it = array_values(array_intersect(array_map('strval', (array)($s['items'] ?? [])), $vk)); if ($it) $x['items'] = $it;
             $lb = []; foreach ((array)($s['labels'] ?? []) as $k => $v) if (in_array($k, $vk, true) && fb_str($v, 60) !== '') $lb[$k] = fb_str($v, 60); if ($lb) $x['labels'] = $lb;
+        } elseif ($t === 'cover') { $x['title'] = $title; $x['lines'] = array_values(array_filter(array_map(function ($l) { return fb_str($l, 120); }, array_slice((array)($s['lines'] ?? []), 0, 4)), 'strlen'));
         } elseif ($t === 'eq_start' || $t === 'eq_end') { if ($t === 'eq_end') unset($x['title']);
         } elseif (isset(FB_DATA_TYPES[$t])) {
             if (isset(FB_COLS[$t]) && !empty($s['columns'])) { $c = []; foreach (array_slice((array)$s['columns'], 0, 8) as $p) { $p = array_values((array)$p); $f = (string)($p[1] ?? ''); if (isset(FB_COLS[$t][$f])) $c[] = [fb_str($p[0] ?? '', 40) ?: FB_COLS[$t][$f], $f]; } if ($c) $x['columns'] = $c; if (($s['unit'] ?? '') === 'gb') $x['unit'] = 'gb'; }
@@ -72,7 +75,10 @@ function fb_clean($spec) {
     // eq_start·eq_end 짝 맞추기 (겹치지 않게, 닫히지 않으면 끝에서 닫음)
     $open = false; $secs = [];
     foreach ($o['sections'] as $x) { if ($x['type'] === 'eq_start') { if ($open) $secs[] = ['type' => 'eq_end']; $open = true; } elseif ($x['type'] === 'eq_end') { if (!$open) continue; $open = false; } $secs[] = $x; }
-    if ($open) $secs[] = ['type' => 'eq_end']; $o['sections'] = $secs;
+    if ($open) $secs[] = ['type' => 'eq_end'];
+    // 표지는 하나만, 맨 앞으로
+    $cv = null; $rest = []; foreach ($secs as $x) { if ($x['type'] === 'cover') { if (!$cv) $cv = $x; } else $rest[] = $x; }
+    $o['sections'] = $cv ? array_merge([$cv], $rest) : $rest;
     $in = []; $seen = [];
     foreach (array_slice((array)($spec['inputs'] ?? []), 0, 40) as $i) {
         $i = (array)$i; $k = strtolower(fb_str($i['key'] ?? '', 30)); if (!preg_match('/^[a-z][a-z0-9_]{0,29}$/', $k) || isset($seen[$k])) continue; $seen[$k] = 1;
@@ -148,9 +154,29 @@ function fb_extra_tables($spec, $X, $eqs = []) { // $eqs = [['id'=>..,'label'=>.
         if ($s['type'] !== 'table' || !$s['columns']) continue;
         if (($s['title'] ?? '') === '') $s['title'] = $hd; // 제목 없는 표는 바로 위 큰 제목으로 부름
         if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s)]; } continue; }
-        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $i, $s)];
+        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s)];
     }
     return $o;
+}
+/* 점검 이력 표의 '이번 점검' 줄: 머리글로 열을 찾아 일자·작업자·작업내용을 채움 (다른 열은 지난 줄의 값을 따르거나 빈칸) */
+function fb_history_row($cols, $date, $engineer, $what, $prev = null) {
+    $r = []; $hit = false;
+    foreach ($cols as $i => $c) {
+        if (preg_match('/일자|날짜|점검일|작업일|date/iu', $c)) { $r[] = (string)$date; $hit = true; }
+        elseif (preg_match('/작업자|점검자|엔지니어|담당|engineer/iu', $c)) $r[] = (string)$engineer;
+        elseif (preg_match('/내용|내역|비고|작업$|점검$/u', $c)) $r[] = (string)$what;
+        else $r[] = $prev ? (string)($prev[$i] ?? '') : '';
+    }
+    return $hit && $date !== '' ? $r : null;
+}
+function fb_history_what($date, $label) { $m = (int)substr((string)$date, 5, 2); return ($m ? $m . '월 ' : '') . preg_replace('/\s*보고서$/u', '', (string)$label); }
+/* 줄들에 이번 점검 줄을 붙임 (같은 일자가 이미 있으면 그대로) */
+function fb_history_merge($cols, $rows, $date, $engineer, $what) {
+    $di = null; foreach ($cols as $i => $c) if (preg_match('/일자|날짜|점검일|작업일|date/iu', $c)) { $di = $i; break; }
+    if ($di === null || (string)$date === '') return $rows;
+    foreach ($rows as $r) if (trim((string)($r[$di] ?? '')) === (string)$date) return $rows;
+    $n = fb_history_row($cols, $date, $engineer, $what, $rows ? end($rows) : null); if ($n) $rows[] = $n;
+    return $rows;
 }
 /* 장비별 반복(eq_start~eq_end) 안에 있는 섹션 번호 → 반복 시작 번호 */
 function fb_eq_groups($spec) { $g = []; $st = null; foreach ($spec['sections'] as $i => $s) { if ($s['type'] === 'eq_start') { $st = $i; continue; } if ($s['type'] === 'eq_end') { $st = null; continue; } if ($st !== null) $g[$i] = $st; } return $g; }
@@ -179,7 +205,7 @@ function fb_values($ctx, $spec = null) {
     return $v;
 }
 function fb_eq_values($e, $spec = null, $ctx = []) {
-    $v = ['eq.seq' => (string)$e['seq'], 'eq.name' => $e['name'], 'eq.hostname' => (string)(((array)($e['parsed']['system'] ?? []))['hostname'] ?? '') ?: (string)$e['name'], // 로그에 호스트 이름이 없으면 등록한 장비 이름 'eq.label' => (string)($e['label'] ?? ''), 'eq.model' => $e['model'], 'eq.serial' => $e['serial'], 'eq.os' => $e['os_version'], 'eq.status' => $e['analysis']['status_label'] ?? '',
+    $v = ['eq.seq' => (string)$e['seq'], 'eq.name' => $e['name'], 'eq.hostname' => (string)(((array)($e['parsed']['system'] ?? []))['hostname'] ?? '') ?: (string)$e['name'], /* 로그에 호스트 이름이 없으면 등록한 장비 이름 */ 'eq.label' => (string)($e['label'] ?? ''), 'eq.model' => $e['model'], 'eq.serial' => $e['serial'], 'eq.os' => $e['os_version'], 'eq.status' => $e['analysis']['status_label'] ?? '',
         'eq.score' => (string)($e['analysis']['score'] ?? ''), 'eq.disk' => $e['disk_info'] ?? '', 'eq.location' => $e['location'] ?? '', 'eq.ha' => $e['ha_type'] ?? '',
         'eq.findings' => implode("\n", array_map(function ($f) { return '· ' . $f['title']; }, array_slice($e['analysis']['findings'] ?? [], 0, 5))) ?: '이상 없음'];
     foreach (VISUAL_ITEMS as [$k]) $v["eq.vi_$k"] = $e['visual'][$k] ?? '';
@@ -204,6 +230,7 @@ function fb_blocks($spec, $ctx) {
     for ($si = 0; $si < $n; $si++) {
         $s = $secs[$si];
         if ($s['type'] === 'eq_end') continue;
+        if ($s['type'] === 'cover') { $out[] = ['t' => 'cover', 'title' => fb_sub($s['title'] ?: $spec['title'], $V), 'customer' => $ctx['customer']['name'], 'lines' => array_map(function ($l) use ($V) { return fb_sub($l, $V); }, $s['lines'] ?? [])]; continue; }
         if ($s['type'] === 'eq_start') {
             $grp = []; for ($j = $si + 1; $j < $n && $secs[$j]['type'] !== 'eq_end'; $j++) $grp[$j] = $secs[$j];
             foreach ($eqs ?: [] as $e) {
@@ -233,7 +260,9 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
             $head = array_map(function ($c) use ($V) { return fb_sub($c, $V); }, $s['columns']); $rows = $head ? [$head] : [];
             foreach ($s['rows'] as $r) $rows[] = array_map(function ($c) use ($V) { return fb_sub($c, $V); }, $r);
             if (($s['repeat'] ?? '') === 'equipment') foreach ($eqs as $e) { $EV = fb_eq_values($e, $spec, $ctx) + $V; $rows[] = array_map(function ($c) use ($EV) { return fb_sub($c, $EV); }, $s['row']); }
-            foreach (fb_extra_rows($X, $xk, $s) as $xr) $rows[] = $xr; // 이 보고서에만 넣은 줄 (점검 이력 등)
+            $xr = fb_extra_rows($X, $xk, $s); // 이 보고서에만 넣은 줄 (점검 이력 등)
+            if (!empty($s['history']) && empty($ctx['sample'])) $xr = fb_history_merge($s['columns'], $xr, $ctx['report']['date'] ?? '', $ctx['engineer']['name'] ?? '', fb_history_what($ctx['report']['date'] ?? '', $ctx['report']['type_label'] ?? ''));
+            foreach ($xr as $r1) $rows[] = $r1;
             if (!$rows) return;
             $n = max(array_map('count', $rows)); foreach ($rows as &$r) $r = array_pad($r, $n, ''); unset($r);
             $w = $s['widths'] ?? null; if (!$w || count($w) !== $n) $w = fb_auto_widths($rows);
@@ -348,8 +377,19 @@ function fb_build_pptx($spec, $ctx, $path) {
         k_rect($s, $L, $y + cm(0.1), cm(0.12), cm(0.45), $acc);
         k_text($s, $L + cm(0.3), $y, $W - cm(0.3), cm(0.65), $t, 11, true, C_NAVY, 'l', 'm', 1.0); $y += cm(0.8);
     };
-    $new(true);
-    foreach (fb_blocks($spec, $ctx) as $b) {
+    $blocks = fb_blocks($spec, $ctx); $cover = ($blocks[0]['t'] ?? '') === 'cover' ? array_shift($blocks) : null;
+    if ($cover) { // 표지 한 장
+        $s = $prs->slide(); $slides[] = $s; k_rect($s, 0, 0, $sw, $sh, 'FFFFFF'); k_rect($s, 0, 0, $sw, cm(0.35), $acc); k_rect($s, 0, $sh - cm(0.35), $sw, cm(0.35), $acc);
+        k_text($s, $L, (int)($sh * 0.26), $W, cm(2.0), $cover['title'], 36, true, C_NAVY, 'c', 'm', 1.0);
+        k_text($s, $L, (int)($sh * 0.26) + cm(2.3), $W, cm(1.3), '[' . $cover['customer'] . ']', 22, true, $acc, 'c', 'm', 1.0);
+        if ($cover['lines']) k_text($s, $L, (int)($sh * 0.26) + cm(4.0), $W, cm(0.7 * count($cover['lines']) + 0.3), implode("\n", $cover['lines']), 12, false, C_GREY, 'c', 't', 1.3);
+        if ($brand && $brand['logo']) k_brand($s, (int)(($sw - cm(6)) / 2), $sh - cm(3.2), cm(6), cm(1.6), $brand, 'c', 16);
+        elseif ($brand) k_text($s, $L, $sh - cm(3.9), $W, cm(1.2), $brand['name'], 16, true, C_INK, 'c', 'm', 1.0);
+        else k_logo($s, (int)(($sw - cm(4.2)) / 2), $sh - cm(3.2), cm(4.2), 'color');
+        $new();
+    } else $new(true);
+    foreach ($blocks as $b) {
+        if ($b['t'] === 'cover') continue;
         if ($b['t'] === 'break') { if ($y > $y0 + cm(0.1)) $new(); continue; } // 이미 새 장의 첫머리면 넘기지 않음
         if ($b['t'] === 'space') { $y = min($bottom, $y + (int)cm($b['cm'])); continue; }
         if ($b['t'] === 'heading') {
@@ -398,7 +438,7 @@ function fb_build_pptx($spec, $ctx, $path) {
             if ($rows) $new();
         }
     }
-    $tot = count($slides); foreach ($slides as $i => $sl) k_footer($sl, $sw, $sh, $ctx['company'], $i + 1, $tot, $brand);
+    $tot = count($slides); foreach ($slides as $i => $sl) if (!($cover && $i === 0)) k_footer($sl, $sw, $sh, $ctx['company'], $i + 1, $tot, $brand);
     $prs->save($path);
 }
 
@@ -407,6 +447,14 @@ function fb_build_xlsx($spec, $ctx, $path) {
     $ctx = fb_ctx($spec, $ctx);
     $x = new Xlsx(); $x->title = $spec['title']; $ws = $x->sheet(mb_substr($spec['title'], 0, 28) ?: '보고서'); $acc = fb_accent($spec);
     $blocks = fb_blocks($spec, $ctx);
+    if (($blocks[0]['t'] ?? '') === 'cover') { // 표지 시트
+        $cv = array_shift($blocks); $cs = $x->sheet('표지', 0); for ($c = 1; $c <= 8; $c++) $cs->widths[$c] = 13;
+        $put = function ($r, $v, $st, $h) use ($cs, $x) { $cs->merges[] = "A$r:H$r"; $cs->set($r, 1, $v, $x->st->get($st + ['h' => 'center', 'v' => 'center'])); $cs->heights[$r] = $h; };
+        for ($c = 1; $c <= 8; $c++) { $cs->set(2, $c, null, $x->st->get(['fill' => $acc])); $cs->set(30, $c, null, $x->st->get(['fill' => $acc])); } $cs->heights[2] = 5; $cs->heights[30] = 5;
+        $put(10, $cv['title'], ['size' => 30, 'bold' => true, 'color' => C_NAVY], 60); $put(12, '[' . $cv['customer'] . ']', ['size' => 20, 'bold' => true, 'color' => $acc], 40);
+        foreach ($cv['lines'] as $i => $ln) $put(14 + $i, $ln, ['size' => 11, 'color' => C_GREY], 22);
+        $put(26, $ctx['company']['name'] ?: 'DATANEX', ['size' => 15, 'bold' => true, 'color' => C_INK], 32); $cs->landscape = false;
+    }
     $wc = 8; foreach ($blocks as $b) if ($b['t'] === 'table') $wc = max($wc, min(12, count($b['rows'][0])));
     for ($c = 1; $c <= $wc; $c++) $ws->widths[$c] = 13;
     $ws->merges[] = 'A1:' . col_letter($wc) . '1'; $ws->merges[] = 'A2:' . col_letter($wc) . '2';
@@ -420,7 +468,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
     $r = 5;
     $sec = function ($t, $size = 11) use ($x, $ws, &$r, $acc) { $ws->set($r, 1, '▌ ' . $t, $x->st->get(['size' => $size, 'bold' => true, 'color' => $size > 11 ? $acc : C_NAVY])); $ws->heights[$r] = $size > 11 ? 26 : 21; $r++; };
     foreach ($blocks as $b) {
-        if ($b['t'] === 'break') continue;
+        if ($b['t'] === 'break' || $b['t'] === 'cover') continue;
         if ($b['t'] === 'space') { $pt = max(4, round($b['cm'] * 28.35)); while ($pt > 0) { $ws->heights[$r] = min(400, $pt); $pt -= 400; $r++; } continue; } // 엑셀 행 높이 한도(409pt)를 넘으면 여러 행으로
         if ($b['t'] === 'heading') { $r++; $sec($b['text'], 13); continue; }
         if ($b['t'] === 'note') { $r--; $ws->merges[] = "A$r:" . col_letter($wc) . $r; $ws->set($r, 1, $b['text'], $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 26; $r += 2; continue; }
@@ -463,7 +511,16 @@ function fb_build_xlsx($spec, $ctx, $path) {
 
 /* ---------- PDF (A4 세로, 쪽이 넘치면 이어서) ---------- */
 class FormFlow extends PdfFlow {
-    public $acc = C_BLUE; public $y0 = 0;
+    public $acc = C_BLUE; public $y0 = 0; public $cover = false;
+    function footers() { // 표지에는 바닥글을 넣지 않고 쪽 번호는 표지 다음부터
+        if (!$this->cover) return parent::footers();
+        $p = $this->pdf; $n = count($p->pages) - 1;
+        foreach ($p->pages as $i => $_) { if ($i === 0) continue; $p->p = $i;
+            $p->line($this->m, 816, $this->m + $this->W, 816, C_LINE, 0.5);
+            $p->text($this->m, 821, ($this->ctx['company']['name'] ?: 'DATANEX') . '  ·  ' . $this->ctx['report']['no'], 7, false, C_GREY_T);
+            $p->text($this->m, 821, $i . ' / ' . $n, 7, false, C_GREY_T, 'r', $this->W);
+        }
+    }
     function page($cover = false) { $this->page0($cover); $this->y0 = $this->y; }
     function page0($cover = false) {
         $b = $this->ctx['brand'] ?? null;
@@ -475,9 +532,23 @@ class FormFlow extends PdfFlow {
 }
 function fb_build_pdf($spec, $ctx, $path) {
     $ctx = fb_ctx($spec, $ctx); $c2 = $ctx; $c2['report']['type_label'] = $spec['title']; $c2['report']['variant_label'] = ''; $c2['plan_title'] = $spec['title'];
-    $F = new FormFlow($c2); $F->acc = fb_accent($spec); $F->page(true);
-    if ($spec['subtitle']) { $F->pdf->text($F->m, $F->y - 8, $spec['subtitle'], 8.5, false, C_GREY_T); $F->gap(8); }
-    foreach (fb_blocks($spec, $ctx) as $b) {
+    $F = new FormFlow($c2); $F->acc = fb_accent($spec);
+    $blocks = fb_blocks($spec, $ctx); $cover = ($blocks[0]['t'] ?? '') === 'cover' ? array_shift($blocks) : null;
+    if ($cover) { // 표지 한 쪽
+        $p = $F->pdf; $p->addPage(); $p->rect(0, 0, $p->W, 10, $F->acc); $p->rect(0, $p->H - 10, $p->W, 10, $F->acc);
+        [$tt, $ts] = $p->fit($cover['title'], $F->W, 34, true, 18); $p->text($F->m, 250, $tt, $ts, true, C_NAVY, 'c', $F->W);
+        [$ct, $cs] = $p->fit('[' . $cover['customer'] . ']', $F->W, 22, true, 12); $p->text($F->m, 312, $ct, $cs, true, $F->acc, 'c', $F->W);
+        foreach ($cover['lines'] as $i => $ln) $p->text($F->m, 362 + $i * 18, $p->fit($ln, $F->W, 11, false, 8)[0], 11, false, C_GREY_T, 'c', $F->W);
+        $b0 = $ctx['brand'] ?? null;
+        if ($b0 && $b0['logo']) $p->imageFit($b0['logo'], $F->m + $F->W / 2 - 90, 640, 180, 46, 'c');
+        else $p->text($F->m, 655, $ctx['company']['name'] ?: 'DATANEX', 15, true, C_INK, 'c', $F->W);
+        $F->cover = true; $F->page(false);
+    } else {
+        $F->page(true);
+        if ($spec['subtitle']) { $F->pdf->text($F->m, $F->y - 8, $spec['subtitle'], 8.5, false, C_GREY_T); $F->gap(8); }
+    }
+    foreach ($blocks as $b) {
+        if ($b['t'] === 'cover') continue;
         if ($b['t'] === 'break') { if ($F->y > $F->y0 + 12) $F->page(); continue; }
         if ($b['t'] === 'space') { $F->y = min($F->bottom, $F->y + $b['cm'] * 28.35); continue; }
         if ($b['t'] === 'heading') { $F->heading($b['text']); continue; }
@@ -595,6 +666,8 @@ function fb_schema_help() {
         . '- {"type":"signature","title":"..","labels":{"company":"회사명","contact":"연락처","engineer":"점검자","customer":"고객 확인"},"engineer_sign":true}  서명 칸 (엔지니어·고객 이름 자동, engineer_sign 이 true 면 엔지니어 서명 그림. 이미 있는 값은 그대로 둡니다)' . "\n"
         . '- {"type":"spacer","size":1}  블록 사이 빈 여백 (cm, 0.2~30)' . "\n"
         . '- {"type":"page_break"}  다음 장에서 시작' . "\n"
+        . '- {"type":"cover","title":"정기점검 보고서","lines":["{{inspection_date}}"]}  표지 한 장 (큰 제목, [고객명], 덧붙일 줄, 제출 회사가 자동). 원본에 표지가 있으면 맨 앞에 둡니다. 본문은 다음 장부터 시작' . "\n"
+        . '- 점검 이력 표(과거 점검 날짜·작업자·내용이 쌓이는 표)는 {"type":"table","title":"점검 이력","history":true,"columns":[원본 열],"rows":[]} 로 두고, 원본처럼 전용 쪽이면 앞뒤에 page_break 로 한 쪽을 따로 줍니다. 과거 줄은 엔지니어가 넣거나 고치고, 이번 점검 줄은 자동으로 붙습니다.' . "\n"
         . '- {"type":"eq_start","title":"- 점검 내용 -"} … {"type":"eq_end"}  사이 섹션을 장비(컨트롤러)마다 새 장에 되풀이. 안에서는 {{eq.*}}·{{eq.in.*}} 를 kv·text·table 어디서나 쓰고, aggr·volumes·disks·visual·findings 는 그 장비만 나옵니다. 장비마다 같은 모양의 쪽이 반복되는 원본이면 반드시 이것으로 (장비 수만큼 섹션을 복사하지 않음)' . "\n"
         . '- aggr·volumes 에 "columns":[["원본 머리글","필드"],...],"unit":"gb" 를 주면 원본 열 순서로 그립니다. aggr 필드: ' . implode(', ', array_keys(FB_COLS['aggr'])) . ' / volumes 필드: ' . implode(', ', array_keys(FB_COLS['volumes'])) . ' (blank = 로그에 없는 칸, 빈칸으로 둠). unit gb = 숫자만(GB)' . "\n"
         . "작성 시 입력 칸 (로그로 알 수 없는 값):\n"
@@ -610,11 +683,12 @@ function fb_outline($spec) {
         $n = $i + 1; $t = $s['type'];
         if ($t === 'page_break') { $page++; $o[] = "$n. [다음 장으로] → 여기부터 {$page}장"; continue; }
         if ($t === 'spacer') { $o[] = "$n. [빈 여백] {$s['size']}cm"; continue; }
+        if ($t === 'cover') { $page++; $o[] = "$n. [표지] 한 장 (제목: " . ($s['title'] ?: $spec['title']) . ", [고객명]" . (!empty($s['lines']) ? ', ' . implode(' / ', $s['lines']) : '') . ", 제출 회사) → 본문은 {$page}장부터"; continue; }
         if ($t === 'eq_start') { $o[] = "$n. [장비별 반복 시작] 장비마다 새 장" . (!empty($s['title']) ? ", 첫머리 제목: {$s['title']}" : ''); continue; }
         if ($t === 'eq_end') { $o[] = "$n. [장비별 반복 끝]"; continue; }
         $d = $t === 'heading' ? "[큰 제목] {$s['text']}" : '[' . (['kv' => '이름-값 표', 'table' => '표', 'visual' => '육안 점검', 'findings' => '진단 결과', 'text' => '글 상자', 'signature' => '확인·서명'][$t] ?? (FB_DATA_TYPES[$t] ?? $t) . ($t === 'steps' ? ' (보고서 값 자동)' : ' (로그 값 자동)')) . ']' . (!empty($s['title']) ? " {$s['title']}" : '');
         if ($t === 'kv') $d .= ' (' . implode(', ', array_column($s['rows'], 0)) . ')' . ($s['cols'] === 2 ? ' 한 줄 두 쌍' : '');
-        if ($t === 'table') $d .= ' 열: ' . implode(' | ', $s['columns']) . (!empty($s['repeat']) ? ' / 장비마다 한 줄' : '') . (count($s['rows']) ? ' / 고정 줄 ' . count($s['rows']) . '개' : '');
+        if ($t === 'table') $d .= ' 열: ' . implode(' | ', $s['columns']) . (!empty($s['repeat']) ? ' / 장비마다 한 줄' : '') . (!empty($s['history']) ? ' / 점검 이력(이번 점검 줄 자동)' : '') . (count($s['rows']) ? ' / 고정 줄 ' . count($s['rows']) . '개' : '');
         if (!empty($s['columns']) && isset(FB_COLS[$t])) $d .= ' 열: ' . implode(' | ', array_map(function ($c) { return "$c[0]($c[1])"; }, $s['columns']));
         if ($t === 'visual') $d .= ' 항목 ' . count($s['items'] ?? VISUAL_ITEMS) . '개';
         if ($t === 'text') $d .= ' 내용: ' . mb_substr($s['text'] ?? '', 0, 40);
@@ -717,7 +791,8 @@ function fb_ai_build($an, $text, $path, $ext, $hint) {
         . "3. 분석서의 source 대로 연결: log → 해당 치환자나 aggr/volumes/disks/findings/health (aggr·volumes 는 columns 로 원본 열 순서, 로그에 없는 열은 blank) / report → {{치환자}} / input → inputs 에 정의하고 {{in.key}}·{{eq.in.key}} / rows → rows 를 비운 table (원본 열 그대로) / visual → {{eq.vi_키}} 또는 visual 섹션 (원본 이름을 살려 가장 가까운 육안 항목에 연결, 맞는 항목이 없으면 input) / ai → {{diagnosis}} 또는 장비별 의견 input / sign → signature (labels 에 원본 칸 이름, engineer 칸은 작업자·점검자) / company → 설계 최상위 company {mode:'other', name} (제출 회사가 DATANEX 가 아니면).\n"
         . "4. 원본 예시 값(다른 고객 이름·수치·IP·시리얼·날짜·사람 이름)은 절대 고정 문구로 넣지 않습니다. 고객명은 {{customer_name}}.\n"
         . "5. 원본 이름-값 표가 한 줄에 두 쌍이면 kv cols:2. 디자인만 다듬고(오탈자·용어 통일) 구조는 그대로. accent 는 원본 주조색과 가까운 것.\n"
-        . "6. {{diagnosis}}(진단 의견)와 {{final_comment}}(엔지니어 최종 Comment)는 필수라 원본에 없어도 마지막 서명 앞에 넣습니다.\n\n"
+        . "6. {{diagnosis}}(진단 의견)와 {{final_comment}}(엔지니어 최종 Comment)는 필수라 원본에 없어도 마지막 서명 앞에 넣습니다.\n"
+        . "7. 원본에 표지가 있으면 맨 앞에 cover (원본 표지의 제목 그대로). 점검 이력 표는 history:true 로 두고 원본처럼 전용 쪽을 줍니다(같은 쪽에 서명란이 있으면 함께).\n\n"
         . fb_ai_rules() . fb_schema_help();
     $intro = "<구조 분석서>\n" . je($an) . "\n</구조 분석서>\n\n위 분석서와 원본으로 MRS 양식 설계를 만드세요. changes 에는 원본과 달라진 점, not_done 에는 그대로 옮기지 못한 부분." . ($hint ? "\n사용자 요청: $hint" : '');
     [$blocks, $stext] = fb_src_blocks($text, in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true) ? $path : '');
