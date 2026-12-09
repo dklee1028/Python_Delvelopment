@@ -347,7 +347,7 @@ function build_pdf_inspection($ctx, $path) {
         }
     }
     foreach ($r['service'] as $sv) { $F->section('서비스 작업 내역 – ' . $sv['title']); $F->table($sv['rows'], ['col_w' => [1.3, 6.7], 'header' => false, 'label_cols' => [0], 'size' => 8]); }
-    $F->section("엔지니어 진단 의견 (Engineer's Opinion)"); $F->para($ctx['diagnosis'] ?: '-', 9, C_INK, ['fill' => C_PALE, 'bar' => STATUS_TEXT_COLOR[$st] ?? C_BLUE]);
+    $F->section("엔지니어 진단 의견 (Engineer's Opinion)"); pdf_diag($F, $ctx['diagnosis'], STATUS_TEXT_COLOR[$st] ?? C_BLUE); // 제목·번호·표 구조대로
     // 장비별: 장비마다 새 페이지
     foreach ($eqs as $e) {
         if (empty($S['system']) && empty($S['checks']) && empty($S['util'])) break;
@@ -408,7 +408,7 @@ function build_pdf_workplan($ctx, $path) {
     if ($eqs && inc_on($ctx, 'visual')) { $F->section('사전 점검 (육안)'); $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
         foreach (VISUAL_ITEMS as [$k, $label]) { $rw = [$label]; foreach ($eqs as $e) $rw[] = vis_mark($e['visual'][$k] ?? ''); $rows[] = $rw; }
         $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint', 'keep' => true]); }
-    if (trim($ctx['diagnosis']) !== '') { $F->section('작업 리스크 진단 · 의견'); $F->para($ctx['diagnosis'], 9, C_INK, ['fill' => C_PALE, 'bar' => C_BLUE]); }
+    if (trim($ctx['diagnosis']) !== '') { $F->section('작업 리스크 진단 · 의견'); pdf_diag($F, $ctx['diagnosis']); }
     $F->section('엔지니어 최종 Comment'); $F->para($ctx['final_comment'], 9, C_INK, ['fill' => C_LIGHT]);
     $F->need(150); $F->section('확인 및 서명'); $F->sign(); $F->footers();
     file_put_contents($path, $F->pdf->output());
@@ -499,7 +499,7 @@ function build_pdf_sheet($d, $path) {
         }
     }
     if (trim((string)($d['diagnosis'] ?? '')) !== '') { // 엔지니어가 검토·확정한 진단 의견 (출력 창에서 켠 경우만)
-        $F->section('엔지니어 진단 의견 (AI 조언 검토 · 확정)'); $F->para($d['diagnosis'], 9, C_INK, ['fill' => C_PALE, 'bar' => C_BLUE]);
+        $F->section('엔지니어 진단 의견 (AI 조언 검토 · 확정)'); pdf_diag($F, $d['diagnosis']);
     }
     // 육안 점검: 한 표에 장비 3대씩 (칸마다 정상/비정상/N/A 체크)
     foreach (inc_seq($ctx, ['visual', 'memo']) as $zk) { // 고른 순서대로

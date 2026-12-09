@@ -835,14 +835,14 @@ async function pageReport(v, id) {
 
     <div class="grid g2 pair" style="margin-top:16px">
       <div class="card" id="sec-2"><h3>② Claude AI 진단 조언 <span class="chip critical">필수</span></h3>
-        ${R.ai_advice ? `<div class="row" style="gap:6px"><div class="ai-badge grow"><span class="sparkle">✦</span> ${esc(R.ai_model)} · ${esc(R.ai_generated_at)}</div>${aiReport(R.ai_advice, R) ? `<button class="btn sm ghost" id="ai-raw" aria-pressed="false" title="AI 가 쓴 글을 그대로 봅니다">원문 보기</button>` : ""}<button class="btn sm" id="ai-big" title="넓은 창에서 봅니다">⤢ 크게 보기</button></div><div class="ai-box${aiReport(R.ai_advice, R) ? " air" : ""}" id="ai-view">${aiReport(R.ai_advice, R) || esc(R.ai_advice)}</div>`
+        ${R.ai_advice ? `<div class="ai-badge"><span class="sparkle">✦</span> ${esc(R.ai_model)} · ${esc(R.ai_generated_at)}</div><div class="ai-box">${esc(R.ai_advice)}</div>`
           : `<div class="empty"><div class="big">✨</div>로그 분석 결과를 바탕으로 전문 컨설턴트 관점의 장애·진단 조언을 받습니다.</div>`}
         ${editable ? `<label class="f">추가로 AI에게 알려줄 현장 메모 (선택)</label><textarea id="ai-notes" style="min-height:60px" placeholder="예) 고객이 최근 성능 저하를 호소, 증설 예산 검토 중"></textarea>
         <div class="foot"><button class="btn primary" id="ai-btn">✨ ${R.ai_advice ? "AI 조언 다시 받기" : "AI 진단 조언 받기"}</button>
         ${C.ai_enabled ? "" : '<span class="small muted">※ API 키 미설정 – 규칙 기반 초안</span>'}</div>` : ""}
       </div>
       <div class="card" id="sec-3"><h3>③ 엔지니어 검토 · 진단 의견 확정 <span class="chip critical">필수</span></h3>
-        ${R.ai_advice ? '<div class="row" style="gap:6px"><div class="ai-badge side-badge grow">✎ 엔지니어가 검토·수정한 최종 진단 의견</div><button class="btn sm" id="diag-big" title="지금 적힌 진단 의견을 보고 형태로 봅니다. 글은 바뀌지 않습니다">👁 보고 형태로 보기</button></div>' : ""}
+        <div class="ai-badge side-badge">✎ 보고서에 그대로 담기는 글입니다. 제목·번호·표로 정리하면 PDF·PPT·엑셀에도 같은 구조로 나옵니다.</div>
         <textarea id="diag" ${editable ? "" : "readonly"} placeholder="AI 조언을 받으면 여기에 초안이 채워집니다. 검토 후 수정하세요.">${esc(R.diagnosis)}</textarea>
         ${editable ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="diag-ok" ${R.diagnosis_reviewed ? "checked" : ""}> <b>AI 조언을 검토했으며, 위 내용으로 진단 의견을 확정합니다.</b></label>
         <div class="foot"><button class="btn" id="diag-save">저장</button><button class="btn primary right" id="gen-btn" ${R.ai_advice ? "" : "disabled"}>📄 ④ 보고서 생성 (PPT + 엑셀)</button></div>` : ""}
@@ -919,9 +919,7 @@ async function pageReport(v, id) {
     $$("[data-acu]", v).forEach((b) => b.onclick = () => { const t = R.ai_chat[+b.dataset.acu]; $("#diag").value = t.diagnosis; if ($("#diag-ok")) $("#diag-ok").checked = false; $("#diag").scrollIntoView({ block: "center" }); toast("수정안을 ③에 넣었습니다. 검토하고 [저장]·확인란 체크로 확정하세요.", "ok"); });
     const saveDiag = () => api(`reports/${id}/diagnosis`, { method: "PUT", body: { diagnosis: $("#diag").value, reviewed: $("#diag-ok").checked } });
     $("#diag-save") && ($("#diag-save").onclick = (e) => busy(e.target, async () => { await saveDiag(); await reload("저장되었습니다."); }));
-    $("#ai-raw") && ($("#ai-raw").onclick = (e) => { const b = e.currentTarget, raw = b.getAttribute("aria-pressed") !== "true", bx = $("#ai-view"); b.setAttribute("aria-pressed", raw); b.textContent = raw ? "보고 형태로 보기" : "원문 보기"; bx.classList.toggle("air", !raw); bx.innerHTML = raw ? esc(R.ai_advice) : aiReport(R.ai_advice, R); });
-    $("#ai-big") && ($("#ai-big").onclick = () => aiReportDialog("Claude AI 진단 조언", `${R.ai_model || ""} · ${R.ai_generated_at || ""}`, R.ai_advice, R));
-    $("#diag-big") && ($("#diag-big").onclick = () => aiReportDialog("엔지니어 진단 의견", "지금 입력 칸에 적힌 내용 (저장 전 내용 포함)", $("#diag").value, R));
+    dxMount($("#diag"), $("#diag") && !$("#diag").readOnly); // ③ 진단 의견: 문서형 편집기
     $$("[data-flowgo]", v).forEach((b) => b.onclick = () => { const t = document.getElementById(b.dataset.flowgo); if (!t) return; t.scrollIntoView({ behavior: "smooth", block: "start" }); t.classList.add("sec-flash"); setTimeout(() => t.classList.remove("sec-flash"), 1600); });
     $("#step-back") && ($("#step-back").onclick = async (e) => {
       const toGen = R.status === "review";
@@ -1025,64 +1023,159 @@ function guideHtml(g) {
     ${g.steps.length ? `<ol class="small">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
     ${g.refs.length ? `<div class="small kb-refs">${g.refs.map((r) => `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">📘 ${esc(r.title)}</a>`).join("")}</div>` : ""}</details>`;
 }
-/* ---------- AI 진단 조언을 보고 형태로 ----------
-   AI·규칙 기반 조언은 [종합 판정] [주요 진단] [권고 사항] [조치 방법] 처럼 대괄호 제목으로 나뉜 글입니다.
-   글 자체는 바꾸지 않고 화면에서만 구역·번호·장비·심각도로 나눠 보여 줍니다. 심각도는 이 점검 건의 로그 분석 결과에 같은 제목의 진단이 있을 때만 붙입니다 (없으면 붙이지 않음).
-   대괄호 제목이 하나도 없는 글이면 null 을 돌려주고, 그때는 원문 그대로 보여 줍니다 */
-function aiReport(text, R) {
-  const lines = String(text || "").replace(/\r/g, "").split("\n"), secs = []; let cur = null;
-  for (const ln of lines) {
-    const m = ln.match(/^\s*\[([^\[\]]{2,60})\]\s*(.*)$/);
-    if (m) { cur = { head: m[1].trim(), tail: m[2].trim(), lines: [] }; secs.push(cur); }
-    else if (cur) cur.lines.push(ln);
-    else if (ln.trim()) { cur = { head: "", tail: "", lines: [ln] }; secs.push(cur); }
-  }
-  if (!secs.some((x) => x.head)) return null;
-  const inl = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-  const RANK = { critical: 3, warning: 2, info: 1, normal: 0 }, fnd = [];
-  ((R && R.equipments) || []).forEach((e) => ((e.analysis && e.analysis.findings) || []).forEach((f) => f.title && fnd.push(f)));
-  const sevOf = (t) => { let best = ""; fnd.forEach((f) => { if (t.includes(f.title) && (RANK[f.severity] || 0) > (RANK[best] || -1)) best = f.severity; }); return best; };
-  const SEVL = { critical: "위험", warning: "요주의", info: "참고" };
-  const bullet = /^\s*(?:[-•·*▪‣]|\d+[.)])\s+/;
-  const items = (ls) => { const out = []; ls.forEach((ln) => { if (!ln.trim()) return; if (bullet.test(ln)) out.push({ b: true, t: ln.replace(bullet, "").trim() }); else if (out.length && out[out.length - 1].b && /^\s{2,}/.test(ln)) out[out.length - 1].t += " " + ln.trim(); else out.push({ b: false, t: ln.trim() }); }); return out; };
-  const WHEN = /^(즉시(?:\s*조치)?|단기(?:\s*\([^)]*\))?|중장기(?:\s*\([^)]*\))?|중기|장기)\s*[:：]\s*/;
-  const listSec = (ls) => { const it = items(ls); let h = "", open = false;
-    it.forEach((x) => {
-      if (!x.b) { if (open) { h += "</ul>"; open = false; } const w = x.t.match(WHEN); h += w && x.t.replace(WHEN, "") ? `<div class="air-p"><span class="air-when">${esc(w[1])}</span> ${inl(x.t.replace(WHEN, ""))}</div>` : /[:：]$/.test(x.t) || x.t.length <= 24 ? `<div class="air-sub">${inl(x.t.replace(/[:：]$/, ""))}</div>` : `<div class="air-p">${inl(x.t)}</div>`; return; }
-      if (!open) { h += '<ul class="air-list">'; open = true; }
-      const w = x.t.match(WHEN); h += `<li>${w ? `<span class="air-when">${esc(w[1])}</span> ` : ""}${inl(w ? x.t.replace(WHEN, "") : x.t)}</li>`;
-    });
-    return h + (open ? "</ul>" : ""); };
-  const diagSec = (ls) => { const it = items(ls); let n = 0;
-    return it.map((x) => {
-      if (!x.b) return `<div class="air-sub">${inl(x.t.replace(/[:：]$/, ""))}</div>`;
-      n++; const m = x.t.match(/^((?:System\s*\d+(?:\s*\([^)]*\))?)(?:\s*[,·\/]\s*System\s*\d+(?:\s*\([^)]*\))?)*)\s*[:：]\s*(.*)$/), body = m ? m[2] : x.t;
-      const cut = body.search(/\s[-–—]\s/), title = cut > 0 ? body.slice(0, cut) : body, detail = cut > 0 ? body.slice(cut).replace(/^\s[-–—]\s/, "") : "", sv = sevOf(x.t);
-      return `<div class="air-item ${sv}"><span class="air-no">${n}</span><div class="grow"><div class="air-t">${m ? `<span class="air-eq">${esc(m[1])}</span>` : ""}${sv && SEVL[sv] ? `<span class="chip ${sv}">${SEVL[sv]}</span>` : ""}<b>${inl(title)}</b></div>${detail ? `<div class="air-d">${inl(detail)}</div>` : ""}</div></div>`;
-    }).join(""); };
-  const guideSec = (ls) => { const blocks = []; let b = null;
-    ls.forEach((ln) => { if (!ln.trim()) return; const m = ln.match(/^\s*■\s*(.+)$/); if (m) { b = { t: m[1].trim(), steps: [], refs: [], etc: [] }; blocks.push(b); return; } if (!b) { b = { t: "", steps: [], refs: [], etc: [] }; blocks.push(b); }
-      const t = ln.trim(), st = t.match(/^\d+[.)]\s+(.*)$/), rf = t.match(/^참고\s*[:：]\s*(.*)$/); if (st) b.steps.push(st[1]); else if (rf) b.refs.push(rf[1]); else b.etc.push(t); });
-    return blocks.map((x, i) => `<details class="air-guide"${blocks.length <= 2 || i === 0 ? " open" : ""}><summary>${x.t ? inl(x.t) : "조치"}<span class="small muted"> · ${x.steps.length ? `${x.steps.length}단계` : "참고"}</span></summary>${x.steps.length ? `<ol>${x.steps.map((t) => `<li>${inl(t)}</li>`).join("")}</ol>` : ""}${x.etc.map((t) => `<div class="air-p${/^교체 부품/.test(t) ? " air-part" : ""}">${inl(t)}</div>`).join("")}${x.refs.length ? `<div class="air-refs">${x.refs.map((t) => `<div>📎 ${inl(t)}</div>`).join("")}</div>` : ""}</details>`).join(""); };
-  const ICON = [[/주요 진단/, "🔍"], [/권고/, "✅"], [/조치 방법/, "🛠️"], [/리스크|위험/, "⚠️"], [/사전 확인/, "📋"], [/롤백/, "↩️"]];
-  let html = "";
-  secs.forEach((x) => {
-    if (!x.head) { html += `<div class="air-p">${x.lines.filter((l) => l.trim()).map(inl).join("<br>")}</div>`; return; }
-    if (/^종합 판정/.test(x.head)) {
-      const body = [x.head.replace(/^종합 판정\s*[:：]?\s*/, ""), x.tail, ...x.lines.map((l) => l.trim())].filter(Boolean), all = body.join(" ");
-      const sv = /위험|critical/i.test(all) ? "critical" : /요주의|주의|warning/i.test(all) ? "warning" : /정상|양호|normal/i.test(all) ? "normal" : "";
-      html += `<div class="air-verdict ${sv}"><div class="air-vl">종합 판정</div><div class="air-vt">${body.length ? inl(body[0]) : ""}</div>${body.slice(1).map((t) => `<div class="air-vd">${inl(t)}</div>`).join("")}</div>`; return;
+/* ---------- 엔지니어 진단 의견: 문서형 편집기 ----------
+   보고서에 담기는 글을 제목·소제목·번호·글머리·들여쓰기·표로 정리합니다. 저장은 글 그대로(api/inc/diag_doc.php 와 같은 규칙):
+   # 제목 · ## 소제목 · 1. 번호 · - 글머리 · 앞 공백 2칸 = 한 단계 · | 칸 | 칸 | 표 · **굵게**
+   예전 글([제목], ■ 소제목, - **강조**)도 같은 규칙으로 읽어 기호 없이 보여 줍니다. */
+function dxParse(text) {
+  const out = []; let tbl = null;
+  const lvOf = (sp) => Math.min(3, Math.floor([...sp].reduce((n, ch) => n + (ch === "\t" ? 2 : 1), 0) / 2));
+  const strip = (s) => s.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim();
+  const flush = () => { if (tbl) { out.push({ t: "table", rows: tbl }); tbl = null; } };
+  String(text || "").replace(/\r\n?/g, "\n").split("\n").forEach((raw) => {
+    const ln = raw.replace(/\s+$/, ""), tr = ln.trim(); let m;
+    if (tr.length > 1 && tr[0] === "|" && tr.endsWith("|")) {
+      const inner = tr.slice(1, -1); if (!tbl) tbl = [];
+      if (!(/^[\s:\-|]+$/.test(inner) && inner.includes("-"))) tbl.push(inner.split("|").map((c) => strip(c)));
+      return;
     }
-    const ic = (ICON.find(([re]) => re.test(x.head)) || [0, "▪"])[1], par = x.head.match(/^(.*?)\s*(\(.*\))?$/), extra = [par && par[2], x.tail].filter(Boolean).join(" ");
-    const n = x.lines.filter((l) => bullet.test(l) || /^\s*■/.test(l)).length;
-    html += `<div class="air-sec"><div class="air-h"><span aria-hidden="true">${ic}</span> ${esc(par ? par[1] : x.head)}${n ? ` <span class="air-cnt">${n}</span>` : ""}${extra ? ` <span class="small muted">${inl(extra)}</span>` : ""}</div>${/주요 진단/.test(x.head) ? diagSec(x.lines) : /조치 방법/.test(x.head) ? guideSec(x.lines) : listSec(x.lines)}</div>`;
+    flush();
+    if (tr === "") { if (out.length && out[out.length - 1].t !== "gap") out.push({ t: "gap" }); return; }
+    if ((m = tr.match(/^(#{1,6})\s+(.+)$/))) return out.push({ t: m[1].length === 1 ? "h1" : "h2", text: strip(m[2]) });
+    if ((m = tr.match(/^\[([^\[\]]{1,60})\]$/))) return out.push({ t: "h1", text: m[1].trim() });
+    if ((m = tr.match(/^[■▶◆]\s*(.+)$/))) return out.push({ t: "h2", text: strip(m[1]) });
+    if ((m = tr.match(/^\*\*([^*]+)\*\*\s*:?$/))) return out.push({ t: "h2", text: m[1].trim() });
+    if ((m = ln.match(/^([ \t]*)(\d{1,3})[.)]\s+(.+)$/))) return out.push({ t: "ol", lv: lvOf(m[1]), n: +m[2], text: m[3].trim() });
+    if ((m = ln.match(/^([ \t]*)(?:[-•·∙▪◦]|\*(?!\*))\s+(.+)$/))) return out.push({ t: "ul", lv: lvOf(m[1]), text: m[2].trim() });
+    out.push({ t: "p", lv: lvOf(ln.match(/^[ \t]*/)[0]), text: tr });
   });
-  return html;
+  flush();
+  while (out.length && out[out.length - 1].t === "gap") out.pop();
+  return out;
 }
-function aiReportDialog(title, sub, text, R) {
-  const h = aiReport(text, R);
-  modal(`<h3>${esc(title)}</h3><div class="small muted" style="margin-bottom:10px">${esc(sub)} · 화면에서만 보고 형태로 나눠 보여 줍니다. 글 내용은 그대로입니다.</div>
-    <div class="ai-box${h ? " air" : ""} air-full">${h || esc(text || "")}</div><div class="actions"><button class="btn primary" data-close>닫기</button></div>`, "wide");
+function dxInline(s) { return esc(String(s).replace(/`([^`]+)`/g, "$1")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*\*/g, ""); }
+function dxHtml(text) {
+  const out = []; let stack = [];
+  const str = (l) => `<${l.tag}${l.tag === "ol" && l.start > 1 ? ` start="${l.start}"` : ""}>${l.items.map((it) => `<li>${it.html}${it.kids.map(str).join("")}</li>`).join("")}</${l.tag}>`;
+  dxParse(text).forEach((b) => {
+    if (b.t === "ol" || b.t === "ul") {
+      const L = Math.min(b.lv, stack.length); stack.length = Math.min(stack.length, L + 1);
+      let list = stack[L];
+      if (!list || list.tag !== b.t) {
+        list = { tag: b.t, start: b.n || 1, items: [] };
+        if (L === 0) out.push(list); else { const up = stack[L - 1].items; up[up.length - 1].kids.push(list); }
+        stack[L] = list; stack.length = L + 1;
+      }
+      list.items.push({ html: dxInline(b.text) || "<br>", kids: [] }); return;
+    }
+    stack = [];
+    if (b.t === "h1") out.push(`<h3>${dxInline(b.text)}</h3>`);
+    else if (b.t === "h2") out.push(`<h4>${dxInline(b.text)}</h4>`);
+    else if (b.t === "p") out.push(`<p${b.lv ? ` data-lv="${b.lv}"` : ""}>${dxInline(b.text)}</p>`);
+    else if (b.t === "table" && b.rows.length) { const n = Math.max(...b.rows.map((r) => r.length)); out.push(`<table><tbody>${b.rows.map((r, i) => `<tr>${Array.from({ length: n }, (_, k) => `<${i ? "td" : "th"}>${esc(r[k] || "") || "<br>"}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</tbody></table>`); }
+  });
+  return out.map((x) => typeof x === "string" ? x : str(x)).join("");
+}
+/* 편집기 안의 문서 → 저장할 글 */
+function dxText(root) {
+  const out = [], BLOCK = "p,div,ul,ol,table,h1,h2,h3,h4,h5,h6,blockquote";
+  const blank = () => { if (out.length && out[out.length - 1] !== "") out.push(""); };
+  const inl = (n) => { let s = ""; n.childNodes.forEach((c) => {
+    if (c.nodeType === 3) s += c.nodeValue.replace(/\u00a0/g, " ").replace(/\s*\n\s*/g, " ");
+    else if (c.nodeType === 1) { const t = c.tagName; if (t === "BR") s += "\n"; else if (t === "UL" || t === "OL" || t === "TABLE") return; else {
+      const x = inl(c), bold = t === "B" || t === "STRONG" || c.style.fontWeight === "bold" || +c.style.fontWeight >= 600;
+      s += bold && x.trim() ? x.replace(/^(\s*)([\s\S]*?)(\s*)$/, (m0, a, mid, z) => a + "**" + mid.replace(/\*\*/g, "") + "**" + z) : x; } }
+  }); return s.replace(/\*\*\*\*/g, ""); };
+  const one = (s) => s.replace(/\n+/g, " ").replace(/\s{2,}/g, " ").trim();
+  const list = (el, lv) => { let n = el.tagName === "OL" ? (+el.getAttribute("start") || 1) : 0;
+    [...el.children].forEach((li) => {
+      if (li.tagName === "UL" || li.tagName === "OL") return list(li, lv + 1);
+      const t = one(inl(li)); if (t) out.push("  ".repeat(Math.min(lv, 3)) + (el.tagName === "OL" ? n++ + ". " : "- ") + t);
+      [...li.children].forEach((c) => { if (c.tagName === "UL" || c.tagName === "OL") list(c, lv + 1); });
+    }); };
+  const table = (el) => { const rows = [...el.rows].map((r) => [...r.cells].map((c) => one(inl(c)).replace(/\|/g, "/").replace(/\*\*/g, ""))).filter((r, i) => r.length && (i === 0 || r.some((c) => c))); // 빈 줄은 저장하지 않음
+    if (!rows.length || !rows.some((r) => r.some((c) => c))) return; blank();
+    rows.forEach((r, i) => { out.push("| " + r.join(" | ") + " |"); if (i === 0) out.push("|" + r.map(() => " --- ").join("|") + "|"); }); out.push(""); };
+  const walk = (el, lv) => el.childNodes.forEach((c) => {
+    if (c.nodeType === 3) { const t = c.nodeValue.replace(/\u00a0/g, " ").trim(); if (t) out.push("  ".repeat(lv) + t); return; }
+    if (c.nodeType !== 1) return; const t = c.tagName;
+    if (/^H[1-6]$/.test(t)) { const x = one(inl(c)).replace(/\*\*/g, ""); if (x) { blank(); out.push((+t[1] <= 3 ? "# " : "## ") + x); } }
+    else if (t === "UL" || t === "OL") list(c, lv);
+    else if (t === "TABLE") table(c);
+    else if (t === "BLOCKQUOTE") walk(c, Math.min(lv + 1, 3));
+    else if (t === "BR") blank();
+    else { const dl = Math.min(3, lv + (+c.dataset.lv || 0));
+      if (c.querySelector(BLOCK)) return walk(c, dl);
+      const x = inl(c); if (!x.trim()) return blank();
+      x.split("\n").forEach((l) => { if (l.trim()) out.push("  ".repeat(dl) + l.trim()); }); }
+  });
+  walk(root, 0);
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out.join("\n");
+}
+/* textarea(#diag) 를 문서형 편집기로. 값은 계속 textarea 가 갖고(저장·AI 대화가 그대로 씀), 편집기와 서로 맞춥니다 */
+function dxMount(ta, editable) {
+  if (!ta) return;
+  const wrap = document.createElement("div"); wrap.className = "dx" + (S.dxWide ? " wide" : "");
+  const B = (k, label, title) => `<button type="button" class="dx-b" data-dx="${k}" title="${title}">${label}</button>`;
+  wrap.innerHTML = (editable ? `<div class="dx-bar" role="toolbar" aria-label="진단 의견 서식">
+    ${B("h1", "제목", "이 줄을 큰 제목으로")}${B("h2", "소제목", "이 줄을 소제목으로")}${B("p", "본문", "이 줄을 보통 글로")}<span class="dx-sep"></span>
+    ${B("b", "<b>가</b>", "고른 글을 굵게 (Ctrl+B)")}${B("ol", "1. 번호", "번호 항목")}${B("ul", "• 글머리", "글머리 항목")}${B("in", "들여쓰기", "한 단계 안으로 (Tab)")}${B("out", "내어쓰기", "한 단계 밖으로 (Shift+Tab)")}<span class="dx-sep"></span>
+    ${B("tbl", "▦ 표", "3칸 3줄 표 넣기 (첫 줄이 머리줄)")}<span class="dx-tb" hidden>${B("r+", "줄 추가", "아래에 줄 추가")}${B("c+", "칸 추가", "오른쪽에 칸 추가")}${B("r-", "줄 삭제", "이 줄 삭제")}${B("c-", "칸 삭제", "이 칸(열) 삭제")}</span>
+    <span class="grow"></span>${B("raw", "기호로 편집", "서식 기호(#, -, |)가 보이는 글로 직접 고칩니다")}${B("wide", S.dxWide ? "⤡ 좁게" : "⤢ 넓게", "편집 칸을 화면 너비로 넓히거나 되돌립니다")}</div>` : "")
+    + `<div class="dx-ed" ${editable ? 'contenteditable="true"' : ""} role="textbox" aria-multiline="true" aria-label="엔지니어 진단 의견" data-ph="${esc(ta.getAttribute("placeholder") || "")}"></div>`;
+  ta.after(wrap); wrap.append(ta); ta.classList.add("dx-raw"); ta.hidden = true;
+  const ed = $(".dx-ed", wrap), desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  const render = () => { ed.innerHTML = dxHtml(desc.get.call(ta)); };
+  const sync = () => { desc.set.call(ta, dxText(ed)); if (!ed.textContent.trim() && !ed.querySelector("table")) ed.innerHTML = ""; };
+  Object.defineProperty(ta, "value", { configurable: true, get() { return desc.get.call(ta); }, set(v) { desc.set.call(ta, v); render(); } }); // 다른 곳에서 값을 넣으면(AI 수정안 넣기 등) 편집기도 함께 바뀜
+  render();
+  if (!editable) return;
+  try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch (e) { /* 옛 브라우저 */ }
+  const cellAt = () => { let n = getSelection().anchorNode; while (n && n !== ed) { if (n.nodeType === 1 && (n.tagName === "TD" || n.tagName === "TH")) return n; n = n.parentNode; } return null; };
+  const inLi = () => { let n = getSelection().anchorNode; while (n && n !== ed) { if (n.nodeType === 1 && n.tagName === "LI") return true; n = n.parentNode; } return false; };
+  const caret = (el) => { const r = document.createRange(); r.selectNodeContents(el); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
+  // 블록(표·붙여 넣은 여러 줄)은 지금 줄 아래에 넣습니다. 지금 줄이 비어 있으면 그 자리에 넣습니다
+  const putBlocks = (html) => { const tmp = document.createElement("div"); tmp.innerHTML = html; const nodes = [...tmp.childNodes]; if (!nodes.length) return null;
+    let ref = getSelection().anchorNode; if (!ref || !ed.contains(ref)) ref = null; while (ref && ref !== ed && ref.parentNode !== ed) ref = ref.parentNode; if (ref === ed) ref = null;
+    if (ref && ref.nodeType === 3) { const p0 = document.createElement("p"); ref.replaceWith(p0); p0.append(ref); ref = p0; }
+    if (ref && !ref.textContent.trim() && !ref.querySelector("table")) ref.replaceWith(...nodes); else if (ref) ref.after(...nodes); else ed.append(...nodes);
+    return nodes; };
+  const caretEnd = (el) => { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s0 = getSelection(); s0.removeAllRanges(); s0.addRange(r); };
+  const tbState = () => { const tb = $(".dx-tb", wrap); if (tb) tb.hidden = !cellAt(); };
+  const cmd = (k) => {
+    const X = (c, v) => document.execCommand(c, false, v);
+    if (k === "raw") { const raw = ta.hidden; if (raw) { ta.hidden = false; ed.hidden = true; } else { ta.hidden = true; ed.hidden = false; render(); }
+      $$(".dx-b", wrap).forEach((b) => { if (b.dataset.dx !== "raw" && b.dataset.dx !== "wide") b.disabled = raw; }); $('[data-dx="raw"]', wrap).textContent = raw ? "문서로 보기" : "기호로 편집"; return; }
+    if (k === "wide") { S.dxWide = !S.dxWide; wrap.classList.toggle("wide", S.dxWide); wrap.closest(".card").classList.toggle("dx-wide", S.dxWide); $('[data-dx="wide"]', wrap).textContent = S.dxWide ? "⤡ 좁게" : "⤢ 넓게"; return; }
+    ed.focus();
+    const cell = cellAt();
+    if (k === "h1") X("formatBlock", "H3"); else if (k === "h2") X("formatBlock", "H4"); else if (k === "p") X("formatBlock", "P");
+    else if (k === "b") X("bold"); else if (k === "ol") X("insertOrderedList"); else if (k === "ul") X("insertUnorderedList");
+    else if (k === "in") X("indent"); else if (k === "out") X("outdent");
+    else if (k === "tbl") { if (cell) return toast("표 안에는 표를 넣을 수 없습니다.", "err"); const ns = putBlocks(`<table><tbody><tr>${"<th><br></th>".repeat(3)}</tr>${`<tr>${"<td><br></td>".repeat(3)}</tr>`.repeat(2)}</tbody></table><p><br></p>`); caret(ns[0].rows[0].cells[0]); }
+    else if (cell) { const tr = cell.parentNode, tb = cell.closest("table"), ri = tr.rowIndex, ci = cell.cellIndex, n = tr.cells.length;
+      if (k === "r+") { const nr = tb.insertRow(ri + 1); for (let i = 0; i < n; i++) nr.insertCell().innerHTML = "<br>"; caret(nr.cells[ci]); }
+      if (k === "c+") [...tb.rows].forEach((r) => { const c = document.createElement(r.rowIndex === 0 ? "th" : "td"); c.innerHTML = "<br>"; r.insertBefore(c, r.cells[ci + 1] || null); });
+      if (k === "r-") { if (tb.rows.length > 1) { tb.deleteRow(ri); caret(tb.rows[Math.min(ri, tb.rows.length - 1)].cells[ci]); } else tb.remove(); }
+      if (k === "c-") { if (n > 1) { [...tb.rows].forEach((r) => r.cells[ci] && r.deleteCell(ci)); caret(tr.cells[Math.min(ci, n - 2)]); } else tb.remove(); }
+    }
+    sync(); tbState();
+  };
+  $(".dx-bar", wrap).onmousedown = (e) => { if (e.target.closest(".dx-b")) e.preventDefault(); }; // 글에서 고른 자리를 잃지 않게
+  $(".dx-bar", wrap).onclick = (e) => { const b = e.target.closest(".dx-b"); if (b && !b.disabled) cmd(b.dataset.dx); };
+  ed.addEventListener("input", sync);
+  ed.addEventListener("keyup", tbState); ed.addEventListener("mouseup", tbState);
+  ed.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return; const cell = cellAt();
+    if (cell) { e.preventDefault(); const all = [...cell.closest("table").querySelectorAll("th,td")], i = all.indexOf(cell) + (e.shiftKey ? -1 : 1);
+      if (i >= all.length) { cmd("r+"); const tb = cell.closest("table"); caret(tb.rows[tb.rows.length - 1].cells[0]); } else if (i >= 0) caret(all[i]); return; }
+    if (inLi()) { e.preventDefault(); cmd(e.shiftKey ? "out" : "in"); }
+  });
+  ed.addEventListener("paste", (e) => { e.preventDefault(); const t = (e.clipboardData || window.clipboardData).getData("text/plain"); if (!t) return;
+    if (/\n/.test(t.trim()) && !cellAt()) { const ns = putBlocks(dxHtml(t)); if (ns) { caretEnd(ns[ns.length - 1]); sync(); } } else document.execCommand("insertText", false, t.replace(/\s*\n\s*/g, " ")); });
+  ed.addEventListener("drop", (e) => e.preventDefault());
+  if (S.dxWide) wrap.closest(".card").classList.add("dx-wide");
 }
 function eqCard(e, wide) {
   const a = e.analysis || { score: 0, status: "normal", findings: [], capacity: {} };
@@ -2427,14 +2520,14 @@ async function pageLogs(v, cid) {
     box.innerHTML = '<div class="small muted">불러오는 중…</div>';
     let ls = [], hs = null; try { [ls, hs] = await Promise.all([api(`customers/${cid}/logs?period=all&equipment_id=${id}${S.showDisposed ? "&disposed=1" : ""}`), api(`equipment/${id}/history`).catch(() => null)]); } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red-t)">${esc(e.message)}</div>`; return; }
     const nm = eqName[id] || "";
-    box.innerHTML = eqHistoryHtml(hs) + (ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
+    box.innerHTML = (ls.length ? `<div class="small" style="margin-bottom:6px"><b>${esc(nm)}</b>에 올린 로그 <b>${ls.length}</b>건 <span class="muted">(최근 순)</span></div>
       <div style="overflow:auto"><table class="t mlist eq-log-t"><thead><tr><th>수집 일시</th><th>파일</th><th>상태</th><th>보고서 사용</th><th></th></tr></thead><tbody>${ls.map((l) => `<tr class="${l.past ? "is-past" : ""}">
         <td class="small nowrap" data-l="수집 일시">${l.etc ? esc(l.collected_at.replace("T", " ").slice(0, 16)) : colAt(l)} ${colEditBtn(l)}</td>
         <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
         <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td>
         <td data-l="보고서">${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? (l.used_in || []).map((r) => ` <a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join("") : ' <span class="small muted">보고서에 안 씀</span>'}</td>
         <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`);
+      : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`) + eqHistoryHtml(hs); // 올린 로그가 위, 보고서 이력·변경 기록이 아래
     $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
     bindColEdit(box, ls, () => eqLogs(id));
     $$("[data-elr]", box).forEach((b) => b.onclick = async () => {

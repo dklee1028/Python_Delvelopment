@@ -149,8 +149,9 @@ function anchor_of($a) { return ['t' => 't', 'm' => 'ctr', 'b' => 'b'][$a] ?? 't
 function k_text($s, $x, $y, $w, $h, $value, $size = 10, $bold = false, $color = C_INK, $align = 'l', $anchor = 't', $ls = 1.15) {
     $id = $s->nid(); $ps = '';
     foreach (explode("\n", (string)$value) as $ln) {
-        $b = $bold || (mb_substr($ln, 0, 1) === '[' && mb_substr(rtrim($ln), -1) === ']');
-        $ps .= para_xml($ln, $size, $b, $color, $align, $ls);
+        $b = $bold || (mb_substr($ln, 0, 1) === '[' && mb_substr(rtrim($ln), -1) === ']'); $cl = $color;
+        if ($ln !== '' && ($ln[0] === "\x01" || $ln[0] === "\x02")) { $b = true; $cl = $ln[0] === "\x01" ? C_NAVY : C_BLUE; $ln = substr($ln, 1); } // 진단 의견의 제목·소제목 (diag_plain)
+        $ps .= para_xml($ln, $size, $b, $cl, $align, $ls);
     }
     $s->add('<p:sp><p:nvSpPr><p:cNvPr id="' . $id . '" name="Text ' . $id . '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>' . xfrm($x, $y, $w, $h)
         . '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="36000" tIns="18000" rIns="36000" bIns="18000" anchor="' . anchor_of($anchor) . '"><a:noAutofit/></a:bodyPr><a:lstStyle/>'

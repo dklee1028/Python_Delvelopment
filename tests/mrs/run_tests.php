@@ -199,5 +199,18 @@ t('고객 서명 완료는 상태와 상관없이 잠김', report_locked(['statu
 $src = file_get_contents("$api/index.php"); preg_match_all('/sign_lock_check\(/', $src, $mm);
 t('바꾸는 경로는 모두 잠금 검사를 거침 (서명 받기 켜기 한 곳만 서명 잠금 검사)', [count($mm[0]), substr_count($src, 'report_lock_check(') >= 18, strpos($src, "'status' => 'review'], \$id); sign_reset") === false], [1, true, true]);
 
+echo "[16] 진단 의견 문서 구조 (제목·번호·글머리·들여쓰기·표)\n";
+if (!function_exists('diag_blocks')) require_once "$api/inc/diag_doc.php";
+$dx = "[종합 판정]\n위험입니다.\n\n# 진단\n1. 첫째\n2) 둘째\n  - **단기**: 하위\n■ 조치\n**소제목**\n| A | B |\n|---|---|\n| 1 | 2 |\n끝";
+$bl = diag_blocks($dx);
+t('줄 종류를 제목·본문·번호·글머리·소제목·표로 읽음', array_column($bl, 't'), ['h1', 'p', 'gap', 'h1', 'ol', 'ol', 'ul', 'h2', 'h2', 'table', 'p']);
+t('번호와 들여쓰기 단계, 표의 칸 (구분선 줄은 뺌)', [$bl[5]['n'], $bl[6]['lv'], $bl[9]['rows']], [2, 1, [['A', 'B'], ['1', '2']]]);
+$pl = diag_plain($dx);
+t('기호 없는 글: **, #, [ ], | 구분선이 남지 않음', [strpos($pl, '**'), strpos($pl, '#'), strpos($pl, '[종합'), strpos($pl, '---'), strpos($pl, '■ 종합 판정') === 0, strpos($pl, '   - 단기: 하위') !== false], [false, false, false, false, true, true]);
+t('앞부분 강조 나누기', diag_lead('**단기(1개월)**: 정리합니다'), ['단기(1개월):', '단기(1개월): 정리합니다']);
+t('빈 글은 빈 목록, 서식 없는 글은 본문 한 줄', [diag_blocks(''), diag_blocks('정상입니다.')], [[], [['t' => 'p', 'lv' => 0, 'text' => '정상입니다.']]]);
+$js = file_get_contents(dirname($api) . '/assets/app.js');
+t('② AI 조언은 원문 그대로, ③ 진단 의견은 문서형 편집기', [strpos($js, 'aiReport('), strpos($js, '<div class="ai-box">${esc(R.ai_advice)}</div>') !== false, strpos($js, 'dxMount($("#diag")') !== false], [false, true, true]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

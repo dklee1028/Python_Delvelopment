@@ -241,7 +241,7 @@ function x_summary($x, $ctx) {
         $ws->cf[] = ['B' . ($s0 + 1) . ':C' . ($s0 + count($rows) - 1), 'databar'];
     }
     $r = x_section($x, $ws, $r, '장애 및 진단 의견 (엔지니어 검토 완료)');
-    x_note($x, $ws, $r, $ctx['diagnosis']);
+    x_diag($x, $ws, $r, $ctx['diagnosis']); // 제목·번호·표 구조대로
 }
 /* 종합 판정 및 장비 헬스 (요약 시트): 판정 줄 + 확인이 필요한 영역 + 장비 × 영역 신호등 + 판정 기준 */
 const X_SOFT = ['critical' => 'F6E4E1', 'warning' => 'F6EEDC', 'normal' => 'E2F0E8', 'na' => 'FFFFFF'];

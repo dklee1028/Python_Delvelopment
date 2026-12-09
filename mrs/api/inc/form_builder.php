@@ -290,7 +290,7 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
         if ($t === 'page_break') { $out[] = ['t' => 'break']; return; }
         if ($t === 'spacer') { $out[] = ['t' => 'space', 'cm' => $s['size'] ?? 1.0]; return; }
         if ($t === 'heading') { $out[] = ['t' => 'heading', 'text' => fb_sub($s['text'], $V)]; return; }
-        if ($t === 'text') { $out[] = ['t' => 'text', 'title' => $title, 'text' => trim(fb_sub($s['text'] ?? '', $V)) ?: '-']; return; }
+        if ($t === 'text') { $out[] = ['t' => 'text', 'title' => $title, 'text' => trim(fb_sub($s['text'] ?? '', $V)) ?: '-', 'doc' => preg_match('/^\{\{\s*diagnosis\s*\}\}$/', trim($s['text'] ?? '')) && trim((string)($ctx['diagnosis'] ?? '')) !== '' ? (string)$ctx['diagnosis'] : null]; return; } // doc = 진단 의견만 든 글 상자 (PDF·엑셀은 문서 구조대로)
         if ($t === 'kv') {
             $cells = array_map(function ($r) use ($V) { return [fb_sub($r[0], $V), fb_sub($r[1], $V) ?: '-']; }, $s['rows']);
             if ($s['cols'] === 2) { $rows = []; foreach (array_chunk($cells, 2) as $p) $rows[] = array_merge($p[0], $p[1] ?? ['', '']); $o = ['col_w' => [1.2, 2.6, 1.2, 2.6], 'label_cols' => [0, 2]]; }
@@ -518,6 +518,7 @@ function fb_build_xlsx($spec, $ctx, $path) {
         if ($b['t'] === 'note') { $r--; $ws->merges[] = "A$r:" . col_letter($wc) . $r; $ws->set($r, 1, $b['text'], $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 26; $r += 2; continue; }
         if ($b['t'] === 'text') {
             if ($b['title']) $sec($b['title']);
+            if (!empty($b['doc'])) { $r = x_diag($x, $ws, $r, $b['doc'], $wc); continue; } // 진단 의견은 문서 구조대로
             $ws->merges[] = "A$r:" . col_letter($wc) . $r; $st = $x->st->get(['size' => 10, 'wrap' => true, 'v' => 'top', 'fill' => C_PALE, 'border' => true]);
             for ($c = 1; $c <= $wc; $c++) $ws->set($r, $c, $c === 1 ? $b['text'] : null, $st);
             $lines = 0; foreach (explode("\n", $b['text']) as $ln) $lines += max(1, (int)ceil(text_pt($ln, 1) / ($wc * 6.2)));
@@ -583,7 +584,7 @@ function fb_build_pdf($spec, $ctx, $path) {
         if ($b['t'] === 'heading') { $F->heading($b['text']); continue; }
         if ($b['t'] === 'note') { $F->y -= 6; $F->para($b['text'], 6.8, C_GREY_T); continue; }
         if (!empty($b['title'])) $F->section($b['title']);
-        if ($b['t'] === 'text') { $F->para($b['text'], 9, C_INK, ['fill' => C_PALE, 'bar' => $F->acc]); continue; }
+        if ($b['t'] === 'text') { if (!empty($b['doc'])) pdf_diag($F, $b['doc'], $F->acc); else $F->para($b['text'], 9, C_INK, ['fill' => C_PALE, 'bar' => $F->acc]); continue; }
         $o = $b['o']; $st = $o['status'];
         $tint = function ($r, $c, $v) use ($st) { if (!in_array($c, $st, true)) return null; $t = fb_tone($v); return $t ? STATUS_TEXT_COLOR[$t] : null; };
         $rows = $b['rows']; $sgi = $o['sign_img'] ?? null; $lh = 8.5 * 1.45;

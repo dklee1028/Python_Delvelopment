@@ -741,4 +741,4 @@ function build_workplan($ctx, $path) {
     foreach ($pages as $i => $p) wide_footer($p, $ctx, $i + 1);
     $prs->save($path);
 }
-function build_pptx($ctx, $path) { $ctx['report']['type'] === 'workplan' ? build_workplan($ctx, $path) : build_inspection($ctx, $path); }
+function build_pptx($ctx, $path) { $ctx['diagnosis'] = diag_plain($ctx['diagnosis'] ?? '', true); /* 기호 없이, 제목 줄은 굵게 */ $ctx['report']['type'] === 'workplan' ? build_workplan($ctx, $path) : build_inspection($ctx, $path); }
