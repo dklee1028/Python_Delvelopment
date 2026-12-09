@@ -173,6 +173,7 @@ function report_cover($ctx) {
     if ((string)($r['no'] ?? '') !== '') $lines[] = '문서 번호  ' . $r['no'];
     return ['title' => $wp ? $ctx['plan_title'] : $r['type_label'], 'customer' => $ctx['customer']['name'], 'lines' => $lines, 'company' => $ctx['company']['name'] ?: 'DATANEX',
         // 표지의 확인란: 담당 엔지니어 확인(등록 서명) · 고객 확인(서명 확인 보고서면 서명할 운영담당자 이름)
+        'en' => $ctx['report']['type'] === 'workplan' ? 'Work Plan' : ($ctx['report']['type'] === 'special' ? 'Special Inspection Report' : 'Storage Inspection Report'),
         'confirm' => ['eng_org' => $ctx['company']['name'] ?: 'DATANEX', 'eng_name' => trim(($ctx['engineer']['name'] ?? '') . ' ' . ($ctx['engineer']['title'] ?? '')), 'eng_sign' => $ctx['engineer']['sign'] ?? null, 'cust_name' => customer_signer($ctx)]];
 }
 

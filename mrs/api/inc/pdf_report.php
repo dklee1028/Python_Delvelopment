@@ -6,7 +6,7 @@
 /* PDF 는 흰 종이에 읽는 글자라 글자용 진한 색(pptx_kit.php 의 *_T)을 씁니다 */
 
 class PdfFlow {
-    public $pdf, $y, $ctx, $m = 40, $top = 70, $bottom = 800; public $W; public $cover = false; // cover = 맨 앞이 표지 (바닥글 없음, 쪽 번호는 다음 쪽부터)
+    public $pdf, $y, $ctx, $m = 40, $top = 70, $bottom = 800; public $W; public $sec = null; public $cover = false; // cover = 맨 앞이 표지 (바닥글 없음, 쪽 번호는 다음 쪽부터)
     function __construct($ctx) { $this->pdf = new Pdf(); $this->ctx = $ctx; $this->W = $this->pdf->W - 2 * $this->m; }
     function page($cover = false) {
         $p = $this->pdf; $p->addPage(); $c = $this->ctx; $m = $this->m;
@@ -15,7 +15,7 @@ class PdfFlow {
             $title = $c['report']['type'] === 'workplan' ? $c['plan_title'] : $c['report']['type_label'];
             [$tt, $ts] = $p->fit($title, $this->W - 150, 19, true, 13); $p->text($m + 12, 22 + (19 - $ts) / 2, $tt, $ts, true, C_NAVY); // 긴 제목은 글자를 줄이고, 그래도 길면 … 로 자릅니다
             $p->text($m + 12, 50, implode('  ·  ', array_filter([$c['report']['en'] ?? ($c['report']['type'] === 'workplan' ? 'Work Plan' : 'Inspection Report'), $c['customer']['name'], $c['report']['date']], 'strlen')), 9, false, C_GREY_T);
-            $p->text($m, 30, $c['company']['name'] ?: 'DATANEX', 11, true, C_BLUE, 'r', $this->W);
+            if (!$p->imageFit(dirname(__DIR__, 2) . '/assets/img/logo_color.png', $m + $this->W - 110, 26, 110, 17, 'r')) $p->text($m, 30, $c['company']['name'] ?: 'DATANEX', 11, true, C_BLUE, 'r', $this->W); // 회사 로고 (없으면 회사명)
             $p->text($m, 50, 'No. ' . $c['report']['no'], 8, false, C_GREY_T, 'r', $this->W);
             $this->y = 116;
         } else {
@@ -32,8 +32,9 @@ class PdfFlow {
     function gap($h = 10) { $this->y += $h; }
     function section($t) {
         $this->need(90); $p = $this->pdf; // 제목만 페이지 끝에 남지 않도록
-        $p->rect($this->m, $this->y + 1, 2.5, 11, C_BLUE);
-        $p->text($this->m + 8, $this->y, $t, 10.5, true, C_NAVY); $this->y += 18;
+        $this->sec = [$p->p, strlen($p->pages[$p->p]), $t, $this->y, 0];
+        $this->y += 2; $p->rect($this->m, $this->y + 0.5, 3, 12, C_BLUE);
+        $p->text($this->m + 9, $this->y, $t, 11, true, C_NAVY); $this->y += 20; $this->sec[4] = $this->y;
     }
     function para($s, $size = 9, $color = C_INK, $box = null) {
         $p = $this->pdf; $pad = $box ? 9 : 0; $lh = $size * 1.55;
@@ -54,7 +55,7 @@ class PdfFlow {
         $o += ['col_w' => null, 'header' => true, 'size' => 8, 'align' => [], 'label_cols' => [], 'status_col' => null, 'tint' => null, 'zebra' => true];
         $p = $this->pdf; $n = 0; foreach ($rows as $r) $n = max($n, count($r));
         $cw = $o['col_w'] ?: array_fill(0, $n, 1); $tot = array_sum($cw); $ws = array_map(function ($v) use ($tot) { return $this->W * $v / $tot; }, $cw);
-        $sz = $o['size']; $lh = $sz * 1.45; $pad = 4;
+        $sz = max($o['min_size'] ?? 7.5, $o['size']); $lh = $sz * 1.45; $pad = $sz < 7.5 ? 4 : 4.5; // 인쇄 기준: 표 글자는 7.5pt 아래로 내리지 않고, 칸 안 여백을 넉넉히
         $head = $o['header'] ? array_shift($rows) : null;
         $lay = function ($r, $isHead) use ($p, $ws, $sz, $pad, $o) { // 칸별 줄 나누기
             $nc = count($r); if ($nc < count($ws)) { $ws = array_slice($ws, 0, $nc - 1) + [$nc - 1 => array_sum(array_slice($ws, $nc - 1))]; } // 칸이 모자라면 마지막 칸을 끝까지 합칩니다
@@ -103,16 +104,27 @@ class PdfFlow {
         $headLines = $hc ? $lines($hc) : 0;
         $drawHead = function () use (&$hc, $headLines, $paint) { if ($hc) $paint($hc, true, false, 0, max(1, $headLines)); };
         $room = function () use ($lh, $pad) { return (int)floor(($this->bottom - $this->y - 2 * $pad + 1) / $lh); };
-        $this->need(($hc ? max(1, $headLines) * $lh + 2 * $pad : 0) + $lh + 2 * $pad + 4);
-        $drawHead();
         $fresh = $this->bottom - $this->top - ($hc ? max(1, $headLines) * $lh + 2 * $pad : 0); // 새 페이지에서 쓸 수 있는 높이
         $all = array_values($rows);
+        // 짧은 표(쪽의 30% 이하)는 쪽 사이에서 잘리지 않게 통째로 다음 쪽으로. 바로 위에 구역 제목이 있으면 제목도 함께 옮깁니다
+        $tot = $hc ? max(1, $headLines) * $lh + 2 * $pad : 0; foreach ($all as $r0) $tot += $lines($lay($r0, false)) * $lh + 2 * $pad - 1;
+        if ($tot > $this->bottom - $this->y && $tot <= ($this->bottom - $this->top) * (!empty($o['keep']) ? 0.95 : 0.3) && $this->y > $this->top + 40) {
+            $sc = $this->sec;
+            if ($sc && $sc[0] === $p->p && abs($sc[4] - $this->y) < 0.5) { $p->pages[$p->p] = substr($p->pages[$p->p], 0, $sc[1]); $this->page(); $this->section($sc[2]); }
+            else $this->page();
+        }
+        $this->need(($hc ? max(1, $headLines) * $lh + 2 * $pad : 0) + $lh + 2 * $pad + 4);
+        $drawHead();
         foreach ($rows as $k => $r) {
             $cells = $lay($r, false); $n = $lines($cells);
             // 합친 칸: 합쳐지는 행들의 높이 합 (글자를 가운데에)
             $spanH = []; foreach ($cells as $ci => $c) if (($c[5]['rs'] ?? 1) > 1) { $t = 0; for ($j = $k; $j < $k + $c[5]['rs'] && isset($all[$j]); $j++) $t += $lines($lay($all[$j], false)) * $lh + 2 * $pad - 1; $spanH[$ci] = $t; }
             $from = 0;
             if ($n > $room() && $n * $lh + 2 * $pad <= $fresh) { $this->page(); $drawHead(); } // 다음 장에 통째로 들어가면 넘김
+            elseif ($k > 0 && $from === 0 && count($all) - $k === 3 && count($all) > 3) { // 표 끝의 한두 줄만 다음 장에 떨어지지 않게: 마지막 3줄이 다 안 들어가면 3줄을 함께 넘김
+                $rest = 0; for ($j = $k; $j < count($all); $j++) $rest += $lines($lay($all[$j], false)) * $lh + 2 * $pad - 1;
+                if ($rest > $this->bottom - $this->y && $rest <= $fresh) { $this->page(); $drawHead(); }
+            }
             while ($from < $n) {
                 $cnt = min($n - $from, $room());
                 if ($cnt < 1) { $this->page(); $drawHead(); if ($room() < 1) { $hc = null; $this->page(); } continue; } // 머리줄만으로 한 장이 차면 머리줄 반복을 멈춤
@@ -168,30 +180,46 @@ class PdfFlow {
         $p = $this->pdf; $skip = $this->cover ? 1 : 0; $n = count($p->pages) - $skip;
         foreach ($p->pages as $i => $_) { if ($i < $skip) continue; $p->p = $i;
             $p->line($this->m, 816, $this->m + $this->W, 816, C_LINE, 0.5);
-            $p->text($this->m, 821, ($this->ctx['company']['name'] ?: 'DATANEX') . '  ·  ' . $this->ctx['report']['no'], 7, false, C_GREY_T);
-            $p->text($this->m, 821, ($i + 1 - $skip) . ' / ' . $n, 7, false, C_GREY_T, 'r', $this->W);
+            $p->text($this->m, 821, ($this->ctx['company']['name'] ?: 'DATANEX') . '  ·  ' . $this->ctx['report']['no'], 7.5, false, C_GREY_T);
+            $p->text($this->m, 821, ($i + 1 - $skip) . ' / ' . $n, 7.5, true, C_GREY_T, 'r', $this->W);
         }
     }
 }
 
 /* 표지 한 쪽: 큰 제목 · [고객명] · 덧붙일 줄 · 제출 회사(로고가 있으면 로고). 고객 양식과 표준 보고서·현장 점검표가 함께 씁니다 */
 function pdf_cover($F, $cv, $acc = C_BLUE, $logo = null) {
-    $p = $F->pdf; $p->addPage(); $p->rect(0, 0, $p->W, 10, $acc); $p->rect(0, $p->H - 10, $p->W, 10, $acc);
-    [$tt, $ts] = $p->fit($cv['title'], $F->W, 34, true, 18); $p->text($F->m, 250, $tt, $ts, true, C_NAVY, 'c', $F->W);
-    [$ct, $cs] = $p->fit('[' . $cv['customer'] . ']', $F->W, 22, true, 12); $p->text($F->m, 312, $ct, $cs, true, $acc, 'c', $F->W);
-    foreach ($cv['lines'] as $i => $ln) $p->text($F->m, 362 + $i * 18, $p->fit($ln, $F->W, 11, false, 8)[0], 11, false, C_GREY_T, 'c', $F->W);
-    if (!$logo || !$p->imageFit($logo, $F->m + $F->W / 2 - 90, 640, 180, 46, 'c')) $p->text($F->m, 655, $cv['company'] ?? 'DATANEX', 15, true, C_INK, 'c', $F->W);
+    // 표지: 왼쪽 정렬 한 축(로고 → 문서 종류 → 제목 → 고객명 → 문서 정보 표 → 확인란 → 제출 회사). 인쇄를 생각해 면 색은 얇은 띠 하나만 씁니다
+    $p = $F->pdf; $p->addPage(); $m = 56; $W = $p->W - 2 * $m;
+    $p->rect(0, 0, $p->W, 7, $acc);
+    $std = dirname(__DIR__, 2) . '/assets/img/logo_color.png';
+    if (!$p->imageFit($logo ?: $std, $m, 52, 150, 24, 'l')) $p->text($m, 56, $cv['company'] ?? 'DATANEX', 15, true, C_BLACK);
+    $en = (string)($cv['en'] ?? ($F->ctx['report']['en'] ?? ''));
+    if ($en !== '') $p->text($m, 232, mb_strtoupper($en), 9.5, true, $acc);
+    [$tt, $ts] = $p->fit($cv['title'], $W, 36, true, 20); $p->text($m, 252, $tt, $ts, true, C_BLACK);
+    $p->rect($m, 304, 54, 3, $acc);
+    [$ct, $cs] = $p->fit($cv['customer'], $W, 20, true, 12); $p->text($m, 326, $ct, $cs, true, C_NAVY);
+    // 문서 정보: '이름  값' 줄은 표로, 그 밖의 줄은 한 줄 글로
+    $y = 392; $p->line($m, $y, $m + $W, $y, C_NAVY, 0.9);
+    foreach ($cv['lines'] as $ln) {
+        $kv = preg_split('/\s{2,}/u', trim((string)$ln), 2);
+        if (count($kv) === 2) { $p->text($m + 4, $y + 9, $kv[0], 9, true, C_GREY_T); $p->text($m + 96, $y + 9, $p->fit($kv[1], $W - 100, 10.5, false, 8)[0], 10.5, false, C_INK); }
+        else $p->text($m + 4, $y + 9, $p->fit($kv[0], $W - 8, 10.5, false, 8)[0], 10.5, false, C_INK);
+        $y += 27; $p->line($m, $y, $m + $W, $y, C_LINE, 0.6);
+    }
+    $p->line($m, 772, $m + $W, 772, C_LINE, 0.6);
+    $p->text($m, 780, $cv['company'] ?? 'DATANEX', 9, true, C_INK);
+    $no = (string)($F->ctx['report']['no'] ?? ''); if ($no !== '') $p->text($m, 780, $no, 8.5, false, C_GREY_T, 'r', $W);
     if (!empty($cv['confirm'])) { // 담당 엔지니어 확인 · 고객 확인 (등록한 엔지니어 서명, 고객 서명본이면 고객 서명 그림)
-        $cs = $F->ctx['customer_sign'] ?? null; $bw = 190; $g = 16; $x0 = $F->m + ($F->W - 2 * $bw - $g) / 2; $y = 470; $bh = 92;
+        $cs = $F->ctx['customer_sign'] ?? null; $g = 16; $bw = ($W - $g) / 2; $x0 = $m; $y = 600; $bh = 104;
         $boxes = [['담당 엔지니어 확인', $cv['confirm']['eng_org'], $cv['confirm']['eng_name'], $cv['confirm']['eng_sign'] ?? null, sign_when($F->ctx['engineer']['signed_at'] ?? '')],
             ['고객 확인', $cv['customer'], $cs ? trim($cs['name'] . ' ' . $cs['title']) : $cv['confirm']['cust_name'], $cs['image'] ?? null, sign_when($cs['at'] ?? '')]];
         foreach ($boxes as $i => [$t, $org, $name, $img, $sub]) { $x = $x0 + $i * ($bw + $g);
-            $p->rect($x, $y, $bw, $bh, C_WHITE, C_LINE, 0.8); $p->rect($x, $y, $bw, 20, C_LIGHT); $p->text($x, $y + 5.5, $t, 9, true, C_NAVY, 'c', $bw);
-            $p->text($x + 10, $y + 28, $p->fit($org, $bw - 20, 8, false, 6.5)[0], 8, false, C_GREY_T);
-            $p->text($x + 10, $y + 44, $p->fit($name !== '' ? $name : ' ', $bw * 0.55, 11, true, 8)[0], 11, true, C_INK);
-            $p->line($x + 10, $y + $bh - 16, $x + $bw - 10, $y + $bh - 16, C_SKY, 0.6);
-            $p->text($x + 10, $y + $bh - 12.5, $sub, 7, false, C_GREY_T);
-            if (!$img || !$p->imageFit($img, $x + $bw * 0.5, $y + 26, $bw * 0.45, 46, 'r')) $p->text($x + 10, $y + 52, '(인)', 9, false, C_SKY, 'r', $bw - 20);
+            $p->rect($x, $y, $bw, $bh, C_WHITE, C_LINE, 0.8); $p->rect($x, $y, $bw, 22, C_HEAD); $p->text($x + 10, $y + 6.5, $t, 9.5, true, C_NAVY);
+            $p->text($x + 10, $y + 31, $p->fit($org, $bw - 20, 8.5, false, 7)[0], 8.5, false, C_GREY_T);
+            $p->text($x + 10, $y + 48, $p->fit($name !== '' ? $name : ' ', $bw * 0.55, 12, true, 8)[0], 12, true, C_INK);
+            $p->line($x + 10, $y + $bh - 18, $x + $bw - 10, $y + $bh - 18, C_LINE, 0.6);
+            $p->text($x + 10, $y + $bh - 13.5, $sub, 7.5, false, C_GREY_T);
+            if (!$img || !$p->imageFit($img, $x + $bw * 0.5, $y + 30, $bw * 0.45, 50, 'r')) $p->text($x + 10, $y + 56, '(인)', 9, false, C_GREY, 'r', $bw - 20);
         }
     }
     $F->cover = true;
@@ -266,20 +294,20 @@ function pdf_health($F) {
     if (!$L) $L[] = ['normal', $st === 'na' ? '판정할 로그가 없습니다. 장비 로그를 넣으면 판정합니다.' : '로그로 확인한 모든 영역이 정상입니다.'];
     foreach ($L as $i => [$sv, $ln]) $p->text($nx + 9, $y + 20 + $i * 10, $p->fit($ln, $nw - 18, 7.5)[0], 7.5, false, $sv === 'na' ? C_GREY_T : ($sv === 'normal' ? C_INK : pdf_hcolor($sv)));
     $F->y += $h + 8;
-    $rows = [array_merge(['장비', '판정', '점수'], $B['labels'])];
+    $rows = [array_merge(['장비', '판정', '점수'], array_map(function ($l) { return str_replace('·', "·\n", $l); }, $B['labels']))]; // 영역 이름은 가운뎃점에서 줄을 바꿉니다 (낱말 중간에서 끊기지 않게)
     foreach ($B['rows'] as $r) {
         $c = ['#' . $r['seq'] . ' ' . $r['name'], ['v' => HEALTH_WORD[$r['status']], 'color' => pdf_hcolor($r['status']), 'bold' => true], $r['score'] === null ? '-' : (string)$r['score']];
         foreach ($B['keys'] as $k) { $v = $r['domains'][$k] ?? 'na'; $c[] = ['v' => HEALTH_MARK[$v] . ' ' . HEALTH_WORD[$v], 'color' => pdf_hcolor($v), 'fill' => PDF_SOFT[$v], 'bold' => !in_array($v, ['na', 'normal'], true)]; }
         $rows[] = $c;
     }
-    $F->table($rows, ['col_w' => array_merge([2.2, 0.9, 0.7], array_fill(0, count($B['keys']), 1.05)), 'size' => 6.5, 'zebra' => false, 'align' => array_merge(['l'], array_fill(0, count($B['keys']) + 2, 'c'))]);
-    $F->y -= 6; $F->para("● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 6.5, C_GREY_T);
+    $F->table($rows, ['col_w' => array_merge([1.9, 0.8, 0.7], array_fill(0, count($B['keys']), 1.12)), 'size' => 7, 'min_size' => 7, 'zebra' => false, 'align' => array_merge(['l'], array_fill(0, count($B['keys']) + 2, 'c'))]);
+    $F->y -= 6; $F->para("● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 7, C_GREY_T);
 }
 function pdf_health_criteria($F) {
     $F->section('판정 기준 (Health Criteria)');
     $rows = health_criteria_rows();
     $rows[0] = ['점검 영역', ['v' => '● 정상', 'color' => C_GREEN_T], ['v' => '▲ 주의', 'color' => C_AMBER_T], ['v' => '■ 위험', 'color' => C_RED_T]];
-    $F->table($rows, ['col_w' => [1.3, 2.6, 2.6, 2.6], 'size' => 6.8, 'label_cols' => [0], 'align' => ['c', 'l', 'l', 'l']]);
+    $F->table($rows, ['col_w' => [1.3, 2.6, 2.6, 2.6], 'size' => 7.5, 'label_cols' => [0], 'align' => ['c', 'l', 'l', 'l']]);
 }
 /* 장비 페이지: 영역별 신호등 한 줄 */
 function pdf_domain_chips($F, $e) {
@@ -315,7 +343,7 @@ function build_pdf_inspection($ctx, $path) {
             $F->section('육안 점검 (Visual Inspection)');
             $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
             foreach (VISUAL_ITEMS as [$vk, $label]) { $rw = [$label]; foreach ($eqs as $e) $rw[] = vis_mark($e['visual'][$vk] ?? ''); $rows[] = $rw; }
-            $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint']);
+            $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint', 'keep' => true]);
         }
     }
     foreach ($r['service'] as $sv) { $F->section('서비스 작업 내역 – ' . $sv['title']); $F->table($sv['rows'], ['col_w' => [1.3, 6.7], 'header' => false, 'label_cols' => [0], 'size' => 8]); }
@@ -379,7 +407,7 @@ function build_pdf_workplan($ctx, $path) {
     $eqs = $ctx['equipments'];
     if ($eqs && inc_on($ctx, 'visual')) { $F->section('사전 점검 (육안)'); $rows = [array_merge(['점검 항목'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $eqs))];
         foreach (VISUAL_ITEMS as [$k, $label]) { $rw = [$label]; foreach ($eqs as $e) $rw[] = vis_mark($e['visual'][$k] ?? ''); $rows[] = $rw; }
-        $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint']); }
+        $F->table($rows, ['col_w' => array_merge([3.0], array_fill(0, count($eqs), 1.4)), 'size' => 8, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($eqs), 'c')), 'tint' => 'pdf_vis_tint', 'keep' => true]); }
     if (trim($ctx['diagnosis']) !== '') { $F->section('작업 리스크 진단 · 의견'); $F->para($ctx['diagnosis'], 9, C_INK, ['fill' => C_PALE, 'bar' => C_BLUE]); }
     $F->section('엔지니어 최종 Comment'); $F->para($ctx['final_comment'], 9, C_INK, ['fill' => C_LIGHT]);
     $F->need(150); $F->section('확인 및 서명'); $F->sign(); $F->footers();
@@ -398,7 +426,7 @@ function build_pdf_sheet($d, $path) {
         'customer' => ['name' => $d['customer']['name'], 'contact_name' => $d['signer']['name'] ?? '', 'contact_position' => $d['signer']['position'] ?? ''],
         'company' => ['name' => $d['company'], 'tel' => $eng['phone'] ?? ''], 'engineer' => $eng, 'sign_qr' => $d['qr'], 'inc' => $inc, 'inc_order' => $d['inc_order'] ?? null];
     $F = new PdfFlow($ctx); $p = $F->pdf; $box = '□';
-    if ($on('cover')) pdf_cover($F, ['title' => '현장 점검표', 'customer' => $d['customer']['name'], 'lines' => array_values(array_filter([$d['type_label'], $d['date'] ? '점검일  ' . $d['date'] : '', '문서 번호  ' . $d['no']], 'strlen')), 'company' => $d['company'],
+    if ($on('cover')) pdf_cover($F, ['en' => 'Field Inspection Checklist', 'title' => '현장 점검표', 'customer' => $d['customer']['name'], 'lines' => array_values(array_filter([$d['type_label'], $d['date'] ? '점검일  ' . $d['date'] : '', '문서 번호  ' . $d['no']], 'strlen')), 'company' => $d['company'],
         'confirm' => ['eng_org' => $d['company'], 'eng_name' => trim(($eng['name'] ?? '') . ' ' . ($eng['title'] ?? '')), 'eng_sign' => $eng['sign'] ?? null, 'cust_name' => trim(($d['signer']['name'] ?? '') . ' ' . ($d['signer']['position'] ?? ''))]]);
     if ($on('history') && !empty($d['history'])) pdf_history($F, $d['history'], $d['history']['cur'] === null ? 1 : 0); // 이번 점검을 손으로 적을 빈 줄
     $F->page(true);
@@ -433,7 +461,7 @@ function build_pdf_sheet($d, $path) {
         $F->section('육안 점검 (Visual Inspection)' . (count($eqs) > 3 ? ' · ' . ($ci + 1) . '/' . ceil(count($eqs) / 3) : ''));
         $rows = [array_merge(['점검 항목'], array_map(function ($i) use ($eqs) { return '#' . ($i + 1) . ' ' . $eqs[$i]['name']; }, array_keys($chunk)))];
         foreach (VISUAL_ITEMS as [, $label]) { $rw = [$label]; foreach ($chunk as $_) $rw[] = "$box 정상   $box 비정상   $box N/A"; $rows[] = $rw; }
-        $F->table($rows, ['col_w' => array_merge([2.2], array_fill(0, count($chunk), 2.0)), 'size' => 7.5, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($chunk), 'c'))]);
+        $F->table($rows, ['keep' => true, 'col_w' => array_merge([2.2], array_fill(0, count($chunk), 2.0)), 'size' => 7.5, 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, count($chunk), 'c'))]);
     }
     if ($zk === 'memo' && $on('memo')) {
         $F->section('특이사항 · 조치 내용');

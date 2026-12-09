@@ -4,8 +4,8 @@
 
 const FONT = '맑은 고딕';
 /* 온화한 색 구성: 진한 남색 띠 대신 옅은 회청색 바탕 + 차분한 상태색 */
-const C_BLUE = '4A7FB0'; const C_BLACK = '040000'; const C_NAVY = '2F4A66'; const C_INK = '333B45'; const C_GREY = '7D8793';
-const C_LINE = 'DEE5EC'; const C_LIGHT = 'F2F6F9'; const C_WHITE = 'FFFFFF'; const C_RED = 'C4675E'; const C_AMBER = 'C99A45';
+const C_BLUE = '1969A5'; const C_BLACK = '040000'; const C_NAVY = '2F4A66'; const C_INK = '333B45'; const C_GREY = '7D8793';
+const C_LINE = 'CBD5DF'; const C_LIGHT = 'F2F6F9'; const C_WHITE = 'FFFFFF'; const C_RED = 'C4675E'; const C_AMBER = 'C99A45';
 const C_GREEN = '5A9A7B'; const C_SKY = 'CBDCEA'; const C_ZEBRA = 'FAFBFC'; const C_TRACK = 'ECF0F4'; const C_HEAD = 'E6EDF4'; const C_PALE = 'F7F9FB';
 const SOFT_OF = [C_RED => 'F6E4E1', C_AMBER => 'F6EEDC', C_GREEN => 'E2F0E8', C_BLUE => 'E3ECF5', C_NAVY => 'E6EDF4'];
 const STATUS_COLOR = ['critical' => C_RED, 'warning' => C_AMBER, 'normal' => C_GREEN, 'info' => C_BLUE];

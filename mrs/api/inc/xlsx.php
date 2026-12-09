@@ -120,7 +120,7 @@ class Xlsx {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             . '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"' . ($k === 1 ? ' tabSelected="1"' : '') . '/></sheetViews><sheetFormatPr defaultRowHeight="16.5"/>'
             . $cols . '<sheetData>' . $rows . '</sheetData>' . $mg . $cf
-            . '<printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="' . ($s->landscape ? 'landscape' : 'portrait') . '" fitToWidth="1" fitToHeight="0"/>'
+            . '<printOptions horizontalCentered="1"/><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="' . ($s->landscape ? 'landscape' : 'portrait') . '" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;C&amp;8&amp;P / &amp;N</oddFooter></headerFooter>'
             . ($s->pics() ? '<drawing r:id="rId1"/>' : '') . '</worksheet>';
     }
 }
@@ -172,15 +172,17 @@ function x_note($x, $ws, $r, $text, $fill = null, $wc = 8) {
 function x_cover($x, $cv, $acc = C_BLUE, $ctx = null) {
     $cs = $x->sheet('표지', 0); for ($c = 1; $c <= 8; $c++) $cs->widths[$c] = 13;
     $put = function ($r, $v, $st, $h, $a = 'A', $b = 'H') use ($cs, $x) { $cs->merges[] = "$a$r:$b$r"; $cs->set($r, ord($a) - 64, $v, $x->st->get($st + ['h' => 'center', 'v' => 'center'])); $cs->heights[$r] = $h; };
-    for ($c = 1; $c <= 8; $c++) { $cs->set(2, $c, null, $x->st->get(['fill' => $acc])); $cs->set(30, $c, null, $x->st->get(['fill' => $acc])); } $cs->heights[2] = 5; $cs->heights[30] = 5;
-    $put(10, $cv['title'], ['size' => 30, 'bold' => true, 'color' => C_NAVY], 60); $put(12, '[' . $cv['customer'] . ']', ['size' => 20, 'bold' => true, 'color' => $acc], 40);
+    for ($c = 1; $c <= 8; $c++) $cs->set(2, $c, null, $x->st->get(['fill' => $acc])); $cs->heights[2] = 5; // 위쪽 얇은 브랜드 띠 하나만 (인쇄 잉크 절약)
+    $cs->image = [__DIR__ . '/../../assets/img/logo_color.png', 1, 4, 26];
+    if (!empty($cv['en'])) $put(9, mb_strtoupper($cv['en']), ['size' => 10, 'bold' => true, 'color' => $acc], 20);
+    $put(10, $cv['title'], ['size' => 30, 'bold' => true, 'color' => C_BLACK], 60); $put(12, $cv['customer'], ['size' => 20, 'bold' => true, 'color' => C_NAVY], 40);
     foreach ($cv['lines'] as $i => $ln) $put(14 + $i, $ln, ['size' => 11, 'color' => C_GREY], 22);
     if (!empty($cv['confirm'])) { // 담당 엔지니어 확인(B~D) · 고객 확인(E~G)
         $sg = $ctx['customer_sign'] ?? null; $k = $cv['confirm'];
         $boxes = [['B', 'D', '담당 엔지니어 확인', $k['eng_org'], $k['eng_name'], sign_when($ctx['engineer']['signed_at'] ?? ''), $k['eng_sign'] ?? null, 4],
             ['E', 'G', '고객 확인', $cv['customer'], $sg ? trim($sg['name'] . ' ' . $sg['title']) : $k['cust_name'], sign_when($sg['at'] ?? ''), $sg['image'] ?? null, 7]];
         foreach ($boxes as [$a, $b, $t, $org, $name, $when, $img, $ic]) {
-            $put(19, $t, ['size' => 10, 'bold' => true, 'color' => C_NAVY, 'fill' => C_LIGHT, 'border' => true], 20, $a, $b); $put(20, $org, ['size' => 9, 'color' => C_GREY, 'border' => true], 18, $a, $b);
+            $put(19, $t, ['size' => 10, 'bold' => true, 'color' => C_NAVY, 'fill' => C_HEAD, 'border' => true], 20, $a, $b); $put(20, $org, ['size' => 9, 'color' => C_GREY, 'border' => true], 18, $a, $b);
             $put(21, ($name !== '' ? $name : '') . ($img && is_file($img) ? '' : '   (인)'), ['size' => 12, 'bold' => true, 'color' => C_INK, 'border' => true], 44, $a, $b);
             $put(22, $when, ['size' => 8, 'color' => C_GREY, 'border' => true], 16, $a, $b);
             if ($img && is_file($img)) $cs->images[] = [$img, $ic, 21, 40, 4, 8];
