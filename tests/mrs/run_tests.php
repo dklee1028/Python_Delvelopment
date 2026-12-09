@@ -254,7 +254,7 @@ t('엔지니어·팀장·관리자는 작업 일지 권한이 있고 조회자�
 t('지우거나 고치면 감사 기록에 예전 내용이 남음', [strpos($wsrc, "audit('worklog.delete'") !== false, strpos($wsrc, "예전 내용: ") !== false], [true, true]);
 t('작업 일지는 보고서 표를 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $wsrc), false);
 t('스키마 v31: 작업 일지 표와 장비 설치일, 새로 설치할 때도 빠진 열을 채움', [SCHEMA_V >= 31, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_worklog') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false, substr_count($lib, '$addCols();')], [true, true, true, 2]);
-t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '["작업 일지", I.tool, ["wlnew", "worklog", "incidents", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
+t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '["작업 일지", I.tool, ["wlnew", "worklog", "incidents", "wlold", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
 
 echo "[장애 건 · 벤더 케이스 v32] 진행 중·완료, NetApp 케이스 상태, 7일 넘게 멈춘 케이스 (사용자 결정 2026-12-09)\n";
 t('케이스 상태 여섯 가지, 벤더는 NetApp 하나, 멈춘 기준 7일', [array_values(CASE_STATUS), CASE_VENDOR, CASE_STALE_DAYS, array_values(INC_STATUS)], [['열림', '벤더 대기', '고객 대기', '부품 대기', '해결', '종료'], 'NetApp', 7, ['진행 중', '완료']]);
@@ -271,6 +271,14 @@ t('장애 건·케이스는 보고서 표를 건드리지 않음 (잠긴 보고�
 t('열린 케이스가 있으면 장애 건을 완료하지 못하고, 케이스 종료에는 원인·조치가 필요', [strpos($isrc, '409') !== false, (bool)preg_match('/cause.{0,200}action/s', $isrc)], [true, true]);
 t('자동으로 남는 줄(케이스 열림·상태 바뀜)은 조회·통계에서 세지 않음', [strpos($wsrc, 'w.is_auto=0') !== false, strpos($isrc, "'is_auto' => 1") !== false], [true, true]);
 t('스키마 v32: 장애 건·벤더 케이스 표와 자동 줄 표시', [SCHEMA_V >= 32, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_incident') !== false, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_vendor_case') !== false, strpos($db, 'mrs_incident') !== false, strpos($db, 'mrs_vendor_case') !== false, strpos($db, 'is_auto') !== false], [true, true, true, true, true, true]);
+
+echo "[오래된 장비 · 기간 보고] 설치일 기준, 모르면 판단하지 않음 (사용자 결정 2026-12-09)\n";
+t('오래된 장비: 설치일에서 꽉 찬 햇수가 기준 이상', [wl_is_old('2021-12-09', 5, '2026-12-09'), wl_is_old('2021-12-10', 5, '2026-12-09'), wl_is_old('2018-01-01', 7, '2026-12-09'), wl_is_old('2024-01-01', 0, '2026-12-09')], [true, false, true, true]);
+t('설치일을 모르거나 틀리면 오래된 장비로 세지 않음 (추정하지 않음)', [wl_is_old('', 0, '2026-12-09'), wl_is_old(null, 5, '2026-12-09'), wl_is_old('2019', 5, '2026-12-09'), wl_is_old('2027-01-01', 0, '2026-12-09')], [false, false, false, false]);
+t('평균 걸린 시간: 완료한 건만, 없으면 빈칸', [inc_avg_span([3600, 7200]), inc_avg_span([null, 86400]), inc_avg_span([]), inc_avg_span([null])], ['1시간 30분', '1일', '', '']);
+t('오래된 장비·통계·기간 보고는 조회 권한으로 보고, 자료를 바꾸지 않음', [strpos($wsrc, "route('GET', 'worklog/old', function () { need('customer.view')") !== false, strpos($wsrc, "route('GET', 'worklog/report', function () {\n        \$me = need('customer.view')") !== false, substr_count($wsrc, "need('worklog.write')")], [true, true, 3]);
+t('기간 보고는 내부용 표시와 감사 기록을 남김', [strpos($wsrc, "'작업 일지 기간 보고'") !== false, strpos($wsrc, "audit('worklog.report'") !== false, substr_count($wsrc, "'내부용 · '") >= 2], [true, true, true]);
+t('화면: 작업 일지 메뉴에 오래된 장비, 통계에 기간 보고 엑셀', [strpos($js, '["wlnew", "worklog", "incidents", "wlold", "wlstats"]') !== false, strpos($js, 'worklog/report?') !== false, strpos($js, 'async function pageWlOld') !== false], [true, true, true]);
 
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");

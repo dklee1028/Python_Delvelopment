@@ -88,6 +88,24 @@ function inc_dash() {
     return ['open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
 }
 
+/* 기간 통계: 이 기간에 접수한 장애 건과 연 벤더 케이스. 걸린 시간 평균은 완료한 건만 */
+function inc_avg_span($spans) { $v = array_values(array_filter($spans, function ($x) { return $x !== null; })); return $v ? inc_span_text(intdiv(array_sum($v), count($v))) : ''; }
+function inc_stats($from, $to, $cid = 0) {
+    $e = ['opened' => 0, 'done' => 0, 'open' => 0, 'avg_span' => '', 'cases' => 0, 'cases_closed' => 0, 'list' => [], 'case_list' => []];
+    if (!has_table('mrs_incident')) return $e;
+    $w = " WHERE i.opened_at>=? AND i.opened_at<=?"; $p = ["$from 00:00:00", "$to 23:59:59"]; if ($cid > 0) { $w .= ' AND i.customer_id=?'; $p[] = (int)$cid; }
+    $rows = all("SELECT " . INC_COLS . INC_FROM . $w . " ORDER BY i.opened_at DESC, i.id DESC LIMIT 2000", $p);
+    $cm = inc_cases_map(array_column($rows, 'id')); $spans = [];
+    foreach ($rows as $i) { $o = inc_out($i, $cm[(int)$i['id']] ?? []); $e['list'][] = $o; $e['opened']++; if ($o['status'] === 'done') { $e['done']++; $spans[] = $o['span_sec']; } else $e['open']++; }
+    $e['avg_span'] = inc_avg_span($spans);
+    $w = " WHERE k.opened_at>=? AND k.opened_at<=?"; $p = [$from, $to]; if ($cid > 0) { $w .= ' AND i.customer_id=?'; $p[] = (int)$cid; }
+    foreach (all("SELECT k.*, i.title, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id$w ORDER BY k.opened_at DESC, k.id DESC LIMIT 2000", $p) as $k) {
+        $e['case_list'][] = case_out($k) + ['title' => (string)$k['title'], 'customer_name' => (string)$k['customer_name'], 'equipment_name' => (string)($k['equipment_name'] ?? '')];
+        $e['cases']++; if ($k['status'] === 'closed') $e['cases_closed']++;
+    }
+    return $e;
+}
+
 function incident_routes($in) {
     /* 목록: status = open(기본) / done / all, 고객·장비로 거르기 */
     route('GET', 'incidents', function () {

@@ -92,6 +92,48 @@ function wl_dash($me) {
         'month_n' => (int)val("SELECT COUNT(*) FROM mrs_worklog WHERE work_at>=? AND is_auto=0", [date('Y-m') . '-01 00:00:00'])];
 }
 
+/* 통계 (화면과 기간 보고가 같이 씀). 기록된 것만 셈 */
+function wl_stats($g) {
+    $g['from'] = wl_date($g['from'] ?? '') ?: date('Y') . '-01-01'; $g['to'] = wl_date($g['to'] ?? '') ?: today();
+    if ($g['from'] > $g['to']) fail('기간의 시작이 끝보다 뒤입니다.');
+    $g = ['from' => $g['from'], 'to' => $g['to'], 'customer_id' => (int)($g['customer_id'] ?? 0)];
+    [$w, $p] = wl_where($g);
+    $bk = array_fill_keys(array_keys(WL_KINDS), 0); foreach (all("SELECT w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY w.kind", $p) as $r) if (isset($bk[$r['kind']])) $bk[$r['kind']] = (int)$r['n'];
+    $months = wl_month_table(all("SELECT SUBSTR(w.work_at,1,7) mo, w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY SUBSTR(w.work_at,1,7), w.kind", $p), $g['from'], $g['to']);
+    $kcols = implode(', ', array_map(function ($k) { return "SUM(CASE WHEN w.kind='$k' THEN 1 ELSE 0 END) k_$k"; }, array_keys(WL_KINDS)));
+    $pack = function ($rows, $extra) { return array_map(function ($r) use ($extra) { $o = $extra($r) + ['total' => (int)$r['n']]; foreach (array_keys(WL_KINDS) as $k) $o[$k] = (int)$r["k_$k"]; return $o; }, $rows); };
+    $byC = all("SELECT w.customer_id id, c.name, COUNT(*) n, $kcols" . WL_FROM . $w . " GROUP BY w.customer_id, c.name ORDER BY n DESC, c.name LIMIT 200", $p);
+    $byE = all("SELECT w.equipment_id id, e.name, e.model, e.installed_at, c.name cname, COUNT(*) n, $kcols" . WL_FROM . $w . " AND w.equipment_id IS NOT NULL GROUP BY w.equipment_id, e.name, e.model, e.installed_at, c.name ORDER BY k_fault DESC, n DESC, e.name LIMIT 200", $p);
+    $byU = all("SELECT w.created_by id, w.created_name name, COUNT(*) n, $kcols" . WL_FROM . $w . " GROUP BY w.created_by, w.created_name ORDER BY n DESC, w.created_name LIMIT 100", $p);
+    return ['from' => $g['from'], 'to' => $g['to'], 'customer_id' => $g['customer_id'], 'total' => array_sum($bk), 'kinds' => WL_KINDS, 'by_kind' => $bk, 'months' => $months,
+        'customers' => $pack($byC, function ($r) { return ['id' => (int)$r['id'], 'name' => $r['name']]; }),
+        'equipment' => $pack($byE, function ($r) { return ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'model' => (string)$r['model'], 'customer_name' => $r['cname'], 'installed_at' => (string)($r['installed_at'] ?? ''), 'age' => wl_age_text($r['installed_at'] ?? '')]; }),
+        'users' => $pack($byU, function ($r) { return ['id' => (int)$r['id'], 'name' => $r['name']]; }),
+        'incidents' => inc_stats($g['from'], $g['to'], $g['customer_id'])];
+}
+/* 오래된 장비인가: 설치일에서 오늘까지 꽉 찬 햇수가 기준 이상. 설치일을 모르면 판단하지 않음(false) */
+function wl_is_old($installed, $years, $today = null) { $a = wl_age($installed, $today); return $a !== null && $a[0] >= (int)$years; }
+/* 오래된 장비 목록: 파기하지 않은 장비 가운데 설치일이 적힌 것을 오래된 순으로. 장애 건·부품교체 수는 기록된 것만 */
+function wl_old($years, $cid = 0, $today = null) {
+    $today = wl_date($today ?? '') ?: today(); $years = max(0, min(30, (int)$years));
+    $w = "(e.disposed_at IS NULL OR e.disposed_at='')"; $p = [];
+    if ($cid > 0) { $w .= ' AND e.customer_id=?'; $p[] = (int)$cid; }
+    $eq = all("SELECT e.id, e.name, e.model, e.serial, e.installed_at, e.maint_off_at, e.customer_id, c.name cname, c.contract_ended_at, s.name sname FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id LEFT JOIN mrs_site s ON s.id=e.site_id WHERE $w ORDER BY e.installed_at, c.name, e.name", $p);
+    $y1 = date('Y-m-d', strtotime("$today -1 year")) . ' 00:00:00';
+    $inc = []; foreach (all("SELECT equipment_id id, COUNT(*) n, SUM(CASE WHEN opened_at>=? THEN 1 ELSE 0 END) n1, SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) nopen, MAX(opened_at) last FROM mrs_incident WHERE equipment_id IS NOT NULL GROUP BY equipment_id", [$y1]) as $r) $inc[(int)$r['id']] = $r;
+    $part = []; foreach (all("SELECT equipment_id id, COUNT(*) n FROM mrs_worklog WHERE kind='part' AND is_auto=0 AND equipment_id IS NOT NULL GROUP BY equipment_id") as $r) $part[(int)$r['id']] = (int)$r['n'];
+    $rows = []; $unknown = 0;
+    foreach ($eq as $e) {
+        if (wl_date($e['installed_at'] ?? '') === '') { $unknown++; continue; }
+        if (!wl_is_old($e['installed_at'], $years, $today)) continue;
+        $i = $inc[(int)$e['id']] ?? null;
+        $rows[] = ['id' => (int)$e['id'], 'name' => (string)$e['name'], 'model' => (string)$e['model'], 'serial' => (string)$e['serial'], 'customer_id' => (int)$e['customer_id'], 'customer_name' => (string)$e['cname'],
+            'customer_ended' => !empty($e['contract_ended_at']), 'site_name' => (string)($e['sname'] ?? ''), 'maint_off' => !empty($e['maint_off_at']), 'installed_at' => (string)$e['installed_at'], 'age' => wl_age_text($e['installed_at'], $today),
+            'inc_n' => $i ? (int)$i['n'] : 0, 'inc_1y' => $i ? (int)$i['n1'] : 0, 'inc_open' => $i ? (int)$i['nopen'] : 0, 'inc_last' => $i ? substr((string)$i['last'], 0, 10) : '', 'part_n' => $part[(int)$e['id']] ?? 0];
+    }
+    return ['years' => $years, 'today' => $today, 'rows' => $rows, 'unknown_n' => $unknown, 'equipment_n' => count($eq)];
+}
+
 function worklog_routes($in) {
     /* 입력 화면에 필요한 것: 분류, 고객 목록(계약 끝난 고객 포함), 내가 최근에 적은 곳 */
     route('GET', 'worklog/options', function () {
@@ -148,22 +190,46 @@ function worklog_routes($in) {
         out(['ok' => true]);
     });
     /* 통계: 기간 안의 분류별 건수, 달 × 분류, 고객별·장비별·작성자별 순위. 기간을 안 주면 올해 1월 1일부터 오늘 */
-    route('GET', 'worklog/stats', function () {
-        need('customer.view'); $g = $_GET;
-        $g['from'] = wl_date($g['from'] ?? '') ?: date('Y') . '-01-01'; $g['to'] = wl_date($g['to'] ?? '') ?: today();
-        if ($g['from'] > $g['to']) fail('기간의 시작이 끝보다 뒤입니다.');
-        [$w, $p] = wl_where($g);
-        $bk = array_fill_keys(array_keys(WL_KINDS), 0); foreach (all("SELECT w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY w.kind", $p) as $r) if (isset($bk[$r['kind']])) $bk[$r['kind']] = (int)$r['n'];
-        $months = wl_month_table(all("SELECT SUBSTR(w.work_at,1,7) mo, w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY SUBSTR(w.work_at,1,7), w.kind", $p), $g['from'], $g['to']);
-        $kcols = implode(', ', array_map(function ($k) { return "SUM(CASE WHEN w.kind='$k' THEN 1 ELSE 0 END) k_$k"; }, array_keys(WL_KINDS)));
-        $pack = function ($rows, $extra) { return array_map(function ($r) use ($extra) { $o = $extra($r) + ['total' => (int)$r['n']]; foreach (array_keys(WL_KINDS) as $k) $o[$k] = (int)$r["k_$k"]; return $o; }, $rows); };
-        $byC = all("SELECT w.customer_id id, c.name, COUNT(*) n, $kcols" . WL_FROM . $w . " GROUP BY w.customer_id, c.name ORDER BY n DESC, c.name LIMIT 30", $p);
-        $byE = all("SELECT w.equipment_id id, e.name, e.model, e.installed_at, c.name cname, COUNT(*) n, $kcols" . WL_FROM . $w . " AND w.equipment_id IS NOT NULL GROUP BY w.equipment_id, e.name, e.model, e.installed_at, c.name ORDER BY k_fault DESC, n DESC, e.name LIMIT 30", $p);
-        $byU = all("SELECT w.created_by id, w.created_name name, COUNT(*) n, $kcols" . WL_FROM . $w . " GROUP BY w.created_by, w.created_name ORDER BY n DESC, w.created_name LIMIT 50", $p);
-        out(['from' => $g['from'], 'to' => $g['to'], 'total' => array_sum($bk), 'kinds' => WL_KINDS, 'by_kind' => $bk, 'months' => $months,
-            'customers' => $pack($byC, function ($r) { return ['id' => (int)$r['id'], 'name' => $r['name']]; }),
-            'equipment' => $pack($byE, function ($r) { return ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'model' => (string)$r['model'], 'customer_name' => $r['cname'], 'installed_at' => (string)($r['installed_at'] ?? ''), 'age' => wl_age_text($r['installed_at'] ?? '')]; }),
-            'users' => $pack($byU, function ($r) { return ['id' => (int)$r['id'], 'name' => $r['name']]; })]);
+    route('GET', 'worklog/stats', function () { need('customer.view'); $D = wl_stats($_GET); unset($D['incidents']['list'], $D['incidents']['case_list']); out($D); });
+    /* 오래된 장비 (설치일 기준). years = 설치 뒤 꽉 찬 햇수, 기본 5 */
+    route('GET', 'worklog/old', function () { need('customer.view'); out(wl_old(isset($_GET['years']) ? (int)$_GET['years'] : 5, (int)($_GET['customer_id'] ?? 0))); });
+    /* 기간 보고 (내부용 엑셀): 요약 · 달별 · 고객별 · 장비별 · 장애 건 · 벤더 케이스 · 기록 */
+    route('GET', 'worklog/report', function () {
+        $me = need('customer.view'); $D = wl_stats($_GET); $K = array_keys(WL_KINDS); $KL = array_values(WL_KINDS); $I = $D['incidents'];
+        $cname = $D['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$D['customer_id']]) : '';
+        $sub = '내부용 · ' . $D['from'] . ' ~ ' . $D['to'] . ' · ' . ($cname !== '' ? $cname : '전체 고객') . ' · 내려받은 때 ' . now() . ' · ' . ($me['full_name'] ?: $me['username']);
+        $x = new Xlsx(); $kc = function ($r) use ($K) { return array_map(function ($k) use ($r) { return (int)$r[$k]; }, $K); };
+        $ws = $x->sheet('요약'); $ws->widths = [1 => 30, 2 => 16, 3 => 50]; $r = x_title($x, $ws, '작업 일지 기간 보고', $sub, 3);
+        $r = x_section($x, $ws, $r, '기록 수'); $tb = [['분류', '건수', '']]; foreach ($K as $k) $tb[] = [WL_KINDS[$k], $D['by_kind'][$k], '']; $tb[] = [['v' => '합계', 'bold' => true], ['v' => $D['total'], 'bold' => true], ''];
+        $r = x_table($x, $ws, $r, $tb) + 1;
+        $r = x_section($x, $ws, $r, '장애 건 · 벤더 케이스');
+        $r = x_table($x, $ws, $r, [['항목', '값', '기준'], ['접수한 장애 건', $I['opened'], '이 기간에 접수'], ['그중 완료', $I['done'], ''], ['그중 진행 중', $I['open'], '내려받은 때 기준'],
+            ['완료 건 평균 걸린 시간', $I['avg_span'], '접수부터 완료까지, 완료한 건만'], ['연 벤더 케이스', $I['cases'], '연 날짜가 이 기간'], ['그중 종료', $I['cases_closed'], '']]) + 1;
+        $ws->set($r, 1, '기록된 것만 셉니다. 적지 않은 일은 들어 있지 않습니다.', $x->st->get(['size' => 9, 'color' => C_GREY]));
+        $ws = $x->sheet('달별'); $ws->widths = [1 => 12]; $r = x_title($x, $ws, '달별 기록 수', $sub, 8);
+        $tb = [array_merge(['달'], $KL, ['합계'])]; foreach ($D['months'] as $m) $tb[] = array_merge([$m['month']], $kc($m), [$m['total']]); x_table($x, $ws, $r, $tb);
+        $ws = $x->sheet('고객별'); $ws->widths = [1 => 28]; $r = x_title($x, $ws, '고객별 기록 수', $sub, 8);
+        $tb = [array_merge(['고객'], $KL, ['합계'])]; foreach ($D['customers'] as $c) $tb[] = array_merge([$c['name']], $kc($c), [$c['total']]); x_table($x, $ws, $r, $tb);
+        $ws = $x->sheet('장비별'); $ws->widths = [1 => 22, 2 => 16, 3 => 24, 4 => 12, 5 => 12]; $r = x_title($x, $ws, '장비별 기록 수', $sub . ' · 설치일은 장비에 적힌 값, 모르면 빈칸', 12);
+        $tb = [array_merge(['장비', '모델', '고객', '설치일', '지난 기간'], $KL, ['합계'])]; foreach ($D['equipment'] as $e) $tb[] = array_merge([$e['name'], $e['model'], $e['customer_name'], $e['installed_at'], $e['age']], $kc($e), [$e['total']]); x_table($x, $ws, $r, $tb);
+        $ws = $x->sheet('장애 건'); $ws->widths = [1 => 17, 2 => 9, 3 => 22, 4 => 18, 5 => 36, 6 => 17, 7 => 14, 8 => 12, 9 => 30, 10 => 30, 11 => 22]; $r = x_title($x, $ws, '장애 건', $sub . ' · 이 기간에 접수한 건', 11);
+        $tb = [['접수', '상태', '고객', '장비', '제목', '완료', '걸린 시간', '담당', '원인', '조치', '벤더 케이스']];
+        foreach ($I['list'] as $i) $tb[] = [$i['opened_at'], $i['status_label'], $i['customer_name'], $i['equipment_name'], ['v' => $i['title'], 'align' => 'l'], $i['closed_at'], $i['status'] === 'done' ? $i['span'] : '', $i['owner_name'], ['v' => $i['cause'], 'align' => 'l'], ['v' => $i['action'], 'align' => 'l'],
+            implode(', ', array_map(function ($k) { return trim($k['vendor'] . ' ' . $k['case_no']); }, $i['cases']))];
+        x_table($x, $ws, $r, $tb);
+        $ws = $x->sheet('벤더 케이스'); $ws->widths = [1 => 12, 2 => 10, 3 => 16, 4 => 8, 5 => 11, 6 => 22, 7 => 18, 8 => 30, 9 => 17, 10 => 14, 11 => 14, 12 => 30, 13 => 30, 14 => 24]; $r = x_title($x, $ws, '벤더 케이스', $sub . ' · 연 날짜가 이 기간인 케이스', 14);
+        $tb = [['연 날짜', '벤더', '케이스 번호', '우선', '상태', '고객', '장비', '장애 건', '종료', 'RMA', '운송장', '원인', '조치', '교체 부품']];
+        foreach ($I['case_list'] as $k) $tb[] = [$k['opened_at'], $k['vendor'], $k['case_no'], $k['priority'], $k['status_label'], $k['customer_name'], $k['equipment_name'], ['v' => $k['title'], 'align' => 'l'], $k['closed_at'], $k['rma_no'], $k['tracking_no'], ['v' => $k['cause'], 'align' => 'l'], ['v' => $k['action'], 'align' => 'l'], ['v' => $k['parts'], 'align' => 'l']];
+        x_table($x, $ws, $r, $tb);
+        [$w, $p] = wl_where(['from' => $D['from'], 'to' => $D['to'], 'customer_id' => $D['customer_id']]);
+        $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT 5000", $p);
+        $ws = $x->sheet('기록'); $ws->widths = [1 => 17, 2 => 11, 3 => 22, 4 => 16, 5 => 20, 6 => 60, 7 => 12]; $r = x_title($x, $ws, '기록', $sub . ' · ' . count($rows) . '줄' . ($D['total'] > count($rows) ? ' (최근 5,000줄까지)' : ''), 7);
+        $tb = [['일시', '분류', '고객', '사이트', '장비', '내용', '작성자']];
+        foreach ($rows as $l) $tb[] = [substr((string)$l['work_at'], 0, 16), WL_KINDS[$l['kind']] ?? $l['kind'], (string)$l['customer_name'], (string)($l['site_name'] ?? ''), (string)($l['equipment_name'] ?? ''), ['v' => (string)$l['body'], 'align' => 'l'], (string)$l['created_name']];
+        x_table($x, $ws, $r, $tb);
+        $tmp = tempnam(sys_get_temp_dir(), 'wl'); $x->save($tmp); register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
+        audit('worklog.report', '', $D['from'] . '~' . $D['to'] . ($cname !== '' ? " $cname" : ''));
+        send_file($tmp, '작업일지_기간보고_' . str_replace('-', '', $D['from']) . '_' . str_replace('-', '', $D['to']) . '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     });
     /* 조회 결과를 엑셀로 (내부용). 조건은 조회와 같고 최대 5,000줄 */
     route('GET', 'worklog/export', function () {

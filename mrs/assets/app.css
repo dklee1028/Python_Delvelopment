@@ -1129,3 +1129,9 @@ table.t th.num, table.t td.num { text-align: right; white-space: nowrap; }
   .inc-kv { grid-template-columns: 84px minmax(0, 1fr); }
 }
 .inc-logs li.inc-auto, .inc-logs li.inc-auto .pre { color: var(--muted); }
+
+/* 통계의 장애 건 요약 */
+.wl-inc dl { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-3); margin: 0; }
+.wl-inc dt { font-size: var(--fs-sm); color: var(--muted); } .wl-inc dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 700; } .wl-inc dd.red { color: var(--red-t); } .wl-inc dd .muted { font-size: var(--fs-sm); font-weight: 400; }
+@media (max-width: 900px) { .wl-inc dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wl-oy { flex-wrap: wrap; } .wl-oy button { white-space: nowrap; }
