@@ -1336,6 +1336,7 @@ function report_detail($rid) {
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
     $d['include'] = report_include_out($r);
+    $d['std_form'] = !empty($r['std_form_id']) ? ['id' => (int)$r['std_form_id'], 'name' => (string)$r['std_form_name']] : null;
     $d['form_name'] = $r['form_id'] ? (string)val("SELECT name FROM mrs_form WHERE id=?", [$r['form_id']]) : '';
     $d['sign_files'] = array_map(function ($f) { return ['id' => (int)$f['id'], 'kind' => $f['kind'], 'filename' => $f['filename']]; }, report_sign_files($rid));
     $d['loose_scans'] = (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$r['customer_id']]); // 이 고객에 붙여 둔(보고서에 아직 연결하지 않은) 스캔 수
@@ -1463,12 +1464,23 @@ route('PUT', 'reports/(\d+)/vendor', function ($id) use ($in) {
 });
 route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    $sf = null; $saved = '';
     if (b($in['reset'] ?? false)) $sel = null; // 고객 기본 구성(없으면 MRS 기본)으로 되돌림
+    elseif (!empty($in['std_form_id'])) { $sf = std_form_get($r['customer_id'], (int)$in['std_form_id']); $sel = std_form_sel($sf['spec']); } // 고객 표준 양식 불러오기
     else $sel = inc_sel_from_input($in, inc_report_items($r, build_context($r)));
-    upd('mrs_report', ['include_sel' => $sel === null ? null : je($sel), 'updated_at' => now()], $id);
+    if ($sel !== null && !$sf && ($nm = s($in['save_as'] ?? '', 100)) !== '') { // 이름을 정해 고객 표준 양식으로 저장 (같은 이름이면 덮어씀. 현장용 빈 양식의 표 칸 구성은 그대로 둠)
+        $me = me(); $sh = b($in['save_shared'] ?? false);
+        $old = $sh ? one("SELECT * FROM mrs_sheet_preset WHERE customer_id IS NULL AND name=?", [$nm]) : one("SELECT * FROM mrs_sheet_preset WHERE customer_id=? AND name=?", [(int)$r['customer_id'], $nm]);
+        $sp = sheet_preset_clean(['inc' => $sel['on'], 'off' => $sel['off'], 'type' => $r['report_type'] === 'custom' ? 'regular' : $r['report_type']] + ($old ? array_intersect_key(sheet_preset_clean(jd($old['spec'], [])), ['tables' => 1, 'extra' => 1]) : []));
+        $js = json_encode($sp, JSON_UNESCAPED_UNICODE);
+        if ($old) { q("UPDATE mrs_sheet_preset SET spec=?, updated_by=?, updated_at=? WHERE id=?", [$js, $me['id'], now(), $old['id']]); $pid = (int)$old['id']; }
+        else $pid = (int)ins('mrs_sheet_preset', ['customer_id' => $sh ? null : (int)$r['customer_id'], 'name' => $nm, 'spec' => $js, 'created_by' => $me['id'], 'created_at' => now(), 'updated_by' => $me['id'], 'updated_at' => now()]);
+        $sf = ['id' => $pid, 'name' => $nm]; $saved = " · 고객 표준 양식 '$nm' 저장";
+    }
+    upd('mrs_report', ['include_sel' => $sel === null ? null : je($sel), 'std_form_id' => $sf ? $sf['id'] : null, 'std_form_name' => $sf ? $sf['name'] : null, 'updated_at' => now()], $id);
     if ($sel !== null && b($in['save_default'] ?? false)) { need('customer.edit'); inc_customer_save((int)$r['customer_id'], $r['report_type'], $sel); }
     if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '포함 항목 변경'); } // 문서 내용이 바뀌므로 최종 확정을 다시
-    audit('report.include', $r['report_no'], $sel === null ? '기본 구성으로' : '포함 ' . count($sel['on']) . ' · 제외 ' . count($sel['off']) . (b($in['save_default'] ?? false) ? ' · 고객 기본으로 저장' : ''));
+    audit('report.include', $r['report_no'], $sel === null ? '기본 구성으로' : '포함 ' . count($sel['on']) . ' · 제외 ' . count($sel['off']) . (b($in['save_default'] ?? false) ? ' · 고객 기본으로 저장' : '') . $saved);
     out(report_detail($id));
 });
 /* 고객 기본 구성: type = regular·special·workplan·custom·sheet. sheet 는 장비(eq)의 이번 점검 로그 기준으로 고를 수 있는 항목을 표시 */
@@ -1625,6 +1637,8 @@ function report_apply($rid, $in, $isNew) {
         'service_codes' => je(array_values(array_intersect((array)($in['service_codes'] ?? []), SERVICE_CODES))), 'plan' => je((object)$plan), 'variant' => variant_for(count($eids)),
         'title' => s($in['title'] ?? '', 300) ?: "{$cust['name']} $label", 'include_perf' => b($in['include_perf'] ?? true) ? 1 : 0, 'updated_at' => now()];
     if (!empty($in['engineer_id']) && one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [(int)$in['engineer_id']])) $d['engineer_id'] = (int)$in['engineer_id'];
+    if ($isNew && !empty($in['std_form_id'])) { $sf = std_form_get($cust['id'], (int)$in['std_form_id']); // 고객 표준 양식: 고른 때의 구성을 이 점검 건에 복사 (뒤에 양식을 고쳐도 이 점검 건은 그대로)
+        $d['include_sel'] = je(std_form_sel($sf['spec'])); $d['std_form_id'] = $sf['id']; $d['std_form_name'] = $sf['name']; }
     if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id'];
         // 같은 고객·같은 양식의 지난 보고서에 넣은 입력 칸·표 줄(점검 이력, IP, LUN 등)을 이어받음. 엔지니어가 이번 값으로 고칩니다
         if (!empty($d['form_id']) && ($pv = one("SELECT * FROM mrs_report WHERE customer_id=? AND form_id=? ORDER BY id DESC LIMIT 1", [$cust['id'], $d['form_id']]))) {
@@ -1921,7 +1935,7 @@ function sheet_eq_ctx($eqs, $pick = [], $def = []) {
 }
 /* 현장 점검표 (인쇄용 PDF): 보고서 장비 기준 / 고객 장비 기준.
    포함 항목: inc=켠 항목(쉼표) 를 주면 그대로, 없으면 고객의 점검표 기본 구성. save=1 이면 고른 구성을 고객 기본으로 저장 */
-function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '', $ctxEqs = null, $hist = null, $rep = null) {
+function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '', $ctxEqs = null, $hist = null, $rep = null, $baseSel = null) {
     $vd = vendor_resolve($cust, $rep); brand_set($vd); $co = company_for($vd); // 제출 회사: 보고서에서 고른 회사 > 고객 기본 > 자사
     $eng = eng_for_vendor(engineer_of(['engineer_id' => $engId]), $vd); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
     if (!$ops) foreach (all("SELECT name, position FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id LIMIT 1", [$cust['id']]) as $c) $ops = $c;
@@ -1929,7 +1943,7 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
     $ce = $ctxEqs ?? sheet_eq_ctx($eqs, sheet_pick_parse(g('logs')));
     $blank = (bool)g('blank'); // 빈 양식: 로그 값 없이 손으로 적는 칸만. 로그가 없어도 모든 항목을 고를 수 있음
     $avail = $blank ? null : inc_avail($ce, (bool)$eng['sign']); $modes = inc_modes($ce); if ($blank && !$modes) $modes = ['cdot', '7mode'];
-    $items = inc_resolve('sheet', ['PM'], count($eqs), inc_customer_sel($cust, 'sheet'), null, $avail, $modes);
+    $items = inc_resolve('sheet', ['PM'], count($eqs), $baseSel ?? inc_customer_sel($cust, 'sheet'), null, $avail, $modes); // 점검 건에서 열면 그 점검 건의 포함 항목(양식)이 바탕
     if (isset($_GET['inc'])) { // 출력 창에서 고른 항목
         $sel = inc_sel_from_input(['on' => array_filter(explode(',', (string)g('inc')), 'strlen')], $items);
         if (!$blank && g('save') && in_array('customer.edit', me()['perms'], true)) inc_customer_save((int)$cust['id'], 'sheet', $sel);
@@ -1961,7 +1975,7 @@ route('GET', 'reports/(\d+)/sheet', function ($id) {
     // 현장용 출력 기록: 이 점검 건을 현장용으로 뽑은 때·방식·횟수 (점검 건 화면과 목록에 '현장 출력함'으로 보임)
     q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1 WHERE id=?", [now(), g('blank') ? 'blank' : 'log', (int)$id]);
     audit('report.field_out', $r['report_no'], g('blank') ? '빈 양식' : '로그 값 포함');
-    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r);
+    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r, sheet_sel_from_report(inc_report_items($r, $ctx)));
 });
 /* 보고서에서 여는 점검표의 장비별 로그: 기본은 그 보고서에 쓴 로그, 출력 창에서 고르면(logs=) 고른 로그. 보고서 자체는 바뀌지 않습니다 */
 function report_sheet_ctx($r) {
@@ -1975,8 +1989,29 @@ route('GET', 'reports/(\d+)/sheet-include', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $ce = report_sheet_ctx($r); $sign = (bool)engineer_of($r)['sign'];
     $bl = (bool)g('blank'); $modes = inc_modes($ce); if ($bl && !$modes) $modes = ['cdot', '7mode'];
-    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ce), inc_customer_sel($c, 'sheet'), null, $bl ? null : inc_avail($ce, $sign), $modes),
-        'customer_default' => inc_customer_sel($c, 'sheet') !== null, 'logs' => sheet_logs_out($ce)]);
+    $base = sheet_sel_from_report(inc_report_items($r, build_context($r))); // 이 점검 건의 포함 항목(표준·고객 표준 양식)이 현장용 출력의 바탕
+    out(['type' => 'sheet', 'items' => inc_resolve('sheet', ['PM'], count($ce), $base, null, $bl ? null : inc_avail($ce, $sign), $modes),
+        'customer_default' => false, 'logs' => sheet_logs_out($ce), 'std_form' => !empty($r['std_form_id']) ? ['id' => (int)$r['std_form_id'], 'name' => (string)$r['std_form_name']] : null]);
+});
+/* 고객 전용 양식으로 현장용 출력 (PDF): 로그 값 포함 = 이 점검 건의 로그 분석 값이 들어간 양식, 빈 양식 = 고객·장비 등록 정보만 넣고 로그에서 온 값·진단·육안 점검은 빈칸.
+   진단 의견·최종 Comment·서명은 현장용에서 비워 둡니다 */
+route('GET', 'reports/(\d+)/form-sheet', function ($id) {
+    need('report.view'); $r = report_get($id); $spec = report_form_spec($r); if (!$spec) fail('이 점검 건에는 고객 전용 양식이 없습니다.');
+    $blank = (bool)g('blank'); $ctx = build_context($r);
+    foreach (['diagnosis', 'final_comment', 'ai_advice'] as $k) if (isset($ctx[$k])) $ctx[$k] = '';
+    if (isset($ctx['report'])) foreach (['diagnosis', 'final_comment'] as $k) if (isset($ctx['report'][$k])) $ctx['report'][$k] = '';
+    if ($blank) { $ctx['report']['overall_status'] = ''; $ctx['report']['overall_label'] = ''; } // 빈 양식: 판정도 비움
+    $ctx['field_out'] = true; $ctx['field_blank'] = $blank;
+    foreach ($ctx['equipments'] as &$e) {
+        $e['visual'] = [];
+        if ($blank) { $p0 = merge_parsed([]); $e['parsed'] = $p0; $e['analysis'] = ['status' => '', 'status_label' => '', 'score' => '', 'findings' => []] + analyze(['model' => $e['model'], 'ignore' => []], $p0, []);
+            $e['analysis']['status_label'] = ''; $e['analysis']['score'] = ''; $e['analysis']['findings'] = []; $e['os_version'] = ''; $e['disk_info'] = ''; $e['disk_layout'] = null; $e['cmd_checks'] = []; $e['util'] = null; $e['has_log'] = false; }
+    } unset($e);
+    $tmp = tempnam(sys_get_temp_dir(), 'mrs'); fb_build_pdf($spec, $ctx, $tmp);
+    q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1 WHERE id=?", [now(), $blank ? 'blank' : 'log', (int)$id]);
+    audit('report.field_out', $r['report_no'], '고객 전용 양식 · ' . ($blank ? '빈 양식' : '로그 값 포함'));
+    register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
+    send_file($tmp, safe_stem(val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]) . '_현장용_' . ($blank ? '빈양식_' : '') . mb_substr(safe_stem($spec['title'] ?? '고객양식'), 0, 24) . '_' . date('Ymd')) . '.pdf', 'application/pdf', (bool)g('view'));
 });
 /* 빈 양식 구성 저장·불러오기: 이 고객용 또는 공용(모든 고객). 같은 이름으로 저장하면 덮어씁니다 */
 route('GET', 'customers/(\d+)/sheet-presets', function ($cid) {

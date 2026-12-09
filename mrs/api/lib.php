@@ -205,7 +205,8 @@ function install_schema($pdo, $driver) {
     // v27 → v28: 스캔 파일 관리 (mrs_report_file.uploaded_by = 올린 사람, pages = 쪽수, note = 메모 / mrs_customer_scan 테이블 = 보고서 없이 고객에 붙여 둔 스캔)
     $add['mrs_report_file'] = ['uploaded_by' => 'INT', 'pages' => 'INT', 'note' => 'VARCHAR(300)'];
     // v28 → v29: 점검 건 하나로 잇기 (mrs_report.field_out_at = 현장용으로 마지막 출력한 때, field_out_mode = blank 빈 양식 / log 로그 값 포함, field_out_n = 출력 횟수)
-    $add['mrs_report'] += ['field_out_at' => 'VARCHAR(19)', 'field_out_mode' => 'VARCHAR(10)', 'field_out_n' => 'INT NOT NULL DEFAULT 0'];
+    $add['mrs_report'] += ['field_out_at' => 'VARCHAR(19)', 'field_out_mode' => 'VARCHAR(10)', 'field_out_n' => 'INT NOT NULL DEFAULT 0',
+        'std_form_id' => 'INT', 'std_form_name' => 'VARCHAR(100)']; // std_form_* = 이 점검 건에 고른 고객 표준 양식 (mrs_sheet_preset). 고른 때의 구성은 include_sel 에 복사해 둠
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);

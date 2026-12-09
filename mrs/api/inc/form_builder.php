@@ -312,9 +312,18 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
         if ($t === 'visual') {
             $keys = $s['items'] ?? array_column(VISUAL_ITEMS, 0); $names = array_column(VISUAL_ITEMS, 1, 0);
             $rows = [array_merge(['점검 항목'], array_map(function ($e) { return "System {$e['seq']}\n" . $e['model']; }, $eqs ?: [['seq' => 1, 'model' => '-']]))];
-            foreach ($keys as $k) { $r = [($s['labels'][$k] ?? '') ?: $names[$k]]; foreach ($eqs as $e) $r[] = ($e['visual'][$k] ?? '') ?: '-'; if (!$eqs) $r[] = '-'; $rows[] = $r; }
+            foreach ($keys as $k) { $r = [($s['labels'][$k] ?? '') ?: $names[$k]]; foreach ($eqs as $e) $r[] = ($e['visual'][$k] ?? '') ?: (!empty($ctx['field_out']) ? '' : '-'); if (!$eqs) $r[] = '-'; $rows[] = $r; } // 현장용 출력: 손으로 적게 빈칸
             $n = count($rows[0]);
             $out[] = ['t' => 'table', 'title' => $title ?: '육안 점검', 'rows' => $rows, 'o' => ['header' => true, 'col_w' => array_merge([2.4], array_fill(0, $n - 1, max(1.0, 5.6 / max(1, $n - 1)))), 'status' => range(1, $n - 1), 'label_cols' => [0], 'align' => array_merge(['l'], array_fill(0, $n - 1, 'c'))]]; return;
+        }
+        if ($t === 'health' && !empty($ctx['field_blank'])) { // 현장용 빈 양식: 판정·점수는 빈칸 (값을 지어내지 않음)
+            $B = health_board($ctx);
+            $out[] = ['t' => 'table', 'title' => $title ?: '종합 판정 및 장비 헬스', 'rows' => [['종합 판정', '']], 'o' => ['header' => false, 'col_w' => [1.4, 6.6], 'label_cols' => [0], 'status' => [], 'align' => ['c', 'l']]];
+            $rows = [array_merge(['장비', '판정', '점수'], $B['labels'])]; $n = count($rows[0]);
+            foreach ($B['rows'] as $r) $rows[] = array_pad(['#' . $r['seq'] . ' ' . $r['name']], $n, '');
+            $out[] = ['t' => 'table', 'title' => '', 'rows' => $rows, 'o' => ['header' => true, 'col_w' => array_merge([2.0, 0.8, 0.6], array_fill(0, $n - 3, 0.9)), 'status' => [], 'label_cols' => [], 'align' => array_merge(['l'], array_fill(0, $n - 1, 'c'))]];
+            if ($s['criteria'] ?? true) $out[] = ['t' => 'table', 'title' => '판정 기준', 'rows' => health_criteria_rows(), 'o' => ['header' => true, 'col_w' => [1.3, 2.6, 2.6, 2.6], 'status' => [], 'label_cols' => [0], 'align' => ['c', 'l', 'l', 'l']]];
+            return;
         }
         if ($t === 'health') {
             $B = health_board($ctx);
@@ -341,6 +350,10 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
                 elseif ($t === 'aggr') { $rows = p_aggr_rows($e, 30); $o = ['col_w' => [1.6, 1.8, 1.0, 1.0, 0.8, 1.0], 'align' => ['l', 'l', 'r', 'r', 'c', 'r']]; }
                 elseif ($t === 'volumes') { $rows = p_vol_rows($e, $s['limit'] ?? 10); $o = ['col_w' => [1.3, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'align' => ['l', 'l', 'r', 'r', 'c', 'c', 'c'], 'status' => [6]]; }
                 else { $d = disk_report_rows($e); $rows = $d['layout'] ?: [['구분', '내용'], ['디스크 구성', '로그에 RAID 구성표(vol status -r / sysconfig -r)가 없습니다.']]; $o = ['col_w' => $d['layout'] ? [1.5, 0.9, 0.6, 0.7, 0.8, 0.6, 1.4, 1.0] : [1.4, 6.6], 'align' => array_fill(0, 8, 'c')]; }
+                if (!empty($ctx['field_blank'])) { // 현장용 빈 양식: 값 없이 손으로 적을 빈 줄만
+                    if ($t === 'disks') { $rows = [['구분', '파트넘버', '용량', '개수', '비고']]; $o = ['col_w' => [1.6, 2.0, 1.2, 1.0, 2.2], 'align' => array_fill(0, 5, 'c')]; }
+                    $hd = $rows[0]; $rows = [$hd]; for ($bi = 0; $bi < 5; $bi++) $rows[] = array_fill(0, count($hd), ''); unset($o['status']);
+                }
                 $out[] = ['t' => 'table', 'title' => $tt, 'rows' => $rows, 'o' => $o + ['header' => true, 'status' => [], 'label_cols' => []]];
             }
             return;
@@ -348,7 +361,8 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
         if ($t === 'findings') {
             $rows = [$s['columns'] ?? ['장비', '등급', '구분', '진단 내용', '권고 조치']];
             foreach ($eqs as $e) foreach ($e['analysis']['findings'] ?? [] as $f) $rows[] = ["System {$e['seq']}", STATUS_TEXT[$f['severity']] ?? $f['severity'], $f['category'], $f['title'] . (!empty($f['detail']) ? ' - ' . $f['detail'] : ''), $f['recommendation'] ?? ''];
-            if (count($rows) === 1) $rows[] = ['-', 'Normal', '-', '주요 이상 징후가 발견되지 않았습니다.', '정기 모니터링 유지'];
+            if (!empty($ctx['field_blank'])) { $rows = [$rows[0]]; for ($bi = 0; $bi < 4; $bi++) $rows[] = array_fill(0, count($rows[0]), ''); }
+            elseif (count($rows) === 1) $rows[] = ['-', 'Normal', '-', '주요 이상 징후가 발견되지 않았습니다.', '정기 모니터링 유지'];
             $out[] = ['t' => 'table', 'title' => $title ?: '진단 결과', 'rows' => $rows, 'o' => ['header' => true, 'col_w' => [1.1, 0.9, 1.1, 3.6, 2.6], 'status' => [1], 'label_cols' => [], 'align' => ['c', 'c', 'c', 'l', 'l']]]; return;
         }
         if ($t === 'signature') {

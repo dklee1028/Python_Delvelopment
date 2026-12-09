@@ -208,11 +208,29 @@ function blank_spec_clean($v) {
 /* 저장하는 구성: 빈 양식 구성 + 고른 항목(체크한 순서) + 점검 구분 */
 function sheet_preset_clean($v) {
     $v = (array)$v; $o = blank_spec_clean($v);
-    $o['inc'] = inc_sel_clean(['on' => (array)($v['inc'] ?? [])])['on'];
+    $sel = inc_sel_clean(['on' => (array)($v['inc'] ?? []), 'off' => (array)($v['off'] ?? [])]);
+    $o['inc'] = $sel['on']; $o['off'] = $sel['off']; // off = 저장할 때 끈 항목 (없으면 예전에 현장용 출력 창에서 저장한 양식)
     $o['type'] = in_array($v['type'] ?? '', ['regular', 'special', 'workplan'], true) ? $v['type'] : 'regular';
     return $o;
 }
 function sheet_preset_out($p) { return ['id' => (int)$p['id'], 'name' => (string)$p['name'], 'shared' => $p['customer_id'] === null || $p['customer_id'] === '', 'spec' => sheet_preset_clean(jd($p['spec'], [])), 'updated_at' => (string)$p['updated_at']]; }
+/* 고객 표준 양식(저장한 양식) → 포함 항목 선택(on/off). 점검 건에 고르면 이 선택이 그 점검 건의 포함 항목이 되어 현장용 출력과 최종 보고서가 같은 구성을 씁니다.
+   끈 항목 목록이 없는 예전 양식은 현장용 항목 가운데 켜지 않은 것을 끈 것으로 보고, 보고서에만 있는 항목(종합 판정·요약 지표 등)은 표준 양식을 따릅니다 */
+function std_form_sel($spec) {
+    $on = (array)($spec['inc'] ?? []); $off = (array)($spec['off'] ?? []);
+    if (!$off) foreach (inc_catalog('sheet', ['cdot', '7mode']) as $it) if (!$it['locked'] && !in_array($it['key'], $on, true)) $off[] = $it['key'];
+    return inc_sel_clean(['on' => $on, 'off' => $off]);
+}
+function std_form_get($cid, $pid) {
+    $p = one("SELECT * FROM mrs_sheet_preset WHERE id=? AND (customer_id=? OR customer_id IS NULL)", [(int)$pid, (int)$cid]); if (!$p) fail('고객 표준 양식을 찾을 수 없습니다.', 404);
+    return sheet_preset_out($p);
+}
+/* 현장용 출력의 포함 항목 바탕 = 그 점검 건(보고서)의 포함 항목. 켠 순서도 그대로 (현장용에만 있는 항목은 현장용 기본값) */
+function sheet_sel_from_report($items) {
+    $on = []; $off = [];
+    foreach ($items as $i => $it) { if ($it['locked']) continue; if ($it['on']) $on[] = [$it['no'] ?: 0, $i, $it['key']]; else $off[] = $it['key']; }
+    sort($on); return ['on' => array_map(function ($x) { return $x[2]; }, $on), 'off' => $off];
+}
 /* 이 고객에서 쓸 수 있는 저장 구성: 이 고객 것 먼저, 그다음 공용 */
 function sheet_presets($cid) {
     return array_map('sheet_preset_out', all("SELECT * FROM mrs_sheet_preset WHERE customer_id=? OR customer_id IS NULL ORDER BY CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END, name, id", [(int)$cid]));

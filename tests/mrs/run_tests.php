@@ -165,5 +165,16 @@ t('옮기지 못한 항목을 알려 줌', $skip, ['scope', 'kpi', '점검 명�
 [$sp2] = fb_spec_from_report('regular', '정기점검 보고서', [$it('history', true)]);
 t('점검 이력은 자동 누적 표로', [$sp2['sections'][0]['type'], !empty($sp2['sections'][0]['history'])], ['table', true]);
 
+echo "[13] 워크플로 통합: 고객 표준 양식(여러 개)과 현장용 출력의 바탕\n";
+$sp = sheet_preset_clean(['inc' => ['cover', 'vol', 'disks', 'bad key!'], 'off' => ['health', 'vol', 'kpi'], 'type' => 'special']);
+t('저장한 양식: 켠 항목과 끈 항목(켠 것과 겹치면 뺌)', [$sp['inc'], $sp['off'], $sp['type']], [['cover', 'vol', 'disks'], ['health', 'kpi'], 'special']);
+t('끈 항목이 있는 양식은 그대로 선택으로', std_form_sel($sp), ['on' => ['cover', 'vol', 'disks'], 'off' => ['health', 'kpi']]);
+$old = std_form_sel(['inc' => ['cover', 'visual']]);
+t('예전 양식(끈 목록 없음): 현장용 항목 중 안 켠 것만 끔, 보고서 전용 항목은 표준을 따름', [in_array('disks', $old['off'], true), in_array('memo', $old['off'], true), in_array('health', $old['off'], true), in_array('kpi', $old['off'], true)], [true, true, false, false]);
+$ri = [['key' => 'info', 'locked' => true, 'on' => true, 'no' => 0], ['key' => 'cover', 'locked' => false, 'on' => true, 'no' => 0], ['key' => 'vol', 'locked' => false, 'on' => true, 'no' => 2], ['key' => 'disks', 'locked' => false, 'on' => true, 'no' => 1], ['key' => 'aggr', 'locked' => false, 'on' => false, 'no' => 0]];
+t('현장용 출력의 바탕 = 점검 건의 포함 항목과 순서', sheet_sel_from_report($ri), ['on' => ['cover', 'disks', 'vol'], 'off' => ['aggr']]);
+$si = inc_resolve('sheet', ['PM'], 1, sheet_sel_from_report($ri), null, null, ['cdot']); $sm = []; foreach ($si as $x) $sm[$x['key']] = [$x['on'], $x['no']];
+t('점검 건 양식대로 현장용 항목이 켜지고 순서도 같음, 현장용 전용 항목은 기본값', [$sm['disks'], $sm['vol'], $sm['aggr'][0], $sm['memo'][0]], [[true, 1], [true, 2], false, true]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
