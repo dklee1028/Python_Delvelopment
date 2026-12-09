@@ -173,7 +173,7 @@ function x_cover($x, $cv, $acc = C_BLUE, $ctx = null) {
     $cs = $x->sheet('표지', 0); for ($c = 1; $c <= 8; $c++) $cs->widths[$c] = 13;
     $put = function ($r, $v, $st, $h, $a = 'A', $b = 'H') use ($cs, $x) { $cs->merges[] = "$a$r:$b$r"; $cs->set($r, ord($a) - 64, $v, $x->st->get($st + ['h' => 'center', 'v' => 'center'])); $cs->heights[$r] = $h; };
     for ($c = 1; $c <= 8; $c++) $cs->set(2, $c, null, $x->st->get(['fill' => $acc])); $cs->heights[2] = 5; // 위쪽 얇은 브랜드 띠 하나만 (인쇄 잉크 절약)
-    $cs->image = [__DIR__ . '/../../assets/img/logo_color.png', 1, 4, 26];
+    if (logo_file()) $cs->image = [logo_file(), 1, 4, 26];
     if (!empty($cv['en'])) $put(9, mb_strtoupper($cv['en']), ['size' => 10, 'bold' => true, 'color' => $acc], 20);
     $put(10, $cv['title'], ['size' => 30, 'bold' => true, 'color' => C_BLACK], 60); $put(12, $cv['customer'], ['size' => 20, 'bold' => true, 'color' => C_NAVY], 40);
     foreach ($cv['lines'] as $i => $ln) $put(14 + $i, $ln, ['size' => 11, 'color' => C_GREY], 22);
@@ -205,7 +205,7 @@ function x_summary($x, $ctx) {
     $ws = $x->sheet('요약');
     $r = x_title($x, $ws, $ctx['report']['title'], "{$ctx['report']['type_label']} · No. {$ctx['report']['no']} · {$ctx['report']['date']}");
     $ws->widths = [1 => 16, 20, 18, 24, 14, 14, 12, 12];
-    $ws->image = [__DIR__ . '/../../assets/img/logo_color.png', 7, 1, 20];
+    if (logo_file()) $ws->image = [logo_file(), 7, 1, 20];
     $c = $ctx['customer'];
     $r = x_section($x, $ws, $r, '고객 정보 (Customer Info)');
     $r = x_table($x, $ws, $r, [

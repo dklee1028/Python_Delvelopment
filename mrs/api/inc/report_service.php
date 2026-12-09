@@ -140,6 +140,29 @@ function store_image($f, $sub, $stem, $maxW = 800, $maxH = 400) {
     $ext = $ok[$sz[2]]; if (!move_uploaded_file($f['tmp_name'], "$dir/$name.$ext") && !rename($f['tmp_name'], "$dir/$name.$ext")) fail('그림을 저장할 수 없습니다.', 500);
     return "$sub/$name.$ext";
 }
+/* ---------- 제출 회사: 점검은 우리 직원이 하지만 문서는 다른 회사 이름으로 낼 때 ----------
+   고르는 순서: 이 보고서에서 고른 회사(mrs_report.vendor_id, 0 = 자사) > 고객 기본 제출 회사(mrs_customer.vendor_id) > 자사(시스템 설정의 회사명) */
+function vendor_logo_path($v) {
+    $f = (string)($v['logo'] ?? ''); if (!preg_match('#^vendors/[\w.\-]+\.(png|jpg)$#', $f)) return null;
+    $p = data_dir() . '/' . $f; return is_file($p) ? $p : null;
+}
+function vendor_out($v) { return ['id' => (int)$v['id'], 'name' => (string)$v['name'], 'address' => (string)$v['address'], 'tel' => (string)$v['tel'], 'email' => (string)$v['email'], 'has_logo' => (bool)vendor_logo_path($v), 'active' => (bool)(int)$v['is_active']]; }
+function vendor_resolve($cust, $r = null) {
+    $rv = $r['vendor_id'] ?? null; $id = $rv !== null && $rv !== '' ? (int)$rv : (int)($cust['vendor_id'] ?? 0);
+    return $id > 0 ? (one("SELECT * FROM mrs_vendor WHERE id=?", [$id]) ?: null) : null;
+}
+function report_vendor($r) { return vendor_resolve(one("SELECT vendor_id FROM mrs_customer WHERE id=?", [$r['customer_id']]) ?: [], $r); }
+/* 문서·메일에 적는 회사: 제출 회사가 있으면 그 회사, 없으면 자사 */
+function company_for($v) {
+    return $v ? ['name' => (string)$v['name'], 'address' => (string)$v['address'], 'other' => true] : ['name' => conf('company_name') ?: 'DATANEX', 'address' => (string)conf('company_address'), 'other' => false];
+}
+/* 다른 회사 이름으로 낼 때 엔지니어 메일 주소(자사 도메인)는 문서에 적지 않고 제출 회사 메일(없으면 빈칸)을 적습니다 */
+function eng_for_vendor($eng, $v) { if ($v) { $eng['email'] = (string)$v['email']; if ((string)$v['tel'] !== '' && (string)$eng['phone'] === '') $eng['phone'] = (string)$v['tel']; } return $eng; }
+/* 지금 만드는 문서의 제출 회사 표시(로고) — 문서 만드는 곳 어디서나 같은 값을 쓰도록 한 군데에 둡니다. null = 자사 */
+function brand_set($v) { $GLOBALS['MRS_BRAND'] = $v ? ['name' => (string)$v['name'], 'logo' => vendor_logo_path($v)] : null; }
+function brand_now() { return $GLOBALS['MRS_BRAND'] ?? null; }
+/* 문서에 넣을 로고 파일: 자사 = DATANEX 로고, 제출 회사 = 그 회사 로고(없으면 null → 회사 이름 글자로) */
+function logo_file() { $b = brand_now(); return $b ? $b['logo'] : dirname(__DIR__, 2) . '/assets/img/logo_color.png'; }
 function engineer_of($r) {
     $u = $r['engineer_id'] ? one("SELECT full_name, title, phone, email, sign_file FROM mrs_user WHERE id=?", [$r['engineer_id']]) : null;
     return ['name' => $u['full_name'] ?? '', 'title' => $u['title'] ?? '', 'phone' => $u['phone'] ?? '', 'email' => $u['email'] ?? '', 'sign' => user_sign_path($u)];
@@ -149,7 +172,8 @@ function build_context($r) {
     $cust = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $contacts = all("SELECT * FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id", [$cust['id']]);
     $contact = $contacts[0] ?? null;
-    $eng = engineer_of($r);
+    $vd = vendor_resolve($cust, $r); brand_set($vd); $co = company_for($vd);
+    $eng = eng_for_vendor(engineer_of($r), $vd);
     $analysis = jd($r['analysis'], []); $vis = jd($r['visual_inspection'], []);
     $eqs = [];
     foreach (report_eq_links($r['id']) as $i => $e) {
@@ -176,7 +200,7 @@ function build_context($r) {
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
             'service' => service_rows(jd($r['service_codes'], []), (array)(jd($r['plan'], [])['service'] ?? []))],
         // 연락처는 회사 대표번호가 아니라 보고서 담당 엔지니어(사용자 등록 정보)의 연락처를 사용합니다.
-        'company' => ['name' => conf('company_name') ?: 'DATANEX', 'address' => conf('company_address'), 'tel' => $eng['phone'], 'email' => $eng['email']],
+        'company' => ['name' => $co['name'], 'address' => $co['address'], 'tel' => $eng['phone'], 'email' => $eng['email']],
         'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: '', 'contact_name' => $contact['name'] ?? '', 'contact_position' => $contact['position'] ?? '',
             'contact_phone' => $contact['phone'] ?? '', 'contact_email' => $contact['email'] ?? ''],
         'engineer' => $eng, 'equipments' => $eqs,

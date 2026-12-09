@@ -102,7 +102,7 @@ class Pdf {
     }
     /* 상자 안에 비율을 지켜 맞춰 넣기 (align: l/c/r) */
     function imageFit($path, $x, $y, $w, $h, $align = 'c') {
-        $sz = @getimagesize($path); if (!$sz) return false; $k = min($w / $sz[0], $h / $sz[1]); $iw = $sz[0] * $k; $ih = $sz[1] * $k;
+        if (!$path) return false; $sz = @getimagesize($path); if (!$sz) return false; $k = min($w / $sz[0], $h / $sz[1]); $iw = $sz[0] * $k; $ih = $sz[1] * $k;
         $ix = $align === 'l' ? $x : ($align === 'r' ? $x + $w - $iw : $x + ($w - $iw) / 2);
         return $this->image($path, $ix, $y + ($h - $ih) / 2, $iw, $ih);
     }

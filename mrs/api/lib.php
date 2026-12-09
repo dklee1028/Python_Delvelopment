@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '26';
+const SCHEMA_V = '27';
 
 function cfg() {
     static $c = false;
@@ -147,6 +147,9 @@ function schema_sql($driver) {
         report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     // 현장 점검표 빈 양식 구성 저장 (v26): customer_id 가 비면 공용(모든 고객). spec = 고른 항목(순서)·표별 칸 이름·빈 줄 수·추가 표 JSON
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id $pk, customer_id INT, name VARCHAR(100) NOT NULL, spec $T, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+    // 제출 회사 (v27): 점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 낼 때 쓰는 회사 목록. logo = data 아래 상대 경로
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_vendor (id $pk, name VARCHAR(100) NOT NULL, address VARCHAR(300) NOT NULL DEFAULT '', tel VARCHAR(50) NOT NULL DEFAULT '', email VARCHAR(200) NOT NULL DEFAULT '',
+        logo VARCHAR(200), is_active INT NOT NULL DEFAULT 1, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
@@ -194,6 +197,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_form'] = ['ai_analysis' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
     // v24 → v25: 포함 항목 선택 (mrs_report.include_sel = 이 보고서에서 켜고 끈 항목, mrs_customer.include_sel = 고객·종류별 기본 구성), 점검 이력 표 (mrs_inspect_history)
     $add['mrs_report']['include_sel'] = 'TEXT'; $add['mrs_customer']['include_sel'] = 'TEXT';
+    // v26 → v27: 제출 회사 (mrs_vendor 테이블, mrs_customer.vendor_id = 고객 기본 제출 회사, mrs_report.vendor_id = 이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
+    $add['mrs_customer']['vendor_id'] = 'INT'; $add['mrs_report']['vendor_id'] = 'INT';
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);

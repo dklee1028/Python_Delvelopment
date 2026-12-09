@@ -92,7 +92,7 @@ function mail_html_frame($title, $bodyHtml, $foot) {
 /* 운영담당자에게 서명 요청 메일 (링크 + 지금 PDF 첨부) */
 function sign_request_mail($r, $req, $token, $doc, $me, $message = '') {
     $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
-    $company = conf('company_name') ?: 'DATANEX'; $link = sign_link($token); $eng = engineer_of($r); $no = report_no_disp($r);
+    $vd = report_vendor($r); $co = company_for($vd); $company = $co['name']; $link = sign_link($token); $eng0 = engineer_of($r); $eng = eng_for_vendor($eng0, $vd); $no = report_no_disp($r);
     $exp = substr($req['expires_at'], 0, 16); $subject = "[$company] 보고서 확인 및 서명 요청 - {$r['title']}";
     $msg = trim($message) !== '' ? trim($message) : "안녕하세요, {$req['signer_name']} 님.\n\n{$r['title']}를 첨부와 같이 보내 드립니다.\n아래 [보고서 확인 및 서명하기]를 눌러 내용을 확인하신 뒤 서명해 주시면, 서명이 들어간 최종 보고서가 담당자분들께 자동으로 발송됩니다.";
     $text = "$msg\n\n보고서 확인 및 서명하기: $link\n(링크 유효 기간: $exp 까지 · 한 번만 서명할 수 있습니다)\n\n보고서 번호: $no";
@@ -100,8 +100,8 @@ function sign_request_mail($r, $req, $token, $doc, $me, $message = '') {
     $html = mail_html_frame($r['title'], nl2br($h($msg))
         . "<div style='margin:22px 0'><a href=\"" . $h($link) . "\" style='display:inline-block;background:#1969A5;color:#fff;text-decoration:none;font-weight:700;padding:13px 26px;border-radius:8px'>보고서 확인 및 서명하기</a></div>"
         . "<div style='font-size:12px;color:#6b7785'>링크 유효 기간: " . $h($exp) . " 까지 · 한 번만 서명할 수 있습니다.<br>버튼이 열리지 않으면 이 주소를 복사해 브라우저에 붙여 넣으세요:<br><span style='word-break:break-all'>" . $h($link) . "</span></div>",
-        ($sig ? $h($sig) . '<br>' : '') . $h($company . ' · ' . conf('company_address')) . '<br>보고서 번호: ' . $h($no) . ' · 첨부: ' . $h($doc['filename']));
-    mail_reply_to($eng['email'] ?: ($me['email'] ?? ''));
+        ($sig ? $h($sig) . '<br>' : '') . $h(implode(' · ', array_filter([$company, $co['address']]))) . '<br>보고서 번호: ' . $h($no) . ' · 첨부: ' . $h($doc['filename']));
+    mail_reply_to($eng0['email'] ?: ($me['email'] ?? ''));
     $st = 'sent'; $err = '';
     try { mail_send([$req['signer_email']], [], $subject, $text, $html, [[$doc['filename'], data_dir() . '/' . $doc['stored_path']]]); }
     catch (Throwable $e) { $st = 'failed'; $err = $e->getMessage(); }
@@ -174,16 +174,16 @@ function sign_complete($q, $in) {
 /* 서명본 자동 발송: 유지보수 담당자(없으면 보고서 수신 담당자) + 참조 운영담당자·엔지니어 */
 function sign_deliver($r, $file, $q, $me) {
     [$to, $cc] = sign_recipients($r, $q['signer_email'] ?? '');
-    $company = conf('company_name') ?: 'DATANEX'; $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
+    $vd = report_vendor($r); $co = company_for($vd); $company = $co['name']; $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
     $subject = "[$company] [서명 완료] {$r['title']}" . ($r['inspection_date'] ? " ({$r['inspection_date']})" : '');
     if (!$to) { $err = '서명본을 받을 메일 주소가 없습니다. 고객 정보에 유지보수 담당자 메일을 등록한 뒤 [서명본 보내기]를 누르세요.';
         ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => '[]', 'cc' => '[]', 'subject' => $subject, 'status' => 'failed', 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
         upd('mrs_sign_request', ['mail_status' => 'failed', 'mail_error' => $err], $q['id']); return ['failed', $err]; }
-    $eng = engineer_of($r); $who = trim(($q['signed_name'] ?? '') . ' ' . ($q['signed_title'] ?? ''));
+    $eng0 = engineer_of($r); $eng = eng_for_vendor($eng0, $vd); $who = trim(($q['signed_name'] ?? '') . ' ' . ($q['signed_title'] ?? ''));
     $msg = "안녕하세요, {$company}입니다.\n\n{$r['title']}에 고객 확인 서명이 완료되어 서명본을 첨부와 같이 송부드립니다.\n\n서명자: $who\n서명 일시: " . substr((string)$q['signed_at'], 0, 16) . "\n서명 방식: " . (SIGN_METHOD_KO[$q['method']] ?? '') . "\n보고서 번호: " . report_no_disp($r) . "\n\n감사합니다.";
     $sig = implode(' | ', array_filter([trim($eng['name'] . ' ' . $eng['title']), $eng['phone'], $eng['email']]));
-    $html = mail_html_frame($r['title'], nl2br($h($msg)), ($sig ? $h($sig) . '<br>' : '') . $h($company . ' · ' . conf('company_address')) . '<br>첨부: ' . $h($file['filename']));
-    mail_reply_to($eng['email']); $st = 'sent'; $err = '';
+    $html = mail_html_frame($r['title'], nl2br($h($msg)), ($sig ? $h($sig) . '<br>' : '') . $h(implode(' · ', array_filter([$company, $co['address']]))) . '<br>첨부: ' . $h($file['filename']));
+    mail_reply_to($eng0['email']); $st = 'sent'; $err = '';
     try { mail_send($to, $cc, $subject, $msg . ($sig ? "\n\n-- \n$sig" : ''), $html, [[$file['filename'], data_dir() . '/' . $file['stored_path']]]); upd('mrs_report', ['status' => 'sent', 'sent_at' => now()], $r['id']); }
     catch (Throwable $e) { $st = 'failed'; $err = $e->getMessage(); }
     mail_reply_to('');

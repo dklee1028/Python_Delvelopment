@@ -786,7 +786,7 @@ async function pageReport(v, id) {
     <h3 style="margin:20px 0 10px">① 로그 분석 결과</h3>
     <div class="grid ${R.equipments.length === 1 ? "" : R.equipments.length === 2 ? "g2" : R.equipments.length === 3 ? "g3" : "g4"}">${R.equipments.map((e) => eqCard(e, R.equipments.length === 1)).join("")}</div>
     ${R.report_type !== "workplan" ? svcCard(R, editable) : ""}
-    ${incCard(R, editable)}
+    ${incCard(R, editable)}${vendorCard(R, editable)}
 
     <div class="grid g2 pair" style="margin-top:16px">
       <div class="card"><h3>② Claude AI 진단 조언 <span class="chip critical">필수</span></h3>
@@ -954,6 +954,7 @@ async function pageReport(v, id) {
     $("#send-btn") && ($("#send-btn").onclick = () => sendMail(R, reload, !!R.sign?.required && R.sign.status !== "done"));
     bindSign(R, reload);
     $("#inc-edit") && ($("#inc-edit").onclick = () => incDialog(R, reload));
+    vendorBind(R, reload);
     $("#sheet-open") && ($("#sheet-open").onclick = () => sheetDialog(null, R));
     if (S.pendingScan && S.pendingScan.id === R.id) { const f = S.pendingScan.file; S.pendingScan = null; if ($("#sg-paper")) signPaperDialog(R, reload, f); else toast("이 보고서는 지금 종이 서명본을 올릴 수 없는 상태입니다.", "err"); }
     $("#sheet-up") && ($("#sheet-up").onchange = (e) => busy(e.target.parentElement, async () => {
@@ -1168,7 +1169,7 @@ function sendMail(R, reload, skipSign = false) {
     <label class="f">받는 사람 (고객 담당자)</label><div class="row">${R.recipients.map((r) => `<label class="chip ${r.default ? "" : "gray"}"><input type="checkbox" class="rc" value="${esc(r.email)}" ${r.default ? "checked" : ""}> ${esc(r.name)} &lt;${esc(r.email)}&gt;</label>`).join("") || '<span class="muted small">등록된 담당자 이메일이 없습니다.</span>'}</div>
     <label class="f">추가 받는 사람 (쉼표로 구분)</label><input type="text" id="to-x" placeholder="name@example.com">
     <label class="f">참조(CC)</label><input type="text" id="cc" value="${esc(S.me.email || "")}">
-    <label class="f">제목</label><input type="text" id="sj" value="[${esc(S.catalog?.company_name || "DATANEX")}] ${esc(R.title)} (${esc(R.inspection_date)})">
+    <label class="f">제목</label><input type="text" id="sj" value="[${esc(R.vendor?.name || S.catalog?.company_name || "DATANEX")}] ${esc(R.title)} (${esc(R.inspection_date)})">
     <label class="f">본문</label><textarea id="bd" style="min-height:220px">안녕하세요, ${esc(R.customer_name)} 담당자님.\n\n${esc(R.title)}를 첨부와 같이 송부드립니다.\n검토 부탁드립니다.\n\n감사합니다.\n${esc(S.me.full_name || "")} ${esc(S.me.title || "")} 드림</textarea>
     <label class="f">첨부 형식</label><div class="small muted" style="margin-bottom:4px">기본은 PDF 한 개만 보냅니다. 엑셀이나 PPT 가 필요하면 함께 골라 주세요.</div>${R.files.map((f, i) => `<label class="file-row"><input type="checkbox" class="af" value="${f.id}" ${(R.files.some((x) => x.format === "pdf") ? f.format === "pdf" : i === 0) ? "checked" : ""}><div class="file-ico ${f.format}" style="width:30px;height:30px;font-size:10px">${f.format.toUpperCase()}</div><span class="grow">${esc(f.filename)}</span></label>`).join("")}
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="go">보내기</button></div>`, "wide");
@@ -1316,6 +1317,47 @@ function incBind(root, onChange) {
   $$(".inc-c", root).forEach((x) => x.addEventListener("change", () => { sync(x); paint(); warn(); onChange && onChange(); }));
   $("[data-incord]", root) && ($("[data-incord]", root).onclick = () => { fromList(); paint(); onChange && onChange(); });
   paint(); warn();
+}
+/* 보고서 화면 카드: 제출 회사 (다른 회사 이름으로 내는 보고서). 고객 기본을 따르거나 이 보고서만 바꿉니다 */
+function vendorCard(R, editable) {
+  const X = R.vendor; if (!X) return "";
+  return `<div class="card" style="margin-top:16px"><div class="row" style="gap:10px;flex-wrap:wrap"><h3 style="margin:0">🏢 제출 회사</h3>
+      <span class="chip ${X.other ? "sent" : "gray"}">${esc(X.name)}</span><span class="small muted grow">${X.sel === null ? (X.customer_default ? "고객 기본 제출 회사" : "자사") : "이 보고서에서 고름"} · 표지·머리띠 로고·꼬리말·서명란 소속·메일 인사말에 이 회사가 적힙니다</span>
+      ${editable ? `<select id="vd-sel" aria-label="제출 회사" style="max-width:260px"><option value="">불러오는 중…</option></select>` : ""}</div>
+    ${X.other ? `<div class="small muted" style="margin-top:6px">※ 다른 회사 이름으로 내는 보고서입니다. 문서에는 담당 엔지니어의 메일 주소 대신 제출 회사 메일(등록한 경우)만 적습니다. 메일을 보내는 계정 주소는 바뀌지 않습니다.</div>` : ""}</div>`;
+}
+function vendorBind(R, reload) {
+  const s = $("#vd-sel"); if (!s || !R.vendor) return; const X = R.vendor;
+  api("vendors").then((V) => {
+    const cur = X.sel === null ? "" : String(X.sel);
+    s.innerHTML = `<option value="">고객 기본을 따름 (${esc(X.customer_default || V.own)})</option><option value="0">자사 (${esc(V.own)})</option>` + V.vendors.filter((x) => x.active || String(x.id) === cur).map((x) => `<option value="${x.id}">${esc(x.name)}${x.active ? "" : " (사용 중지)"}</option>`).join("");
+    s.value = cur;
+    s.onchange = async () => {
+      const done = ["completed", "sent"].includes(R.status);
+      if (done && !(await confirmBox("제출 회사를 바꾸면 문서가 달라지므로 보고서가 검토 단계로 돌아갑니다. 바꾼 뒤 [보고서 생성]과 최종 확정을 다시 해 주세요. 바꿀까요?", "바꾸기"))) { s.value = cur; return; }
+      try { await api(`reports/${R.id}/vendor`, { method: "PUT", body: { vendor_id: s.value === "" ? null : +s.value } }); await reload("제출 회사를 바꿨습니다. [보고서 생성]을 다시 누르면 파일에 반영됩니다."); } catch (e) { toast(e.message, "err"); s.value = cur; }
+    };
+  }).catch(() => { s.innerHTML = '<option value="">목록을 불러오지 못했습니다</option>'; });
+}
+/* 시스템 설정: 제출 회사 목록 (등록·수정·로고·사용 중지·삭제) */
+function vendorAdmin(box) {
+  const draw = (V) => {
+    box.innerHTML = V.vendors.length ? `<div class="tbl-wrap"><table class="t"><thead><tr><th>회사</th><th>주소 · 연락처</th><th>로고</th><th>사용</th><th></th></tr></thead><tbody>${V.vendors.map((x) => `<tr><td><b>${esc(x.name)}</b>${x.active ? "" : ' <span class="chip gray">사용 중지</span>'}</td>
+        <td class="small">${esc(x.address || "-")}<div class="muted">${esc([x.tel, x.email].filter(Boolean).join(" · ") || "연락처 없음")}</div></td>
+        <td>${x.has_logo ? `<img src="${apiUrl(`vendors/${x.id}/logo`)}&t=${Date.now()}" alt="${esc(x.name)} 로고" style="max-height:26px;max-width:130px;vertical-align:middle">` : '<span class="small muted">없음 (회사 이름 글자로 표시)</span>'}</td>
+        <td class="small">고객 ${x.customers} · 보고서 ${x.reports}</td>
+        <td style="white-space:nowrap"><button class="btn sm" data-ved="${x.id}">수정</button> <label class="btn sm" tabindex="0">로고 올리기<input type="file" data-vlg="${x.id}" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden></label>${x.has_logo ? ` <button class="btn sm ghost" data-vlx="${x.id}">로고 지우기</button>` : ""} <button class="btn sm danger" data-vrm="${x.id}">삭제</button></td></tr>`).join("")}</tbody></table></div>`
+      : '<div class="small muted">등록된 제출 회사가 없습니다. 모든 문서가 자사 이름으로 나옵니다.</div>';
+    const call = async (fn, msg) => { try { draw(await fn()); msg && toast(msg, "ok"); } catch (e) { toast(e.message, "err"); } };
+    const form = (x) => formModal(x ? "제출 회사 수정" : "제출 회사 등록", [["name", "회사명 (문서에 적히는 이름)", "text", true, true], ["address", "주소 (꼬리말·메일 서명에 적힘)", "text", false, true], ["tel", "대표 전화"], ["email", "대표 메일 (문서의 엔지니어 메일 자리에 적힘, 비우면 빈칸)"]].concat(x ? [["active", "새 보고서·고객에서 고를 수 있음 (끄면 사용 중지)", "check", false, true]] : []),
+      x || { active: true }, async (d) => { draw(x ? await api("vendors/" + x.id, { method: "PUT", body: d }) : await api("vendors", { method: "POST", body: d })); toast("저장했습니다.", "ok"); });
+    $$("[data-ved]", box).forEach((b) => b.onclick = () => form(V.vendors.find((x) => String(x.id) === b.dataset.ved)));
+    $$("[data-vlg]", box).forEach((i) => i.onchange = () => { const f = i.files[0]; i.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f); call(() => api(`vendors/${i.dataset.vlg}/logo`, { method: "POST", form: fd }), "로고를 올렸습니다."); });
+    $$("[data-vlx]", box).forEach((b) => b.onclick = () => call(() => api(`vendors/${b.dataset.vlx}/logo`, { method: "DELETE" }), "로고를 지웠습니다."));
+    $$("[data-vrm]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("이 제출 회사를 지울까요? 고객이나 보고서에서 쓰고 있으면 지울 수 없습니다.", "지우기")) call(() => api("vendors/" + b.dataset.vrm, { method: "DELETE" }), "지웠습니다."); });
+    const add = $("#vd-add"); if (add) add.onclick = () => form(null);
+  };
+  api("vendors").then(draw).catch((e) => { box.innerHTML = `<div class="missing">${esc(e.message)}</div>`; });
 }
 /* 보고서 화면 카드: 지금 구성 요약 + [포함 항목 고르기] */
 function incCard(R, editable) {
@@ -1525,7 +1567,7 @@ async function customerDetail(box, id) {
     <div class="card"><div class="row"><div class="grow"><h2 style="font-size:22px">${esc(c.name)} ${c.my_role ? roleChip(c.my_role) : ""}</h2><div class="muted">${esc(c.address || "")} ${c.site ? "· " + esc(c.site) : ""}</div>
       ${c.ended ? `<div class="hint-box" style="margin:8px 0">${I.info}<span><b>계약 종료</b> ${esc(c.ended.at)}${c.ended.note ? " · " + esc(c.ended.note) : ""}. ${c.ended.purged_at ? `로그·성능 원본은 ${dt(c.ended.purged_at)}에 정리했습니다.` : c.ended.purge_due ? `종료 후 3년이 지나 로그·성능 원본을 정리할 수 있습니다.${S.me.role === "admin" ? ' <button class="btn sm danger" id="purge-c">원본 정리</button>' : ""}` : `${esc(c.ended.purge_from)}부터 원본 정리 후보가 됩니다.`}</span></div>` : ""}
       <div class="row" style="gap:6px;margin-top:6px">${c.report_mode === "sign" ? `<span class="chip sg-mode">✍ 서명 확인 고객 · ${esc((c.sign_types || []).map((t) => (S.catalog?.report_types || {})[t] || t).join(", ") || "모든 보고서")}</span>` : '<span class="chip gray">보고 방식 · 일반 (바로 메일)</span>'}</div>
-      ${c.linked ? `<span class="chip gray" style="margin-top:6px">PMS 고객 연결 · ID ${esc(c.legacy_customer_id)}</span>` : '<span class="chip gray" style="margin-top:6px">MRS 단독 등록</span>'}</div>
+      ${c.linked ? `<span class="chip gray" style="margin-top:6px">PMS 고객 연결 · ID ${esc(c.legacy_customer_id)}</span>` : '<span class="chip gray" style="margin-top:6px">MRS 단독 등록</span>'}${c.vendor_name ? ` <span class="chip sent" style="margin-top:6px" title="이 고객의 보고서·현장 점검표는 이 회사 이름과 로고로 나옵니다">제출 회사 · ${esc(c.vendor_name)}</span>` : ""}</div>
       ${ed ? `<button class="btn" id="ed-c">수정</button><button class="btn" id="ct-c">${c.ended ? "계약 재개" : "계약 종료"}</button><button class="btn danger" id="rm-c">삭제</button>` : ""}</div>${c.memo ? `<p class="small muted">${esc(c.memo)}</p>` : ""}
       <div class="row" style="margin-top:12px;gap:10px;flex-wrap:wrap"><span class="small"><b>정 담당</b> ${c.main ? esc(c.main.name) : '<span class="muted">미지정</span>'}</span>
         <span class="small muted">정 담당이 아닌 사람에게는 모두 '부' 사이트입니다.</span>
@@ -1636,13 +1678,16 @@ const INSPECT_CYCLES = [[0, "정기점검 없음"], [1, "매월"], [3, "분기 (
 // 다음 점검 예정일 칸: 기한 지남은 빨강, 7일 안은 주황
 const dueCell = (d) => !d ? '<span class="small muted">주기 없음</span>'
   : `<span class="due due-${d.state}">${esc(d.due)}</span><div class="small muted">${esc(d.label)} · ${d.days < 0 ? `<b class="t-red">${-d.days}일 지남</b>` : d.days === 0 ? "<b>오늘</b>" : d.days + "일 남음"}</div>`;
-const customerForm = (c, done) => formModal(c ? "고객 수정" : "고객 신규 등록", [["name", "고객명", "text", true], ["site", "설치 위치 (전산실/IDC)"], ["address", "주소", "text", false, true], ["memo", "메모", "textarea", false, true], ["inspect_cycle", "정기점검 주기 (마지막 정기점검 보고서 점검일 + 주기 = 다음 예정일)", INSPECT_CYCLES, false, true], ["ai_off", "AI 사용 안 함 (계약상 고객 자료를 외부 AI로 보내면 안 되는 고객)", "check", false, true],
+const customerForm = async (c, done) => { let V = { own: "DATANEX", vendors: [] }; try { V = await api("vendors"); } catch (e) { /* 목록을 못 읽으면 자사만 */ }
+  const vOpts = [[0, `자사 (${V.own})`]].concat(V.vendors.filter((x) => x.active || x.id === c?.vendor_id).map((x) => [x.id, x.name + (x.active ? "" : " (사용 중지)")]));
+  return formModal(c ? "고객 수정" : "고객 신규 등록", [["name", "고객명", "text", true], ["site", "설치 위치 (전산실/IDC)"], ["address", "주소", "text", false, true], ["memo", "메모", "textarea", false, true], ["inspect_cycle", "정기점검 주기 (마지막 정기점검 보고서 점검일 + 주기 = 다음 예정일)", INSPECT_CYCLES, false, true], ["ai_off", "AI 사용 안 함 (계약상 고객 자료를 외부 AI로 보내면 안 되는 고객)", "check", false, true],
+  ["vendor_id", "제출 회사 (이 고객 보고서·점검표에 적히는 회사. 다른 회사 이름으로 낼 때 고릅니다. 목록은 [시스템 설정]의 제출 회사에서 등록)", vOpts, false, true],
   ["report_mode", "보고 방식", { radio: REPORT_MODES }, false, true],
   ["sign_types", "서명 받을 보고서 종류", { checks: SIGN_TYPES(), hint: "'서명 확인 필요' 고객에서 고른 종류만 서명을 받습니다. 운영담당자(서명)·유지보수 담당자(최종 보고 수신)는 아래 [전산 담당자]에서 지정하세요." }, false, true]],
-  { report_mode: "mail", ...(c || {}), sign_types: c?.sign_types?.length ? c.sign_types : SIGN_TYPES().map((x) => x[0]) },
-  async (d) => { const r = await api(c ? "customers/" + c.id : "customers", { method: c ? "PUT" : "POST", body: { ...d, legacy_customer_id: c?.legacy_customer_id || null } }); done(r); },
+  { report_mode: "mail", ...(c || {}), vendor_id: c?.vendor_id || 0, sign_types: c?.sign_types?.length ? c.sign_types : SIGN_TYPES().map((x) => x[0]) },
+  async (d) => { const r = await api(c ? "customers/" + c.id : "customers", { method: c ? "PUT" : "POST", body: { ...d, vendor_id: +d.vendor_id || 0, legacy_customer_id: c?.legacy_customer_id || null } }); done(r); },
   { onReady: (m) => { const sync = () => { const on = ($("[data-k=report_mode]:checked", m) || {}).value === "sign"; const g = $("[data-checks=sign_types]", m).parentElement; g.classList.toggle("fm-off", !on); $$("[data-ck]", g).forEach((i) => { i.disabled = !on; }); };
-    $$("[data-k=report_mode]", m).forEach((i) => i.addEventListener("change", sync)); sync(); } });
+    $$("[data-k=report_mode]", m).forEach((i) => i.addEventListener("change", sync)); sync(); } }); };
 const REPORT_MODES = [["mail", "일반 · 완료 후 바로 메일"], ["sign", "서명 확인 필요 · 서명 후 발송"]];
 const SIGN_TYPES = () => Object.entries(S.catalog?.report_types || {}).filter(([k]) => k !== "custom");
 const SIGN_ROLES = [["", "일반 담당자"], ["ops", "운영담당자 (서명하는 분)"], ["maint", "유지보수 담당자 (서명본 최종 수신)"]];
@@ -2762,6 +2807,9 @@ async function pageSettings(v) {
     <p class="small muted" style="margin-top:10px">${note[t]}</p>
     ${t === "Claude AI" ? '<div class="row" style="margin-top:8px;gap:8px"><button class="btn sm" id="ai-test">AI 키 확인</button><span class="small muted">저장된 키로 Anthropic 에 접속해 키가 살아 있는지 봅니다 (비용 없음)</span></div>' : ""}
     ${t === "메일 발송" ? `<label class="f" for="tm-to">테스트 메일 받을 주소</label><div class="row" style="margin-top:0"><input type="email" id="tm-to" placeholder="예: me@company.com" value="${esc(S.me.email || "")}" style="max-width:280px"><button class="btn sm" id="tm">테스트 메일 보내기</button><button class="btn sm" id="tm-steps" title="단문부터 첨부까지 5통을 차례로 보내 어디서 막히는지 확인합니다">단계별 발송 테스트</button></div><div id="tm-steps-out"></div>` : ""}</div>`).join("")
+    + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">제출 회사 (다른 회사 이름으로 내는 보고서)</h3><button class="btn sm primary right" id="vd-add">＋ 제출 회사 등록</button></div>
+      <p class="small muted" style="margin:8px 0">점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 내야 할 때 쓰는 회사 목록입니다. 고객 수정 창에서 고객 기본 제출 회사를 정하고, 보고서 화면에서 한 건씩 바꿀 수 있습니다. 고르면 표지·머리띠 로고·꼬리말·서명란 소속·현장 점검표·메일 인사말이 그 회사로 바뀝니다. 로고는 PNG·JPG(가로로 긴 그림 권장), 없으면 회사 이름 글자로 나옵니다.</p>
+      <div id="vd-list"><span class="small muted">불러오는 중…</span></div></div>`
     + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">백업</h3><a class="btn sm primary right" href="${apiUrl("backup")}">${I.down} 백업 내려받기 (DB + 파일)</a></div>
       <p class="small" style="margin:8px 0 0">매달 5일에 관리자 메일로 백업을 자동으로 보냅니다. 전체가 15MB 를 넘으면 DB 만 첨부하니, 파일까지 받으려면 위 버튼을 쓰세요. 받은 파일은 회사 NAS 처럼 서버 밖에 보관하세요.</p>
       <div class="small muted" style="margin-top:6px">마지막 백업: ${d.backup.last_at ? dt(d.backup.last_at) : "아직 없음"} · 메일: ${esc(d.backup.mail || "아직 보낸 적 없음")} · 다음 자동 발송: ${esc(d.backup.next)}</div></div>`
@@ -2777,6 +2825,7 @@ async function pageSettings(v) {
     $$("[data-ignx]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("무시 설정을 해제할까요? 다음 분석부터 다시 판정에 포함됩니다.")) { try { await api("ignore-rules/" + b.dataset.ignx, { method: "DELETE" }); toast("해제했습니다.", "ok"); } catch (e) { toast(e.message, "err"); } ignDraw(); } });
   };
   ignDraw().catch(() => {});
+  vendorAdmin($("#vd-list", v));
   // 발송 방식에 맞는 입력 칸만 보이기
   const sync = () => { const m = $("[data-k=mail_method]", v).value; $("[data-grp='일반 SMTP']", v).style.display = m === "smtp" ? "" : "none"; $("[data-grp='Microsoft 365 (OAuth)']", v).style.display = m === "m365" ? "" : "none"; };
   $("[data-k=mail_method]", v).onchange = sync; sync();

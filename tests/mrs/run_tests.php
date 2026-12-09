@@ -127,5 +127,16 @@ t('저장 구성: 고른 순서 유지, 이상한 키 버림', [$ps['inc'], $ps[
 $it = inc_resolve('sheet', ['PM'], 2, null, ['on' => ['aggr', 'disks'], 'off' => []], null, ['cdot']);
 t('빈 양식: 로그가 없어도 고를 수 있고 고른 순서대로', [$pick($it, 'aggr')['avail'], $pick($it, 'aggr')['no'], $pick($it, 'disks')['no']], [true, 1, 2]);
 
+echo "[9] 제출 회사: 다른 회사 이름으로 내는 문서\n";
+t('자사일 때 회사', company_for(null)['other'], false);
+$vd = ['id' => 3, 'name' => '(주)시험파트너', 'address' => '서울', 'tel' => '02-1', 'email' => 'svc@partner.example', 'logo' => null, 'is_active' => 1];
+t('제출 회사 이름·주소', [company_for($vd)['name'], company_for($vd)['address'], company_for($vd)['other']], ['(주)시험파트너', '서울', true]);
+t('다른 회사일 때 엔지니어 메일은 제출 회사 메일로', eng_for_vendor(['name' => '홍', 'phone' => '010', 'email' => 'a@datanex.kr'], $vd)['email'], 'svc@partner.example');
+t('제출 회사 메일이 없으면 빈칸', eng_for_vendor(['name' => '홍', 'phone' => '010', 'email' => 'a@datanex.kr'], ['email' => '', 'tel' => ''] + $vd)['email'], '');
+t('자사면 엔지니어 메일 그대로', eng_for_vendor(['name' => '홍', 'phone' => '010', 'email' => 'a@datanex.kr'], null)['email'], 'a@datanex.kr');
+brand_set($vd); t('제출 회사 로고가 없으면 로고 파일 없음(이름 글자로)', [brand_now()['name'], logo_file()], ['(주)시험파트너', null]);
+brand_set(null); t('자사면 DATANEX 로고 파일', substr((string)logo_file(), -14), 'logo_color.png');
+t('로고 경로는 vendors 폴더 안만', vendor_logo_path(['logo' => '../x.png']), null);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

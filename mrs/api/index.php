@@ -534,7 +534,7 @@ function customer_out($cid, $detail = false) {
     [$main, $subs] = cust_assign($cid); $uid = (int)(me()['id'] ?? 0);
     $d = ['id' => (int)$c['id'], 'legacy_customer_id' => $c['legacy_customer_id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'memo' => $c['memo'] ?: '', 'ai_off' => (bool)(int)($c['ai_off'] ?? 0), 'report_mode' => report_mode($c['report_mode'] ?? ''), 'sign_types' => sign_types_clean($c['sign_types'] ?? ''), 'inspect_cycle' => inspect_cycle($c['inspect_cycle'] ?? 0), 'inspect' => inspect_due_map([(int)$c['id']])[(int)$c['id']] ?? null, 'ended' => retention_info($c),
         'main' => $main, 'subs' => $subs, 'my_role' => $main && $main['id'] === $uid ? 'main' : 'sub', // 정이 아니면 모두 부
-        'can_archive_logs' => can_archive_logs(me(), $cid),
+        'can_archive_logs' => can_archive_logs(me(), $cid), 'vendor_id' => (int)($c['vendor_id'] ?? 0) ?: null, 'vendor_name' => ($vv = vendor_resolve($c)) ? $vv['name'] : '',
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
         'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
@@ -601,6 +601,7 @@ route('POST', 'customers/(\d+)/assign', function ($cid) use ($in) {
 });
 route('GET', 'customers/(\d+)', function ($id) { need('customer.view'); out(customer_out($id, true)); });
 function cust_data($in) { $d = ['name' => s($in['name'] ?? '', 200), 'address' => s($in['address'] ?? '', 500), 'site' => s($in['site'] ?? '', 200), 'memo' => s($in['memo'] ?? '', 5000), 'ai_off' => b($in['ai_off'] ?? false) ? 1 : 0, 'inspect_cycle' => inspect_cycle($in['inspect_cycle'] ?? 0)]; if ($d['name'] === '') fail('고객명을 입력하세요.');
+    if (array_key_exists('vendor_id', $in)) { $vid = (int)$in['vendor_id']; if ($vid > 0 && !one("SELECT id FROM mrs_vendor WHERE id=?", [$vid])) fail('제출 회사를 찾을 수 없습니다.'); $d['vendor_id'] = $vid > 0 ? $vid : null; }
     if (array_key_exists('report_mode', $in)) { $d['report_mode'] = report_mode($in['report_mode']); $t = sign_types_clean($in['sign_types'] ?? []); $d['sign_types'] = $t && count($t) < count(REPORT_TYPES) ? je($t) : null; }
     return $d; }
 route('POST', 'customers', function () use ($in) {
@@ -1281,6 +1282,8 @@ function report_detail($rid) {
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
     $d['include'] = report_include_out($r);
+    $rv = $r['vendor_id'] ?? null; $vv = report_vendor($r); $cv = vendor_resolve(one("SELECT vendor_id FROM mrs_customer WHERE id=?", [$r['customer_id']]) ?: []);
+    $d['vendor'] = ['sel' => $rv === null || $rv === '' ? null : (int)$rv, 'name' => company_for($vv)['name'], 'other' => (bool)$vv, 'customer_default' => $cv ? $cv['name'] : '', 'own' => conf('company_name') ?: 'DATANEX'];
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
     return $d;
@@ -1307,6 +1310,53 @@ function inc_customer_save($cid, $type, $sel) {
     $all = jd((string)val("SELECT include_sel FROM mrs_customer WHERE id=?", [$cid]), []); if ($sel === null) unset($all[$type]); else $all[$type] = $sel;
     upd('mrs_customer', ['include_sel' => $all ? je((object)$all) : null, 'updated_at' => now()], $cid);
 }
+/* ----- 제출 회사 (다른 회사 이름으로 내는 보고서) ----- */
+function vendor_input($in) {
+    $d = ['name' => s($in['name'] ?? '', 100), 'address' => s($in['address'] ?? '', 300), 'tel' => s($in['tel'] ?? '', 50), 'email' => s($in['email'] ?? '', 200)];
+    if ($d['name'] === '') fail('회사명을 넣어 주세요.');
+    if ($d['email'] !== '' && !filter_var($d['email'], FILTER_VALIDATE_EMAIL)) fail('메일 주소 형식을 확인해 주세요.');
+    return $d;
+}
+function vendor_get($id) { $v = one("SELECT * FROM mrs_vendor WHERE id=?", [$id]); if (!$v) fail('제출 회사를 찾을 수 없습니다.', 404); return $v; }
+function vendor_list() {
+    return ['own' => conf('company_name') ?: 'DATANEX', 'vendors' => array_map(function ($v) { return vendor_out($v) + ['customers' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE vendor_id=?", [$v['id']]), 'reports' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE vendor_id=?", [$v['id']])]; }, all("SELECT * FROM mrs_vendor ORDER BY is_active DESC, name, id"))];
+}
+route('GET', 'vendors', function () { need_login(); out(vendor_list()); });
+route('POST', 'vendors', function () use ($in) {
+    $me = need('settings.manage'); $d = vendor_input($in); if (one("SELECT id FROM mrs_vendor WHERE name=?", [$d['name']])) fail('같은 이름의 제출 회사가 이미 있습니다.');
+    $id = ins('mrs_vendor', $d + ['is_active' => 1, 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]); audit('vendor.create', $d['name']); out(vendor_list() + ['id' => $id]);
+});
+route('PUT', 'vendors/(\d+)', function ($id) use ($in) {
+    need('settings.manage'); vendor_get($id); $d = vendor_input($in); if (one("SELECT id FROM mrs_vendor WHERE name=? AND id<>?", [$d['name'], $id])) fail('같은 이름의 제출 회사가 이미 있습니다.');
+    if (array_key_exists('active', $in)) $d['is_active'] = b($in['active']) ? 1 : 0;
+    upd('mrs_vendor', $d + ['updated_at' => now()], $id); audit('vendor.update', $d['name']); out(vendor_list());
+});
+route('DELETE', 'vendors/(\d+)', function ($id) {
+    need('settings.manage'); $v = vendor_get($id);
+    $nc = (int)val("SELECT COUNT(*) FROM mrs_customer WHERE vendor_id=?", [$id]); $nr = (int)val("SELECT COUNT(*) FROM mrs_report WHERE vendor_id=?", [$id]);
+    if ($nc || $nr) fail("이 회사를 쓰는 고객 {$nc}곳, 보고서 {$nr}건이 있어 지울 수 없습니다. [사용 중지]로 바꾸면 새로 고를 수 없게 됩니다.");
+    if ($p = vendor_logo_path($v)) @unlink($p);
+    q("DELETE FROM mrs_vendor WHERE id=?", [$id]); audit('vendor.delete', $v['name']); out(vendor_list());
+});
+route('POST', 'vendors/(\d+)/logo', function ($id) {
+    need('settings.manage'); $v = vendor_get($id); $f = store_image(upload_list('file')[0] ?? null, 'vendors', 'v' . (int)$id, 1200, 400);
+    if ($p = vendor_logo_path($v)) @unlink($p);
+    upd('mrs_vendor', ['logo' => $f, 'updated_at' => now()], $id); audit('vendor.logo', $v['name']); out(vendor_list());
+});
+route('DELETE', 'vendors/(\d+)/logo', function ($id) {
+    need('settings.manage'); $v = vendor_get($id); if ($p = vendor_logo_path($v)) @unlink($p);
+    upd('mrs_vendor', ['logo' => null, 'updated_at' => now()], $id); audit('vendor.logo_delete', $v['name']); out(vendor_list());
+});
+route('GET', 'vendors/(\d+)/logo', function ($id) { need_login(); $p = vendor_logo_path(vendor_get($id)); if (!$p) fail('로고가 없습니다.', 404); send_file($p, basename($p), substr($p, -3) === 'jpg' ? 'image/jpeg' : 'image/png', true); });
+/* 이 보고서의 제출 회사: vendor_id = null(고객 기본을 따름) · 0(자사) · 회사 id. 문서가 바뀌므로 최종 확정본이면 검토 단계로 되돌립니다 */
+route('PUT', 'reports/(\d+)/vendor', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    $raw = $in['vendor_id'] ?? null; $vid = $raw === null || $raw === '' ? null : max(0, (int)$raw);
+    if ($vid) { $v = vendor_get($vid); if (!(int)$v['is_active'] && (int)($r['vendor_id'] ?? 0) !== $vid) fail('사용 중지된 제출 회사입니다.'); }
+    upd('mrs_report', ['vendor_id' => $vid, 'updated_at' => now()], $id);
+    if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '제출 회사 변경'); }
+    audit('report.vendor', $r['report_no'], $vid === null ? '고객 기본을 따름' : ($vid === 0 ? '자사' : $v['name'])); out(report_detail($id));
+});
 route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); sign_lock_check($r);
     if (b($in['reset'] ?? false)) $sel = null; // 고객 기본 구성(없으면 MRS 기본)으로 되돌림
@@ -1641,22 +1691,22 @@ route('POST', 'reports/(\d+)/send', function ($id) use ($in) {
     $all = all("SELECT * FROM mrs_report_file WHERE report_id=?", [$id]);
     if ($fids) { $files = array_values(array_filter($all, function ($f) use ($fids) { return in_array((int)$f['id'], $fids, true); })); if ($all && !$files) fail('첨부할 파일을 다시 골라 주세요.'); }
     else { $files = array_values(array_filter($all, function ($f) { return $f['file_format'] === 'pdf'; })) ?: $all; }
-    $company = conf('company_name');
+    $vd = report_vendor($r); $co = company_for($vd); $company = $co['name']; // 다른 회사 이름으로 낸 보고서는 메일 인사말·서명도 그 회사 이름으로
     $rev = (int)($r['revision'] ?? 0); $tag = $rev ? "[정정본 R{$rev}] " : '';
     $subject = s($in['subject'] ?? '', 300) ?: "[$company] {$tag}{$r['title']} ({$r['inspection_date']})";
     if ($rev && mb_strpos($subject, '정정') === false) $subject = $tag . $subject; // 제목을 직접 써도 정정본 표시는 꼭 붙입니다
     $msg = trim((string)($in['message'] ?? '')) ?: "안녕하세요, {$company}입니다.\n\n{$r['title']}를 첨부와 같이 송부드립니다.\n검토 부탁드립니다.\n\n감사합니다.";
     if ($rev) $msg = "※ 이 보고서는 앞서 보내 드린 보고서의 정정본(R{$rev})입니다. 이전 보고서 대신 이 보고서를 사용해 주세요.\n정정 사유: " . ($r['revision_note'] ?: '-') . "\n\n" . $msg;
-    $eng = engineer_of($r);
+    $eng0 = engineer_of($r); $eng = eng_for_vendor($eng0, $vd);
     $sig = implode(' | ', array_filter([trim($eng['name'] . ' ' . $eng['title']), $eng['phone'], $eng['email']]));
     $h = function ($s) { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); };
     $html = "<div style=\"font-family:'Malgun Gothic',sans-serif;font-size:14px;color:#1f2937\"><div style='background:#0B2E4F;color:#fff;padding:16px 20px;font-size:18px;font-weight:700'>" . $h($r['title'])
         . "</div><div style='height:4px;background:#1969A5'></div><div style='padding:20px;line-height:1.7'>" . nl2br($h($msg)) . "</div>"
-        . "<div style='padding:12px 20px;color:#6b7785;font-size:12px;border-top:1px solid #d5dee8'>" . ($sig ? $h($sig) . '<br>' : '') . $h($company . ' · ' . conf('company_address'))
+        . "<div style='padding:12px 20px;color:#6b7785;font-size:12px;border-top:1px solid #d5dee8'>" . ($sig ? $h($sig) . '<br>' : '') . $h(implode(' · ', array_filter([$company, $co['address']])))
         . '<br>첨부: ' . $h(implode(', ', array_column($files, 'filename'))) . '</div></div>';
     $text = $msg . ($sig ? "\n\n-- \n$sig\n$company" : '');
     $status = 'sent'; $err = '';
-    mail_reply_to($eng['email'] ?: ($me['email'] ?? '')); // 고객이 회신하면 담당 엔지니어에게
+    mail_reply_to($eng0['email'] ?: ($me['email'] ?? '')); // 고객이 회신하면 담당 엔지니어에게
     try { mail_send($to, $cc, $subject, $text, $html, array_map(function ($f) { return [$f['filename'], data_dir() . '/' . $f['stored_path']]; }, $files)); upd('mrs_report', ['status' => 'sent', 'sent_at' => now()], $id); }
     catch (Throwable $e) { $status = 'failed'; $err = $e->getMessage(); }
     ins('mrs_mail_log', ['report_id' => (int)$id, 'recipients' => je($to), 'cc' => je($cc), 'subject' => $subject, 'status' => $status, 'error' => $err, 'sent_by' => $me['id'], 'created_at' => now()]);
@@ -1741,8 +1791,9 @@ function sheet_eq_ctx($eqs) {
 }
 /* 현장 점검표 (인쇄용 PDF): 보고서 장비 기준 / 고객 장비 기준.
    포함 항목: inc=켠 항목(쉼표) 를 주면 그대로, 없으면 고객의 점검표 기본 구성. save=1 이면 고른 구성을 고객 기본으로 저장 */
-function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '', $ctxEqs = null, $hist = null) {
-    $eng = engineer_of(['engineer_id' => $engId]); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
+function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '', $ctxEqs = null, $hist = null, $rep = null) {
+    $vd = vendor_resolve($cust, $rep); brand_set($vd); $co = company_for($vd); // 제출 회사: 보고서에서 고른 회사 > 고객 기본 > 자사
+    $eng = eng_for_vendor(engineer_of(['engineer_id' => $engId]), $vd); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
     if (!$ops) foreach (all("SELECT name, position FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id LIMIT 1", [$cust['id']]) as $c) $ops = $c;
     if (!$eqs) fail('점검표에 넣을 장비가 없습니다.');
     $ce = $ctxEqs ?? sheet_eq_ctx($eqs);
@@ -1758,7 +1809,7 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
     $m = inc_map($items); if (empty($m['eng_sign'])) $eng['sign'] = null;
     $ord = inc_order($items);
     foreach ($ce as &$e) $e['cmd_checks'] = inc_sort_cmds(array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })), $ord); unset($e);
-    $d = ['company' => conf('company_name') ?: 'DATANEX', 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
+    $d = ['company' => $co['name'], 'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: ''], 'engineer' => $eng,
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
         'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
         'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'blank' => $blank, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
@@ -1777,7 +1828,7 @@ route('GET', 'reports/(\d+)/sheet', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][$r['report_type']] ?? '';
     $ctx = build_context($r); foreach ($ctx['equipments'] as &$e) { $e['log_at'] = ''; $e['cmd_checks'] = cmd_check_rows($e['parsed'], 'special'); } unset($e); // 점검표는 상세 명령어까지 고를 수 있음
-    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', $ctx['equipments'], history_for_report($r, $ctx));
+    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', $ctx['equipments'], history_for_report($r, $ctx), $r);
 });
 /* 보고서 기준 점검표의 고를 수 있는 항목 (출력 창) */
 route('GET', 'reports/(\d+)/sheet-include', function ($id) {

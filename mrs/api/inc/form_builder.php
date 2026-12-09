@@ -114,6 +114,7 @@ function fb_default_spec($title = '정기점검 보고서') {
 function fb_logo_path($name) { if (!preg_match('#^[\w\-]+\.(png|jpg)$#', (string)$name)) return null; $p = data_dir() . '/forms/logos/' . $name; return is_file($p) ? $p : null; }
 function fb_ctx($spec, $ctx) {
     if (isset($ctx['brand'])) return $ctx;
+    if (function_exists('brand_now') && brand_now()) { $ctx['brand'] = brand_now(); return $ctx; } // 보고서에서 고른 제출 회사가 양식에 적힌 회사보다 먼저
     $c = $spec['company'] ?? null; $ctx['brand'] = null;
     if ($c && ($c['mode'] ?? '') === 'other') {
         $e = $ctx['engineer'];

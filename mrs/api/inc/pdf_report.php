@@ -15,7 +15,7 @@ class PdfFlow {
             $title = $c['report']['type'] === 'workplan' ? $c['plan_title'] : $c['report']['type_label'];
             [$tt, $ts] = $p->fit($title, $this->W - 150, 19, true, 13); $p->text($m + 12, 22 + (19 - $ts) / 2, $tt, $ts, true, C_NAVY); // 긴 제목은 글자를 줄이고, 그래도 길면 … 로 자릅니다
             $p->text($m + 12, 50, implode('  ·  ', array_filter([$c['report']['en'] ?? ($c['report']['type'] === 'workplan' ? 'Work Plan' : 'Inspection Report'), $c['customer']['name'], $c['report']['date']], 'strlen')), 9, false, C_GREY_T);
-            if (!$p->imageFit(dirname(__DIR__, 2) . '/assets/img/logo_color.png', $m + $this->W - 110, 26, 110, 17, 'r')) $p->text($m, 30, $c['company']['name'] ?: 'DATANEX', 11, true, C_BLUE, 'r', $this->W); // 회사 로고 (없으면 회사명)
+            if (!$p->imageFit(logo_file(), $m + $this->W - 110, 26, 110, 17, 'r')) $p->text($m, 30, $c['company']['name'] ?: 'DATANEX', 11, true, C_BLUE, 'r', $this->W); // 회사 로고 (없으면 회사명)
             $p->text($m, 50, 'No. ' . $c['report']['no'], 8, false, C_GREY_T, 'r', $this->W);
             $this->y = 116;
         } else {
@@ -191,7 +191,7 @@ function pdf_cover($F, $cv, $acc = C_BLUE, $logo = null) {
     // 표지: 왼쪽 정렬 한 축(로고 → 문서 종류 → 제목 → 고객명 → 문서 정보 표 → 확인란 → 제출 회사). 인쇄를 생각해 면 색은 얇은 띠 하나만 씁니다
     $p = $F->pdf; $p->addPage(); $m = 56; $W = $p->W - 2 * $m;
     $p->rect(0, 0, $p->W, 7, $acc);
-    $std = dirname(__DIR__, 2) . '/assets/img/logo_color.png';
+    $std = logo_file();
     if (!$p->imageFit($logo ?: $std, $m, 52, 150, 24, 'l')) $p->text($m, 56, $cv['company'] ?? 'DATANEX', 15, true, C_BLACK);
     $en = (string)($cv['en'] ?? ($F->ctx['report']['en'] ?? ''));
     if ($en !== '') $p->text($m, 232, mb_strtoupper($en), 9.5, true, $acc);

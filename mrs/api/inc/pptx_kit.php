@@ -107,12 +107,12 @@ function theme_xml() {
     $fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     $ln = '<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="DATANEX"><a:themeElements>'
-        . '<a:clrScheme name="DATANEX"><a:dk1><a:srgbClr val="' . C_INK . '"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="' . C_NAVY . '"/></a:dk2><a:lt2><a:srgbClr val="' . C_LIGHT . '"/></a:lt2>'
+        . '<a:clrScheme name="MRS"><a:dk1><a:srgbClr val="' . C_INK . '"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="' . C_NAVY . '"/></a:dk2><a:lt2><a:srgbClr val="' . C_LIGHT . '"/></a:lt2>'
         . '<a:accent1><a:srgbClr val="' . C_BLUE . '"/></a:accent1><a:accent2><a:srgbClr val="' . C_NAVY . '"/></a:accent2><a:accent3><a:srgbClr val="' . C_GREEN . '"/></a:accent3>'
         . '<a:accent4><a:srgbClr val="' . C_AMBER . '"/></a:accent4><a:accent5><a:srgbClr val="' . C_RED . '"/></a:accent5><a:accent6><a:srgbClr val="' . C_GREY . '"/></a:accent6>'
         . '<a:hlink><a:srgbClr val="' . C_BLUE . '"/></a:hlink><a:folHlink><a:srgbClr val="' . C_NAVY . '"/></a:folHlink></a:clrScheme>'
-        . '<a:fontScheme name="DATANEX"><a:majorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:minorFont></a:fontScheme>'
-        . '<a:fmtScheme name="DATANEX"><a:fillStyleLst>' . $fill . $fill . $fill . '</a:fillStyleLst><a:lnStyleLst>' . $ln . $ln . $ln . '</a:lnStyleLst>'
+        . '<a:fontScheme name="MRS"><a:majorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:minorFont></a:fontScheme>'
+        . '<a:fmtScheme name="MRS"><a:fillStyleLst>' . $fill . $fill . $fill . '</a:fillStyleLst><a:lnStyleLst>' . $ln . $ln . $ln . '</a:lnStyleLst>'
         . '<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>'
         . '<a:bgFillStyleLst>' . $fill . $fill . $fill . '</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>';
 }
@@ -187,6 +187,7 @@ function k_image($s, $path, $x, $y, $h) {
 /* DATANEX 로고: 여백을 잘라 낸 파일(가로 8.2 : 세로 1)을 '가로 폭' 기준으로 놓습니다. $y 는 로고 세로 가운데.
    브랜드 가이드: 흰/옅은 바탕 = 컬러(검정 DATA + 파랑 NEX), 어두운 바탕 = 흰 DATA + 파랑 NEX */
 function k_logo($s, $x, $yMid, $w, $variant = 'color') {
+    if (function_exists('brand_now') && ($b = brand_now())) { k_brand($s, $x, $yMid, $w, (int)($w * 0.3), $b, $x > cm(8) ? 'r' : 'l', 11); return; } // 다른 회사 이름으로 내는 문서: 그 회사 로고(없으면 이름)
     $f = __DIR__ . '/../../assets/img/logo_' . $variant . '.png'; $sz = @getimagesize($f); if (!$sz) return;
     $h = (int)round($w * $sz[1] / $sz[0]); k_image($s, $f, $x, $yMid - intdiv($h, 2), $h);
 }
