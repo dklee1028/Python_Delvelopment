@@ -957,3 +957,37 @@ table.hx td { vertical-align: top; }
 .rep-locked [data-ign], .rep-locked [data-ignx] { display: none !important; }
 .rep-locked .seg button:disabled { opacity: 1; cursor: default; }
 .rep-locked .seg button:disabled:not(.on) { opacity: .45; }
+
+/* AI 진단 조언: 보고 형태 */
+.ai-box.air { white-space: normal; font-size: 13.5px; line-height: 1.55; padding: 12px; }
+.pair .ai-box, .pair #diag { height: 460px; min-height: 460px; }
+.ai-box.air-full { max-height: 72vh; height: auto; min-height: 0; }
+.air-verdict { border-left: 5px solid var(--muted); background: var(--bg, #f4f6fa); border-radius: 4px; padding: 10px 12px; margin-bottom: 12px; }
+.air-verdict.critical { border-left-color: #c0392b; background: rgba(192,57,43,.08); }
+.air-verdict.warning { border-left-color: #c98a00; background: rgba(201,138,0,.10); }
+.air-verdict.normal { border-left-color: #1e8e5a; background: rgba(30,142,90,.08); }
+.air-vl { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--muted); }
+.air-vt { font-size: 16px; font-weight: 700; margin-top: 2px; }
+.air-vd { margin-top: 4px; }
+.air-sec { margin-top: 14px; }
+.air-h { font-weight: 700; font-size: 14px; padding-bottom: 5px; margin-bottom: 8px; border-bottom: 2px solid var(--line); }
+.air-cnt { display: inline-block; min-width: 20px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 10px; padding: 1px 6px; background: var(--line); }
+.air-sub { font-weight: 700; margin: 10px 0 4px; }
+.air-p { margin: 4px 0; }
+.air-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 4px; margin-bottom: 6px; background: var(--card, #fff); }
+.air-item.critical { border-left-color: #c0392b; } .air-item.warning { border-left-color: #c98a00; } .air-item.info { border-left-color: #1969a5; }
+.air-no { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--side, #2b3648); color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.air-t { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.air-eq { font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 3px; background: rgba(25,105,165,.10); color: var(--blue); white-space: nowrap; }
+.air-d { margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
+.air-list { margin: 4px 0 0; padding-left: 0; list-style: none; }
+.air-list li { position: relative; padding: 5px 0 5px 22px; border-bottom: 1px dashed var(--line); }
+.air-list li:last-child { border-bottom: 0; }
+.air-list li::before { content: "✓"; position: absolute; left: 3px; color: #1e8e5a; font-weight: 700; }
+.air-when { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 3px; background: var(--line); white-space: nowrap; }
+.air-guide { border: 1px solid var(--line); border-radius: 4px; margin-bottom: 6px; padding: 0 10px; }
+.air-guide summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.air-guide ol { margin: 0 0 8px; padding-left: 22px; } .air-guide ol li { margin: 3px 0; overflow-wrap: anywhere; }
+.air-refs { font-size: 12px; color: var(--muted); padding: 6px 0 8px; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
+.air-part { font-weight: 600; }
+@media (max-width: 720px) { .pair .ai-box, .pair #diag { height: 340px; min-height: 340px; } }

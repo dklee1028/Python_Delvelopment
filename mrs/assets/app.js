@@ -790,10 +790,10 @@ async function pageReport(v, id) {
     const editable = can("report.edit") && !locked; // 최종 확정·발송·서명한 보고서는 읽기 전용 (정정본으로만)
     v.classList.toggle("rep-locked", locked);
     const docsBlock = `<div class="grid g2" style="margin-top:16px">
-      <div class="card"><h3>${locked ? "🔒 완료된 문서" : "생성된 문서"}</h3>${["completed", "sent"].includes(R.status) && R.can_log_reset ? (R.log_reset
+      <div class="card"><h3>${locked ? "🔒 완료된 문서" : "생성된 문서"} ${locked ? '<span class="chip normal" title="최종 확정한 문서입니다. 바꿀 수 없습니다">최종본</span>' : R.files.some((f) => !["sheet", "scan", "signed"].includes(f.kind)) ? '<span class="chip warning" title="아직 최종 확정 전의 검토용 문서입니다. 아래 ⑤에서 최종 확정하면 최종본으로 바뀌고 잠깁니다">검토본 · 확정 전</span>' : ""}</h3>${["completed", "sent"].includes(R.status) && R.can_log_reset ? (R.log_reset
         ? `<div class="reset-line done">${I.info}<span class="grow">이 고객의 로그 ${R.log_reset}건을 '지난 점검'으로 보관했습니다. 다음 보고서는 새로 넣은 로그로 시작합니다.</span><button class="btn sm ghost" id="r-reset-undo">되돌리기</button></div>`
         : `<div class="reset-line">${I.info}<span class="grow">이 점검이 끝났으면 <b>로그 초기화</b>를 누르세요. 이 고객 모든 장비의 로그를 지우지 않고 '지난 점검'으로 보관하고, 다음 보고서는 빈 칸에서 시작합니다.</span><button class="btn sm" id="r-reset">🔄 로그 초기화</button></div>`) : ""}${R.files.length ? `<div class="doc-list">${Object.values(R.files.reduce((g, f) => { const k = f.kind + "|" + f.filename.replace(/\.[^.]+$/, ""); (g[k] = g[k] || { name: f.filename.replace(/\.[^.]+$/, ""), kind: f.kind, at: f.created_at, files: [] }).files.push(f); return g; }, {})).map((d) => `<div class="doc-line${["sheet", "scan"].includes(d.kind) ? " scan" : ""}"><div class="grow doc-name" title="${esc(d.name)}"><b>${d.kind === "form" ? "고객 전용 양식" + (R.form?.name ? " · " + esc(R.form.name) : "") : d.kind === "custom" ? "고객 전용 양식" : FILE_KIND[d.kind] || "표준 보고서"}</b><span class="small muted">${["sheet", "scan"].includes(d.kind) ? esc([d.files[0].by, dt(d.at), d.files[0].pages ? d.files[0].pages + "쪽" : "", fmtBytes(d.files[0].size), d.files[0].note].filter(Boolean).join(" · ")) : dt(d.at)}</span></div>
-        ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : f.format === "pdf" ? "PDF" : "IMG"}</span></a>${["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="${f.format === "pdf" ? "PDF" : "사진"} 새 탭에서 보기">보기</a>` : ""}${d.kind === "sheet" && f.ai_read && f.ai_read.applied_at ? `<span class="chip normal" title="AI 가 읽은 값을 ${esc(f.ai_read.applied_by)} 님이 확인해 육안 점검에 반영 · ${esc(f.ai_read.applied_at)}">✓ 판독 반영</span>` : ""}${d.kind === "sheet" && editable && ["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<button class="btn sm" data-scanread="${f.id}" title="이 스캔을 AI 로 읽어 육안 점검 결과를 제안받습니다. 확인한 뒤에만 점검 건에 반영됩니다">🔎 자동 판독</button>` : ""}${d.kind === "sheet" && editable ? `<label class="btn sm ghost" tabindex="0" title="다른 파일로 바꿉니다">교체<input type="file" data-sheetrep="${f.id}" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label><button class="btn sm ghost" data-sheetdet="${f.id}" title="보고서에서 떼어 고객의 스캔 파일에 남깁니다">떼기</button><button class="btn sm ghost" data-sheetdel="${f.id}" aria-label="${esc(f.filename)} 지우기">지우기</button>` : ""}${["signed", "scan"].includes(d.kind) && can("template.manage") ? `<button class="btn sm" data-asform="${f.id}" title="서명받은 이 문서를 이 고객의 양식으로 등록합니다. 등록한 뒤 칸·항목·순서를 고칠 수 있습니다">양식으로 등록</button>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
+        ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : f.format === "pdf" ? "PDF" : "IMG"}</span></a>${["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="${f.format === "pdf" ? "PDF" : "사진"} 새 탭에서 보기">보기</a>` : ""}${d.kind === "sheet" && f.ai_read && f.ai_read.applied_at ? `<span class="chip normal" title="AI 가 읽은 값을 ${esc(f.ai_read.applied_by)} 님이 확인해 육안 점검에 반영 · ${esc(f.ai_read.applied_at)}">✓ 판독 반영</span>` : ""}${d.kind === "sheet" && editable && ["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<button class="btn sm" data-scanread="${f.id}" title="이 스캔을 AI 로 읽어 육안 점검 결과를 제안받습니다. 확인한 뒤에만 점검 건에 반영됩니다">🔎 자동 판독</button>` : ""}${d.kind === "sheet" && editable ? `<label class="btn sm ghost" tabindex="0" title="다른 파일로 바꿉니다">교체<input type="file" data-sheetrep="${f.id}" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label><button class="btn sm ghost" data-sheetdet="${f.id}" title="보고서에서 떼어 고객의 스캔 파일에 남깁니다">떼기</button><button class="btn sm ghost" data-sheetdel="${f.id}" aria-label="${esc(f.filename)} 지우기">지우기</button>` : ""}${["signed", "scan"].includes(d.kind) && can("template.manage") ? `<button class="btn sm" data-asform="${f.id}" title="서명받은 이 문서를 이 고객의 양식으로 등록합니다. 등록한 뒤 칸·항목·순서를 고칠 수 있습니다">양식으로 등록</button>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다. 아래 ③에서 [④ 보고서 생성]을 누르면 여기에 검토본이 나오고, ⑤에서 최종 확정하면 같은 자리에서 최종본으로 바뀝니다.</div>'}
         ${(R.revisions || []).length ? `<details class="revs"><summary>이전 판 ${R.revisions.length}개 (정정 전 파일)</summary>${R.revisions.map((x) => `<div class="rev"><div class="small"><b>R${x.revision === 0 ? "0 (처음 판)" : x.revision}</b> · ${dt(x.at)} · ${esc(x.by)}<div class="muted">정정 사유: ${esc(x.reason)}</div></div>
           ${x.files.map((f) => `<a class="small" href="${apiUrl(`reports/${R.id}/revisions/${x.id}/${f.idx}`)}">${esc(f.filename)}</a>`).join("<br>")}</div>`).join("")}</details>` : ""}
         <div class="sheet-line"><span class="grow small"><b>현장 점검표</b> <span class="muted">${locked ? "최종 확정한 보고서라 스캔을 더 붙이거나 바꿀 수 없습니다. 점검표는 열람용으로만 출력되고 기록이 남지 않습니다" : "인쇄해서 현장에서 체크·서명 → 스캔(사진)을 올리면 이 보고서에 붙습니다"}</span></span>
@@ -819,7 +819,7 @@ async function pageReport(v, id) {
       ${!locked && (FO || (noLog && canRelog)) ? `<div class="hint-box field-box" style="margin-top:10px">${I.info}<span class="grow">${FO ? `<b>🖨️ 현장용 출력</b> ${FO.n}회 · 마지막 ${esc(FO.at)} · ${FO.mode === "blank" ? "빈 양식" : "로그 값 포함"}. ` : ""}${noLog ? `장비 ${noLog}대는 아직 로그가 없습니다. ` : ""}현장에서 돌아오면 아래 <b>[생성된 문서]</b> 칸에서 스캔을 올리고, 로그를 넣은 뒤 <b>[새 로그로 다시 분석]</b>을 누르면 ② AI 진단부터 이어집니다. 이 점검 건은 최종 보고서를 확정해야 끝납니다.</span>${canRelog ? '<button class="btn sm" id="relog-up">＋ 로그 넣기</button><button class="btn sm primary" id="relog-btn">🔄 새 로그로 다시 분석</button>' : ""}</div>` : ""}
       <div class="flow" style="margin-top:18px">${FO ? '<div class="n done"><i>✓</i>현장용 출력</div>' : ""}${flow.map((f, i) => `<div class="n ${i < stage ? "done" : i === stage ? (locked ? "todo" : "cur") : ""}"><i>${i < stage ? "✓" : i + 1}</i>${f}${locked && i === stage ? ' <span class="small muted">(남은 절차)</span>' : ""}</div>`).join("")}</div></div>
 
-    ${locked ? docsBlock : ""}
+    ${docsBlock}
     <h3 style="margin:20px 0 10px">① 로그 분석 결과</h3>
     <div class="grid ${R.equipments.length === 1 ? "" : R.equipments.length === 2 ? "g2" : R.equipments.length === 3 ? "g3" : "g4"}">${R.equipments.map((e) => eqCard(e, R.equipments.length === 1)).join("")}</div>
     ${R.report_type !== "workplan" ? svcCard(R, editable) : ""}
@@ -827,14 +827,14 @@ async function pageReport(v, id) {
 
     <div class="grid g2 pair" style="margin-top:16px">
       <div class="card"><h3>② Claude AI 진단 조언 <span class="chip critical">필수</span></h3>
-        ${R.ai_advice ? `<div class="ai-badge"><span class="sparkle">✦</span> ${esc(R.ai_model)} · ${esc(R.ai_generated_at)}</div><div class="ai-box">${esc(R.ai_advice)}</div>`
+        ${R.ai_advice ? `<div class="row" style="gap:6px"><div class="ai-badge grow"><span class="sparkle">✦</span> ${esc(R.ai_model)} · ${esc(R.ai_generated_at)}</div>${aiReport(R.ai_advice, R) ? `<button class="btn sm ghost" id="ai-raw" aria-pressed="false" title="AI 가 쓴 글을 그대로 봅니다">원문 보기</button>` : ""}<button class="btn sm" id="ai-big" title="넓은 창에서 봅니다">⤢ 크게 보기</button></div><div class="ai-box${aiReport(R.ai_advice, R) ? " air" : ""}" id="ai-view">${aiReport(R.ai_advice, R) || esc(R.ai_advice)}</div>`
           : `<div class="empty"><div class="big">✨</div>로그 분석 결과를 바탕으로 전문 컨설턴트 관점의 장애·진단 조언을 받습니다.</div>`}
         ${editable ? `<label class="f">추가로 AI에게 알려줄 현장 메모 (선택)</label><textarea id="ai-notes" style="min-height:60px" placeholder="예) 고객이 최근 성능 저하를 호소, 증설 예산 검토 중"></textarea>
         <div class="foot"><button class="btn primary" id="ai-btn">✨ ${R.ai_advice ? "AI 조언 다시 받기" : "AI 진단 조언 받기"}</button>
         ${C.ai_enabled ? "" : '<span class="small muted">※ API 키 미설정 – 규칙 기반 초안</span>'}</div>` : ""}
       </div>
       <div class="card"><h3>③ 엔지니어 검토 · 진단 의견 확정 <span class="chip critical">필수</span></h3>
-        ${R.ai_advice ? '<div class="ai-badge side-badge">✎ 엔지니어가 검토·수정한 최종 진단 의견</div>' : ""}
+        ${R.ai_advice ? '<div class="row" style="gap:6px"><div class="ai-badge side-badge grow">✎ 엔지니어가 검토·수정한 최종 진단 의견</div><button class="btn sm" id="diag-big" title="지금 적힌 진단 의견을 보고 형태로 봅니다. 글은 바뀌지 않습니다">👁 보고 형태로 보기</button></div>' : ""}
         <textarea id="diag" ${editable ? "" : "readonly"} placeholder="AI 조언을 받으면 여기에 초안이 채워집니다. 검토 후 수정하세요.">${esc(R.diagnosis)}</textarea>
         ${editable ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="diag-ok" ${R.diagnosis_reviewed ? "checked" : ""}> <b>AI 조언을 검토했으며, 위 내용으로 진단 의견을 확정합니다.</b></label>
         <div class="foot"><button class="btn" id="diag-save">저장</button><button class="btn primary right" id="gen-btn" ${R.ai_advice ? "" : "disabled"}>📄 ④ 보고서 생성 (PPT + 엑셀)</button></div>` : ""}
@@ -861,7 +861,7 @@ async function pageReport(v, id) {
       ${editable ? `<div class="row" style="margin-top:12px"><button class="btn primary right" id="fin-btn">${I.ok} 최종 확정 · 최종본 생성</button></div>` : ""}`}
     </div>
 
-    ${locked ? "" : docsBlock}`;
+    `;
     bind();
   };
   const reload = async (msg, ign) => {
@@ -911,6 +911,9 @@ async function pageReport(v, id) {
     $$("[data-acu]", v).forEach((b) => b.onclick = () => { const t = R.ai_chat[+b.dataset.acu]; $("#diag").value = t.diagnosis; if ($("#diag-ok")) $("#diag-ok").checked = false; $("#diag").scrollIntoView({ block: "center" }); toast("수정안을 ③에 넣었습니다. 검토하고 [저장]·확인란 체크로 확정하세요.", "ok"); });
     const saveDiag = () => api(`reports/${id}/diagnosis`, { method: "PUT", body: { diagnosis: $("#diag").value, reviewed: $("#diag-ok").checked } });
     $("#diag-save") && ($("#diag-save").onclick = (e) => busy(e.target, async () => { await saveDiag(); await reload("저장되었습니다."); }));
+    $("#ai-raw") && ($("#ai-raw").onclick = (e) => { const b = e.currentTarget, raw = b.getAttribute("aria-pressed") !== "true", bx = $("#ai-view"); b.setAttribute("aria-pressed", raw); b.textContent = raw ? "보고 형태로 보기" : "원문 보기"; bx.classList.toggle("air", !raw); bx.innerHTML = raw ? esc(R.ai_advice) : aiReport(R.ai_advice, R); });
+    $("#ai-big") && ($("#ai-big").onclick = () => aiReportDialog("Claude AI 진단 조언", `${R.ai_model || ""} · ${R.ai_generated_at || ""}`, R.ai_advice, R));
+    $("#diag-big") && ($("#diag-big").onclick = () => aiReportDialog("엔지니어 진단 의견", "지금 입력 칸에 적힌 내용 (저장 전 내용 포함)", $("#diag").value, R));
     $("#gen-btn") && ($("#gen-btn").onclick = (e) => busy(e.target, async () => {
       if (!$("#diag-ok").checked) throw new Error("진단 의견 검토 확인란을 체크하세요.");
       await saveDiag(); const g = await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안점검과 최종 Comment로 마무리하세요."); toastWarnings(g);
@@ -1007,6 +1010,65 @@ function guideHtml(g) {
   return `<details class="kb-guide"><summary class="small">🛠 조치 방법 <span class="chip ${g.level === "simple" ? "normal" : "gray"}">${g.level === "simple" ? "직접 조치" : "공식 문서 참고"}</span></summary>
     ${g.steps.length ? `<ol class="small">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
     ${g.refs.length ? `<div class="small kb-refs">${g.refs.map((r) => `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">📘 ${esc(r.title)}</a>`).join("")}</div>` : ""}</details>`;
+}
+/* ---------- AI 진단 조언을 보고 형태로 ----------
+   AI·규칙 기반 조언은 [종합 판정] [주요 진단] [권고 사항] [조치 방법] 처럼 대괄호 제목으로 나뉜 글입니다.
+   글 자체는 바꾸지 않고 화면에서만 구역·번호·장비·심각도로 나눠 보여 줍니다. 심각도는 이 점검 건의 로그 분석 결과에 같은 제목의 진단이 있을 때만 붙입니다 (없으면 붙이지 않음).
+   대괄호 제목이 하나도 없는 글이면 null 을 돌려주고, 그때는 원문 그대로 보여 줍니다 */
+function aiReport(text, R) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n"), secs = []; let cur = null;
+  for (const ln of lines) {
+    const m = ln.match(/^\s*\[([^\[\]]{2,60})\]\s*(.*)$/);
+    if (m) { cur = { head: m[1].trim(), tail: m[2].trim(), lines: [] }; secs.push(cur); }
+    else if (cur) cur.lines.push(ln);
+    else if (ln.trim()) { cur = { head: "", tail: "", lines: [ln] }; secs.push(cur); }
+  }
+  if (!secs.some((x) => x.head)) return null;
+  const inl = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  const RANK = { critical: 3, warning: 2, info: 1, normal: 0 }, fnd = [];
+  ((R && R.equipments) || []).forEach((e) => ((e.analysis && e.analysis.findings) || []).forEach((f) => f.title && fnd.push(f)));
+  const sevOf = (t) => { let best = ""; fnd.forEach((f) => { if (t.includes(f.title) && (RANK[f.severity] || 0) > (RANK[best] || -1)) best = f.severity; }); return best; };
+  const SEVL = { critical: "위험", warning: "요주의", info: "참고" };
+  const bullet = /^\s*(?:[-•·*▪‣]|\d+[.)])\s+/;
+  const items = (ls) => { const out = []; ls.forEach((ln) => { if (!ln.trim()) return; if (bullet.test(ln)) out.push({ b: true, t: ln.replace(bullet, "").trim() }); else if (out.length && out[out.length - 1].b && /^\s{2,}/.test(ln)) out[out.length - 1].t += " " + ln.trim(); else out.push({ b: false, t: ln.trim() }); }); return out; };
+  const WHEN = /^(즉시(?:\s*조치)?|단기(?:\s*\([^)]*\))?|중장기(?:\s*\([^)]*\))?|중기|장기)\s*[:：]\s*/;
+  const listSec = (ls) => { const it = items(ls); let h = "", open = false;
+    it.forEach((x) => {
+      if (!x.b) { if (open) { h += "</ul>"; open = false; } const w = x.t.match(WHEN); h += w && x.t.replace(WHEN, "") ? `<div class="air-p"><span class="air-when">${esc(w[1])}</span> ${inl(x.t.replace(WHEN, ""))}</div>` : /[:：]$/.test(x.t) || x.t.length <= 24 ? `<div class="air-sub">${inl(x.t.replace(/[:：]$/, ""))}</div>` : `<div class="air-p">${inl(x.t)}</div>`; return; }
+      if (!open) { h += '<ul class="air-list">'; open = true; }
+      const w = x.t.match(WHEN); h += `<li>${w ? `<span class="air-when">${esc(w[1])}</span> ` : ""}${inl(w ? x.t.replace(WHEN, "") : x.t)}</li>`;
+    });
+    return h + (open ? "</ul>" : ""); };
+  const diagSec = (ls) => { const it = items(ls); let n = 0;
+    return it.map((x) => {
+      if (!x.b) return `<div class="air-sub">${inl(x.t.replace(/[:：]$/, ""))}</div>`;
+      n++; const m = x.t.match(/^((?:System\s*\d+(?:\s*\([^)]*\))?)(?:\s*[,·\/]\s*System\s*\d+(?:\s*\([^)]*\))?)*)\s*[:：]\s*(.*)$/), body = m ? m[2] : x.t;
+      const cut = body.search(/\s[-–—]\s/), title = cut > 0 ? body.slice(0, cut) : body, detail = cut > 0 ? body.slice(cut).replace(/^\s[-–—]\s/, "") : "", sv = sevOf(x.t);
+      return `<div class="air-item ${sv}"><span class="air-no">${n}</span><div class="grow"><div class="air-t">${m ? `<span class="air-eq">${esc(m[1])}</span>` : ""}${sv && SEVL[sv] ? `<span class="chip ${sv}">${SEVL[sv]}</span>` : ""}<b>${inl(title)}</b></div>${detail ? `<div class="air-d">${inl(detail)}</div>` : ""}</div></div>`;
+    }).join(""); };
+  const guideSec = (ls) => { const blocks = []; let b = null;
+    ls.forEach((ln) => { if (!ln.trim()) return; const m = ln.match(/^\s*■\s*(.+)$/); if (m) { b = { t: m[1].trim(), steps: [], refs: [], etc: [] }; blocks.push(b); return; } if (!b) { b = { t: "", steps: [], refs: [], etc: [] }; blocks.push(b); }
+      const t = ln.trim(), st = t.match(/^\d+[.)]\s+(.*)$/), rf = t.match(/^참고\s*[:：]\s*(.*)$/); if (st) b.steps.push(st[1]); else if (rf) b.refs.push(rf[1]); else b.etc.push(t); });
+    return blocks.map((x, i) => `<details class="air-guide"${blocks.length <= 2 || i === 0 ? " open" : ""}><summary>${x.t ? inl(x.t) : "조치"}<span class="small muted"> · ${x.steps.length ? `${x.steps.length}단계` : "참고"}</span></summary>${x.steps.length ? `<ol>${x.steps.map((t) => `<li>${inl(t)}</li>`).join("")}</ol>` : ""}${x.etc.map((t) => `<div class="air-p${/^교체 부품/.test(t) ? " air-part" : ""}">${inl(t)}</div>`).join("")}${x.refs.length ? `<div class="air-refs">${x.refs.map((t) => `<div>📎 ${inl(t)}</div>`).join("")}</div>` : ""}</details>`).join(""); };
+  const ICON = [[/주요 진단/, "🔍"], [/권고/, "✅"], [/조치 방법/, "🛠️"], [/리스크|위험/, "⚠️"], [/사전 확인/, "📋"], [/롤백/, "↩️"]];
+  let html = "";
+  secs.forEach((x) => {
+    if (!x.head) { html += `<div class="air-p">${x.lines.filter((l) => l.trim()).map(inl).join("<br>")}</div>`; return; }
+    if (/^종합 판정/.test(x.head)) {
+      const body = [x.head.replace(/^종합 판정\s*[:：]?\s*/, ""), x.tail, ...x.lines.map((l) => l.trim())].filter(Boolean), all = body.join(" ");
+      const sv = /위험|critical/i.test(all) ? "critical" : /요주의|주의|warning/i.test(all) ? "warning" : /정상|양호|normal/i.test(all) ? "normal" : "";
+      html += `<div class="air-verdict ${sv}"><div class="air-vl">종합 판정</div><div class="air-vt">${body.length ? inl(body[0]) : ""}</div>${body.slice(1).map((t) => `<div class="air-vd">${inl(t)}</div>`).join("")}</div>`; return;
+    }
+    const ic = (ICON.find(([re]) => re.test(x.head)) || [0, "▪"])[1], par = x.head.match(/^(.*?)\s*(\(.*\))?$/), extra = [par && par[2], x.tail].filter(Boolean).join(" ");
+    const n = x.lines.filter((l) => bullet.test(l) || /^\s*■/.test(l)).length;
+    html += `<div class="air-sec"><div class="air-h"><span aria-hidden="true">${ic}</span> ${esc(par ? par[1] : x.head)}${n ? ` <span class="air-cnt">${n}</span>` : ""}${extra ? ` <span class="small muted">${inl(extra)}</span>` : ""}</div>${/주요 진단/.test(x.head) ? diagSec(x.lines) : /조치 방법/.test(x.head) ? guideSec(x.lines) : listSec(x.lines)}</div>`;
+  });
+  return html;
+}
+function aiReportDialog(title, sub, text, R) {
+  const h = aiReport(text, R);
+  modal(`<h3>${esc(title)}</h3><div class="small muted" style="margin-bottom:10px">${esc(sub)} · 화면에서만 보고 형태로 나눠 보여 줍니다. 글 내용은 그대로입니다.</div>
+    <div class="ai-box${h ? " air" : ""} air-full">${h || esc(text || "")}</div><div class="actions"><button class="btn primary" data-close>닫기</button></div>`, "wide");
 }
 function eqCard(e, wide) {
   const a = e.analysis || { score: 0, status: "normal", findings: [], capacity: {} };
