@@ -537,7 +537,7 @@ function customer_out($cid, $detail = false) {
         'can_archive_logs' => can_archive_logs(me(), $cid), 'vendor_id' => (int)($c['vendor_id'] ?? 0) ?: null, 'vendor_name' => ($vv = vendor_resolve($c)) ? $vv['name'] : '',
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
-        'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
+        'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'scan_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$cid]) + (int)val("SELECT COUNT(*) FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
     if ($detail) {
         $d['contacts'] = array_map('contact_out', all("SELECT * FROM mrs_customer_contact WHERE customer_id=? ORDER BY id", [$cid]));
         log_stat_fill('customer_id=?', [$cid]);
@@ -635,6 +635,7 @@ route('DELETE', 'customers/(\d+)', function ($id) {
     q("DELETE FROM mrs_perf_archive WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_form WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_log_file WHERE customer_id=?", [$id]); q("DELETE FROM mrs_equipment WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_contact WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_customer_assign WHERE customer_id=?", [$id]);
+    rrmdir(data_dir() . '/scans/c' . (int)$id); q("DELETE FROM mrs_customer_scan WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_customer WHERE id=?", [$id]); audit('customer.delete', $c['name']); out(['ok' => true]);
 });
 function contact_data($in) {
@@ -1231,7 +1232,7 @@ route('GET', 'catalog', function () {
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 /* 목록용 열: 큰 열(analysis·plan 등)은 빼고, 고객명과 장비 수는 같은 쿼리에서 함께 가져옵니다 */
 const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at,
-    r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, r.sign_required, r.sign_status, r.signed_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count";
+    r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, r.sign_required, r.sign_status, r.signed_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count, (SELECT COUNT(*) FROM mrs_report_file sf WHERE sf.report_id=r.id AND sf.kind IN ('sheet','scan')) scan_count";
 function report_list($where, $p = [], $tail = '') { return array_map('report_brief', all("SELECT " . REPORT_LIST_COLS . " FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE $where $tail", $p)); }
 function report_brief($r) {
     $cn = array_key_exists('customer_name', $r) ? $r['customer_name'] : val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
@@ -1242,7 +1243,8 @@ function report_brief($r) {
         'inspection_date' => (string)$r['inspection_date'], 'inspection_src' => (string)($r['inspection_src'] ?? ''), 'created_date' => substr((string)($r['created_at'] ?? ''), 0, 10), 'equipment_count' => (int)(array_key_exists('eq_count', $r) ? $r['eq_count'] : val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']])),
         'engineer_id' => $r['engineer_id'] ? (int)$r['engineer_id'] : null, 'engineer_name' => user_name($r['engineer_id']), 'created_by_name' => user_name($r['created_by']),
         'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null,
-        'sign_required' => (bool)(int)($r['sign_required'] ?? 0), 'sign_status' => (string)($r['sign_status'] ?? ''), 'sign_label' => SIGN_STATUS_KO[$r['sign_status'] ?? ''] ?? ''];
+        'sign_required' => (bool)(int)($r['sign_required'] ?? 0), 'sign_status' => (string)($r['sign_status'] ?? ''), 'sign_label' => SIGN_STATUS_KO[$r['sign_status'] ?? ''] ?? '',
+        'scan_count' => (int)(array_key_exists('scan_count', $r) ? $r['scan_count'] : val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=? AND kind IN ('sheet','scan')", [$r['id']]))];
 }
 function report_revisions($rid) {
     return array_map(function ($v) { return ['id' => (int)$v['id'], 'revision' => (int)$v['revision'], 'reason' => $v['reason'], 'by' => user_name($v['created_by']), 'at' => substr($v['created_at'], 0, 16),
@@ -1266,7 +1268,7 @@ function report_detail($rid) {
         'ai_advice' => $r['ai_advice'] ?: '', 'ai_chat' => jd($r['ai_chat'] ?? '', []), 'ai_model' => $r['ai_model'] ?: '', 'ai_generated_at' => $r['ai_generated_at'] ? substr($r['ai_generated_at'], 0, 16) : null,
         'include_perf' => (bool)(int)($r['include_perf'] ?? 1), 'diagnosis' => $r['diagnosis'] ?: '', 'diagnosis_reviewed' => (bool)(int)$r['diagnosis_reviewed'], 'visual_inspection' => (object)jd($r['visual_inspection'], []),
         'final_comment' => $r['final_comment'] ?: '', 'engineer_id' => $r['engineer_id'] === null ? null : (int)$r['engineer_id'], 'engineer_name' => $eng ? ($eng['full_name'] ?: $eng['username']) : '',
-        'files' => array_map(function ($f) { return ['id' => (int)$f['id'], 'format' => $f['file_format'], 'kind' => $f['kind'], 'filename' => $f['filename'], 'size' => (int)$f['size_bytes'], 'created_at' => substr($f['created_at'], 0, 16)]; },
+        'files' => array_map(function ($f) { return ['id' => (int)$f['id'], 'format' => $f['file_format'], 'kind' => $f['kind'], 'filename' => $f['filename'], 'size' => (int)$f['size_bytes'], 'created_at' => substr($f['created_at'], 0, 16), 'by' => user_name($f['uploaded_by'] ?? null), 'pages' => (int)($f['pages'] ?? 0), 'note' => (string)($f['note'] ?? '')]; },
             all("SELECT * FROM mrs_report_file WHERE report_id=? ORDER BY id", [$rid])),
         'mails' => array_map(function ($m) { return ['at' => substr($m['created_at'], 0, 16), 'to' => jd($m['recipients'], []), 'cc' => jd($m['cc'], []), 'status' => $m['status'], 'error' => $m['error'] ?: '', 'subject' => $m['subject']]; },
             all("SELECT * FROM mrs_mail_log WHERE report_id=? ORDER BY id DESC", [$rid])),
@@ -1282,6 +1284,7 @@ function report_detail($rid) {
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
     $d['include'] = report_include_out($r);
+    $d['loose_scans'] = (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$r['customer_id']]); // 이 고객에 붙여 둔(보고서에 아직 연결하지 않은) 스캔 수
     $rv = $r['vendor_id'] ?? null; $vv = report_vendor($r); $cv = vendor_resolve(one("SELECT vendor_id FROM mrs_customer WHERE id=?", [$r['customer_id']]) ?: []);
     $d['vendor'] = ['sel' => $rv === null || $rv === '' ? null : (int)$rv, 'name' => company_for($vv)['name'], 'other' => (bool)$vv, 'customer_default' => $cv ? $cv['name'] : '', 'own' => conf('company_name') ?: 'DATANEX'];
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
@@ -1310,6 +1313,53 @@ function inc_customer_save($cid, $type, $sel) {
     $all = jd((string)val("SELECT include_sel FROM mrs_customer WHERE id=?", [$cid]), []); if ($sel === null) unset($all[$type]); else $all[$type] = $sel;
     upd('mrs_customer', ['include_sel' => $all ? je((object)$all) : null, 'updated_at' => now()], $cid);
 }
+/* ----- 스캔 파일 관리: 고객의 스캔 전체 목록, 보고서 없이 올리기, 보고서에 연결·떼기, 교체 ----- */
+function cscan_get($cid, $sid) { $s = one("SELECT * FROM mrs_customer_scan WHERE id=? AND customer_id=?", [$sid, $cid]); if (!$s) fail('스캔 파일을 찾을 수 없습니다.', 404); return $s; }
+function scans_out($cid) {
+    return ['scans' => customer_scans($cid, s(g('from'), 10), s(g('to'), 10)), 'total' => count(customer_scans($cid)),
+        'reports' => array_map(function ($r) { return ['id' => (int)$r['id'], 'no' => report_no_disp($r), 'title' => $r['title'], 'date' => (string)$r['inspection_date']]; }, all("SELECT id, report_no, revision, title, inspection_date FROM mrs_report WHERE customer_id=? ORDER BY id DESC LIMIT 60", [(int)$cid]))];
+}
+const SCAN_MIME = ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'png' => 'image/png'];
+route('GET', 'customers/(\d+)/scans', function ($cid) { need('customer.view'); customer_out($cid); out(scans_out($cid)); });
+route('POST', 'customers/(\d+)/scans', function ($cid) {
+    $me = need('report.edit'); $c = customer_out($cid); $n = 0;
+    foreach (upload_list('file') as $f) { cscan_store($cid, $f, $_POST['note'] ?? '', $me['id']); $n++; }
+    if (!$n) fail('파일을 골라 주세요.'); audit('scan.upload', $c['name'], $n . '개'); out(scans_out($cid));
+});
+route('GET', 'customers/(\d+)/scans/(\d+)/file', function ($cid, $sid) { need('customer.view'); $s = cscan_get($cid, $sid); send_file(data_dir() . '/' . $s['stored_path'], $s['filename'], SCAN_MIME[$s['file_format']] ?? 'application/octet-stream', (bool)g('view')); });
+route('PUT', 'customers/(\d+)/scans/(\d+)', function ($cid, $sid) use ($in) { need('report.edit'); cscan_get($cid, $sid); upd('mrs_customer_scan', ['note' => s($in['note'] ?? '', 300)], $sid); out(scans_out($cid)); });
+route('DELETE', 'customers/(\d+)/scans/(\d+)', function ($cid, $sid) {
+    need('report.edit'); $s = cscan_get($cid, $sid); @unlink(data_dir() . '/' . $s['stored_path']); q("DELETE FROM mrs_customer_scan WHERE id=?", [$sid]);
+    audit('scan.delete', (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid]), $s['filename']); out(scans_out($cid));
+});
+route('POST', 'customers/(\d+)/scans/(\d+)/replace', function ($cid, $sid) {
+    $me = need('report.edit'); $s = cscan_get($cid, $sid); $f = upload_list('file')[0] ?? null; $ext = scan_check($f);
+    $dir = cscan_dir($cid); $name = pathinfo($s['filename'], PATHINFO_FILENAME) . ".$ext";
+    if (!scan_move($f, "$dir/$name.new")) fail('파일을 저장할 수 없습니다.', 500); // 새 파일을 먼저 받아 두고 나서 옛 파일을 바꿉니다
+    @unlink(data_dir() . '/' . $s['stored_path']); rename("$dir/$name.new", "$dir/$name");
+    upd('mrs_customer_scan', ['filename' => $name, 'stored_path' => 'scans/c' . (int)$cid . "/$name", 'file_format' => $ext, 'size_bytes' => filesize("$dir/$name"), 'pages' => scan_pages("$dir/$name", $ext), 'uploaded_by' => $me['id'], 'created_at' => now()], $sid);
+    audit('scan.replace', (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid]), $name); out(scans_out($cid));
+});
+/* 고객에 붙여 둔 스캔을 보고서에 연결 (같은 고객의 보고서만) */
+route('POST', 'customers/(\d+)/scans/(\d+)/attach', function ($cid, $sid) use ($in) {
+    need('report.edit'); $s = cscan_get($cid, $sid); $r = report_get((int)($in['report_id'] ?? 0));
+    if ((int)$r['customer_id'] !== (int)$cid) fail('이 고객의 보고서에만 연결할 수 있습니다.');
+    cscan_attach($s, $r); audit('scan.attach', $r['report_no'], $s['filename']); out(scans_out($cid) + ['report_id' => (int)$r['id']]);
+});
+/* 보고서의 현장 점검표 스캔: 보고서에서 떼어 고객에 남기기 / 다른 파일로 교체 (종이 서명본은 서명 기록이라 정정본으로만 바꿉니다) */
+route('POST', 'reports/(\d+)/files/(\d+)/detach', function ($rid, $fid) {
+    need('report.edit'); $r = report_get($rid); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=? AND kind='sheet'", [$fid, $rid]); if (!$f) fail('현장 점검표 스캔만 보고서에서 뗄 수 있습니다.', 404);
+    if (!rscan_detach($f, $r)) fail('파일을 옮길 수 없습니다.', 500); audit('scan.detach', $r['report_no'], $f['filename']); out(report_detail($rid));
+});
+route('POST', 'reports/(\d+)/files/(\d+)/replace', function ($rid, $fid) {
+    $me = need('report.edit'); $r = report_get($rid); $old = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=? AND kind='sheet'", [$fid, $rid]);
+    if (!$old) fail('현장 점검표 스캔만 교체할 수 있습니다. 종이 서명본은 서명 기록이라 정정본으로만 바꿀 수 있습니다.');
+    $f = upload_list('file')[0] ?? null; $ext = scan_check($f); $dir = report_dir($r['report_no']); $name = pathinfo($old['filename'], PATHINFO_FILENAME) . ".$ext";
+    if (!scan_move($f, "$dir/$name.new")) fail('파일을 저장할 수 없습니다.', 500);
+    @unlink(data_dir() . '/' . $old['stored_path']); rename("$dir/$name.new", "$dir/$name");
+    upd('mrs_report_file', ['file_format' => $ext, 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => filesize("$dir/$name"), 'pages' => scan_pages("$dir/$name", $ext), 'uploaded_by' => $me['id'], 'created_at' => now()], $fid);
+    audit('scan.replace', $r['report_no'], $name); out(report_detail($rid));
+});
 /* ----- 제출 회사 (다른 회사 이름으로 내는 보고서) ----- */
 function vendor_input($in) {
     $d = ['name' => s($in['name'] ?? '', 100), 'address' => s($in['address'] ?? '', 300), 'tel' => s($in['tel'] ?? '', 50), 'email' => s($in['email'] ?? '', 200)];
@@ -1901,6 +1951,7 @@ route('POST', 'public/sign', function () use ($in) {
 
 route('DELETE', 'reports/(\d+)', function ($id) {
     need('report.delete'); $r = report_get($id);
+    foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind='sheet'", [$id]) as $sf) rscan_detach($sf, $r); // 현장 점검표 스캔은 점검 기록이라 고객에 남깁니다 (종이 서명본은 보고서와 함께 지움)
     rrmdir(data_dir() . '/reports/' . preg_replace('/[^A-Za-z0-9\-]/', '', $r['report_no']));
     foreach (all("SELECT sign_image FROM mrs_sign_request WHERE report_id=? AND sign_image IS NOT NULL", [$id]) as $x) if (preg_match('#^signs/c_[\w.\-]+$#', $x['sign_image'])) @unlink(data_dir() . '/' . $x['sign_image']);
     foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_report_log_used', 'mrs_mail_log', 'mrs_sign_request'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);

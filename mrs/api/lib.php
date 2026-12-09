@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '27';
+const SCHEMA_V = '28';
 
 function cfg() {
     static $c = false;
@@ -108,7 +108,7 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log_used (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end"; // 보고서 분석에 실제로 쓴 로그 (직접 고른 것 + 자동으로 고른 것)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_file (id $pk, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
-        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19))$end";
+        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19), uploaded_by INT, pages INT, note VARCHAR(300))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_mail_log (id $pk, report_id INT NOT NULL, recipients TEXT, cc TEXT, subject VARCHAR(300), status VARCHAR(20), error TEXT,
         sent_by INT, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_audit_log (id $pk, at VARCHAR(19), user_id INT, user_name VARCHAR(110), action VARCHAR(50), target VARCHAR(150), detail TEXT, ip VARCHAR(45))$end";
@@ -150,13 +150,16 @@ function schema_sql($driver) {
     // 제출 회사 (v27): 점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 낼 때 쓰는 회사 목록. logo = data 아래 상대 경로
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_vendor (id $pk, name VARCHAR(100) NOT NULL, address VARCHAR(300) NOT NULL DEFAULT '', tel VARCHAR(50) NOT NULL DEFAULT '', email VARCHAR(200) NOT NULL DEFAULT '',
         logo VARCHAR(200), is_active INT NOT NULL DEFAULT 1, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    // 고객에 붙여 둔 스캔 (v28): 보고서가 아직 없을 때 올린 현장 점검표·빈 양식 스캔. 나중에 보고서에 연결하면 mrs_report_file(kind=sheet) 로 옮겨 갑니다
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_scan (id $pk, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
+        pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
         'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ix_mrs_rep_eq_e ON mrs_report_equipment (equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
-        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)', 'ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date)', 'ix_mrs_ihist_r ON mrs_inspect_history (report_id)', 'ix_mrs_spreset_c ON mrs_sheet_preset (customer_id)',
+        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)', 'ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date)', 'ix_mrs_ihist_r ON mrs_inspect_history (report_id)', 'ix_mrs_spreset_c ON mrs_sheet_preset (customer_id)', 'ix_mrs_cscan_c ON mrs_customer_scan (customer_id)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
     return $t;
@@ -199,6 +202,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_report']['include_sel'] = 'TEXT'; $add['mrs_customer']['include_sel'] = 'TEXT';
     // v26 → v27: 제출 회사 (mrs_vendor 테이블, mrs_customer.vendor_id = 고객 기본 제출 회사, mrs_report.vendor_id = 이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
     $add['mrs_customer']['vendor_id'] = 'INT'; $add['mrs_report']['vendor_id'] = 'INT';
+    // v27 → v28: 스캔 파일 관리 (mrs_report_file.uploaded_by = 올린 사람, pages = 쪽수, note = 메모 / mrs_customer_scan 테이블 = 보고서 없이 고객에 붙여 둔 스캔)
+    $add['mrs_report_file'] = ['uploaded_by' => 'INT', 'pages' => 'INT', 'note' => 'VARCHAR(300)'];
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);

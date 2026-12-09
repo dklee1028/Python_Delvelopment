@@ -937,3 +937,8 @@ table.hx td { vertical-align: top; }
 .inc-mv button:hover:not(:disabled) { border-color: #1969A5; color: #1969A5; } .inc-mv button:disabled { opacity: .3; cursor: default; }
 .inc-mv button:focus-visible { outline: 2px solid #1969A5; outline-offset: 1px; }
 @media (max-width: 720px) { .inc-mv button { width: 40px; height: 40px; font-size: 13px; } }
+/* 스캔 파일 관리 */
+.doc-line.scan { flex-wrap: wrap; } .doc-line.scan .doc-name { flex: 1 1 150px; flex-direction: column; gap: 0; } .doc-line.scan .doc-name .small { white-space: normal; } .scan-fn { word-break: break-all; }
+.scan-bar input[type=date], .scan-bar select { min-width: 140px; }
+@media (max-width: 720px) { .scan-t thead { display: none; } .scan-t, .scan-t tbody, .scan-t tr, .scan-t td { display: block; width: 100%; } .scan-t tr { padding: 10px 0; border-bottom: 1px solid var(--line); } .scan-t td { border: 0; padding: 3px 0; white-space: normal !important; }
+  .scan-t td[data-l]:not([data-l="파일"])::before { content: attr(data-l) " "; color: var(--muted); font-size: 11.5px; margin-right: 6px; } .scan-t td .muted { display: inline; margin-left: 4px; } .scan-t td .btn.sm { min-height: 40px; margin: 3px 4px 0 0; } .scan-t select { max-width: 100% !important; } }

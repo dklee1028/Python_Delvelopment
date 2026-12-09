@@ -452,7 +452,7 @@ function reportTable(rows, compact = false) {
     <td class="small" data-l="담당">${esc(r.engineer_name || "-")}${r.created_by_name && r.created_by_name !== r.engineer_name ? `<div class="muted">작성 ${esc(r.created_by_name)}</div>` : ""}</td>
     <td data-l="유형">${esc(r.report_type_label)}${r.work_subtype_label ? `<div class="small muted">${esc(r.work_subtype_label)}</div>` : ""}</td>
     ${compact ? "" : `<td data-l="장비">${r.equipment_count}대</td>`}
-    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}${r.sign_required && r.sign_status ? `<div style="margin-top:3px">${signChip({ status: r.sign_status })}</div>` : ""}</td><td class="small muted" data-l="수정일">${dt(r.updated_at)}</td>
+    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}${r.sign_required && r.sign_status ? `<div style="margin-top:3px">${signChip({ status: r.sign_status })}</div>` : ""}${r.scan_count ? `<div style="margin-top:3px"><span class="chip gray" title="이 보고서에 붙은 스캔 파일(현장 점검표 스캔·종이 서명본) 수">📎 스캔 ${r.scan_count}</span></div>` : ""}</td><td class="small muted" data-l="수정일">${dt(r.updated_at)}</td>
     ${compact ? "" : `<td style="white-space:nowrap" class="m-hide"><a class="btn sm" href="#/report/${r.id}">열기</a>${sel ? `<button class="btn sm danger" data-rdel="${r.id}">삭제</button>` : ""}</td>`}</tr>`).join("")}
   </tbody></table>`;
 }
@@ -827,12 +827,12 @@ async function pageReport(v, id) {
     <div class="grid g2" style="margin-top:16px">
       <div class="card"><h3>생성된 문서</h3>${["completed", "sent"].includes(R.status) && R.can_log_reset ? (R.log_reset
         ? `<div class="reset-line done">${I.info}<span class="grow">이 고객의 로그 ${R.log_reset}건을 '지난 점검'으로 보관했습니다. 다음 보고서는 새로 넣은 로그로 시작합니다.</span><button class="btn sm ghost" id="r-reset-undo">되돌리기</button></div>`
-        : `<div class="reset-line">${I.info}<span class="grow">이 점검이 끝났으면 <b>로그 초기화</b>를 누르세요. 이 고객 모든 장비의 로그를 지우지 않고 '지난 점검'으로 보관하고, 다음 보고서는 빈 칸에서 시작합니다.</span><button class="btn sm" id="r-reset">🔄 로그 초기화</button></div>`) : ""}${R.files.length ? `<div class="doc-list">${Object.values(R.files.reduce((g, f) => { const k = f.kind + "|" + f.filename.replace(/\.[^.]+$/, ""); (g[k] = g[k] || { name: f.filename.replace(/\.[^.]+$/, ""), kind: f.kind, at: f.created_at, files: [] }).files.push(f); return g; }, {})).map((d) => `<div class="doc-line"><div class="grow doc-name" title="${esc(d.name)}"><b>${d.kind === "form" ? "고객 점검양식" + (R.form?.name ? " · " + esc(R.form.name) : "") : d.kind === "custom" ? "고객 양식" : FILE_KIND[d.kind] || "표준 보고서"}</b><span class="small muted">${dt(d.at)}</span></div>
-        ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : f.format === "pdf" ? "PDF" : "IMG"}</span></a>${["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="${f.format === "pdf" ? "PDF" : "사진"} 새 탭에서 보기">보기</a>` : ""}${d.kind === "sheet" && can("report.edit") ? `<button class="btn sm ghost" data-sheetdel="${f.id}" aria-label="${esc(f.filename)} 지우기">지우기</button>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
+        : `<div class="reset-line">${I.info}<span class="grow">이 점검이 끝났으면 <b>로그 초기화</b>를 누르세요. 이 고객 모든 장비의 로그를 지우지 않고 '지난 점검'으로 보관하고, 다음 보고서는 빈 칸에서 시작합니다.</span><button class="btn sm" id="r-reset">🔄 로그 초기화</button></div>`) : ""}${R.files.length ? `<div class="doc-list">${Object.values(R.files.reduce((g, f) => { const k = f.kind + "|" + f.filename.replace(/\.[^.]+$/, ""); (g[k] = g[k] || { name: f.filename.replace(/\.[^.]+$/, ""), kind: f.kind, at: f.created_at, files: [] }).files.push(f); return g; }, {})).map((d) => `<div class="doc-line${["sheet", "scan"].includes(d.kind) ? " scan" : ""}"><div class="grow doc-name" title="${esc(d.name)}"><b>${d.kind === "form" ? "고객 점검양식" + (R.form?.name ? " · " + esc(R.form.name) : "") : d.kind === "custom" ? "고객 양식" : FILE_KIND[d.kind] || "표준 보고서"}</b><span class="small muted">${["sheet", "scan"].includes(d.kind) ? esc([d.files[0].by, dt(d.at), d.files[0].pages ? d.files[0].pages + "쪽" : "", fmtBytes(d.files[0].size), d.files[0].note].filter(Boolean).join(" · ")) : dt(d.at)}</span></div>
+        ${d.files.sort((a, b) => ["pptx", "xlsx", "pdf"].indexOf(a.format) - ["pptx", "xlsx", "pdf"].indexOf(b.format)).map((f) => `<a class="doc-fmt" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}" title="${esc(f.filename)} 내려받기 (${fmtBytes(f.size)})" aria-label="${f.format.toUpperCase()} 내려받기"><span class="file-ico ${f.format}" aria-hidden="true">${f.format === "pptx" ? "PPT" : f.format === "xlsx" ? "XLS" : f.format === "pdf" ? "PDF" : "IMG"}</span></a>${["pdf", "jpg", "jpeg", "png"].includes(f.format) ? `<a class="btn sm view-btn" href="${apiUrl(`reports/${R.id}/files/${f.id}`)}&view=1" target="_blank" rel="noopener" aria-label="${f.format === "pdf" ? "PDF" : "사진"} 새 탭에서 보기">보기</a>` : ""}${d.kind === "sheet" && can("report.edit") ? `<label class="btn sm ghost" tabindex="0" title="다른 파일로 바꿉니다">교체<input type="file" data-sheetrep="${f.id}" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label><button class="btn sm ghost" data-sheetdet="${f.id}" title="보고서에서 떼어 고객의 스캔 파일에 남깁니다">떼기</button><button class="btn sm ghost" data-sheetdel="${f.id}" aria-label="${esc(f.filename)} 지우기">지우기</button>` : ""}`).join("")}</div>`).join("")}</div>` : '<div class="empty"><div class="big">📄</div>아직 생성된 문서가 없습니다.</div>'}
         ${(R.revisions || []).length ? `<details class="revs"><summary>이전 판 ${R.revisions.length}개 (정정 전 파일)</summary>${R.revisions.map((x) => `<div class="rev"><div class="small"><b>R${x.revision === 0 ? "0 (처음 판)" : x.revision}</b> · ${dt(x.at)} · ${esc(x.by)}<div class="muted">정정 사유: ${esc(x.reason)}</div></div>
           ${x.files.map((f) => `<a class="small" href="${apiUrl(`reports/${R.id}/revisions/${x.id}/${f.idx}`)}">${esc(f.filename)}</a>`).join("<br>")}</div>`).join("")}</details>` : ""}
         <div class="sheet-line"><span class="grow small"><b>현장 점검표</b> <span class="muted">인쇄해서 현장에서 체크·서명 → 스캔(사진)을 올리면 이 보고서에 붙습니다</span></span>
-          <button class="btn sm" id="sheet-open">🖨️ 점검표 출력</button>${can("report.edit") ? `<label class="btn sm" tabindex="0">📎 스캔 올리기<input type="file" id="sheet-up" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div></div>
+          <button class="btn sm" id="sheet-open">🖨️ 점검표 출력</button>${R.loose_scans && can("report.edit") ? `<button class="btn sm" id="scan-link" title="이 고객에 붙여 둔 스캔 중에서 골라 이 보고서에 연결합니다">🔗 올려 둔 스캔 연결 (${R.loose_scans})</button>` : ""}${can("report.edit") ? `<label class="btn sm" tabindex="0">📎 스캔 올리기<input type="file" id="sheet-up" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div></div>
       <div class="card"><h3>⑥ ${SG.required ? "고객 서명 · 메일 발송" : "고객 담당자 메일 발송"}</h3>
         ${R.approval?.required && ["completed", "sent"].includes(R.status) ? (R.approval.pending
           ? `<div class="hint-box" style="margin-bottom:10px">${I.warn}<span><b>팀장 승인 필요</b> · 종합 판정이 '위험'인 보고서는 팀장(또는 관리자)이 승인해야 고객에게 보낼 수 있습니다.${R.approval.can_approve ? "" : " 하루가 지나도 승인이 없으면 팀장에게 알림 메일이 갑니다."}</span></div>${R.approval.can_approve ? `<button class="btn" id="appr-btn">${I.ok} 내용 확인 · 승인</button> ` : ""}`
@@ -961,6 +961,9 @@ async function pageReport(v, id) {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f);
       await api(`reports/${id}/sheet-scan`, { method: "POST", form: fd }); await reload("현장 점검표 스캔을 이 보고서에 붙였습니다.");
     }));
+    $$("[data-sheetrep]", v).forEach((i) => i.onchange = async () => { const f = i.files[0]; i.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f); try { await api(`reports/${id}/files/${i.dataset.sheetrep}/replace`, { method: "POST", form: fd }); await reload("스캔 파일을 교체했습니다."); } catch (e) { toast(e.message, "err"); } });
+    $$("[data-sheetdet]", v).forEach((b) => b.onclick = async () => { if (!(await confirmBox("이 스캔을 보고서에서 뗄까요? 파일은 지워지지 않고 고객 화면의 [스캔 파일]에 남아, 다른 보고서에 다시 연결할 수 있습니다.", "떼기"))) return; busy(b, async () => { await api(`reports/${id}/files/${b.dataset.sheetdet}/detach`, { method: "POST", body: {} }); await reload("보고서에서 뗐습니다. 고객 화면의 [스캔 파일]에 있습니다."); }); });
+    $("#scan-link") && ($("#scan-link").onclick = () => scanDialog({ id: R.customer_id, name: R.customer_name }, { report: R, done: reload }));
     $$("[data-sheetdel]", v).forEach((b) => b.onclick = () => busy(b, async () => {
       if (!await confirmBox("이 현장 점검표 스캔을 지울까요?", "지우기")) return;
       await api(`reports/${id}/files/${b.dataset.sheetdel}`, { method: "DELETE" }); await reload("지웠습니다.");
@@ -1318,6 +1321,45 @@ function incBind(root, onChange) {
   $("[data-incord]", root) && ($("[data-incord]", root).onclick = () => { fromList(); paint(); onChange && onChange(); });
   paint(); warn();
 }
+/* 스캔 파일 관리 창: 고객의 스캔 전체(보고서에 붙은 것 + 고객에 붙여 둔 것). 보기·내려받기·교체·삭제, 보고서에 연결·떼기, 기간·연결 여부로 거르기.
+   opt.report 를 주면 그 보고서에 연결하는 용도(붙여 둔 스캔만 보여 주고 [이 보고서에 연결]) */
+function scanDialog(c, opt = {}) {
+  const ed = can("report.edit"), R = opt.report || null; let changed = false, D = null;
+  const m = modal(`<h3>📎 스캔 파일 · ${esc(c.name)}</h3><p class="small muted" style="margin-top:0">${R ? `이 고객에 올려 둔 스캔 중에서 골라 <b>${esc(R.report_no)}</b> 보고서에 연결합니다.` : "현장 점검표·빈 양식 스캔과 종이 서명본을 고객·보고서별로 관리합니다. 보고서가 아직 없으면 여기에 먼저 올려 두고, 보고서를 만든 뒤 연결하세요."}</p>
+    <div class="fm-body">
+    <div class="row scan-bar" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <div><label class="f" for="sc-from">올린 날 (부터)</label><input type="date" id="sc-from"></div><div><label class="f" for="sc-to">(까지)</label><input type="date" id="sc-to"></div>
+      ${R ? "" : `<div><label class="f" for="sc-flt">보고서 연결</label><select id="sc-flt"><option value="">전체</option><option value="r">보고서에 연결됨</option><option value="c">연결 안 됨 (고객에 붙여 둠)</option></select></div>`}
+      <span class="grow"></span>${ed ? `<input type="text" id="sc-note" placeholder="메모 (선택, 예: 12월 정기점검 빈 양식)" style="max-width:260px" aria-label="올릴 스캔 메모"><label class="btn sm primary" tabindex="0">＋ 스캔 올리기<input type="file" id="sc-up" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" multiple hidden></label>` : ""}</div>
+    <div id="sc-list" style="margin-top:10px"><div class="small muted">불러오는 중…</div></div></div>
+    <div class="actions"><span class="small muted grow" id="sc-sum"></span><button class="btn" data-close>닫기</button></div>`, "wide fm");
+  const url = (x, view) => apiUrl(x.src === "report" ? `reports/${x.report.id}/files/${x.id}` : `customers/${c.id}/scans/${x.id}/file`) + (view ? "&view=1" : "");
+  const draw = () => {
+    const flt = ($("#sc-flt", m) || {}).value || (R ? "c" : ""), list = D.scans.filter((x) => !flt || (flt === "r" ? x.src === "report" : x.src === "customer"));
+    $("#sc-sum", m).textContent = `전체 ${D.total}개 중 ${list.length}개 표시`;
+    $("#sc-list", m).innerHTML = list.length ? `<div class="tbl-wrap"><table class="t scan-t"><thead><tr><th>파일</th><th>종류</th><th>보고서</th><th>올린 사람 · 시각</th><th></th></tr></thead><tbody>${list.map((x) => `<tr>
+        <td data-l="파일"><b class="scan-fn">${esc(x.filename)}</b><div class="small muted">${esc([x.format.toUpperCase(), x.pages ? x.pages + "쪽" : "", fmtBytes(x.size)].filter(Boolean).join(" · "))}${x.note ? ` · ${esc(x.note)}` : ""}${x.from_report ? ` · ${esc(x.from_report)}에서 뗌` : ""}</div></td>
+        <td data-l="종류" class="small">${esc(x.kind_label)}</td>
+        <td data-l="보고서" class="small">${x.report ? `<a href="#/report/${x.report.id}" data-go><b>${esc(x.report.no)}</b></a><div class="muted">${esc(x.report.type_label)}${x.report.date ? " · " + esc(x.report.date) : ""}</div>` : (ed && !R && D.reports.length ? `<select data-att="${x.id}" aria-label="연결할 보고서" style="max-width:220px"><option value="">연결 안 됨 · 보고서 고르기…</option>${D.reports.map((r) => `<option value="${r.id}">${esc(r.no)}${r.date ? " · " + esc(r.date) : ""}</option>`).join("")}</select>` : '<span class="chip gray">연결 안 됨</span>')}</td>
+        <td data-l="올린 사람" class="small">${esc(x.by || "-")}<div class="muted">${esc(x.at)}</div></td>
+        <td style="white-space:nowrap"><a class="btn sm" href="${url(x, true)}" target="_blank" rel="noopener">보기</a> <a class="btn sm ghost" href="${url(x)}">내려받기</a>${ed && R && x.src === "customer" ? ` <button class="btn sm primary" data-attr="${x.id}">이 보고서에 연결</button>` : ""}${ed && !R && x.kind === "sheet" ? ` <label class="btn sm ghost" tabindex="0">교체<input type="file" data-rep="${x.key}" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>${x.src === "report" ? ` <button class="btn sm ghost" data-det="${x.key}">떼기</button>` : ""} <button class="btn sm danger" data-del="${x.key}">지우기</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="empty"><div class="big">📎</div>${D.total ? "조건에 맞는 스캔이 없습니다." : "올린 스캔이 없습니다."}</div>`;
+    const by = (k) => D.scans.find((x) => x.key === k), act = async (fn, msg) => { try { const r = await fn(); changed = true; await load(); msg && toast(msg, "ok"); return r; } catch (e) { toast(e.message, "err"); } };
+    $$("[data-go]", m).forEach((a) => a.addEventListener("click", () => m.remove()));
+    $$("[data-att]", m).forEach((s) => s.onchange = () => { if (s.value) act(() => api(`customers/${c.id}/scans/${s.dataset.att}/attach`, { method: "POST", body: { report_id: +s.value } }), "보고서에 연결했습니다."); });
+    $$("[data-attr]", m).forEach((b) => b.onclick = () => act(() => api(`customers/${c.id}/scans/${b.dataset.attr}/attach`, { method: "POST", body: { report_id: R.id } }), "이 보고서에 연결했습니다."));
+    $$("[data-rep]", m).forEach((i) => i.onchange = () => { const f = i.files[0], x = by(i.dataset.rep); i.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f); act(() => api(x.src === "report" ? `reports/${x.report.id}/files/${x.id}/replace` : `customers/${c.id}/scans/${x.id}/replace`, { method: "POST", form: fd }), "교체했습니다."); });
+    $$("[data-det]", m).forEach((b) => b.onclick = async () => { const x = by(b.dataset.det); if (await confirmBox(`${x.report.no} 보고서에서 이 스캔을 뗄까요? 파일은 남고 '연결 안 됨'으로 바뀝니다.`, "떼기")) act(() => api(`reports/${x.report.id}/files/${x.id}/detach`, { method: "POST", body: {} }), "보고서에서 뗐습니다."); });
+    $$("[data-del]", m).forEach((b) => b.onclick = async () => { const x = by(b.dataset.del); if (await confirmBox(`'${x.filename}' 스캔을 지울까요? 지운 파일은 되돌릴 수 없습니다.`, "지우기")) act(() => api(x.src === "report" ? `reports/${x.report.id}/files/${x.id}` : `customers/${c.id}/scans/${x.id}`, { method: "DELETE" }), "지웠습니다."); });
+  };
+  const load = async () => { const q = [$("#sc-from", m).value ? "from=" + $("#sc-from", m).value : "", $("#sc-to", m).value ? "to=" + $("#sc-to", m).value : ""].filter(Boolean).join("&"); D = await api(`customers/${c.id}/scans${q ? "?" + q : ""}`); draw(); };
+  ["#sc-from", "#sc-to"].forEach((s) => $(s, m).onchange = () => load().catch((e) => toast(e.message, "err")));
+  $("#sc-flt", m) && ($("#sc-flt", m).onchange = draw);
+  $("#sc-up", m) && ($("#sc-up", m).onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return; const fd = new FormData(); fs.forEach((f) => fd.append("file[]", f)); fd.append("note", $("#sc-note", m).value.trim());
+    try { await api(`customers/${c.id}/scans`, { method: "POST", form: fd }); changed = true; $("#sc-note", m).value = ""; await load(); toast(`스캔 ${fs.length}개를 올렸습니다. 보고서를 만든 뒤 [보고서 고르기]로 연결하세요.`, "ok"); } catch (err) { toast(err.message, "err"); } });
+  const ob = new MutationObserver(() => { if (!document.body.contains(m)) { ob.disconnect(); if (changed && opt.done) opt.done(); } }); ob.observe(document.body, { childList: true, subtree: true });
+  load().catch((e) => { $("#sc-list", m).innerHTML = `<div class="missing">${esc(e.message)}</div>`; });
+}
 /* 보고서 화면 카드: 제출 회사 (다른 회사 이름으로 내는 보고서). 고객 기본을 따르거나 이 보고서만 바꿉니다 */
 function vendorCard(R, editable) {
   const X = R.vendor; if (!X) return "";
@@ -1579,7 +1621,7 @@ async function customerDetail(box, id) {
       <p class="small muted" style="margin:8px 0 0">정 담당을 바꾸거나 다른 사람에게 옮겨도 이 고객의 장비·로그·보고서는 그대로 유지됩니다.</p></div>
     <div class="card" style="margin-top:16px" id="c-eq"><div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">장비 등록현황</h3>
       <span class="small muted">운영 ${c.equipment_count}대${c.disposed_count ? ` · 파기 ${c.disposed_count}대` : ""}</span>
-      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="hist-c" title="점검 이력: 보고서 확정 시 자동 누적, 과거 이력은 직접 입력·수정">🗓️ 점검 이력</button><button class="btn sm" id="incd-c" title="이 고객의 보고서·점검표에 기본으로 넣을 항목">📑 보고서 기본 구성</button><button class="btn sm" id="sheet-c" title="이 고객 장비로 현장에서 체크·서명할 점검표(PDF)를 만듭니다">${I.doc} 현장 점검표 출력</button>${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
+      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="scan-c" title="이 고객의 스캔 파일 전체: 현장 점검표·빈 양식 스캔, 종이 서명본. 보고서가 없어도 올려 두고 나중에 연결">📎 스캔 파일${c.scan_count ? ` (${c.scan_count})` : ""}</button><button class="btn sm" id="hist-c" title="점검 이력: 보고서 확정 시 자동 누적, 과거 이력은 직접 입력·수정">🗓️ 점검 이력</button><button class="btn sm" id="incd-c" title="이 고객의 보고서·점검표에 기본으로 넣을 항목">📑 보고서 기본 구성</button><button class="btn sm" id="sheet-c" title="이 고객 장비로 현장에서 체크·서명할 점검표(PDF)를 만듭니다">${I.doc} 현장 점검표 출력</button>${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
       <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px"><div class="tabs eqf-tabs" style="margin:0;border:0" id="eqf">${eqSvc.map(([k, l]) => `<button data-sv="${k}" class="${S.eqSvc === k ? "on" : ""}">${l} <span class="eqf-n">${eqCnt(k)}</span></button>`).join("")}</div>
         <span class="small muted right">장비 줄을 누르면 그 장비의 로그 보관함 · 이력으로 이동합니다.</span></div>
       <div style="overflow:auto"><table class="t mlist eqd-t" style="margin-top:8px"><thead><tr><th>시스템</th><th>서비스</th><th>모델</th><th>S/N</th><th>OS</th><th>최신 로그 상태</th><th></th></tr></thead><tbody id="eqd-b"></tbody></table></div></div>
@@ -1635,6 +1677,7 @@ async function customerDetail(box, id) {
   $("#add-ct") && ($("#add-ct").onclick = () => contactForm(id, null, refresh));
   $("#sheet-c") && ($("#sheet-c").onclick = () => sheetDialog(c));
   $("#hist-c") && ($("#hist-c").onclick = () => historyDialog(c));
+  $("#scan-c") && ($("#scan-c").onclick = () => scanDialog(c, { done: () => route() }));
   $("#incd-c") && ($("#incd-c").onclick = () => incDefaultDialog(c));
   $$("[data-ect]", box).forEach((b) => b.onclick = () => contactForm(id, c.contacts.find((x) => x.id === +b.dataset.ect), refresh));
   $$("[data-rct]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("담당자를 삭제할까요?")) { await api("contacts/" + b.dataset.rct, { method: "DELETE" }); refresh(); } });

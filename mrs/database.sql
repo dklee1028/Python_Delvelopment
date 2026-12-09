@@ -1,3 +1,4 @@
+-- v28 에서 올릴 때 자동으로 추가: mrs_customer_scan 테이블 (보고서 없이 고객에 붙여 둔 스캔), mrs_report_file.uploaded_by (올린 사람) · pages (쪽수) · note (메모)
 -- v27 에서 올릴 때 자동으로 추가: mrs_vendor 테이블 (제출 회사), mrs_customer.vendor_id (고객 기본 제출 회사), mrs_report.vendor_id (이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
 -- v26 에서 올릴 때 자동으로 추가: mrs_sheet_preset 테이블 (현장 점검표 빈 양식 구성 저장: 고른 항목·순서, 표별 칸 이름·빈 줄 수, 추가 표. customer_id 가 비면 공용)
 -- v25 에서 올릴 때 자동으로 추가: mrs_report.include_sel, mrs_customer.include_sel (보고서 포함 항목 선택), mrs_inspect_history 테이블 (점검 이력: 최종 확정 때 자동 한 줄 + 직접 입력)
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_log (id INT AUTO_INCREMENT PRIMARY KEY, re
 CREATE TABLE IF NOT EXISTS mrs_report_log_used (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, log_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_file (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
-        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19), uploaded_by INT, pages INT, note VARCHAR(300)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_mail_log (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, recipients TEXT, cc TEXT, subject VARCHAR(300), status VARCHAR(20), error TEXT,
         sent_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -89,6 +90,9 @@ CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id INT AUTO_INCREMENT PRIMARY KEY, 
 CREATE INDEX ix_mrs_spreset_c ON mrs_sheet_preset (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_vendor (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, address VARCHAR(300) NOT NULL DEFAULT '', tel VARCHAR(50) NOT NULL DEFAULT '', email VARCHAR(200) NOT NULL DEFAULT '',
     logo VARCHAR(200), is_active INT NOT NULL DEFAULT 1, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mrs_customer_scan (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
+    pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_cscan_c ON mrs_customer_scan (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id);

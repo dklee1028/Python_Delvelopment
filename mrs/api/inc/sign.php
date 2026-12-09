@@ -211,16 +211,70 @@ function sign_paper($r, $f, $in, $me) {
     return [$q, $file, $mail];
 }
 /* 스캔·사진 파일을 보고서 폴더에 보관 (kind: scan = 서명본, sheet = 현장 점검표) */
-function report_scan_store($r, $f, $kind, $label) {
+/* 올린 스캔 확인: PDF·JPG·PNG 만, 30MB 까지. 돌려주는 값: 확장자 */
+function scan_check($f) {
     if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) fail($f ? upload_err($f['error']) : '파일을 골라 주세요.');
     if ($f['size'] > 30 * 1048576) fail('스캔 파일은 30MB 까지 올릴 수 있습니다.');
     $head = (string)file_get_contents($f['tmp_name'], false, null, 0, 8);
     $ext = strncmp($head, '%PDF', 4) === 0 ? 'pdf' : (strncmp($head, "\x89PNG", 4) === 0 ? 'png' : (strncmp($head, "\xFF\xD8", 2) === 0 ? 'jpg' : ''));
     if (!$ext) fail('PDF · JPG · PNG 파일만 올릴 수 있습니다.');
+    return $ext;
+}
+/* 쪽수: 그림은 1쪽, PDF 는 쪽 개체를 셉니다(세지 못하면 0 = 모름) */
+function scan_pages($path, $ext) {
+    if ($ext !== 'pdf') return 1;
+    $s = (string)@file_get_contents($path, false, null, 0, 40 * 1048576);
+    return (int)preg_match_all('#/Type\s*/Page(?![a-zA-Z])#', $s);
+}
+function scan_move($f, $to) { return move_uploaded_file($f['tmp_name'], $to) || @rename($f['tmp_name'], $to) || @copy($f['tmp_name'], $to); }
+/* ----- 고객에 붙여 둔 스캔 (보고서가 아직 없을 때) ----- */
+function cscan_dir($cid) { $d = data_dir() . '/scans/c' . (int)$cid; if (!is_dir($d)) mkdir($d, 0755, true); protect_dir(data_dir() . '/scans'); return $d; }
+function cscan_store($cid, $f, $note, $uid) {
+    $ext = scan_check($f); $dir = cscan_dir($cid); $name = '현장점검표_스캔_' . date('Ymd_His') . '_' . bin2hex(random_bytes(2)) . ".$ext";
+    if (!scan_move($f, "$dir/$name")) fail('파일을 저장할 수 없습니다.', 500);
+    return ins('mrs_customer_scan', ['customer_id' => (int)$cid, 'filename' => $name, 'stored_path' => 'scans/c' . (int)$cid . "/$name", 'file_format' => $ext, 'size_bytes' => filesize("$dir/$name"),
+        'pages' => scan_pages("$dir/$name", $ext), 'note' => s($note, 300), 'uploaded_by' => $uid, 'created_at' => now()]);
+}
+/* 고객 스캔 → 보고서에 연결 (현장 점검표 스캔으로) */
+function cscan_attach($sc, $r) {
+    $dir = report_dir($r['report_no']); $n = (int)val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=? AND kind='sheet'", [$r['id']]) + 1;
+    $name = safe_stem(report_no_disp($r) . '_현장점검표') . ($n > 1 ? "_$n" : '') . '.' . $sc['file_format']; while (is_file("$dir/$name")) $name = safe_stem(report_no_disp($r) . '_현장점검표') . '_' . (++$n) . '.' . $sc['file_format'];
+    if (!@rename(data_dir() . '/' . $sc['stored_path'], "$dir/$name")) fail('파일을 옮길 수 없습니다.', 500);
+    $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => $sc['file_format'], 'kind' => 'sheet', 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => (int)$sc['size_bytes'],
+        'created_at' => $sc['created_at'], 'uploaded_by' => $sc['uploaded_by'], 'pages' => (int)$sc['pages'], 'note' => (string)$sc['note']]);
+    q("DELETE FROM mrs_customer_scan WHERE id=?", [$sc['id']]); return $fid;
+}
+/* 보고서의 현장 점검표 스캔 → 고객에 붙여 둠 (보고서에서 떼거나 보고서를 지울 때. 점검 기록이라 없애지 않습니다) */
+function rscan_detach($f, $r) {
+    $dir = cscan_dir($r['customer_id']); $name = $f['filename']; if (is_file("$dir/$name")) $name = pathinfo($name, PATHINFO_FILENAME) . '_' . bin2hex(random_bytes(2)) . '.' . $f['file_format'];
+    if (!@rename(data_dir() . '/' . $f['stored_path'], "$dir/$name")) return null;
+    $id = ins('mrs_customer_scan', ['customer_id' => (int)$r['customer_id'], 'filename' => $name, 'stored_path' => 'scans/c' . (int)$r['customer_id'] . "/$name", 'file_format' => $f['file_format'], 'size_bytes' => (int)$f['size_bytes'],
+        'pages' => (int)($f['pages'] ?? 0), 'note' => (string)($f['note'] ?? ''), 'from_report' => report_no_disp($r), 'uploaded_by' => $f['uploaded_by'] ?? null, 'created_at' => $f['created_at']]);
+    q("DELETE FROM mrs_report_file WHERE id=?", [$f['id']]); return $id;
+}
+const SCAN_KINDS = ['sheet' => '현장 점검표 스캔', 'scan' => '고객 서명본 (종이 스캔)'];
+/* 고객의 스캔 전체: 보고서에 붙은 것(현장 점검표 스캔·종이 서명본) + 고객에 붙여 둔 것. 올린 시각 최신순 */
+function customer_scans($cid, $from = '', $to = '') {
+    $out = [];
+    foreach (all("SELECT f.*, r.report_no, r.revision, r.title, r.inspection_date, r.report_type FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [(int)$cid]) as $f)
+        $out[] = ['key' => 'r' . $f['id'], 'id' => (int)$f['id'], 'src' => 'report', 'kind' => $f['kind'], 'kind_label' => SCAN_KINDS[$f['kind']], 'filename' => $f['filename'], 'format' => $f['file_format'], 'size' => (int)$f['size_bytes'], 'pages' => (int)($f['pages'] ?? 0),
+            'note' => (string)($f['note'] ?? ''), 'by' => user_name($f['uploaded_by'] ?? null), 'at' => substr((string)$f['created_at'], 0, 16), 'from_report' => '',
+            'report' => ['id' => (int)$f['report_id'], 'no' => report_no_disp($f), 'title' => $f['title'], 'date' => (string)$f['inspection_date'], 'type_label' => REPORT_TYPES[$f['report_type']] ?? '']];
+    foreach (all("SELECT * FROM mrs_customer_scan WHERE customer_id=?", [(int)$cid]) as $f)
+        $out[] = ['key' => 'c' . $f['id'], 'id' => (int)$f['id'], 'src' => 'customer', 'kind' => 'sheet', 'kind_label' => SCAN_KINDS['sheet'], 'filename' => $f['filename'], 'format' => $f['file_format'], 'size' => (int)$f['size_bytes'], 'pages' => (int)$f['pages'],
+            'note' => (string)$f['note'], 'by' => user_name($f['uploaded_by']), 'at' => substr((string)$f['created_at'], 0, 16), 'from_report' => (string)$f['from_report'], 'report' => null];
+    if ($from !== '' || $to !== '') $out = array_values(array_filter($out, function ($x) use ($from, $to) { $d = substr($x['at'], 0, 10); return ($from === '' || $d >= $from) && ($to === '' || $d <= $to); }));
+    usort($out, function ($a, $b) { return strcmp($b['at'] . $b['key'], $a['at'] . $a['key']); });
+    return $out;
+}
+function report_scan_store($r, $f, $kind, $label) {
+    $ext = scan_check($f);
     $dir = report_dir($r['report_no']); $n = (int)val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=? AND kind=?", [$r['id'], $kind]) + 1;
     $name = safe_stem(report_no_disp($r) . "_{$label}") . ($n > 1 ? "_$n" : '') . ".$ext";
-    if (!move_uploaded_file($f['tmp_name'], "$dir/$name") && !@rename($f['tmp_name'], "$dir/$name")) fail('파일을 저장할 수 없습니다.', 500);
-    $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => $ext, 'kind' => $kind, 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);
+    while (is_file("$dir/$name")) $name = safe_stem(report_no_disp($r) . "_{$label}") . '_' . (++$n) . ".$ext";
+    if (!scan_move($f, "$dir/$name")) fail('파일을 저장할 수 없습니다.', 500);
+    $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => $ext, 'kind' => $kind, 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now(),
+        'uploaded_by' => function_exists('me') && me() ? me()['id'] : null, 'pages' => scan_pages("$dir/$name", $ext)]);
     return one("SELECT * FROM mrs_report_file WHERE id=?", [$fid]);
 }
 /* 보고서 화면용 서명 정보 */

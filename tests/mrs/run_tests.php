@@ -137,5 +137,15 @@ brand_set($vd); t('제출 회사 로고가 없으면 로고 파일 없음(이름
 brand_set(null); t('자사면 DATANEX 로고 파일', substr((string)logo_file(), -14), 'logo_color.png');
 t('로고 경로는 vendors 폴더 안만', vendor_logo_path(['logo' => '../x.png']), null);
 
+echo "[10] 스캔 파일 관리\n";
+if (!function_exists('scan_pages')) require_once "$api/inc/sign.php";
+$tmp = sys_get_temp_dir() . '/mrs_scan_' . getmypid();
+file_put_contents("$tmp.pdf", "%PDF-1.4\n1 0 obj<</Type/Pages/Count 3/Kids[2 0 R 3 0 R 4 0 R]>>endobj\n2 0 obj<</Type/Page/Parent 1 0 R>>endobj\n3 0 obj<</Type /Page /Parent 1 0 R>>endobj\n4 0 obj<</Type/Page>>endobj\n");
+t('PDF 쪽수: 쪽 개체만 셉니다(Pages 는 빼고)', scan_pages("$tmp.pdf", 'pdf'), 3);
+t('그림은 1쪽', scan_pages("$tmp.pdf", 'png'), 1);
+file_put_contents("$tmp.x", 'not a pdf'); t('쪽을 세지 못하면 0(모름)', scan_pages("$tmp.x", 'pdf'), 0);
+@unlink("$tmp.pdf"); @unlink("$tmp.x");
+t('스캔 종류 이름', [SCAN_KINDS['sheet'], SCAN_KINDS['scan']], ['현장 점검표 스캔', '고객 서명본 (종이 스캔)']);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
