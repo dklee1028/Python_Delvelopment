@@ -834,3 +834,43 @@ table.t td .small.muted.mono, table.t .mono { font-size: 11.5px; letter-spacing:
   .card { padding: var(--sp-3) var(--sp-3); }
   .card h3 { font-size: 14.5px; }
 }
+
+/* ══ 검증 반영 (2026-12-09, 자동 측정: 글자 크기·명암비·터치 크기) ══ */
+/* 글자 크기 7단계로 정리: 11.5 · 12.5 · 13.5 · 15 · 18 · 22 · 28 */
+:root { --fs-2xl: 22px; }
+table.t td { font-size: var(--fs-base); }
+table.t td.small { font-size: var(--fs-sm); } table.t td .small { font-size: var(--fs-xs); }
+.chip, .seg button, .btn.sm, .who-t b { font-size: var(--fs-sm); }
+.chip.sg-mode, .chip.sg-ops, .chip.sg-maint, .side .foot, .kpi .go, .eqf-n, .vis-nav .vis-cnt, .vis-pos:not([hidden]), .who-t small, .brand span { font-size: var(--fs-xs); }
+.kpi .v { font-size: var(--fs-xl); }
+.ring b { font-size: var(--fs-lg); }
+.insp-kpi b, .login-card h1 { font-size: var(--fs-2xl); }
+.modal h3, .card h3 { font-size: var(--fs-md); }
+.brand b { font-size: var(--fs-lg); }
+.file-ico { font-size: 10px; letter-spacing: .02em; }
+/* 명암비 (WCAG AA 4.5:1): 흰 글자가 올라가는 초록·주황은 진한 색으로 */
+.seg button.on[data-v="정상"], .flow .n.done i { background: var(--green-t); }
+.flow .n.done::before { background: var(--green-t); }
+.file-ico.pptx { background: #b5462f; }
+.file-ico.jpg, .file-ico.jpeg, .file-ico.png { background: #5f6772; }
+.chip.eqc-maint, .chip.sg-mode { color: #155a8e; }
+:root[data-theme="dark"] .chip.eqc-maint, :root[data-theme="dark"] .chip.sg-mode { color: #8fc3ee; }
+/* 휴대폰 터치 크기 (최소 40px) */
+@media (max-width: 720px) {
+  .doc-fmt .file-ico { width: 40px; height: 40px; }
+  .doc-line .btn.sm, .sheet-line .btn.sm { min-height: 40px; }
+  table.t input[type=checkbox], .file-row input[type=checkbox], .file-row input[type=radio] { width: 20px; height: 20px; }
+  .vis-arrow { width: 40px; }
+  a.rlink { display: inline-block; padding: 10px 0; }
+  td a.chip { padding-top: 10px; padding-bottom: 10px; }
+}
+/* 휴대폰: 카드 머리(제목+버튼)는 제목을 한 줄 전체로, 진행 단계 6개는 한 화면에 */
+@media (max-width: 720px) {
+  .card > .row > .grow:first-child { flex-basis: 100%; }
+  .card > .row > .grow:first-child h2 { font-size: 20px !important; }
+  .flow { overflow: visible; margin-bottom: 8px; }
+  .flow .n { min-width: 0; font-size: var(--fs-xs); line-height: 1.3; padding: 0 2px; }
+  .flow .n i { width: 26px; height: 26px; }
+  .flow .n::before { top: 13px; }
+}
+[data-ign] { align-self: flex-start; }
