@@ -1746,6 +1746,17 @@ route('POST', 'reports/(\d+)/generate', function ($id) {
 });
 function can_log_reset($me, $r) { return $me && in_array('log.upload', $me['perms'], true) && ((int)$me['id'] === (int)($r['engineer_id'] ?? 0) || can_approve($me, $r)); }
 /* 로그 초기화 (다음 점검 준비): 사용자가 버튼을 눌렀을 때만. undo=1 이면 이 보고서에 쓴 로그를 다시 이번 점검용으로 */
+/* 이전 단계로: 입력한 값은 지우지 않고 진행 단계만 한 단계 앞으로 돌립니다.
+   검토본을 만든 뒤(review) → 보고서 생성 전(draft, 진단 의견 확정은 유지) / 진단 의견을 확정한 뒤 → 확정 체크만 풂.
+   최종 확정·발송·서명한 보고서는 되돌릴 수 없고 정정본으로만 엽니다 */
+route('POST', 'reports/(\d+)/step-back', function ($id) {
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
+    if ($r['status'] === 'review') { upd('mrs_report', ['status' => 'draft', 'updated_at' => now()], $id); $to = 'generate'; }
+    elseif ((int)$r['diagnosis_reviewed']) { upd('mrs_report', ['diagnosis_reviewed' => 0, 'updated_at' => now()], $id); $to = 'diagnosis'; }
+    else fail('더 돌아갈 단계가 없습니다. 로그와 기본 정보는 [정보 수정]과 [로그 넣기]로 고칠 수 있습니다.');
+    audit('report.step_back', $r['report_no'], $to === 'generate' ? '보고서 생성 전으로' : '진단 의견 검토로');
+    out(report_detail($id) + ['stepped' => $to]);
+});
 route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
     $me = need('log.upload'); $r = report_get($id);
     if (!can_log_reset($me, $r)) fail('로그 초기화는 이 보고서 담당 엔지니어, 그 팀장, 관리자만 할 수 있습니다.', 403);
