@@ -65,6 +65,13 @@ function sign_reset($r, $why) {
     upd('mrs_report', ['sign_status' => null, 'signed_at' => null, 'signed_name' => null, 'sign_method' => null], $r['id']);
 }
 function sign_locked($r) { return ($r['sign_status'] ?? '') === 'done'; }
+/* 잠금: 최종 확정(completed)·발송(sent)·고객 서명 완료된 보고서는 읽기 전용입니다. 내용·양식·로그·스캔을 바꾸려면 정정본(사유, -R{n})으로만 엽니다.
+   서명 받기·승인·메일 발송·로그 초기화처럼 확정 뒤에 하는 절차는 잠금과 상관없이 됩니다 */
+function report_locked($r) { return in_array($r['status'] ?? '', ['completed', 'sent'], true) || sign_locked($r); }
+function report_lock_check($r) {
+    sign_lock_check($r);
+    if (report_locked($r)) fail('최종 확정한 보고서는 고칠 수 없습니다. 고쳐야 하면 [정정본 만들기]로 사유를 적고 새 판을 여세요. (관리자·팀장)', 423);
+}
 function sign_lock_check($r) { if (sign_locked($r)) fail('고객 서명이 끝난 보고서는 고칠 수 없습니다. 고쳐야 하면 [정정본 만들기]로 새 판을 여세요. (관리자·팀장)', 423); }
 
 /* 서명 요청 만들기: 1회용 토큰(돌려준 값은 한 번만 보임, DB 에는 해시만) */

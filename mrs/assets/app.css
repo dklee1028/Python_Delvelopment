@@ -952,3 +952,8 @@ table.hx td { vertical-align: top; }
 /* 스캔 자동 판독 확인 표: AI 가 읽지 못한 칸은 옅은 노란 바탕 */
 .sr-t td, .sr-t th { text-align: center; vertical-align: middle; } .sr-t td:first-child, .sr-t th:first-child { text-align: left; }
 .sr-t select { min-width: 92px; } .sr-t td.sr-empty { background: var(--warn-bg, #fff7e0); }
+
+/* 최종 확정·발송·서명한 보고서: 읽기 전용 */
+.rep-locked [data-ign], .rep-locked [data-ignx] { display: none !important; }
+.rep-locked .seg button:disabled { opacity: 1; cursor: default; }
+.rep-locked .seg button:disabled:not(.on) { opacity: .45; }

@@ -191,5 +191,13 @@ t('형식이 아닌 응답은 오류로 처리 (값을 지어내지 않음)', $b
 list($mv, $mn) = scan_read_merge(['11' => [$k1 => '비정상', $k2 => '정상']], ['11' => [$k1 => '정상', $k2 => '', $k3 => '엉터리'], '12' => [$k1 => 'N/A'], '77' => [$k1 => '정상']], [11, 12]);
 t('반영: 빈칸·틀린 값은 지금 값을 그대로 두고, 이 점검 건의 장비만 반영', [$mv, $mn], [['11' => [$k1 => '정상', $k2 => '정상'], '12' => [$k1 => 'N/A']], 2]);
 
+echo "[15] 잠금: 최종 확정·발송·서명한 보고서는 읽기 전용\n";
+if (!function_exists('report_locked')) require_once "$api/inc/sign.php";
+t('작성 중·검토 중은 열려 있음', [report_locked(['status' => 'draft']), report_locked(['status' => 'review', 'sign_status' => 'wait'])], [false, false]);
+t('최종 확정·발송은 잠김', [report_locked(['status' => 'completed']), report_locked(['status' => 'sent', 'sign_status' => null])], [true, true]);
+t('고객 서명 완료는 상태와 상관없이 잠김', report_locked(['status' => 'review', 'sign_status' => 'done']), true);
+$src = file_get_contents("$api/index.php"); preg_match_all('/sign_lock_check\(/', $src, $mm);
+t('바꾸는 경로는 모두 잠금 검사를 거침 (서명 받기 켜기 한 곳만 서명 잠금 검사)', [count($mm[0]), substr_count($src, 'report_lock_check(') >= 18, strpos($src, "'status' => 'review'], \$id); sign_reset") === false], [1, true, true]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

@@ -241,7 +241,7 @@ function ignore_out($r) {
 function ignore_changed($eid, $rid) {
     // 장비 현황(대시보드) 판정을 다시 계산하고, 보고서에서 눌렀으면 그 보고서를 다시 분석
     q("UPDATE mrs_log_file SET status=NULL" . ($eid ? " WHERE equipment_id=?" : ''), $eid ? [$eid] : []);
-    if (!$rid || !($r = one("SELECT * FROM mrs_report WHERE id=?", [$rid]))) return;
+    if (!$rid || !($r = one("SELECT * FROM mrs_report WHERE id=?", [$rid])) || report_locked($r)) return; // 최종 확정·서명한 보고서는 그대로 둠
     // 무시 설정으로 사라진 육안 점검 제안은 '비정상' → '정상', 해제로 다시 생긴 제안은 '정상' → '비정상'
     $hints = function ($r) { $o = []; foreach ((array)jd($r['analysis'] ?? '', []) as $e => $a) $o[$e] = (array)($a['analysis']['visual_hints'] ?? []); return $o; };
     $before = $hints($r); run_analysis($r); $r = one("SELECT * FROM mrs_report WHERE id=?", [$rid]); $after = $hints($r);
@@ -1344,6 +1344,7 @@ function report_detail($rid) {
     $d['loose_scans'] = (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$r['customer_id']]); // 이 고객에 붙여 둔(보고서에 아직 연결하지 않은) 스캔 수
     $rv = $r['vendor_id'] ?? null; $vv = report_vendor($r); $cv = vendor_resolve(one("SELECT vendor_id FROM mrs_customer WHERE id=?", [$r['customer_id']]) ?: []);
     $d['vendor'] = ['sel' => $rv === null || $rv === '' ? null : (int)$rv, 'name' => company_for($vv)['name'], 'other' => (bool)$vv, 'customer_default' => $cv ? $cv['name'] : '', 'own' => conf('company_name') ?: 'DATANEX'];
+    $d['locked'] = report_locked($r); $d['lock_kind'] = sign_locked($r) ? 'signed' : ($r['status'] === 'sent' ? 'sent' : ($r['status'] === 'completed' ? 'completed' : ''));
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
     return $d;
@@ -1400,16 +1401,16 @@ route('POST', 'customers/(\d+)/scans/(\d+)/replace', function ($cid, $sid) {
 /* 고객에 붙여 둔 스캔을 보고서에 연결 (같은 고객의 보고서만) */
 route('POST', 'customers/(\d+)/scans/(\d+)/attach', function ($cid, $sid) use ($in) {
     need('report.edit'); $s = cscan_get($cid, $sid); $r = report_get((int)($in['report_id'] ?? 0));
-    if ((int)$r['customer_id'] !== (int)$cid) fail('이 고객의 보고서에만 연결할 수 있습니다.');
+    if ((int)$r['customer_id'] !== (int)$cid) fail('이 고객의 보고서에만 연결할 수 있습니다.'); report_lock_check($r);
     cscan_attach($s, $r); audit('scan.attach', $r['report_no'], $s['filename']); out(scans_out($cid) + ['report_id' => (int)$r['id']]);
 });
 /* 보고서의 현장 점검표 스캔: 보고서에서 떼어 고객에 남기기 / 다른 파일로 교체 (종이 서명본은 서명 기록이라 정정본으로만 바꿉니다) */
 route('POST', 'reports/(\d+)/files/(\d+)/detach', function ($rid, $fid) {
-    need('report.edit'); $r = report_get($rid); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=? AND kind='sheet'", [$fid, $rid]); if (!$f) fail('현장 점검표 스캔만 보고서에서 뗄 수 있습니다.', 404);
+    need('report.edit'); $r = report_get($rid); report_lock_check($r); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=? AND kind='sheet'", [$fid, $rid]); if (!$f) fail('현장 점검표 스캔만 보고서에서 뗄 수 있습니다.', 404);
     if (!rscan_detach($f, $r)) fail('파일을 옮길 수 없습니다.', 500); audit('scan.detach', $r['report_no'], $f['filename']); out(report_detail($rid));
 });
 route('POST', 'reports/(\d+)/files/(\d+)/replace', function ($rid, $fid) {
-    $me = need('report.edit'); $r = report_get($rid); $old = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=? AND kind='sheet'", [$fid, $rid]);
+    $me = need('report.edit'); $r = report_get($rid); report_lock_check($r); $old = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=? AND kind='sheet'", [$fid, $rid]);
     if (!$old) fail('현장 점검표 스캔만 교체할 수 있습니다. 종이 서명본은 서명 기록이라 정정본으로만 바꿀 수 있습니다.');
     $f = upload_list('file')[0] ?? null; $ext = scan_check($f); $dir = report_dir($r['report_no']); $name = pathinfo($old['filename'], PATHINFO_FILENAME) . ".$ext";
     if (!scan_move($f, "$dir/$name.new")) fail('파일을 저장할 수 없습니다.', 500);
@@ -1457,15 +1458,14 @@ route('DELETE', 'vendors/(\d+)/logo', function ($id) {
 route('GET', 'vendors/(\d+)/logo', function ($id) { need_login(); $p = vendor_logo_path(vendor_get($id)); if (!$p) fail('로고가 없습니다.', 404); send_file($p, basename($p), substr($p, -3) === 'jpg' ? 'image/jpeg' : 'image/png', true); });
 /* 이 보고서의 제출 회사: vendor_id = null(고객 기본을 따름) · 0(자사) · 회사 id. 문서가 바뀌므로 최종 확정본이면 검토 단계로 되돌립니다 */
 route('PUT', 'reports/(\d+)/vendor', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
     $raw = $in['vendor_id'] ?? null; $vid = $raw === null || $raw === '' ? null : max(0, (int)$raw);
     if ($vid) { $v = vendor_get($vid); if (!(int)$v['is_active'] && (int)($r['vendor_id'] ?? 0) !== $vid) fail('사용 중지된 제출 회사입니다.'); }
     upd('mrs_report', ['vendor_id' => $vid, 'updated_at' => now()], $id);
-    if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '제출 회사 변경'); }
     audit('report.vendor', $r['report_no'], $vid === null ? '고객 기본을 따름' : ($vid === 0 ? '자사' : $v['name'])); out(report_detail($id));
 });
 route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
     $sf = null; $saved = '';
     if (b($in['reset'] ?? false)) $sel = null; // 고객 기본 구성(없으면 MRS 기본)으로 되돌림
     elseif (!empty($in['std_form_id'])) { $sf = std_form_get($r['customer_id'], (int)$in['std_form_id']); $sel = std_form_sel($sf['spec']); } // 고객 표준 양식 불러오기
@@ -1481,7 +1481,6 @@ route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
     }
     upd('mrs_report', ['include_sel' => $sel === null ? null : je($sel), 'std_form_id' => $sf ? $sf['id'] : null, 'std_form_name' => $sf ? $sf['name'] : null, 'updated_at' => now()], $id);
     if ($sel !== null && b($in['save_default'] ?? false)) { need_form_save(); inc_customer_save((int)$r['customer_id'], $r['report_type'], $sel); }
-    if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '포함 항목 변경'); } // 문서 내용이 바뀌므로 최종 확정을 다시
     audit('report.include', $r['report_no'], $sel === null ? '기본 구성으로' : '포함 ' . count($sel['on']) . ' · 제외 ' . count($sel['off']) . (b($in['save_default'] ?? false) ? ' · 고객 기본으로 저장' : '') . $saved);
     out(report_detail($id));
 });
@@ -1668,16 +1667,14 @@ route('POST', 'reports', function () use ($in) {
 });
 route('GET', 'reports/(\d+)', function ($id) { need('report.view'); out(report_detail($id)); });
 route('PUT', 'reports/(\d+)', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r); db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false);
-    if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '보고서 수정'); } // 내용이 바뀌었으므로 최종 확정을 다시 받음 (보낸 서명 링크는 닫음)
+    need('report.edit'); $r = report_get($id); report_lock_check($r); db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false);
     db()->commit(); audit('report.update', $r['report_no']); out(report_detail($id));
 });
 /* 현장에서 돌아와 로그를 넣은 뒤: 이 점검 건의 장비 로그를 다시 골라 분석합니다. 직접 고른 로그가 있으면 그 로그로, 없으면 장비마다 아직 다른 점검 건에 쓰지 않은 가장 최근 로그로.
    log_ids 를 주면(현장용 출력 창에서 넣은 로그) 그 로그를 이 점검 건의 로그로 정합니다 */
 route('POST', 'reports/(\d+)/relog', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r);
-    if (!in_array($r['status'], ['draft', 'review'], true)) fail('최종 확정한 점검 건은 [정보 수정]이나 정정본으로 로그를 바꿔 주세요.');
-    db()->beginTransaction();
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
+        db()->beginTransaction();
     if (isset($in['log_ids'])) {
         $eids = array_map('intval', array_column(report_eq_links($id), 'id')); $lids = array_values(array_unique(array_filter(array_map('intval', (array)$in['log_ids']))));
         $ok = $lids && $eids ? array_map('intval', array_column(all("SELECT id FROM mrs_log_file WHERE customer_id=? AND kind IS NULL AND equipment_id IN (" . implode(',', $eids) . ") AND id IN (" . implode(',', $lids) . ")", [(int)$r['customer_id']]), 'id')) : [];
@@ -1690,7 +1687,7 @@ route('POST', 'reports/(\d+)/relog', function ($id) use ($in) {
 });
 /* 진단 의견을 AI 와 대화로 다듬기 (질문·수정 지시). 수정안은 화면에서 엔지니어가 [③에 넣기]로 골라 넣고 검토·확정합니다 */
 route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
-    $u = need('report.edit'); $r = report_get($id); sign_lock_check($r); $q = s($in['message'] ?? '', 3000); if ($q === '') fail('AI 에게 할 말을 적어 주세요.');
+    $u = need('report.edit'); $r = report_get($id); report_lock_check($r); $q = s($in['message'] ?? '', 3000); if ($q === '') fail('AI 에게 할 말을 적어 주세요.');
     if (!ai_key()) fail('AI 키가 설정되지 않아 대화를 쓸 수 없습니다. [시스템 설정 › Claude AI]에서 키를 넣어 주세요.');
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 AI 와 대화할 수 없습니다.');
     $ctx = build_context($r); $svc = [];
@@ -1706,7 +1703,7 @@ function report_form_eqs($rid) { return array_map(function ($e) { return ['id' =
 function report_form_spec($r) { if (empty($r['form_id'])) return null; $f = one("SELECT spec FROM mrs_form WHERE id=?", [$r['form_id']]); return $f ? fb_clean(jd($f['spec'], [])) : null; }
 /* 고객 점검양식 표에 이 보고서만 넣을 줄 (점검 이력: 날짜·담당자 등). 다시 [보고서 생성]하면 파일에 들어갑니다 */
 route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
+    need('report.edit'); $r = report_get($id); report_lock_check($r); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
     $eqs = report_form_eqs($id); $x = fb_extra_clean((array)($in['extra'] ?? []), $sp, array_column($eqs, 'id'));
     if (strlen(je((object)$x)) > 60000) fail('양식에 넣은 내용이 너무 깁니다. 표의 줄 수를 줄여 주세요.');
     upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
@@ -1715,7 +1712,7 @@ route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);
-    need('report.edit'); $r = report_get($id); sign_lock_check($r); run_analysis($r); $ctx = build_context($r);
+    need('report.edit'); $r = report_get($id); report_lock_check($r); run_analysis($r); $ctx = build_context($r);
     // 서비스 코드별 중점과 엔지니어가 적은 작업 내역을 AI 에 함께 전달
     $svc = [];
     foreach ($ctx['report']['service_codes'] ?: ['PM'] as $c) if (isset(SERVICE_PROFILE[$c])) $svc[] = "[$c · " . SERVICE_PROFILE[$c]['label'] . '] 중점: ' . SERVICE_PROFILE[$c]['focus'];
@@ -1731,21 +1728,20 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $o = report_detail($id); $o['ai_note'] = $res['note']; $o['ai_fallback'] = $res['fallback']; $o['ai_seconds'] = $secs; out($o);
 });
 route('PUT', 'reports/(\d+)/diagnosis', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r); $txt = (string)($in['diagnosis'] ?? ''); $rev = b($in['reviewed'] ?? false);
+    need('report.edit'); $r = report_get($id); report_lock_check($r); $txt = (string)($in['diagnosis'] ?? ''); $rev = b($in['reviewed'] ?? false);
     if ($rev && trim($txt) === '') fail('진단 의견을 입력하세요.');
     if ($rev && !$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     upd('mrs_report', ['diagnosis' => $txt, 'diagnosis_reviewed' => $rev ? 1 : 0, 'updated_at' => now()], $id);
     audit('report.diagnosis', $r['report_no'], $rev ? '검토 확정' : '임시 저장'); out(report_detail($id));
 });
-route('PUT', 'reports/(\d+)/plan', function ($id) use ($in) { need('report.edit'); sign_lock_check(report_get($id)); upd('mrs_report', ['plan' => je((object)($in['plan'] ?? [])), 'updated_at' => now()], $id); out(report_detail($id)); });
+route('PUT', 'reports/(\d+)/plan', function ($id) use ($in) { need('report.edit'); report_lock_check(report_get($id)); upd('mrs_report', ['plan' => je((object)($in['plan'] ?? [])), 'updated_at' => now()], $id); out(report_detail($id)); });
 route('POST', 'reports/(\d+)/generate', function ($id) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
     if (!$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     if (!(int)$r['diagnosis_reviewed'] || trim($r['diagnosis']) === '') fail('엔지니어가 진단 의견을 검토·확정해야 보고서를 생성할 수 있습니다.');
     if (!class_exists('ZipArchive')) fail('서버에 PHP zip 확장이 없어 PPT/엑셀을 만들 수 없습니다. 호스팅 관리 화면에서 zip 확장을 켜 주세요.', 500);
     run_analysis($r); $warn = generate_files(report_get($id), false);
     if ($r['status'] === 'draft') upd('mrs_report', ['status' => 'review'], $id);
-    elseif (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '검토본 다시 만듦'); } // 최종본 대신 검토본이 되었으므로 최종 확정을 다시
     audit('report.generate', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);
 });
 function can_log_reset($me, $r) { return $me && in_array('log.upload', $me['perms'], true) && ((int)$me['id'] === (int)($r['engineer_id'] ?? 0) || can_approve($me, $r)); }
@@ -1762,7 +1758,7 @@ route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
     out(report_detail($id));
 });
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
     if ($r['status'] === 'draft') fail('먼저 보고서(검토본)를 생성하세요.');
     $vis = []; foreach ((array)($in['visual_inspection'] ?? []) as $eid => $items) foreach ((array)$items as $k => $v) if (in_array($v, VISUAL_CHOICES, true)) $vis[(string)$eid][$k] = $v;
     upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id); // 입력값은 임시 저장
@@ -1897,11 +1893,11 @@ route('POST', 'reports/(\d+)/sign-deliver', function ($id) {
 });
 /* 현장 점검표 스캔 올리기 / 지우기 */
 route('POST', 'reports/(\d+)/sheet-scan', function ($id) {
-    need('report.edit'); $r = report_get($id); $f = report_scan_store($r, upload_list('file')[0] ?? null, 'sheet', '현장점검표');
+    need('report.edit'); $r = report_get($id); report_lock_check($r); $f = report_scan_store($r, upload_list('file')[0] ?? null, 'sheet', '현장점검표');
     audit('report.sheet_scan', $r['report_no'], $f['filename']); out(report_detail($id));
 });
 route('DELETE', 'reports/(\d+)/files/(\d+)', function ($rid, $fid) {
-    need('report.edit'); $r = report_get($rid); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);
+    need('report.edit'); $r = report_get($rid); report_lock_check($r); $f = one("SELECT * FROM mrs_report_file WHERE id=? AND report_id=?", [$fid, $rid]); if (!$f) fail('파일이 없습니다.', 404);
     if ($f['kind'] !== 'sheet') fail('현장 점검표 스캔만 지울 수 있습니다. 보고서 파일은 다시 만들면 바뀌고, 서명본은 정정본으로만 바꿀 수 있습니다.');
     @unlink(data_dir() . '/' . $f['stored_path']); q("DELETE FROM mrs_report_file WHERE id=?", [$fid]); audit('report.sheet_scan_delete', $r['report_no'], $f['filename']); out(report_detail($rid));
 });
@@ -1913,8 +1909,7 @@ function scan_file_get($rid, $fid) {
 }
 function scan_read_eqs($rid) { return array_map(function ($e) { return ['id' => (int)$e['id'], 'seq' => (int)$e['seq'], 'name' => $e['name'], 'model' => $e['model'] ?: '-']; }, report_eq_links($rid)); }
 route('POST', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) {
-    $me = need('report.edit'); $r = report_get($rid); sign_lock_check($r); $f = scan_file_get($rid, $fid);
-    if (in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 점검 건입니다. 육안 점검을 바꾸려면 정정본을 만들어 주세요.');
+    $me = need('report.edit'); $r = report_get($rid); report_lock_check($r); $f = scan_file_get($rid, $fid);
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 스캔을 AI 로 보낼 수 없습니다. 스캔을 보면서 ⑤ 육안 점검에 직접 넣어 주세요.');
     if (!conf('anthropic_key')) fail('AI 설정(API 키)이 없어 스캔을 읽을 수 없습니다. [시스템 설정]에서 넣거나, 스캔을 보면서 ⑤ 육안 점검에 직접 넣어 주세요.');
     @set_time_limit(150);
@@ -1931,8 +1926,7 @@ route('GET', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) {
 });
 /* 확인 후 반영: 엔지니어가 스캔과 대조해 확인한 값만 육안 점검에 넣습니다 (값이 있는 칸만 덮어씀). 메모는 고르면 최종 Comment 끝에 붙입니다 */
 route('PUT', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) use ($in) {
-    $me = need('report.edit'); $r = report_get($rid); sign_lock_check($r); $f = scan_file_get($rid, $fid);
-    if (in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 점검 건입니다. 육안 점검을 바꾸려면 정정본을 만들어 주세요.');
+    $me = need('report.edit'); $r = report_get($rid); report_lock_check($r); $f = scan_file_get($rid, $fid);
     if (!b($in['confirmed'] ?? false)) fail('스캔과 대조해 확인했다는 체크가 필요합니다.');
     [$vis, $n] = scan_read_merge((array)jd($r['visual_inspection'], []), (array)($in['values'] ?? []), array_map('intval', array_column(report_eq_links($rid), 'id')));
     $d = ['visual_inspection' => je((object)$vis), 'updated_at' => now()];
@@ -2012,8 +2006,10 @@ route('GET', 'reports/(\d+)/sheet', function ($id) {
     $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][$r['report_type']] ?? '';
     $ctx = build_context($r);
     // 현장용 출력 기록: 이 점검 건을 현장용으로 뽑은 때·방식·횟수 (점검 건 화면과 목록에 '현장 출력함'으로 보임)
-    q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1 WHERE id=?", [now(), g('blank') ? 'blank' : 'log', (int)$id]);
-    audit('report.field_out', $r['report_no'], g('blank') ? '빈 양식' : '로그 값 포함');
+    if (!report_locked($r)) { // 최종 확정·서명한 보고서는 열람용 출력만: 기록도 상태도 바꾸지 않음
+        q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1, updated_at=updated_at WHERE id=?", [now(), g('blank') ? 'blank' : 'log', (int)$id]);
+        audit('report.field_out', $r['report_no'], g('blank') ? '빈 양식' : '로그 값 포함');
+    }
     sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r, sheet_sel_from_report(inc_report_items($r, $ctx)));
 });
 /* 보고서에서 여는 점검표의 장비별 로그: 기본은 그 보고서에 쓴 로그, 출력 창에서 고르면(logs=) 고른 로그. 보고서 자체는 바뀌지 않습니다 */
@@ -2047,8 +2043,10 @@ route('GET', 'reports/(\d+)/form-sheet', function ($id) {
             $e['analysis']['status_label'] = ''; $e['analysis']['score'] = ''; $e['analysis']['findings'] = []; $e['os_version'] = ''; $e['disk_info'] = ''; $e['disk_layout'] = null; $e['cmd_checks'] = []; $e['util'] = null; $e['has_log'] = false; }
     } unset($e);
     $tmp = tempnam(sys_get_temp_dir(), 'mrs'); fb_build_pdf($spec, $ctx, $tmp);
-    q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1 WHERE id=?", [now(), $blank ? 'blank' : 'log', (int)$id]);
-    audit('report.field_out', $r['report_no'], '고객 전용 양식 · ' . ($blank ? '빈 양식' : '로그 값 포함'));
+    if (!report_locked($r)) {
+        q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1, updated_at=updated_at WHERE id=?", [now(), $blank ? 'blank' : 'log', (int)$id]);
+        audit('report.field_out', $r['report_no'], '고객 전용 양식 · ' . ($blank ? '빈 양식' : '로그 값 포함'));
+    }
     register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
     send_file($tmp, safe_stem(val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]) . '_현장용_' . ($blank ? '빈양식_' : '') . mb_substr(safe_stem($spec['title'] ?? '고객양식'), 0, 24) . '_' . date('Ymd')) . '.pdf', 'application/pdf', (bool)g('view'));
 });
@@ -2114,7 +2112,8 @@ route('POST', 'public/sign', function () use ($in) {
 });
 
 route('DELETE', 'reports/(\d+)', function ($id) {
-    need('report.delete'); $r = report_get($id);
+    $me = need('report.delete'); $r = report_get($id);
+    if (report_locked($r) && !is_admin_u($me)) fail('최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다.', 403);
     foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind='sheet'", [$id]) as $sf) rscan_detach($sf, $r); // 현장 점검표 스캔은 점검 기록이라 고객에 남깁니다 (종이 서명본은 보고서와 함께 지움)
     rrmdir(data_dir() . '/reports/' . preg_replace('/[^A-Za-z0-9\-]/', '', $r['report_no']));
     foreach (all("SELECT sign_image FROM mrs_sign_request WHERE report_id=? AND sign_image IS NOT NULL", [$id]) as $x) if (preg_match('#^signs/c_[\w.\-]+$#', $x['sign_image'])) @unlink(data_dir() . '/' . $x['sign_image']);
