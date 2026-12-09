@@ -678,7 +678,7 @@ route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'
 // 장비 이력: 등록 정보, 이 장비가 들어간 보고서, 등록·수정·구분 변경·파기 등 기록 (로그 보관함에서 장비를 펼칠 때)
 route('GET', 'equipment/(\d+)/history', function ($id) {
     need('customer.view'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
-    $reps = all("SELECT r.id, r.report_no, r.report_type, r.status, r.inspection_date, r.updated_at FROM mrs_report r JOIN mrs_report_equipment x ON x.report_id=r.id WHERE x.equipment_id=? ORDER BY r.inspection_date DESC, r.id DESC LIMIT 50", [$id]);
+    $reps = all("SELECT r.id, r.report_no, r.report_type, r.status, r.sign_status, r.inspection_date, r.updated_at, (SELECT COUNT(*) FROM mrs_report_equipment y WHERE y.report_id=r.id) eq_count FROM mrs_report r JOIN mrs_report_equipment x ON x.report_id=r.id WHERE x.equipment_id=? ORDER BY r.inspection_date DESC, r.id DESC LIMIT 200", [$id]);
     // 감사 기록은 장비 이름(target, 인덱스)으로 좁힌 뒤, [#id] 가 붙은 기록은 이 장비 것만 남김 (같은 이름의 다른 장비 기록 제외)
     $tag = '[#' . (int)$id . ']';
     $acts = array_slice(array_values(array_filter(all("SELECT at, user_name, action, detail FROM mrs_audit_log WHERE target=? AND action LIKE 'equipment.%' ORDER BY id DESC LIMIT 300", [$e['name']]),
@@ -690,7 +690,7 @@ route('GET', 'equipment/(\d+)/history', function ($id) {
         'disposed_at' => $e['disposed_at'] ? substr($e['disposed_at'], 0, 10) : null,
         'maint_off' => !empty($e['maint_off_at']), 'maint_off_at' => $e['maint_off_at'] ? substr($e['maint_off_at'], 0, 10) : null, 'maint_off_reason' => (string)($e['maint_off_reason'] ?? ''),
         'logs' => ['total' => (int)$lg['n'], 'cur' => (int)$lg['cur'], 'first' => $lg['first_at'] ? substr($lg['first_at'], 0, 10) : null, 'last' => $lg['last_at'] ? substr($lg['last_at'], 0, 10) : null],
-        'reports' => array_map(function ($r) { return ['id' => (int)$r['id'], 'no' => $r['report_no'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'status' => $r['status'], 'date' => $r['inspection_date'] ?: substr((string)$r['updated_at'], 0, 10)]; }, $reps),
+        'reports' => array_map(function ($r) { return ['id' => (int)$r['id'], 'no' => $r['report_no'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'status' => $r['status'], 'date' => $r['inspection_date'] ?: substr((string)$r['updated_at'], 0, 10), 'locked' => report_locked($r), 'eq_count' => (int)$r['eq_count']]; }, $reps), // locked = 최종 확정·발송·서명 (관리자만 삭제)
         'events' => array_map(function ($a) use ($AL) { return ['at' => substr($a['at'], 0, 16), 'user' => $a['user_name'], 'action' => $AL[$a['action']] ?? $a['action'], 'detail' => trim(preg_replace('/^\[#\d+\]\s*/', '', (string)$a['detail']))]; }, $acts)]);
 });
 // 유지보수 중단 / 재개: 기한 만료·중도 해지 등으로 유지보수 대상이 아니게 된 장비 (사유 필수). 중단 장비는 새 보고서에 넣을 수 없음
@@ -1605,10 +1605,10 @@ route('GET', 'reports', function () {
     if ($v = g('status')) { $sql .= " AND r.status=?"; $p[] = $v; }
     if ($v = g('report_type')) { $sql .= " AND r.report_type=?"; $p[] = $v; }
     if ($v = (int)g('customer_id', 0)) { $sql .= " AND r.customer_id=?"; $p[] = $v; }
-    // 기본은 최근 3개월(점검일 기준) + 아직 끝나지 않은 보고서. 그 이전은 기간을 정해 조회
+    // 화면은 기본으로 전체 기간(period=all)을 보냅니다: 만든 보고서는 모두 목록에 남습니다. 기간 없이 부르면 최근 3개월(점검일 기준) + 아직 끝나지 않은 보고서
     $pp = []; $w = period_where('r.inspection_date', $pp);
     if ($w) { $w = substr($w, 5); $sql .= period_is_default() ? " AND (($w) OR r.status NOT IN ('completed','sent'))" : " AND $w"; $p = array_merge($p, $pp); }
-    out(report_list($sql, $p, "ORDER BY r.updated_at DESC, r.id DESC LIMIT 500"));
+    out(report_list($sql, $p, "ORDER BY r.updated_at DESC, r.id DESC LIMIT 5000"));
 });
 function report_apply($rid, $in, $isNew) {
     $type = $in['report_type'] ?? ''; if (!isset(REPORT_TYPES[$type])) fail('알 수 없는 보고서 종류입니다.');

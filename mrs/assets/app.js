@@ -1382,7 +1382,7 @@ function sendMail(R, reload, skipSign = false) {
 // ───────────────────────── 보고서 관리 ─────────────────────────
 // 목록 기간: 기본은 최근 3개월. 그 이전 자료는 '전체 기간' 또는 '기간 지정'으로 조회합니다
 const PERIOD_OPTS = [["3", "최근 3개월"], ["6", "최근 6개월"], ["12", "최근 1년"], ["all", "전체 기간"], ["custom", "기간 지정 (지난 자료 조회)"]];
-function periodGet(id) { S.period = S.period || {}; return S.period[id] || { k: "3", f: "", t: "" }; }
+function periodGet(id) { S.period = S.period || {}; return S.period[id] || { k: id === "rep" ? "all" : "3", f: "", t: "" }; } // 점검 건 · 보고서 목록은 기본이 전체 기간 (만든 보고서가 빠지지 않게)
 function periodHtml(id) {
   const p = periodGet(id);
   return `<span class="row" style="gap:4px;flex-wrap:nowrap"><select data-pk="${id}" style="width:auto" title="목록 기간">${PERIOD_OPTS.map(([k, l]) => `<option value="${k}" ${p.k === k ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -1411,7 +1411,7 @@ async function pageReports(v) {
     <select id="fen" style="max-width:160px"><option value="">모든 담당자</option>${(C.engineers || []).map((u) => `<option value="${u.id}" ${String(u.id) === String(S.repEngineer || "") ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
     ${periodHtml("rep")}
     ${can("report.create") ? '<a class="btn primary right" href="#/new">＋ 점검 시작</a>' : ""}</div><div class="row" id="rsel-bar" style="gap:8px;margin-top:6px"></div>
-    <div class="small muted" style="margin-top:6px">기본은 최근 3개월(점검일 기준) 보고서와 아직 끝나지 않은 보고서만 보입니다. 이전 보고서는 기간을 바꿔 조회하세요.</div><div id="rl" style="margin-top:10px"></div></div>`;
+    <div class="small muted" style="margin-top:6px">지금까지 만든 보고서가 모두 보입니다 (완료·발송 완료·서명 완료·정정본 포함). 많으면 기간이나 상태로 좁혀 보세요.</div><div id="rl" style="margin-top:10px"></div></div>`;
   const load = async () => {
     const qs = periodQs("rep", new URLSearchParams({ q: $("#q").value, status: $("#fs").value, report_type: $("#ft").value, scope: $("#fsc").value, engineer_id: $("#fen").value }));
     const rows = await api("reports?" + qs); $("#rl").innerHTML = reportTable(rows); bindReportRows($("#rl"), rows, load);
@@ -2410,7 +2410,7 @@ function eqHistoryHtml(h) {
       <span class="small">보고서 <b>${h.reports.length}</b>건</span></div>
     ${h.maint_off ? `<div class="eq-excl-note" style="margin-top:8px">⛔ 유지보수 중단 ${esc(h.maint_off_at || "")} · 사유: ${esc(h.maint_off_reason || "-")} — 새 점검 건에 넣을 수 없습니다.</div>` : ""}
     <div class="eq-hist-grid">
-      <div><div class="eq-hist-h">보고서 이력</div>${h.reports.length ? `<div class="eq-hist-reps">${h.reports.slice(0, 12).map((r) => `<a class="eq-hist-rep" href="#/report/${r.id}"><b>${esc(r.date || "")}</b> ${esc(r.type)} <span class="muted">${esc(r.no)}</span> ${chip(r.status, (S.catalog?.status || {})[r.status])}</a>`).join("")}</div>` : '<div class="small muted">아직 이 장비로 만든 보고서가 없습니다.</div>'}</div>
+      <div><div class="eq-hist-h">보고서 이력</div>${h.reports.length ? `<div class="eq-hist-reps">${h.reports.map((r) => `<div class="eq-hist-row"><a class="eq-hist-rep grow" href="#/report/${r.id}"><b>${esc(r.date || "")}</b> ${esc(r.type)} <span class="muted">${esc(r.no)}</span> ${chip(r.status, (S.catalog?.status || {})[r.status])}</a>${can("report.delete") && (!r.locked || S.me.role === "admin") ? `<button class="btn sm ghost danger" data-hrd="${r.id}" data-no="${esc(r.no)}" data-lk="${r.locked ? 1 : 0}" data-n="${r.eq_count || 1}" aria-label="${esc(r.no)} 보고서 삭제">삭제</button>` : r.locked && can("report.delete") ? '<span class="small muted" title="최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다">🔒</span>' : ""}</div>`).join("")}</div>` : '<div class="small muted">아직 이 장비로 만든 보고서가 없습니다.</div>'}</div>
       <div><div class="eq-hist-h">등록 · 변경 기록</div>${h.events.length ? `<ul class="eq-hist-ev">${h.events.slice(0, 10).map((e) => `<li><span class="muted nowrap">${esc(e.at)}</span> <b>${esc(e.action)}</b>${e.detail ? ` <span class="muted">${esc(e.detail)}</span>` : ""} <span class="small muted">· ${esc(e.user)}</span></li>`).join("")}</ul>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
     </div></div>`;
 }
@@ -2529,6 +2529,12 @@ async function pageLogs(v, cid) {
         <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
       : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`) + eqHistoryHtml(hs); // 올린 로그가 위, 보고서 이력·변경 기록이 아래
     $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
+    // 보고서 이력에서 삭제 = 그 보고서 자체를 삭제 ([점검 건 · 보고서] 목록에서도 사라짐)
+    $$("[data-hrd]", box).forEach((b) => b.onclick = async () => {
+      const lk = b.dataset.lk === "1", n = +b.dataset.n || 1;
+      if (!(await confirmBox(`보고서 ${b.dataset.no} 을(를) 삭제할까요?\n\n보고서 자체를 지우므로 [점검 건 · 보고서] 목록에서도 사라집니다.${n > 1 ? `\n이 보고서에는 장비가 ${n}대 들어 있어 다른 장비의 이력에서도 함께 사라집니다.` : ""}${lk ? "\n\n⚠ 최종 확정·발송·서명까지 끝난 보고서입니다. 고객에게 보낸 문서의 보관본이 없어집니다." : ""}\n\n함께 지워지는 것: 생성한 문서(PPT·엑셀·PDF), 서명본, 메일 발송·서명 요청 기록\n남는 것: 올린 로그, 현장 점검표 스캔(고객에 보관), 점검 이력 줄\n\n삭제한 보고서는 되살릴 수 없습니다.`))) return;
+      await busy(b, async () => { await api("reports/" + b.dataset.hrd, { method: "DELETE" }); toast("보고서를 삭제했습니다.", "ok"); await eqLogs(id); });
+    });
     bindColEdit(box, ls, () => eqLogs(id));
     $$("[data-elr]", box).forEach((b) => b.onclick = async () => {
       if (!(await confirmBox("이 로그를 삭제할까요?\n\n이미 만든 보고서 파일(PPT·엑셀·PDF)은 그대로 남습니다. 삭제한 로그는 되살릴 수 없습니다."))) return;

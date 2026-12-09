@@ -212,5 +212,10 @@ t('빈 글은 빈 목록, 서식 없는 글은 본문 한 줄', [diag_blocks('')
 $js = file_get_contents(dirname($api) . '/assets/app.js');
 t('② AI 조언은 원문 그대로, ③ 진단 의견은 문서형 편집기', [strpos($js, 'aiReport('), strpos($js, '<div class="ai-box">${esc(R.ai_advice)}</div>') !== false, strpos($js, 'dxMount($("#diag")') !== false], [false, true, true]);
 
+echo "[17] 보고서 목록은 전체 기간이 기본, 장비 이력에서 보고서 삭제\n";
+$src = file_get_contents("$api/index.php");
+t('목록 화면 기본 기간은 전체, 장비 이력의 삭제는 보고서 삭제 경로를 그대로 씀', [strpos($js, 'id === "rep" ? "all" : "3"') !== false, strpos($js, 'api("reports/" + b.dataset.hrd, { method: "DELETE" })') !== false, strpos($src, "'locked' => report_locked(\$r), 'eq_count'") !== false], [true, true, true]);
+t('잠긴 보고서 삭제는 관리자만 (삭제 경로의 잠금 검사 유지)', strpos($src, "if (report_locked(\$r) && !is_admin_u(\$me)) fail('최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다.', 403);") !== false, true);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
