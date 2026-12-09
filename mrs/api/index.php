@@ -1979,6 +1979,9 @@ function sheet_eq_ctx($eqs, $pick = [], $def = []) {
 }
 /* 현장 점검표 (인쇄용 PDF): 보고서 장비 기준 / 고객 장비 기준.
    포함 항목: inc=켠 항목(쉼표) 를 주면 그대로, 없으면 고객의 점검표 기본 구성. save=1 이면 고른 구성을 고객 기본으로 저장 */
+/* 현장용 출력에 진단 의견을 넣어도 되는가: 출력 창에서 켰고(diag=1), 빈 양식이 아니고, 엔지니어가 진단 의견을 검토·확정했을 때만.
+   검토 전의 AI 조언 원문은 어떤 경우에도 현장용 종이에 넣지 않습니다 */
+function sheet_diag_ok($r, $blank) { return (bool)g('diag') && !$blank && (int)($r['diagnosis_reviewed'] ?? 0) === 1 && trim((string)($r['diagnosis'] ?? '')) !== ''; }
 function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = '', $ctxEqs = null, $hist = null, $rep = null, $baseSel = null) {
     $vd = vendor_resolve($cust, $rep); brand_set($vd); $co = company_for($vd); // 제출 회사: 보고서에서 고른 회사 > 고객 기본 > 자사
     $eng = eng_for_vendor(engineer_of(['engineer_id' => $engId]), $vd); $sc = sign_contacts($cust['id']); $ops = $sc['ops'][0] ?? null;
@@ -2001,6 +2004,7 @@ function sheet_send($cust, $eqs, $no, $qr, $qrKind, $typeLabel, $engId, $date = 
         'signer' => ['name' => $ops['name'] ?? '', 'position' => $ops['position'] ?? ''], 'no' => $no, 'qr' => $qr, 'qr_kind' => $qrKind, 'type_label' => $typeLabel, 'date' => $date,
         'equipments' => array_map(function ($e) { return ['name' => $e['name'], 'model' => $e['model'] ?: '', 'serial' => $e['serial'] ?: '', 'os' => $e['os_version'] ?: '', 'location' => $e['location'] ?: '']; }, $eqs),
         'inc' => $m, 'inc_order' => $ord, 'eq_ctx' => $ce, 'blank' => $blank, 'history' => !empty($m['history']) ? ($hist ?? history_table((int)$cust['id'], $date ?: today())) : null];
+    if ($rep && sheet_diag_ok($rep, $blank)) $d['diagnosis'] = trim((string)$rep['diagnosis']); // 출력 창에서 [진단 의견 넣기]를 켰고, 엔지니어가 검토·확정한 의견일 때만
     { // 고른 명령어(순서대로): 빈 양식, 그리고 로그 포함일 때 로그를 고르지 않은 장비의 빈칸 표에 씁니다
         $cm = array_values(array_filter($items, function ($it) { return $it['cmd'] && $it['on']; })); $l = [];
         foreach ($cm as $i => $it) $l[] = [$it['no'] ?: 9999, $i]; sort($l);
@@ -2043,9 +2047,9 @@ route('GET', 'reports/(\d+)/sheet-include', function ($id) {
    진단 의견·최종 Comment·서명은 현장용에서 비워 둡니다 */
 route('GET', 'reports/(\d+)/form-sheet', function ($id) {
     need('report.view'); $r = report_get($id); $spec = report_form_spec($r); if (!$spec) fail('이 점검 건에는 고객 전용 양식이 없습니다.');
-    $blank = (bool)g('blank'); $ctx = build_context($r);
-    foreach (['diagnosis', 'final_comment', 'ai_advice'] as $k) if (isset($ctx[$k])) $ctx[$k] = '';
-    if (isset($ctx['report'])) foreach (['diagnosis', 'final_comment'] as $k) if (isset($ctx['report'][$k])) $ctx['report'][$k] = '';
+    $blank = (bool)g('blank'); $ctx = build_context($r); $keepDiag = sheet_diag_ok($r, $blank); // 검토·확정한 진단 의견만, 켰을 때만 남김
+    foreach (['diagnosis', 'final_comment', 'ai_advice'] as $k) if (isset($ctx[$k]) && !($keepDiag && $k === 'diagnosis')) $ctx[$k] = '';
+    if (isset($ctx['report'])) foreach (['diagnosis', 'final_comment'] as $k) if (isset($ctx['report'][$k]) && !($keepDiag && $k === 'diagnosis')) $ctx['report'][$k] = '';
     if ($blank) { $ctx['report']['overall_status'] = ''; $ctx['report']['overall_label'] = ''; } // 빈 양식: 판정도 비움
     $ctx['field_out'] = true; $ctx['field_blank'] = $blank;
     foreach ($ctx['equipments'] as &$e) {

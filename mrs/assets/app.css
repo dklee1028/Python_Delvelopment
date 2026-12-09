@@ -1005,3 +1005,8 @@ table.hx td { vertical-align: top; }
 /* 사용자 등록·수정 창의 엔지니어 서명 칸 */
 .usg-box { border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; background: var(--soft); }
 .usg-box label.f { margin-top: 0; }
+
+/* 현장용 출력 창: 진단 의견 넣기 */
+.sh-diag { align-items: flex-start; gap: 8px; border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; background: var(--soft); }
+.sh-diag.off { opacity: .85; background: transparent; border-style: dashed; }
+.logs-only .sh-diag { display: none !important; }

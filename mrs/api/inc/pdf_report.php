@@ -498,6 +498,9 @@ function build_pdf_sheet($d, $path) {
             $F->table($rows, ['col_w' => [1.1, 1.9, 2.2, 0.8, 2.7, 0.8], 'size' => 6.8, 'status_col' => 3, 'align' => ['l', 'l', 'l', 'c', 'l', 'c']]);
         }
     }
+    if (trim((string)($d['diagnosis'] ?? '')) !== '') { // 엔지니어가 검토·확정한 진단 의견 (출력 창에서 켠 경우만)
+        $F->section('엔지니어 진단 의견 (AI 조언 검토 · 확정)'); $F->para($d['diagnosis'], 9, C_INK, ['fill' => C_PALE, 'bar' => C_BLUE]);
+    }
     // 육안 점검: 한 표에 장비 3대씩 (칸마다 정상/비정상/N/A 체크)
     foreach (inc_seq($ctx, ['visual', 'memo']) as $zk) { // 고른 순서대로
     if ($zk === 'visual' && $on('visual')) foreach (array_chunk($eqs, 3, true) as $ci => $chunk) {
