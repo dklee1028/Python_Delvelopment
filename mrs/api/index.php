@@ -1282,7 +1282,7 @@ route('GET', 'catalog', function () {
 });
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 /* 목록용 열: 큰 열(analysis·plan 등)은 빼고, 고객명과 장비 수는 같은 쿼리에서 함께 가져옵니다 */
-const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at,
+const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at, r.field_out_at, r.field_out_mode, r.field_out_n,
     r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, r.sign_required, r.sign_status, r.signed_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count, (SELECT COUNT(*) FROM mrs_report_file sf WHERE sf.report_id=r.id AND sf.kind IN ('sheet','scan')) scan_count";
 function report_list($where, $p = [], $tail = '') { return array_map('report_brief', all("SELECT " . REPORT_LIST_COLS . " FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE $where $tail", $p)); }
 function report_brief($r) {
@@ -1295,6 +1295,7 @@ function report_brief($r) {
         'engineer_id' => $r['engineer_id'] ? (int)$r['engineer_id'] : null, 'engineer_name' => user_name($r['engineer_id']), 'created_by_name' => user_name($r['created_by']),
         'updated_at' => substr($r['updated_at'], 0, 16), 'completed_at' => $r['completed_at'] ? substr($r['completed_at'], 0, 16) : null, 'sent_at' => $r['sent_at'] ? substr($r['sent_at'], 0, 16) : null,
         'sign_required' => (bool)(int)($r['sign_required'] ?? 0), 'sign_status' => (string)($r['sign_status'] ?? ''), 'sign_label' => SIGN_STATUS_KO[$r['sign_status'] ?? ''] ?? '',
+        'field_out' => !empty($r['field_out_at']) ? ['at' => substr($r['field_out_at'], 0, 16), 'mode' => (string)($r['field_out_mode'] ?? ''), 'n' => (int)($r['field_out_n'] ?? 0)] : null,
         'scan_count' => (int)(array_key_exists('scan_count', $r) ? $r['scan_count'] : val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=? AND kind IN ('sheet','scan')", [$r['id']]))];
 }
 function report_revisions($rid) {
@@ -1655,6 +1656,22 @@ route('PUT', 'reports/(\d+)', function ($id) use ($in) {
     if (in_array($r['status'], ['completed', 'sent'], true)) { upd('mrs_report', ['status' => 'review'], $id); sign_reset($r, '보고서 수정'); } // 내용이 바뀌었으므로 최종 확정을 다시 받음 (보낸 서명 링크는 닫음)
     db()->commit(); audit('report.update', $r['report_no']); out(report_detail($id));
 });
+/* 현장에서 돌아와 로그를 넣은 뒤: 이 점검 건의 장비 로그를 다시 골라 분석합니다. 직접 고른 로그가 있으면 그 로그로, 없으면 장비마다 아직 다른 점검 건에 쓰지 않은 가장 최근 로그로.
+   log_ids 를 주면(현장용 출력 창에서 넣은 로그) 그 로그를 이 점검 건의 로그로 정합니다 */
+route('POST', 'reports/(\d+)/relog', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); sign_lock_check($r);
+    if (!in_array($r['status'], ['draft', 'review'], true)) fail('최종 확정한 점검 건은 [정보 수정]이나 정정본으로 로그를 바꿔 주세요.');
+    db()->beginTransaction();
+    if (isset($in['log_ids'])) {
+        $eids = array_map('intval', array_column(report_eq_links($id), 'id')); $lids = array_values(array_unique(array_filter(array_map('intval', (array)$in['log_ids']))));
+        $ok = $lids && $eids ? array_map('intval', array_column(all("SELECT id FROM mrs_log_file WHERE customer_id=? AND kind IS NULL AND equipment_id IN (" . implode(',', $eids) . ") AND id IN (" . implode(',', $lids) . ")", [(int)$r['customer_id']]), 'id')) : [];
+        q("DELETE FROM mrs_report_log WHERE report_id=?", [(int)$id]); foreach ($ok as $l) ins('mrs_report_log', ['report_id' => (int)$id, 'log_id' => $l]);
+    }
+    if ($r['report_type'] !== 'workplan' && ($r['inspection_src'] ?? '') !== 'input') upd('mrs_report', ['inspection_date' => ''], $id); // 점검일은 새로 고른 로그의 수집일로 다시 정함 (전에 정해진 날짜보다 늦게 수집한 로그도 고르게)
+    $out = run_analysis(report_get($id), false); db()->commit();
+    $n = 0; foreach ($out as $x) $n += count((array)($x['log_ids'] ?? []));
+    audit('report.relog', $r['report_no'], "로그 {$n}건"); out(report_detail($id) + ['relog_count' => $n]);
+});
 /* 진단 의견을 AI 와 대화로 다듬기 (질문·수정 지시). 수정안은 화면에서 엔지니어가 [③에 넣기]로 골라 넣고 검토·확정합니다 */
 route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
     $u = need('report.edit'); $r = report_get($id); sign_lock_check($r); $q = s($in['message'] ?? '', 3000); if ($q === '') fail('AI 에게 할 말을 적어 주세요.');
@@ -1941,6 +1958,9 @@ route('GET', 'reports/(\d+)/sheet', function ($id) {
     need('report.view'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][$r['report_type']] ?? '';
     $ctx = build_context($r);
+    // 현장용 출력 기록: 이 점검 건을 현장용으로 뽑은 때·방식·횟수 (점검 건 화면과 목록에 '현장 출력함'으로 보임)
+    q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1 WHERE id=?", [now(), g('blank') ? 'blank' : 'log', (int)$id]);
+    audit('report.field_out', $r['report_no'], g('blank') ? '빈 양식' : '로그 값 포함');
     sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r);
 });
 /* 보고서에서 여는 점검표의 장비별 로그: 기본은 그 보고서에 쓴 로그, 출력 창에서 고르면(logs=) 고른 로그. 보고서 자체는 바뀌지 않습니다 */

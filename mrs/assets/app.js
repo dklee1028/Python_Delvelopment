@@ -271,7 +271,7 @@ async function route() {
   view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
   const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules };
-  const title = { report: "보고서 상세" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
+  const title = { report: "점검 건 · 보고서 상세" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); animate(view); a11yHeadings(view); } catch (e) { view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
 }
@@ -452,7 +452,7 @@ function reportTable(rows, compact = false) {
     <td class="small" data-l="담당">${esc(r.engineer_name || "-")}${r.created_by_name && r.created_by_name !== r.engineer_name ? `<div class="muted">작성 ${esc(r.created_by_name)}</div>` : ""}</td>
     <td data-l="유형">${esc(r.report_type_label)}${r.work_subtype_label ? `<div class="small muted">${esc(r.work_subtype_label)}</div>` : ""}</td>
     ${compact ? "" : `<td data-l="장비">${r.equipment_count}대</td>`}
-    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}${r.sign_required && r.sign_status ? `<div style="margin-top:3px">${signChip({ status: r.sign_status })}</div>` : ""}${r.scan_count ? `<div style="margin-top:3px"><span class="chip gray" title="이 보고서에 붙은 스캔 파일(현장 점검표 스캔·종이 서명본) 수">📎 스캔 ${r.scan_count}</span></div>` : ""}</td><td class="small muted" data-l="수정일">${dt(r.updated_at)}</td>
+    <td data-l="판정">${chip(r.overall_status || "normal")}</td><td data-l="상태">${chip(r.status, r.status_label)}${r.sign_required && r.sign_status ? `<div style="margin-top:3px">${signChip({ status: r.sign_status })}</div>` : ""}${r.field_out && ["draft", "review"].includes(r.status) ? `<div style="margin-top:3px"><span class="chip sent" title="현장용으로 출력한 점검 건입니다. 최종 보고서를 확정해야 끝납니다 · 마지막 출력 ${esc(r.field_out.at)}">🖨️ 현장 출력함</span></div>` : ""}${r.scan_count ? `<div style="margin-top:3px"><span class="chip gray" title="이 보고서에 붙은 스캔 파일(현장 점검표 스캔·종이 서명본) 수">📎 스캔 ${r.scan_count}</span></div>` : ""}</td><td class="small muted" data-l="수정일">${dt(r.updated_at)}</td>
     ${compact ? "" : `<td style="white-space:nowrap" class="m-hide"><a class="btn sm" href="#/report/${r.id}">열기</a>${sel ? `<button class="btn sm danger" data-rdel="${r.id}">삭제</button>` : ""}</td>`}</tr>`).join("")}
   </tbody></table>`;
 }
@@ -489,11 +489,17 @@ async function pageNew(v, arg) {
   if (+arg) { try { W.customer = await api("customers/" + +arg); W.step = 2; } catch (_) {} } // 보관함·고객 화면에서 이 고객으로 바로
   const C = S.catalog;
   const steps = ["고객 선택", "문서 종류 · 양식", "장비 · 로그", "세부 정보 · 시작"];
+  const wzBody = () => { if (W.step === 4 && $("#dt")) { if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value; }
+    return { customer_id: W.customer.id, report_type: W.type, work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti") ? $("#ti").value.trim() : "",
+          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)) }; };
   const draw = async () => {
     v.innerHTML = `<div class="steps">${steps.map((s, i) => `<div class="s ${i + 1 === W.step ? "on" : i + 1 < W.step ? "done" : ""}"><i>${i + 1 < W.step ? "✓" : i + 1}</i>${s}</div>`).join("")}</div><div id="wz"></div>
       <div class="row" style="margin-top:20px"><button class="btn" id="wz-prev" ${W.step === 1 ? "disabled" : ""}>← 이전</button><span class="right"></span>
       ${W.step === 4 && W.type !== "custom" ? `<button class="btn" id="wz-field" title="현장에 먼저 갈 때: 현장에서 체크하고 서명받을 문서를 먼저 출력합니다">🖨️ 현장용 출력부터</button>` : ""}<button class="btn primary" id="wz-next">${W.step === 4 ? "✨ 분석 시작 & 보고서 초안 만들기" : "다음 →"}</button></div>`;
-    $("#wz-field") && ($("#wz-field").onclick = () => { if (!W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err"); sheetDialog(W.customer, null, { eq: W.eq, type: W.type }); });
+    $("#wz-field") && ($("#wz-field").onclick = (e) => { // 현장에 먼저 갈 때: 점검 건(초안·번호)을 바로 만들고, 그 번호가 찍힌 현장용 문서를 출력합니다
+      if (!W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err");
+      busy(e.target, async () => { const r = await api("reports", { method: "POST", body: wzBody() }); S.openSheet = r.id; toast(`점검 건 ${r.report_no} 을 만들었습니다. 현장용으로 출력하세요.`, "ok"); location.hash = "#/report/" + r.id; });
+    });
     const z = $("#wz");
     if (W.step === 1) {
       z.innerHTML = `<div class="card"><div class="row"><input type="search" id="cq" placeholder="고객명/주소 검색" style="max-width:360px"><div class="tabs" style="margin:0;border:0">${[["main", "정 (내가 정 담당)"], ["sub", "부 (그 외 모든 사이트)"]].map(([k, l]) => `<button data-cs="${k}" class="${W.cs === k ? "on" : ""}">${l}</button>`).join("")}</div>
@@ -663,8 +669,7 @@ async function pageNew(v, arg) {
       if (W.step === 3 && !W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err");
       if (W.step === 4) {
         if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value;
-        const body = { customer_id: W.customer.id, report_type: W.type, work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti").value.trim(),
-          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)) };
+        const body = wzBody();
         return busy(e.target, async () => { const r = await api("reports", { method: "POST", body }); toast("로그 분석 완료! 이제 AI 진단 조언을 받아 보세요.", "ok"); location.hash = "#/report/" + r.id; });
       }
       W.step++; draw();
@@ -772,7 +777,8 @@ async function pageReport(v, id) {
   const draw = () => {
     const stage = R.status === "sent" ? 6 : R.status === "completed" ? 5 : R.status === "review" ? 4 : R.diagnosis_reviewed ? 3 : R.ai_advice ? 2 : 1;
     const SG = R.sign || {}, signed = SG.status === "done";
-    const flow = ["로그 분석", "AI 진단 조언", "엔지니어 검토", "보고서 생성", "육안점검·최종의견", SG.required ? "고객 서명·발송" : "메일 발송"];
+    const FO = R.field_out, flow = ["로그 분석", "AI 진단 조언", "엔지니어 검토", "보고서 생성", "육안점검·최종의견", SG.required ? "고객 서명·발송" : "메일 발송"];
+    const noLog = R.equipments.filter((e) => !(e.log_ids || []).length).length, canRelog = can("report.edit") && !signed && ["draft", "review"].includes(R.status);
     const editable = can("report.edit") && !signed; // 서명 받은 보고서는 잠금 (정정본으로만)
     v.innerHTML = `
     <div class="card"><div class="row"><div class="grow"><div class="small muted mono">${esc(R.report_no)}${R.revision ? ` <span class="chip warning">정정본 R${R.revision}</span>` : ""}</div><h2 style="font-size:22px">${esc(R.title)}</h2>
@@ -782,7 +788,8 @@ async function pageReport(v, id) {
       <div class="row small" style="margin-top:6px">${chip(R.status, R.status_label)} ${SG.required ? signChip(SG) : ""} ${chip(R.overall_status || "normal", R.overall_label)} <span class="chip">${esc(R.report_type_label)}${R.work_subtype_label ? " · " + esc(R.work_subtype_label) : ""}</span>
       <span class="chip">📐 ${R.equipment_count}대</span><span class="muted">${esc(R.customer_name)} · ${R.report_type === "workplan" ? `작성일 ${esc(R.inspection_date)}` : R.inspection_date ? `점검일 ${esc(R.inspection_date)} <span title="점검일 근거">(${R.inspection_src === "log" ? "로그 수집일자" : "직접 입력"})</span>` : '<span class="chip warning" title="쓴 로그에서 수집 일자를 확인하지 못했습니다. 보관함에서 로그 수집 일시를 넣거나 [정보 수정]에서 점검일을 넣으세요">점검일 미확인</span>'} · 보고서 생성일 ${esc(R.created_date || "")}</span></div></div>
       ${editable ? '<button class="btn" id="edit-meta">✏️ 정보 수정</button>' : ""}${R.can_reopen ? '<button class="btn" id="reopen-r">정정본 만들기</button>' : ""}${can("report.delete") ? '<button class="btn danger" id="del-r">삭제</button>' : ""}</div>
-      <div class="flow" style="margin-top:18px">${flow.map((f, i) => `<div class="n ${i < stage ? "done" : i === stage ? "cur" : ""}"><i>${i < stage ? "✓" : i + 1}</i>${f}</div>`).join("")}</div></div>
+      ${FO || (noLog && canRelog) ? `<div class="hint-box field-box" style="margin-top:10px">${I.info}<span class="grow">${FO ? `<b>🖨️ 현장용 출력</b> ${FO.n}회 · 마지막 ${esc(FO.at)} · ${FO.mode === "blank" ? "빈 양식" : "로그 값 포함"}. ` : ""}${noLog ? `장비 ${noLog}대는 아직 로그가 없습니다. ` : ""}현장에서 돌아오면 아래 <b>[생성된 문서]</b> 칸에서 스캔을 올리고, 로그를 넣은 뒤 <b>[새 로그로 다시 분석]</b>을 누르면 ② AI 진단부터 이어집니다. 이 점검 건은 최종 보고서를 확정해야 끝납니다.</span>${canRelog ? '<button class="btn sm" id="relog-up">＋ 로그 넣기</button><button class="btn sm primary" id="relog-btn">🔄 새 로그로 다시 분석</button>' : ""}</div>` : ""}
+      <div class="flow" style="margin-top:18px">${FO ? '<div class="n done"><i>✓</i>현장용 출력</div>' : ""}${flow.map((f, i) => `<div class="n ${i < stage ? "done" : i === stage ? "cur" : ""}"><i>${i < stage ? "✓" : i + 1}</i>${f}</div>`).join("")}</div></div>
 
     <h3 style="margin:20px 0 10px">① 로그 분석 결과</h3>
     <div class="grid ${R.equipments.length === 1 ? "" : R.equipments.length === 2 ? "g2" : R.equipments.length === 3 ? "g3" : "g4"}">${R.equipments.map((e) => eqCard(e, R.equipments.length === 1)).join("")}</div>
@@ -956,7 +963,7 @@ async function pageReport(v, id) {
     bindSign(R, reload);
     $("#inc-edit") && ($("#inc-edit").onclick = () => incDialog(R, reload));
     vendorBind(R, reload);
-    $("#sheet-open") && ($("#sheet-open").onclick = () => sheetDialog(null, R));
+    $("#sheet-open") && ($("#sheet-open").onclick = () => sheetDialog(null, R, { reload }));
     if (S.pendingScan && S.pendingScan.id === R.id) { const f = S.pendingScan.file; S.pendingScan = null; if ($("#sg-paper")) signPaperDialog(R, reload, f); else toast("이 보고서는 지금 종이 서명본을 올릴 수 없는 상태입니다.", "err"); }
     $("#sheet-up") && ($("#sheet-up").onchange = (e) => busy(e.target.parentElement, async () => {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f);
@@ -973,8 +980,11 @@ async function pageReport(v, id) {
     $("#appr-btn") && ($("#appr-btn").onclick = (e) => busy(e.target, async () => { await api(`reports/${id}/approve`, { method: "POST", body: {} }); await reload("승인했습니다. 이제 고객에게 보낼 수 있습니다."); }));
     $$("[data-pv]", v).forEach((a) => a.onclick = (ev) => { ev.preventDefault(); perfDetail(+a.dataset.pv); });
     bindIgnore(v, R, reload);
+    $("#relog-btn") && ($("#relog-btn").onclick = (e) => busy(e.target, async () => { const r = await api(`reports/${id}/relog`, { method: "POST", body: {} }); await reload(r.relog_count ? `로그 ${r.relog_count}건으로 다시 분석했습니다. ② AI 진단 조언부터 이어서 하세요.` : "아직 쓸 수 있는 로그가 없습니다. 먼저 로그를 넣어 주세요."); }));
+    $("#relog-up") && ($("#relog-up").onclick = () => sheetDialog(null, R, { reload, logsOnly: true }));
   };
   draw();
+  if (S.openSheet === R.id) { S.openSheet = null; sheetDialog(null, R, { reload }); } // [점검 시작] › [현장용 출력부터]로 왔을 때
 }
 
 // 진단별 조치 방법 (NetApp KB·공식 문서 기준): 간단하면 단계, 복잡하면 문서 링크
@@ -1366,7 +1376,7 @@ function formBoxDialog(c, done) {
       <label class="f" style="margin-top:14px">고객 표준 양식 (${D.includes.length})</label><div class="small muted" style="margin-bottom:4px">표준 보고서와 점검표에 기본으로 넣을 항목과 순서입니다.</div>
       ${D.includes.length ? `<div class="tbl-wrap"><table class="t scan-t"><tbody>${D.includes.map((x) => `<tr><td data-l="종류"><b>${esc(x.label)}</b><div class="small muted">켠 항목 ${x.on}개 · 끈 항목 ${x.off}개</div></td><td class="fb-act">${edC ? `<button class="btn sm" data-ied="${x.type}">수정</button> <button class="btn sm danger" data-idel="${x.type}">지우기</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="small muted">저장한 고객 표준 양식이 없습니다(표준 양식을 씁니다).${edC ? ' <button class="btn sm" data-ied="regular">고객 표준 양식 만들기</button>' : ""}</div>`}
       <label class="f" style="margin-top:14px">현장용 출력으로 저장한 양식 (${D.presets.length})</label><div class="small muted" style="margin-bottom:4px">[현장용 출력] 창에서 이름을 붙여 저장한 양식입니다. 고른 항목·순서, 표의 칸, 추가 표가 들어 있습니다.</div>
-      ${D.presets.length ? `<div class="tbl-wrap"><table class="t scan-t"><tbody>${D.presets.map((x) => `<tr><td data-l="구성"><b>${esc(x.name)}</b> ${x.shared ? '<span class="chip gray">공용</span>' : ""}<div class="small muted">항목 ${x.spec.inc.length}개 · 추가 표 ${x.spec.extra.length}개 · 고침 ${esc((x.updated_at || "-").slice(0, 16))}</div></td><td class="fb-act">${c.equipment ? `<button class="btn sm" data-pop>현장용 출력 창에서 열기</button> ` : ""}${edP ? `<button class="btn sm ghost" data-pcp="${x.id}">복사</button> <button class="btn sm danger" data-pdel="${x.id}">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">저장한 양식이 없습니다. [현장용 출력] › 빈 양식에서 이름을 정해 저장하세요.</div>'}`;
+      ${D.presets.length ? `<div class="tbl-wrap"><table class="t scan-t"><tbody>${D.presets.map((x) => `<tr><td data-l="구성"><b>${esc(x.name)}</b> ${x.shared ? '<span class="chip gray">공용</span>' : ""}<div class="small muted">항목 ${x.spec.inc.length}개 · 추가 표 ${x.spec.extra.length}개 · 고침 ${esc((x.updated_at || "-").slice(0, 16))}</div></td><td class="fb-act">${c.equipment ? `<button class="btn sm" data-pop>점검 시작에서 쓰기</button> ` : ""}${edP ? `<button class="btn sm ghost" data-pcp="${x.id}">복사</button> <button class="btn sm danger" data-pdel="${x.id}">삭제</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">저장한 양식이 없습니다. [현장용 출력] › 빈 양식에서 이름을 정해 저장하세요.</div>'}`;
     const F = (id) => D.forms.find((f) => f.id === +id), P = (id) => D.presets.find((x) => x.id === +id);
     $$("[data-go]", m).forEach((a) => a.addEventListener("click", () => m.remove()));
     $$("[data-fcp]", m).forEach((b) => b.onclick = () => act(() => api(`forms/${b.dataset.fcp}/copy`, { method: "POST", body: {} }), "복사했습니다."));
@@ -1376,7 +1386,7 @@ function formBoxDialog(c, done) {
     $$("[data-fdel]", m).forEach((b) => b.onclick = async () => { const f = F(b.dataset.fdel); if (await confirmBox(`'${f.name}' 양식을 삭제할까요?${f.reports ? ` 이 양식으로 만든 보고서 ${f.reports}건의 기록은 남습니다.` : ""}${f.applied.length ? " 지정은 표준 양식으로 되돌아갑니다." : ""}`, "삭제")) act(() => api(`forms/${f.id}`, { method: "DELETE" }), "삭제했습니다."); });
     $$("[data-ied]", m).forEach((b) => b.onclick = () => { m.remove(); incDefaultDialog(c); });
     $$("[data-idel]", m).forEach((b) => b.onclick = async () => { if (await confirmBox("이 고객 표준 양식을 지우고 표준 양식으로 되돌릴까요?", "지우기")) act(() => api(`customers/${c.id}/include`, { method: "PUT", body: { type: b.dataset.idel, reset: true } }), "지웠습니다."); });
-    $$("[data-pop]", m).forEach((b) => b.onclick = () => { m.remove(); sheetDialog(c); toast("[빈 양식]을 고른 뒤 [저장한 양식]에서 불러오세요."); });
+    $$("[data-pop]", m).forEach((b) => b.onclick = () => { m.remove(); location.hash = "#/new/" + c.id; toast("[점검 시작] 마지막 단계의 [현장용 출력부터]에서 [빈 양식]을 고르고 [저장한 양식]에서 불러오세요."); });
     $$("[data-pcp]", m).forEach((b) => b.onclick = () => { const x = P(b.dataset.pcp); act(() => api(`customers/${c.id}/sheet-presets`, { method: "POST", body: { name: (x.name + " (복사)").slice(0, 100), shared: false, spec: x.spec } }), "복사했습니다."); });
     $$("[data-pdel]", m).forEach((b) => b.onclick = async () => { const x = P(b.dataset.pdel); if (await confirmBox(`저장한 양식 '${x.name}'${x.shared ? " (공용 — 모든 고객에서 사라집니다)" : ""}을 삭제할까요?`, "삭제")) act(() => api(`customers/${c.id}/sheet-presets/${x.id}`, { method: "DELETE" }), "삭제했습니다."); });
   };
@@ -1558,6 +1568,7 @@ function sheetDialog(c, R = null, opt = {}) {
   const eqs = R ? [] : c.equipment.filter((e) => !e.disposed && !e.maint_off);
   if (!R && !eqs.length) return toast("점검표에 넣을 장비가 없습니다. 장비를 먼저 등록하세요.", "err");
   const canDef = can("customer.edit"), canPs = can("report.edit"), picked = {}, cid = R ? R.customer_id : c.id;
+  const canUse = !!R && can("report.edit") && ["draft", "review"].includes(R.status) && !(R.sign && R.sign.status === "done");
   // 장비별로 점검표에 쓸 로그: SEL[장비] = 고른 로그 ID들 (비면 그 장비는 빈칸으로 인쇄). 처음에는 서버가 정한 기본(이번 점검 최신 로그 / 보고서에 쓴 로그)
   const EQ = R ? (R.equipments || []) : eqs, SEL = {}, upOk = can("log.upload"); let ALL = null;
   // 빈 양식 구성: 표별 칸 이름·빈 줄 수, 추가 표. 저장한 양식을 불러오면 고른 항목과 순서도 같이 바뀝니다
@@ -1572,10 +1583,17 @@ function sheetDialog(c, R = null, opt = {}) {
     <label class="f">① 장비 · 로그 (${EQ.length}대)</label><div class="small muted" id="sh-lh" style="margin-bottom:2px"></div>
     <div class="sheet-eqs">${EQ.map((e) => `<div class="sh-eq"><label class="file-row">${R ? "" : `<input type="checkbox" class="sh-e" value="${e.id}" ${!opt.eq || opt.eq.includes(e.id) ? "checked" : ""}>`}<span class="grow"><b>${esc(e.name)}</b> <span class="small muted">${esc(e.model || "")} ${e.serial ? "· S/N " + esc(e.serial) : ""}</span></span><span class="small muted" data-shlog="${e.id}"></span>${R ? "" : eqClassChip(e)}</label><div class="sh-logs" data-sl="${e.id}" hidden></div></div>`).join("")}</div>
     <div id="sh-ps" hidden></div>
-    <label class="f">② 포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div>
+    <label class="f" id="sh-inc-l">② 포함 항목</label><div id="sh-inc"><div class="small muted">불러오는 중…</div></div>
     <div id="sh-bl" hidden></div></div>
     ${canDef ? `<label class="row small" id="sh-defl" style="margin-top:10px"><input type="checkbox" id="sh-def"> 이 구성을 이 고객의 현장용 출력 고객 표준 양식으로 저장</label>` : ""}
-    <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="sh-go">${I.doc} 현장용 PDF 열기</button></div>`, "wide fm");
+    ${canUse ? `<label class="row small" id="sh-usel" style="margin-top:10px"><input type="checkbox" id="sh-use" ${opt.logsOnly || (R.status === "draft" && !R.ai_advice) ? "checked" : ""}> 여기서 고른 로그를 <b>이 점검 건의 로그로 정하고 다시 분석</b> (보고서 초안 내용이 이 로그로 바뀝니다)</label>` : ""}
+    <div class="actions"><button class="btn" data-close>닫기</button>${canUse ? '<button class="btn" id="sh-useonly">로그만 반영</button>' : ""}<button class="btn primary" id="sh-go">${I.doc} 현장용 PDF 열기</button></div>`, "wide fm");
+  const useLogs = async () => { const l = [].concat(...EQ.map((e) => SEL[e.id] || [])); const r = await api(`reports/${R.id}/relog`, { method: "POST", body: { log_ids: l } }); return r.relog_count; };
+  $("#sh-useonly", m) && ($("#sh-useonly", m).onclick = (e) => busy(e.target, async () => { if (blank()) return toast("[로그 값 포함]을 고른 뒤 로그를 정해 주세요.", "err"); const n = await useLogs(); m.remove(); opt.reload && await opt.reload(n ? `로그 ${n}건으로 다시 분석했습니다. ② AI 진단 조언부터 이어서 하세요.` : "고른 로그가 없어 로그 없이 두었습니다."); }));
+  if (opt.logsOnly) { // 현장에서 돌아와 로그만 넣을 때: 출력에 쓰는 칸은 감춥니다
+    $("h3", m).textContent = "로그 넣기 · 고르기"; $("p", m).innerHTML = "장비마다 이 점검 건에 쓸 <b>로그를 넣거나 고른 뒤 [로그만 반영]</b>을 누르면, 그 로그로 다시 분석하고 ② AI 진단 조언부터 이어집니다. 넣은 로그는 그 장비의 로그 보관함에도 보관됩니다.";
+    m.classList.add("logs-only"); $("#sh-useonly", m) && $("#sh-useonly", m).classList.add("primary");
+  }
   const ids = () => $$(".sh-e:checked", m).map((x) => x.value);
   const blank = () => ($("[name=sh-m]:checked", m) || {}).value === "blank";
   const split = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
@@ -1647,7 +1665,7 @@ function sheetDialog(c, R = null, opt = {}) {
         box.addEventListener("dragover", (ev) => { ev.preventDefault(); box.classList.add("over"); }); box.addEventListener("dragleave", () => box.classList.remove("over"));
         box.addEventListener("drop", (ev) => { ev.preventDefault(); box.classList.remove("over"); upLogs(e.id, [...(ev.dataTransfer?.files || [])]); }); }
     });
-    $("#sh-lh", m).innerHTML = blank() ? "" : `장비마다 점검표에 쓸 <b>로그를 고르거나 그 자리에서 넣습니다</b>. 처음에는 ${R ? "이 보고서에 쓴 로그" : "이번 점검 로그 중 가장 최근 것"}이 골라져 있습니다.${R ? " 여기서 로그를 바꿔도 보고서 내용은 바뀌지 않습니다." : ""}`;
+    $("#sh-lh", m).innerHTML = blank() ? "" : `장비마다 점검표에 쓸 <b>로그를 고르거나 그 자리에서 넣습니다</b>. 처음에는 ${R ? "이 보고서에 쓴 로그" : "이번 점검 로그 중 가장 최근 것"}이 골라져 있습니다.${R ? (canUse ? " 아래 체크를 켜면 고른 로그가 이 점검 건의 로그가 됩니다." : " 여기서 로그를 바꿔도 보고서 내용은 바뀌지 않습니다.") : ""}`;
   };
   const load = async () => {
     const bl = blank();
@@ -1666,21 +1684,26 @@ function sheetDialog(c, R = null, opt = {}) {
     if (!bl) (X.logs || []).forEach((l) => { const s = $(`[data-shlog="${l.id}"]`, m); if (s) s.textContent = l.has_log ? (l.log_at ? `로그 수집 ${l.log_at}` : "로그 수집일자 미확인") : "로그 없음 · 빈칸으로 인쇄"; });
     logsHtml();
     $("#sh-mh", m).innerHTML = bl ? "로그 값은 넣지 않고 <b>손으로 적을 빈칸</b>만 인쇄합니다. 로그가 없어도 모든 항목을 고를 수 있고, 아래에서 표의 칸을 고치거나 표를 더할 수 있습니다." : "먼저 <b>① 장비별 로그</b>를 정하면, <b>② 포함 항목</b>은 고른 로그에 결과가 있는 것만 체크할 수 있게 다시 계산됩니다.";
-    $("#sh-defl", m) && ($("#sh-defl", m).style.display = bl ? "none" : "");
+    $("#sh-defl", m) && ($("#sh-defl", m).style.display = bl ? "none" : ""); $("#sh-usel", m) && ($("#sh-usel", m).style.display = bl ? "none" : "");
     psHtml(); blankHtml();
   };
   const reload = () => load().catch((e) => toast(e.message, "err"));
   $$(".sh-e", m).forEach((x) => x.addEventListener("change", reload));
   $$("[name=sh-m]", m).forEach((x) => x.addEventListener("change", () => { Object.keys(picked).forEach((k) => delete picked[k]); reload(); }));
-  $("#sh-go", m).onclick = () => {
+  $("#sh-go", m).onclick = async (ev) => {
     if (!R && !ids().length) return toast("장비를 1대 이상 고르세요.", "err");
+    const btn = ev.currentTarget, relog = R && !blank() && $("#sh-use", m)?.checked;
+    const win = relog ? window.open("", "_blank") : null; // 다시 분석을 기다린 뒤 열어도 팝업이 막히지 않게 창을 먼저 엽니다
+    if (relog) { try { await busy(btn, useLogs); } catch (e) { win && win.close(); return toast(e.message, "err"); } }
     const bl = blank(); let q = `inc=${encodeURIComponent(incOn(m).join(","))}`;
     if (bl) {
       if (B.extra.some((x) => (x.title && !x.cols.length) || (!x.title && x.cols.length))) return toast("추가 표는 제목과 칸 이름을 모두 넣어 주세요.", "err");
       q += `&blank=1&spec=${btoa(unescape(encodeURIComponent(JSON.stringify(spec())))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
     } else { q += `&logs=${encodeURIComponent(logQ())}`; if ($("#sh-def", m)?.checked) q += "&save=1"; }
     q += "&view=1";
-    window.open(apiUrl(R ? `reports/${R.id}/sheet` : `customers/${c.id}/sheet`) + (R ? `&${q}` : `&eq=${ids().join(",")}&type=${($("[name=sh-t]:checked", m) || {}).value || "regular"}&${q}`), "_blank", "noopener");
+    const url = apiUrl(R ? `reports/${R.id}/sheet` : `customers/${c.id}/sheet`) + (R ? `&${q}` : `&eq=${ids().join(",")}&type=${($("[name=sh-t]:checked", m) || {}).value || "regular"}&${q}`);
+    if (win) { win.opener = null; win.location = url; } else window.open(url, "_blank", "noopener");
+    if (R && opt.reload) setTimeout(() => opt.reload().catch(() => {}), 1500); // 현장용 출력 기록을 화면에 반영
   };
   load().catch((e) => { $("#sh-inc", m).innerHTML = `<div class="missing">${esc(e.message)}</div>`; });
 }

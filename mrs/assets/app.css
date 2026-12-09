@@ -945,3 +945,7 @@ table.hx td { vertical-align: top; }
 .scan-bar input[type=date], .scan-bar select { min-width: 140px; } .fb-act { text-align: right; } .fb-act .btn.sm { margin: 2px 0; } @media (max-width: 720px) { .fb-act { text-align: left; } }
 @media (max-width: 720px) { .scan-t thead { display: none; } .scan-t, .scan-t tbody, .scan-t tr, .scan-t td { display: block; width: 100%; } .scan-t tr { padding: 10px 0; border-bottom: 1px solid var(--line); } .scan-t td { border: 0; padding: 3px 0; white-space: normal !important; }
   .scan-t td[data-l]:not([data-l="파일"])::before { content: attr(data-l) " "; color: var(--muted); font-size: 11.5px; margin-right: 6px; } .scan-t td .muted { display: inline; margin-left: 4px; } .scan-t td .btn.sm { min-height: 40px; margin: 3px 4px 0 0; } .scan-t select { max-width: 100% !important; } }
+
+/* 현장용 출력 창을 '로그 넣기'로만 쓸 때: 출력에 쓰는 칸 감춤 */
+.logs-only #sh-go, .logs-only #sh-inc, .logs-only #sh-defl, .logs-only #sh-usel, .logs-only #sh-mh, .logs-only .fm-body > .seg, .logs-only .fm-body > label.f:first-child, .logs-only .fm-body > #sh-inc, .logs-only #sh-inc-l { display: none !important; }
+.field-box { align-items: center; flex-wrap: wrap; gap: 8px; }
