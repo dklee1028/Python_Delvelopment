@@ -246,7 +246,7 @@ function history_out($h) {
 }
 /* 고객의 이력 (점검일 순). $from 이후만 */
 function history_list($cid, $from = '') {
-    return array_map('history_out', all("SELECT h.*, r.report_no FROM mrs_inspect_history h LEFT JOIN mrs_report r ON r.id=h.report_id WHERE h.customer_id=?" . ($from !== '' ? " AND (h.inspect_date>=? OR h.inspect_date='')" : '')
+    return array_map('history_out', all("SELECT h.*, r.report_no FROM mrs_inspect_history h LEFT JOIN mrs_report r ON r.id=h.report_id WHERE h.customer_id=? AND h.src<>'wait'" . ($from !== '' ? " AND (h.inspect_date>=? OR h.inspect_date='')" : '')
         . " ORDER BY CASE WHEN h.inspect_date='' THEN substr(h.created_at,1,10) ELSE h.inspect_date END, h.id", $from !== '' ? [(int)$cid, $from] : [(int)$cid]));
 }
 function history_from($until = '') { $d = DateTime::createFromFormat('!Y-m-d', substr((string)$until, 0, 10)) ?: new DateTime('today'); return $d->modify('-' . INC_HISTORY_YEARS . ' year')->format('Y-m-d'); }
@@ -269,7 +269,7 @@ function user_name_of($id) { return $id ? (string)val("SELECT COALESCE(NULLIF(fu
 function history_sync_report($r) {
     if (history_kind($r) === '') return;
     $d = history_from_report($r); $old = one("SELECT id FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
-    if ($old) upd('mrs_inspect_history', $d + ['updated_at' => now()], $old['id']);
+    if ($old) upd('mrs_inspect_history', $d + ['src' => 'auto', 'updated_at' => now()], $old['id']); // 확정 전에 적어 둔 주요 내용 줄(src=wait)도 여기서 정식 이력이 됨
     else ins('mrs_inspect_history', $d + ['customer_id' => (int)$r['customer_id'], 'note' => '', 'src' => 'auto', 'report_id' => (int)$r['id'], 'created_by' => $r['engineer_id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
 }
 function history_backfill() { foreach (all("SELECT * FROM mrs_report r WHERE r.status IN ('completed','sent') AND r.report_type IN ('regular','special','custom') AND NOT EXISTS (SELECT 1 FROM mrs_inspect_history h WHERE h.report_id=r.id)") as $r) history_sync_report($r); }
@@ -284,6 +284,29 @@ function history_table($cid, $until, $cur = null, $skipReport = 0) {
     if ($cur) { $rows[] = [$cur['inspect_date'], $cur['kind'], $cur['engineer'], HISTORY_RESULT[$cur['result']] ?? '', $cur['note'] ?? $cur['summary']]; $ci = count($rows) - 1; }
     foreach ($rows as $i => &$x) array_unshift($x, (string)($i + 1)); unset($x);
     return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD];
+}
+/* 확정 전 보고서의 '이번 점검' 줄 주요 내용: 이력 표에 src=wait 줄로 적어 두고(목록에는 안 보임), 최종 확정 때 정식 이력(auto)이 됩니다 */
+function history_note_set($r, $note) {
+    if (history_kind($r) === '') fail('작업계획서는 점검 이력에 쌓이지 않습니다.');
+    $old = one("SELECT id FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
+    if ($old) upd('mrs_inspect_history', ['note' => $note, 'updated_at' => now()], $old['id']);
+    else ins('mrs_inspect_history', history_from_report($r) + ['customer_id' => (int)$r['customer_id'], 'note' => $note, 'src' => 'wait', 'report_id' => (int)$r['id'], 'created_by' => me()['id'] ?? null, 'created_at' => now(), 'updated_at' => now()]);
+}
+/* 점검 건 화면의 이력 카드: 이 문서에 들어갈 과거 줄(수정할 수 있게 id 포함)과 이번 점검 줄 */
+function history_report_view($r) {
+    $until = substr((string)($r['inspection_date'] ?: today()), 0, 10); $from = history_from($until); $rows = [];
+    foreach (history_list((int)$r['customer_id'], $from) as $h) {
+        if ($h['report_id'] === (int)$r['id']) continue;
+        if ($h['date'] !== '' && $h['date'] > $until) continue;
+        $rows[] = $h;
+    }
+    $cur = null;
+    if (history_kind($r) !== '') {
+        $c = history_from_report($r); $own = one("SELECT note FROM mrs_inspect_history WHERE report_id=?", [(int)$r['id']]);
+        $cur = ['date' => $c['inspect_date'], 'kind' => $c['kind'], 'engineer' => $c['engineer'], 'result' => $c['result'], 'result_label' => HISTORY_RESULT[$c['result']] ?? '', 'summary' => $c['summary'], 'note' => $own ? (string)$own['note'] : ''];
+    }
+    return ['rows' => $rows, 'cur' => $cur, 'from' => $from, 'until' => $until, 'years' => INC_HISTORY_YEARS,
+        'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE customer_id=? AND src<>'wait' AND inspect_date<>'' AND inspect_date<?", [(int)$r['customer_id'], $from])];
 }
 function history_for_report($r, $ctx) {
     $cur = null;

@@ -1515,22 +1515,40 @@ function history_input($in) {
 route('GET', 'customers/(\d+)/history', function ($cid) {
     need('customer.view'); if (!one("SELECT id FROM mrs_customer WHERE id=?", [$cid])) fail('고객을 찾을 수 없습니다.', 404);
     $rows = history_list($cid, g('all') ? '' : history_from());
-    out(['rows' => array_reverse($rows), 'from' => history_from(), 'years' => INC_HISTORY_YEARS, 'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE customer_id=? AND inspect_date<>'' AND inspect_date<?", [$cid, history_from()])]);
+    out(['rows' => array_reverse($rows), 'from' => history_from(), 'years' => INC_HISTORY_YEARS, 'older' => (int)val("SELECT COUNT(*) FROM mrs_inspect_history WHERE customer_id=? AND src<>'wait' AND inspect_date<>'' AND inspect_date<?", [$cid, history_from()])]);
+});
+/* 과거 이력 여러 줄 한꺼번에 (엑셀에서 복사해 붙여 넣은 줄). 한 줄이라도 틀리면 아무것도 넣지 않고, 이미 있는 같은 줄은 건너뜁니다 */
+route('POST', 'customers/(\d+)/history/bulk', function ($cid) use ($in) {
+    $me = need_form_save(); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $rows = array_values((array)($in['rows'] ?? [])); if (!$rows) fail('넣을 줄이 없습니다.'); if (count($rows) > 300) fail('한 번에 300줄까지 넣을 수 있습니다.');
+    $clean = []; foreach ($rows as $i => $r) { $dt = (string)(((array)$r)['date'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt) || !strtotime($dt) || $dt > today()) fail(($i + 1) . '번째 줄: 점검일(' . mb_substr($dt, 0, 20) . ')이 날짜가 아니거나 오늘보다 뒤입니다.'); $clean[] = history_input((array)$r); }
+    $add = 0; $skip = 0;
+    foreach ($clean as $d) {
+        if (one("SELECT id FROM mrs_inspect_history WHERE customer_id=? AND src<>'wait' AND inspect_date=? AND kind=? AND engineer=? AND note=?", [(int)$cid, $d['inspect_date'], $d['kind'], $d['engineer'], $d['note']])) { $skip++; continue; }
+        ins('mrs_inspect_history', $d + ['customer_id' => (int)$cid, 'summary' => '', 'src' => 'manual', 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]); $add++;
+    }
+    audit('history.bulk', $c['name'], "{$add}줄 넣음" . ($skip ? ", {$skip}줄은 이미 있음" : '')); out(['added' => $add, 'skipped' => $skip]);
+});
+/* 점검 건 화면의 이력 카드 */
+route('GET', 'reports/(\d+)/history', function ($id) { need('report.view'); out(history_report_view(report_get($id))); });
+route('PUT', 'reports/(\d+)/history-note', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
+    history_note_set($r, s($in['note'] ?? '', 500)); audit('history.note', $r['report_no'], '이번 점검 줄 주요 내용'); out(history_report_view($r));
 });
 route('POST', 'customers/(\d+)/history', function ($cid) use ($in) {
-    $me = need('customer.edit'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $me = need_form_save(); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     $d = history_input($in); ins('mrs_inspect_history', $d + ['customer_id' => (int)$cid, 'summary' => '', 'src' => 'manual', 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
     audit('history.add', $c['name'], $d['inspect_date'] . ' ' . $d['kind']); out(['ok' => true]);
 });
 route('PUT', 'history/(\d+)', function ($id) use ($in) {
-    need('customer.edit'); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
+    need_form_save(); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
     if ($h['src'] === 'auto') upd('mrs_inspect_history', ['note' => s($in['note'] ?? '', 500), 'updated_at' => now()], $id); // 보고서에서 온 줄: 날짜·판정은 보고서를 따름
     else upd('mrs_inspect_history', history_input($in) + ['updated_at' => now()], $id);
     audit('history.edit', $h['cname'], $h['inspect_date'] . ' ' . $h['kind']); out(['ok' => true]);
 });
 route('DELETE', 'history/(\d+)', function ($id) {
-    need('customer.edit'); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
-    if ($h['src'] === 'auto') fail('보고서를 확정해 자동으로 쌓인 이력은 지울 수 없습니다. 보고서를 지우면 직접 입력 줄로 바뀌어 지울 수 있습니다.');
+    need_form_save(); $h = one("SELECT h.*, c.name cname FROM mrs_inspect_history h JOIN mrs_customer c ON c.id=h.customer_id WHERE h.id=?", [$id]); if (!$h) fail('이력을 찾을 수 없습니다.', 404);
+    if ($h['src'] === 'wait') fail('이력을 찾을 수 없습니다.', 404); // 자동 줄도 지울 수 있음 (이력 표에서만 지워지고 보고서는 그대로)
     q("DELETE FROM mrs_inspect_history WHERE id=?", [$id]); audit('history.delete', $h['cname'], $h['inspect_date'] . ' ' . $h['kind']); out(['ok' => true]);
 });
 /* 보고서 범위: 담당 엔지니어 기준 mine(내 것) / team(팀) / all(전체, 기본) */
@@ -2141,6 +2159,7 @@ route('DELETE', 'reports/(\d+)', function ($id) {
     foreach (all("SELECT sign_image FROM mrs_sign_request WHERE report_id=? AND sign_image IS NOT NULL", [$id]) as $x) if (preg_match('#^signs/c_[\w.\-]+$#', $x['sign_image'])) @unlink(data_dir() . '/' . $x['sign_image']);
     foreach (['mrs_report_file', 'mrs_report_equipment', 'mrs_report_log', 'mrs_report_log_used', 'mrs_mail_log', 'mrs_sign_request'] as $t) q("DELETE FROM $t WHERE report_id=?", [$id]);
     foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=0 WHERE used_report_id=?", [$id]); // 이 보고서로 초기화한 로그는 지난 점검으로 남김
+    q("DELETE FROM mrs_inspect_history WHERE report_id=? AND src='wait'", [$id]); // 확정 전에 적어 둔 '이번 점검' 메모는 보고서와 함께 지움
     q("UPDATE mrs_inspect_history SET report_id=NULL, src='manual' WHERE report_id=?", [$id]); // 점검 이력은 남김 (직접 입력 줄로 바뀌어 고치거나 지울 수 있음)
     q("DELETE FROM mrs_report WHERE id=?", [$id]); audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
 });

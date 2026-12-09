@@ -219,5 +219,11 @@ t('보고서 목록 응답에 장비와 사이트가 들어감 (사이트 = 장�
 t('묶는 기준 네 가지와 같은 묶음 안의 이전·다음', [strpos($js, '[["eq", "장비별"], ["ym", "시점별"], ["cust", "고객별"], ["flat", "묶지 않음"]]') !== false, strpos($js, 'id="pv-prev"') !== false, strpos($js, 'function eqLogMonths(ls)') !== false], [true, true, true]);
 t('잠긴 보고서 삭제는 관리자만 (삭제 경로의 잠금 검사 유지)', strpos($src, "if (report_locked(\$r) && !is_admin_u(\$me)) fail('최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다.', 403);") !== false, true);
 
+echo "[18] 점검 이력 넣는 과정\n";
+$src = file_get_contents("$api/index.php"); $inc = file_get_contents("$api/inc/include.php"); $js = file_get_contents(dirname($api) . '/assets/app.js');
+t('확정 전 이번 점검 메모 줄(wait)은 이력 목록·건수에 안 나오고, 최종 확정 때 자동 줄이 됨', [strpos($inc, "WHERE h.customer_id=? AND h.src<>'wait'") !== false, strpos($inc, "\$d + ['src' => 'auto', 'updated_at' => now()]") !== false, strpos($src, "DELETE FROM mrs_inspect_history WHERE report_id=? AND src='wait'") !== false], [true, true, true]);
+t('이번 점검 주요 내용 저장은 잠금 검사를 거치고, 여러 줄 넣기·점검 건 이력 경로가 있음', [(bool)preg_match("#reports/\\(\\\\d\\+\\)/history-note'.{0,120}report_lock_check#s", $src), strpos($src, "'customers/(\\d+)/history/bulk'") !== false, strpos($src, "'reports/(\\d+)/history'") !== false], [true, true, true]);
+t('점검 건 화면에 이력 카드, 고객 창에 여러 줄 넣기', [strpos($js, '${histCard(R)}') !== false, strpos($js, 'function historyBulk(c, done)') !== false, strpos($js, 'id="hx-cur-note"') !== false], [true, true, true]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
