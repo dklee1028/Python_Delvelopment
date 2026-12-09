@@ -1,3 +1,4 @@
+-- v24 에서 올릴 때 자동으로 추가: mrs_form.ai_analysis (양식 깊은 AI 분석 결과)
 -- v13·v14 에서 올릴 때 자동으로 추가: mrs_log_file(used_report_id, used_at), mrs_perf_archive.used_report_id (보고서에 쓴 로그·성능 파일). v13 의 mrs_equipment(cycle_from, cycle_prev)는 옮긴 뒤 지움
 -- v12 에서 올릴 때 자동으로 추가: mrs_report.form_extra
 -- v11 에서 올릴 때 자동으로 추가: mrs_user.sign_file (엔지니어 서명 이미지)
@@ -67,7 +68,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_revision (id INT AUTO_INCREMENT PRIMARY KE
         created_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_form (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(200) NOT NULL, customer_id INT, report_type VARCHAR(30) NOT NULL DEFAULT '', source_name VARCHAR(300), source_path VARCHAR(600),
-    source_text MEDIUMTEXT, spec MEDIUMTEXT, history MEDIUMTEXT, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    source_text MEDIUMTEXT, spec MEDIUMTEXT, history MEDIUMTEXT, ai_analysis MEDIUMTEXT, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS mrs_customer_form (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, report_type VARCHAR(30) NOT NULL DEFAULT '', form_id INT, note VARCHAR(300), selected_by INT, selected_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_cform_c ON mrs_customer_form (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_os_risk (id INT AUTO_INCREMENT PRIMARY KEY, seed_key VARCHAR(60), component VARCHAR(10) NOT NULL DEFAULT 'os', match_pat VARCHAR(200), kind VARCHAR(10) NOT NULL, family VARCHAR(10) NOT NULL, ver_from VARCHAR(30), ver_to VARCHAR(30),

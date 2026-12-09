@@ -1027,7 +1027,7 @@ function form_out($f, $full = false) {
         'updated_by' => (string)val("SELECT full_name FROM mrs_user WHERE id=?", [(int)$f['updated_by']]), 'reports' => $uses,
         'selected_by' => count(array_filter($sel, function ($s) use ($f) { return (int)$s['form_id'] === (int)$f['id']; })), 'spec' => fb_clean(jd($f['spec'], []))];
     if ($full) { $d['history'] = array_map(function ($h) { return ['at' => $h['at'] ?? '', 'by' => $h['by'] ?? '', 'note' => $h['note'] ?? '']; }, array_reverse(jd($f['history'], [])));
-        $d['chat'] = form_chat($f); $d['outline'] = fb_outline($d['spec']); }
+        $d['chat'] = form_chat($f); $d['outline'] = fb_outline($d['spec']); $d['deep'] = jd($f['ai_analysis'] ?? '', null); $d['inputs'] = fb_inputs($d['spec']); $d['src_labels'] = FB_SRC; $d['form_model'] = fb_ai_model(); }
     return $d;
 }
 /* 설계를 바꿀 때마다 이전 설계를 history 에 쌓아 되돌릴 수 있게 합니다 */
@@ -1060,8 +1060,9 @@ route('POST', 'forms', function () {
         $src = mb_substr($f['name'], 0, 300);
         try { $text = fb_extract(data_dir() . "/$rel", $ext); } catch (Throwable $e) { @unlink(data_dir() . "/$rel"); fail('양식 파일을 읽을 수 없습니다. 파일이 손상되지 않았는지 확인하세요.'); }
         if ($cid && ($cn = (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid])) !== '') $text = str_replace($cn, '{{customer_name}}', $text); // 고객사 이름은 AI 로 보내지 않고 치환자로
-        $useAi = b($_POST['use_ai'] ?? true) && form_ai_allowed($cid); $first = null;
-        if ($useAi) {
+        $useAi = b($_POST['use_ai'] ?? true) && form_ai_allowed($cid); $first = null; $deep = $useAi && b($_POST['deep'] ?? false);
+        if ($deep) $spec = fb_default_spec($name ?: '점검 보고서'); // 깊은 분석: 여기서는 파일만 받고, 화면이 forms/{id}/ai-deep 을 단계별로 부릅니다
+        elseif ($useAi) {
             try { [$spec, $model, $first] = fb_ai_from_source($text, data_dir() . "/$rel", $ext, s($_POST['hint'] ?? '', 500)); }
             catch (Throwable $e) { $warn = 'AI 로 만들지 못해 규칙으로 만들었습니다: ' . $e->getMessage(); $spec = fb_guess($text); }
         } else {
@@ -1075,7 +1076,37 @@ route('POST', 'forms', function () {
     $id = ins('mrs_form', ['name' => $name, 'customer_id' => $cid, 'report_type' => $type, 'source_name' => $src, 'source_path' => $rel, 'source_text' => $text, 'spec' => je($spec), 'history' => '[]',
         'ai_model' => $model, 'status' => 'active', 'created_by' => $u['id'], 'created_at' => now(), 'updated_by' => $u['id'], 'updated_at' => now()]);
     audit('form.create', $name, $src ? "원본 $src" . ($model ? ' (AI)' : '') : '기본 설계');
-    out(form_out(form_get($id), true) + ['warning' => $warn, 'ai_notes' => $first ? ['changes' => $first['changes'], 'not_done' => $first['not_done']] : null]);
+    out(form_out(form_get($id), true) + ['warning' => $warn, 'deep_pending' => !empty($deep), 'ai_notes' => $first ? ['changes' => $first['changes'], 'not_done' => $first['not_done']] : null]);
+});
+/* 깊은 AI 분석 (양식 등록 창·편집 화면): step = analyze(원본 구조 분석) → build(설계 만들기) → verify(원본과 대조해 보완). 단계마다 한 번씩 부릅니다 */
+route('POST', 'forms/(\d+)/ai-deep', function ($id) use ($in) {
+    need('template.manage'); @set_time_limit(320); $f = form_get($id); $step = (string)($in['step'] ?? '');
+    if (!$f['source_path'] || !is_file($src = data_dir() . '/' . $f['source_path'])) fail('원본 양식 파일이 없어 분석할 수 없습니다. 샘플 파일을 올려 새로 만드세요.');
+    if (!conf('anthropic_key')) fail('AI 키가 설정되지 않았습니다. [시스템 설정 › Claude AI]에서 키를 넣어 주세요.');
+    if (!form_ai_allowed($f['customer_id'])) fail('이 고객은 외부 AI 사용이 꺼져 있습니다.');
+    $ext = strtolower(pathinfo($src, PATHINFO_EXTENSION)); $text = (string)$f['source_text']; $hint = s($in['hint'] ?? '', 500);
+    $D = jd($f['ai_analysis'] ?? '', []); if (!is_array($D)) $D = [];
+    $log = function ($model, $r = null) use (&$D, $step) { $D['steps'][$step] = ['at' => substr(now(), 0, 16), 'model' => $model, 'changes' => $r['changes'] ?? [], 'not_done' => $r['not_done'] ?? []]; };
+    try {
+        if ($step === 'analyze') {
+            [$an, $model] = fb_ai_analyze($text, $src, $ext, $hint); $D = ['analysis' => $an, 'hint' => $hint, 'steps' => []]; $log($model);
+            upd('mrs_form', ['ai_analysis' => je($D), 'updated_at' => now()], $id);
+        } elseif ($step === 'build' || $step === 'verify') {
+            if (empty($D['analysis'])) fail('먼저 원본 구조 분석을 해야 합니다.');
+            if ($step === 'build') [$r, $model] = fb_ai_build($D['analysis'], $text, $src, $ext, $hint ?: ($D['hint'] ?? ''));
+            else [$r, $model] = fb_ai_verify($D['analysis'], fb_clean(jd($f['spec'], [])), $text, $src, $ext);
+            $spec = fb_inputs_from_analysis($r['spec'], $D['analysis']); $log($model, $r);
+            form_save_spec($f, $spec, $step === 'build' ? 'AI 깊은 분석: 설계 만들기' : 'AI 깊은 분석: 원본 대조 보완', $model);
+            $d = ['ai_analysis' => je($D)];
+            if ($step === 'build' && (int)val("SELECT COUNT(*) FROM mrs_report WHERE form_id=?", [$id]) === 0) { // 아직 안 쓴 양식이면 제목·종류도 분석 결과로
+                if ($f['report_type'] === '' && $D['analysis']['report_type'] !== '') $d['report_type'] = $D['analysis']['report_type'];
+                if (preg_match('/^(점검 보고서|정기점검 보고서)?$/u', (string)$f['name']) || $f['name'] === pathinfo((string)$f['source_name'], PATHINFO_FILENAME)) $d['name'] = mb_substr(trim(($f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) . ' ' : '') . $spec['title']), 0, 200);
+            }
+            upd('mrs_form', $d, $id);
+        } else fail('알 수 없는 단계입니다.');
+    } catch (Throwable $e) { fail('AI 분석 실패 (' . ['analyze' => '구조 분석', 'build' => '설계 만들기', 'verify' => '원본 대조'][$step] . '): ' . $e->getMessage()); }
+    audit('form.ai_deep', $f['name'], $step . ' · ' . ($D['steps'][$step]['model'] ?? ''));
+    out(form_out(form_get($id), true));
 });
 route('PUT', 'forms/(\d+)', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $d = ['updated_at' => now()];
@@ -1245,7 +1276,9 @@ function report_detail($rid) {
     $d['form'] = $fm ? ['id' => (int)$fm['id'], 'name' => $fm['name'], 'deleted' => $fm['status'] === 'deleted'] : null;
     $d['can_log_reset'] = can_log_reset(me(), $r);
     $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
-    $d['form_tables'] = $fm ? fb_extra_tables(report_form_spec($r), jd($r['form_extra'] ?? '', [])) : [];
+    $fsp = $fm ? report_form_spec($r) : null; $fx = jd($r['form_extra'] ?? '', []); $feq = $fsp ? report_form_eqs($rid) : [];
+    $d['form_tables'] = $fsp ? fb_extra_tables($fsp, $fx, $feq) : []; $d['form_inputs'] = $fsp ? fb_inputs_out($fsp, $fx, $feq) : ['report' => [], 'eq' => []];
+    $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
     $me = me(); $d['can_reopen'] = $me && in_array($r['status'], ['completed', 'sent'], true) && in_array('report.edit', $me['perms'], true)
         && (is_admin_u($me) || (is_leader_u($me) && $r['engineer_id'] && can_manage_user($me, (int)$r['engineer_id'])));
@@ -1356,7 +1389,17 @@ function report_apply($rid, $in, $isNew) {
         'service_codes' => je(array_values(array_intersect((array)($in['service_codes'] ?? []), SERVICE_CODES))), 'plan' => je((object)$plan), 'variant' => variant_for(count($eids)),
         'title' => s($in['title'] ?? '', 300) ?: "{$cust['name']} $label", 'include_perf' => b($in['include_perf'] ?? true) ? 1 : 0, 'updated_at' => now()];
     if (!empty($in['engineer_id']) && one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [(int)$in['engineer_id']])) $d['engineer_id'] = (int)$in['engineer_id'];
-    if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id']; }
+    if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id'];
+        // 같은 고객·같은 양식의 지난 보고서에 넣은 입력 칸·표 줄(점검 이력, IP, LUN 등)을 이어받음. 엔지니어가 이번 값으로 고칩니다
+        if (!empty($d['form_id']) && ($pv = one("SELECT * FROM mrs_report WHERE customer_id=? AND form_id=? ORDER BY id DESC LIMIT 1", [$cust['id'], $d['form_id']]))) {
+            $px = jd($pv['form_extra'] ?? '', []); unset($px['_from']); $psp = report_form_spec($pv);
+            // 점검 이력 표: 지난 보고서의 '이번 점검' 줄(자동으로 붙던 줄)을 과거 줄로 남김
+            if ($psp && (string)$pv['inspection_date'] !== '') foreach ($psp['sections'] as $si => $sec) if ($sec['type'] === 'table' && !empty($sec['history'])) {
+                $rows = fb_history_merge($sec['columns'], fb_extra_rows($px, (string)$si, $sec), $pv['inspection_date'], engineer_of($pv)['name'], fb_history_what($pv['inspection_date'], REPORT_TYPES[$pv['report_type']] ?? ''));
+                if ($rows) $px[(string)$si] = ['title' => (string)($sec['title'] ?? ''), 'rows' => array_slice($rows, -100)];
+            }
+            if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)$px); } }
+    }
     // 고객 서명 확인: 새 보고서는 고객 '보고 방식' 기본값, 화면에서 이번 한 건만 켜고 끌 수 있음 (서명이 끝난 보고서는 바꿀 수 없음)
     if (array_key_exists('sign_required', $in)) $d['sign_required'] = b($in['sign_required']) ? 1 : 0; elseif ($isNew) $d['sign_required'] = sign_needed_for($cust, $type) ? 1 : 0; // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)
     if ($isNew) { $u = me(); $rid = ins('mrs_report', $d + ['report_no' => next_report_no(), 'status' => 'draft', 'created_by' => $u['id'], 'engineer_id' => $d['engineer_id'] ?? $u['id'], 'created_at' => now(), 'analysis' => '{}', 'visual_inspection' => '{}']); }
@@ -1384,20 +1427,23 @@ route('POST', 'reports/(\d+)/ai-chat', function ($id) use ($in) {
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 AI 와 대화할 수 없습니다.');
     $ctx = build_context($r); $svc = [];
     foreach ($ctx['report']['service_codes'] ?: ['PM'] as $c) if (isset(SERVICE_PROFILE[$c])) $svc[] = "[$c · " . SERVICE_PROFILE[$c]['label'] . '] 중점: ' . SERVICE_PROFILE[$c]['focus'];
-    $chat = jd($r['ai_chat'] ?? '', []); $fsp = report_form_spec($r); $tables = $fsp ? fb_extra_tables($fsp, jd($r['form_extra'] ?? '', [])) : [];
+    $chat = jd($r['ai_chat'] ?? '', []); $fsp = report_form_spec($r); $tables = $fsp ? fb_extra_tables($fsp, jd($r['form_extra'] ?? '', []), report_form_eqs($id)) : [];
     try { $t = ai_chat_turn($r, $ctx, "서비스 코드\n" . implode("\n", $svc), $q, $chat, $tables); } catch (Throwable $e) { fail('AI 대화 실패: ' . $e->getMessage()); }
     $chat[] = ['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?: $u['username'], 'q' => $q, 'reply' => $t['reply'], 'diagnosis' => $t['diagnosis'], 'form_rows' => $t['form_rows'], 'model' => $t['model']];
     upd('mrs_report', ['ai_chat' => je(array_slice($chat, -30))], $id);
     audit('report.ai_chat', $r['report_no'], $t['model'] . ' · Claude 전송 (가린 이름 ' . $t['masked'] . '개)');
     out(['chat' => array_slice($chat, -30)]);
 });
+function report_form_eqs($rid) { return array_map(function ($e) { return ['id' => (int)$e['id'], 'label' => 'System ' . $e['seq'] . ' ' . ($e['name'] ?: $e['model'])]; }, report_eq_links($rid)); }
 function report_form_spec($r) { if (empty($r['form_id'])) return null; $f = one("SELECT spec FROM mrs_form WHERE id=?", [$r['form_id']]); return $f ? fb_clean(jd($f['spec'], [])) : null; }
 /* 고객 점검양식 표에 이 보고서만 넣을 줄 (점검 이력: 날짜·담당자 등). 다시 [보고서 생성]하면 파일에 들어갑니다 */
 route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); sign_lock_check($r); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
-    $x = fb_extra_clean((array)($in['extra'] ?? []), $sp); upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
-    audit('report.form_extra', $r['report_no'], array_sum(array_map(function ($v) { return count($v['rows']); }, $x)) . '줄');
-    out(['form_tables' => fb_extra_tables($sp, $x)]);
+    $eqs = report_form_eqs($id); $x = fb_extra_clean((array)($in['extra'] ?? []), $sp, array_column($eqs, 'id'));
+    if (strlen(je((object)$x)) > 60000) fail('양식에 넣은 내용이 너무 깁니다. 표의 줄 수를 줄여 주세요.');
+    upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
+    audit('report.form_extra', $r['report_no'], array_sum(array_map(function ($v) { return isset($v['rows']) ? count($v['rows']) : 0; }, array_filter($x, 'is_array'))) . '줄');
+    out(['form_tables' => fb_extra_tables($sp, $x, $eqs), 'form_inputs' => fb_inputs_out($sp, $x, $eqs)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);

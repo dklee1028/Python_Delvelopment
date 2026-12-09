@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '23';
+const SCHEMA_V = '24';
 
 function cfg() {
     static $c = false;
@@ -132,7 +132,7 @@ function schema_sql($driver) {
         verified INT NOT NULL DEFAULT 0, is_active INT NOT NULL DEFAULT 1, edited INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end"; // OS 버전 위험 목록
     // 고객 점검양식 (AI 재현 양식): spec = 양식 설계 JSON, history = 이전 설계 (되돌리기용, 최근 15개)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_form (id $pk, name VARCHAR(200) NOT NULL, customer_id INT, report_type VARCHAR(30) NOT NULL DEFAULT '', source_name VARCHAR(300), source_path VARCHAR(600),
-        source_text $T, spec $T, history $T, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+        source_text $T, spec $T, history $T, ai_analysis $T, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
     // 고객별 양식 선택 기록 (가장 최근 줄이 지금 적용 중, form_id 가 비면 표준 양식으로 되돌림)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_form (id $pk, customer_id INT NOT NULL, report_type VARCHAR(30) NOT NULL DEFAULT '', form_id INT, note VARCHAR(300), selected_by INT, selected_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_revision (id $pk, report_id INT NOT NULL, revision INT NOT NULL, reason TEXT, files TEXT, created_by INT, created_at VARCHAR(19))$end"; // 정정 전 판(파일) 기록
@@ -184,6 +184,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_customer']['report_mode'] = "VARCHAR(10) NOT NULL DEFAULT 'mail'"; $add['mrs_customer']['sign_types'] = 'VARCHAR(200)';
     $add['mrs_customer_contact'] = ['sign_role' => 'VARCHAR(10)'];
     foreach (['sign_required' => 'INT NOT NULL DEFAULT 0', 'sign_status' => 'VARCHAR(10)', 'signed_at' => 'VARCHAR(19)', 'signed_name' => 'VARCHAR(100)', 'sign_method' => 'VARCHAR(10)'] as $c => $ty) $add['mrs_report'][$c] = $ty;
+    // v23 → v24: 양식 깊은 AI 분석 결과(mrs_form.ai_analysis: 구조 분석서·단계 기록). 장비별 반복·작성 시 입력 칸은 설계(spec)와 mrs_report.form_extra 안에 담음
+    $add['mrs_form'] = ['ai_analysis' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
     foreach ($add as $tb => $cols) {
         if (!has_table($tb)) continue;
@@ -276,6 +278,7 @@ const SETTING_FIELDS = [
     'ai_model' => ['Claude 모델', 'text', false, 'claude-opus-5-5'],
     'ai_speed' => ['AI 응답 속도', 'select', false, 'fast'],
     'ai_time_limit' => ['AI 진단 조언 제한 시간(초)', 'number', false, '20'],
+    'ai_form_model' => ['양식 분석 AI 모델 (비우면 claude-fable-5-2)', 'text', false, ''],
     'legacy_table' => ['기존 고객 테이블', 'text', false, 'pms_customers'],
     'site_url' => ['MRS 접속 주소 (서명 링크용)', 'text', false, ''],
     'sign_days' => ['서명 링크 유효 기간(일)', 'number', false, '7'],

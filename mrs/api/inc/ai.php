@@ -125,17 +125,17 @@ function ai_http_error($code, $res, $raw) {
     if ($code === 529 || $code >= 500) return "AI 서버가 바쁘거나 일시 오류입니다 ($code). 잠시 뒤 다시 시도하세요.";
     return 'API 오류 ' . $code . ': ' . $msg;
 }
-function claude_call($system, $user, $maxTokens = 16000, $effort = 'medium') {
+function claude_call($system, $user, $maxTokens = 16000, $effort = 'medium', $model = null, $timeout = 170) {
     $key = ai_key();
     if (!$key) throw new Exception('Anthropic API 키가 설정되지 않았습니다.');
     if (!function_exists('curl_init')) throw new Exception('PHP cURL 확장이 없습니다.');
     $body = [
-        'model' => conf('ai_model') ?: 'claude-opus-5-5', 'max_tokens' => $maxTokens, 'system' => $system,
+        'model' => $model ?: (conf('ai_model') ?: 'claude-opus-5-5'), 'max_tokens' => $maxTokens, 'system' => $system,
         'output_config' => ['effort' => $effort], 'fallbacks' => 'default',
         'messages' => [['role' => 'user', 'content' => $user]],
     ];
-    $ch = curl_init('https://api.anthropic.com/v1/messages');
-    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 170, CURLOPT_CONNECTTIMEOUT => 15,
+    $ch = curl_init(ai_endpoint());
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 15,
         CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-api-key: ' . $key, 'anthropic-version: 2026-10-21', 'anthropic-beta: server-side-fallback-2026-07-01'],
         CURLOPT_POSTFIELDS => je($body)]);
     $raw = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); $cerr = curl_error($ch); curl_close($ch);
@@ -287,7 +287,7 @@ function ai_chat_turn($r, $ctx, $extra, $question, $chat, $tables = []) {
     $body = "<분석 데이터>\n" . ai_payload($r['report_type'], $r['work_subtype'], $customer, $eqs, $extra) . "\n</분석 데이터>\n\n"
         . "<AI 가 처음 쓴 진단 조언>\n" . ($r['ai_advice'] ?: '(없음)') . "\n</AI 가 처음 쓴 진단 조언>\n\n"
         . "<지금 진단 의견 (엔지니어가 고친 최신본)>\n" . ($r['diagnosis'] ?: '(없음)') . "\n</지금 진단 의견>\n\n"
-        . ($tables ? "<고객 점검양식의 표 (이 보고서에만 줄을 더할 수 있음)>\n" . implode("\n", array_map(function ($t) { return "표 {$t['i']}: " . ($t['title'] ?: '(제목 없음)') . ' / 열: ' . implode(' | ', $t['columns']) . ($t['rows'] ? ' / 이미 넣은 줄: ' . implode(' ; ', array_map(function ($r) { return implode(' | ', $r); }, $t['rows'])) : ''); }, $tables)) . "\n</고객 점검양식의 표>\n\n" : '')
+        . ($tables ? "<고객 점검양식의 표 (이 보고서에만 줄을 더할 수 있음)>\n" . implode("\n", array_map(function ($t) { return "표 {$t['i']}: " . ($t['title'] ?: '(제목 없음)') . (!empty($t['eq']) ? " [{$t['eq']}]" : '') . ' / 열: ' . implode(' | ', $t['columns']) . ($t['rows'] ? ' / 이미 넣은 줄: ' . implode(' ; ', array_map(function ($r) { return implode(' | ', $r); }, $t['rows'])) : ''); }, $tables)) . "\n</고객 점검양식의 표>\n\n" : '')
         . ($hist ? "<이전 대화>\n$hist</이전 대화>\n\n" : '') . "<엔지니어 메시지>\n" . mb_substr($question, 0, 3000) . "\n</엔지니어 메시지>";
     [$masked, $map] = ai_mask($body, ai_mask_names($customer, $eqs));
     $sys = AI_SYSTEM_PROMPT . "\n" . AI_GUIDE_RULES . "\n\n지금은 엔지니어와 대화하며 위 보고서의 '장애 및 진단 의견'을 함께 다듬습니다.\n"
@@ -296,13 +296,13 @@ function ai_chat_turn($r, $ctx, $extra, $question, $chat, $tables = []) {
         . "- 의견을 고쳐 달라는 요청이면 '지금 진단 의견'을 바탕으로 요청한 부분만 고친 전체 진단 의견을 diagnosis 에 넣고, reply 에는 무엇을 바꿨는지 짧게 적습니다. 질문만 했으면 diagnosis 는 빈 문자열입니다.\n"
         . "- 이름표(CUST_A, HOST_1, IP_1 등)는 그대로 씁니다.\n"
         . ($tables ? "- 고객 점검양식의 표(점검 이력 등)에 기록해 달라는 요청이면, 알맞은 표 번호와 그 표의 열 순서에 맞춘 값으로 form_rows 에 넣습니다 (예: 날짜는 YYYY-MM-DD). 모르는 칸은 빈 문자열로 두고 reply 에 무엇을 넣었는지 적습니다. 요청이 없으면 form_rows 는 빈 배열입니다.\n" : '')
-        . "출력은 JSON 하나만: {\"reply\":\"엔지니어에게 하는 답\",\"diagnosis\":\"수정한 전체 진단 의견 또는 빈 문자열\"" . ($tables ? ",\"form_rows\":[{\"table\":표 번호,\"row\":[\"칸1\",\"칸2\"]}]" : '') . "}";
+        . "출력은 JSON 하나만: {\"reply\":\"엔지니어에게 하는 답\",\"diagnosis\":\"수정한 전체 진단 의견 또는 빈 문자열\"" . ($tables ? ",\"form_rows\":[{\"table\":\"표 번호 (목록의 표 뒤 글자 그대로. 예: 3 또는 12@7)\",\"row\":[\"칸1\",\"칸2\"]}]" : '') . "}";
     try { [$text, $model] = claude_quick($sys, $masked, ['deadline' => microtime(true) + 60, 'max_tokens' => 12000, 'effort' => 'low']); }
     catch (AiTimeout $e) { throw new Exception('AI 가 60초 안에 답하지 못했습니다. 요청을 짧게 나눠 다시 보내 주세요.'); }
     $a = strpos($text, '{'); $b = strrpos($text, '}'); $j = ($a !== false && $b !== false) ? json_decode(substr($text, $a, $b - $a + 1), true) : null;
     $reply = is_array($j) ? (string)($j['reply'] ?? '') : $text; $diag = is_array($j) ? trim((string)($j['diagnosis'] ?? '')) : '';
     $fr = []; $ok = array_column($tables, null, 'i');
-    if (is_array($j)) foreach (array_slice((array)($j['form_rows'] ?? []), 0, 20) as $x) { $i = (int)($x['table'] ?? -1); if (!isset($ok[$i])) continue; $fr[] = ['table' => $i, 'title' => $ok[$i]['title'], 'row' => array_pad(array_map(function ($c) use ($map) { return mb_substr(ai_unmask((string)$c, $map), 0, 500); }, array_slice(array_values((array)($x['row'] ?? [])), 0, count($ok[$i]['columns']))), count($ok[$i]['columns']), '')]; }
+    if (is_array($j)) foreach (array_slice((array)($j['form_rows'] ?? []), 0, 20) as $x) { $i = (string)($x['table'] ?? ''); if (!isset($ok[$i])) continue; $fr[] = ['table' => $i, 'title' => $ok[$i]['title'], 'row' => array_pad(array_map(function ($c) use ($map) { return mb_substr(ai_unmask((string)$c, $map), 0, 500); }, array_slice(array_values((array)($x['row'] ?? [])), 0, count($ok[$i]['columns']))), count($ok[$i]['columns']), '')]; }
     $ok = kb_allowed_urls(ai_all_findings($eqs));
     return ['reply' => kb_clean_urls(ai_unmask($reply, $map), $ok), 'diagnosis' => $diag === '' ? '' : kb_clean_urls(ai_unmask($diag, $map), $ok), 'form_rows' => $fr, 'model' => $model, 'masked' => count($map)];
 }

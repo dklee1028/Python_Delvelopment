@@ -806,9 +806,7 @@ async function pageReport(v, id) {
       <div class="ai-chat" id="ac-log" style="margin-top:10px;max-height:360px">${(R.ai_chat || []).map((t, i) => `<div class="me">${esc(t.q)}</div><div class="bot">${esc(t.reply)}${t.diagnosis ? `<details style="margin-top:6px"><summary class="small">수정안 보기</summary><div style="margin-top:4px">${esc(t.diagnosis)}</div></details>${editable ? `<button class="btn sm" data-acu="${i}" style="margin-top:6px">이 수정안을 ③에 넣기</button>` : ""}` : ""}${(t.form_rows || []).length ? `<div class="small" style="margin-top:6px">${t.form_rows.map((x) => `📋 ${esc(x.title || "표 " + x.table)}: ${esc(x.row.join(" | "))}`).join("<br>")}</div>${editable && R.form_tables?.length ? `<button class="btn sm" data-acf="${i}" style="margin-top:6px">양식 표에 넣기</button>` : ""}` : ""}</div>`).join("") || `<p class="small muted">예: "볼륨 사용률 얘기를 더 구체적으로 써 줘", "왜 위험으로 봤어?", "고객이 읽기 쉽게 3줄로 줄여 줘"${R.form_tables?.length ? `, "점검 이력에 12월 5일, 담당자 홍길동, 정기점검 기록해 줘"` : ""}</p>`}</div>
       ${editable ? `<div class="row" style="margin-top:8px;gap:8px;align-items:flex-end"><textarea id="ac-in" rows="2" style="flex:1;min-height:52px" placeholder="AI 에게 질문하거나 고칠 점을 말하세요 (Ctrl+Enter 로 보내기)"></textarea><button class="btn primary" id="ac-go">보내기</button></div>` : ""}</div>` : ""}
 
-    ${(R.form_tables || []).length ? `<div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">📋 고객 점검양식 · 이 보고서에만 넣을 줄</h3><span class="small muted">${esc(R.form?.name || "")} · 점검 이력처럼 매번 바뀌는 줄을 적습니다. 저장한 뒤 [보고서 생성]을 다시 누르면 파일에 들어갑니다</span></div>
-      ${R.form_tables.map((t) => `<label class="f" style="margin-top:10px">${esc(t.title || "표")} <span class="small muted">(열: ${esc(t.columns.join(" | "))}${t.repeat ? " · 장비 줄 아래에 붙습니다" : ""})</span></label><textarea data-fx="${t.i}" rows="${Math.min(8, t.rows.length + 2)}" placeholder="${esc(t.columns.join(" | "))}  ← 한 줄에 한 행, 칸은 | 로 나눔" ${editable ? "" : "readonly"}>${esc(t.rows.map((r) => r.join(" | ")).join("\n"))}</textarea>`).join("")}
-      ${editable ? '<div class="row" style="margin-top:8px"><button class="btn right" id="fx-save">양식 줄 저장</button></div>' : ""}</div>` : ""}
+    ${formFillCard(R, editable)}
 
     ${R.report_type === "workplan" && editable ? '<div class="card" style="margin-top:16px" id="planbox"></div><div class="row" style="margin-top:8px"><button class="btn right" id="plan-save">작업 계획 저장</button></div>' : ""}
 
@@ -875,13 +873,15 @@ async function pageReport(v, id) {
     }));
     $("#ac-in") && $("#ac-in").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#ac-go").click(); } });
     { const l = $("#ac-log"); if (l) l.scrollTop = l.scrollHeight; }
-    const fxSave = async () => { const extra = {}; $$("[data-fx]", v).forEach((t) => { extra[t.dataset.fx] = { rows: t.value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.split("|").map((c) => c.trim())) }; }); const r = await api(`reports/${id}/form-extra`, { method: "PUT", body: { extra } }); R.form_tables = r.form_tables; return r; };
+    const fxSave = async () => { const extra = { _in: {}, _eq: {} }; $$("[data-fx]", v).forEach((t) => { extra[t.dataset.fx] = { rows: t.value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.split("|").map((c) => c.trim())) }; });
+      $$("[data-fin]", v).forEach((t) => { if (t.dataset.eq) (extra._eq[t.dataset.eq] = extra._eq[t.dataset.eq] || {})[t.dataset.fin] = t.value.trim(); else extra._in[t.dataset.fin] = t.value.trim(); });
+      const r = await api(`reports/${id}/form-extra`, { method: "PUT", body: { extra } }); R.form_tables = r.form_tables; R.form_inputs = r.form_inputs; R.form_carried = ""; const n = $("#fx-carried"); if (n) n.hidden = true; $$("[data-fin]", v).forEach((t) => t.classList.toggle("fx-new", !t.value.trim())); return r; };
     const logReset = (undo) => async (e) => {
       if (!(await confirmBox(undo ? "초기화를 되돌릴까요? 이 초기화로 넘긴 로그를 다시 '이번 점검' 로그로 씁니다." : "로그를 초기화할까요?\n\n· 이 고객 모든 장비의 로그·성능 파일을 지우지 않고 '지난 점검'으로 보관합니다.\n· 다음 보고서는 새로 넣은 로그만 자동으로 씁니다. (3단계에서 지난 점검 로그를 직접 고를 수도 있습니다)\n· 이 보고서 내용은 바뀌지 않습니다."))) return;
       await busy(e.target, async () => { await api(`reports/${id}/log-reset`, { method: "POST", body: { undo } }); await reload(undo ? "되돌렸습니다." : "로그를 초기화했습니다. 다음 점검 로그를 새로 넣어 주세요."); });
     };
     $("#r-reset") && ($("#r-reset").onclick = logReset(false)); $("#r-reset-undo") && ($("#r-reset-undo").onclick = logReset(true));
-    $("#fx-save") && ($("#fx-save").onclick = (e) => busy(e.target, async () => { await fxSave(); toast("저장했습니다. [보고서 생성]을 다시 누르면 고객 양식 파일에 들어갑니다.", "ok"); }));
+    $$("#fx-save, #fx-save2", v).forEach((bt) => bt.onclick = (e) => busy(e.target, async () => { await fxSave(); toast("저장했습니다. [보고서 생성]을 다시 누르면 고객 양식 파일에 들어갑니다.", "ok"); }));
     $$("[data-acf]", v).forEach((b) => b.onclick = () => busy(b, async () => {
       for (const x of R.ai_chat[+b.dataset.acf].form_rows || []) { const ta = $(`[data-fx="${x.table}"]`, v); if (ta) ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + x.row.join(" | "); }
       await fxSave(); const c = $("[data-fx]", v); c && c.scrollIntoView({ block: "center" }); toast("양식 표에 넣고 저장했습니다. [보고서 생성]을 다시 누르면 파일에 들어갑니다.", "ok");
@@ -1921,10 +1921,58 @@ async function logDetail(id) {
   animate(m);
 }
 
+/* 보고서 화면: 고객 양식의 '작성 시 입력' (로그로 채울 수 없는 칸·표 줄). 보고서 전체 값 → 장비별 값 순서 */
+function formFillCard(R, editable) {
+  const T = R.form_tables || [], I = R.form_inputs || { report: [], eq: [] };
+  if (!T.length && !I.report.length && !I.eq.length) return "";
+  const ro = editable ? "" : "readonly";
+  const inp = (d) => `<div${d.multi ? ' style="grid-column:1 / -1"' : ""}><label class="f">${esc(d.label)}</label>${d.multi ? `<textarea data-fin="${d.key}" ${d.eq_id ? `data-eq="${d.eq_id}"` : ""} rows="3" class="${String(d.value).trim() ? "" : "fx-new"}" ${ro}>${esc(d.value)}</textarea>` : `<input type="text" data-fin="${d.key}" ${d.eq_id ? `data-eq="${d.eq_id}"` : ""} value="${esc(d.value)}" class="${String(d.value).trim() ? "" : "fx-new"}" ${ro}>`}</div>`;
+  const tbl = (t) => `<label class="f" style="margin-top:10px">${esc(t.title || "표")} <span class="small muted">(열: ${esc(t.columns.join(" | "))}${t.repeat ? " · 장비 줄 아래에 붙습니다" : ""})</span></label>${t.history ? '<p class="small muted" style="margin:0 0 4px">과거 점검 줄을 넣거나 고칠 수 있습니다. 이번 점검 줄(점검일·작업자)은 보고서를 만들 때 자동으로 맨 아래에 붙고, 같은 일자의 줄을 직접 적으면 적은 대로 나옵니다.</p>' : ""}<textarea data-fx="${t.i}" rows="${Math.min(14, t.rows.length + 2)}" placeholder="${esc(t.columns.join(" | "))}  ← 한 줄에 한 행, 칸은 | 로 나눔" ${ro}>${esc(t.rows.map((r) => r.join(" | ")).join("\n"))}</textarea>`;
+  const eqIds = [...new Set([...I.eq.map((d) => d.eq_id), ...T.filter((t) => t.eq_id).map((t) => t.eq_id)])];
+  const eqName = (id) => (I.eq.find((d) => d.eq_id === id) || T.find((t) => t.eq_id === id) || {}).eq || "";
+  const empty = [...I.report, ...I.eq].filter((d) => !String(d.value).trim()).length;
+  return `<div class="card" style="margin-top:16px" id="fx-card"><div class="row"><h3 style="margin:0">📋 고객 양식 · 작성 시 입력</h3><span class="small muted">${esc(R.form?.name || "")} · 로그로 채울 수 없는 칸과 표의 줄을 적습니다. 저장한 뒤 [보고서 생성]을 다시 누르면 파일에 들어갑니다</span>
+      ${empty ? `<span class="chip warning right">빈 칸 ${empty}개</span>` : ""}${editable ? `<button class="btn primary sm ${empty ? "" : "right"}" id="fx-save2">입력 저장</button>` : ""}</div>
+    ${R.form_carried ? `<p class="small" id="fx-carried" style="color:var(--amber-t);margin:8px 0 0">지난 보고서 ${esc(R.form_carried)} 에 넣은 값을 이어받았습니다. 이번 점검 값이 맞는지 확인하고 고친 뒤 저장하세요.</p>` : ""}
+    ${I.report.length ? `<div class="grid g3" style="margin-top:10px">${I.report.map(inp).join("")}</div>` : ""}
+    ${T.filter((t) => !t.eq_id).map(tbl).join("")}
+    ${eqIds.map((id, k) => `<details class="fx-eq" ${k === 0 || eqIds.length <= 2 ? "open" : ""}><summary><b>${esc(eqName(id))}</b> <span class="small muted">입력 칸 ${I.eq.filter((d) => d.eq_id === id).length}개 · 표 ${T.filter((t) => t.eq_id === id).length}개</span></summary>
+      ${I.eq.some((d) => d.eq_id === id) ? `<div class="grid g3" style="margin-top:8px">${I.eq.filter((d) => d.eq_id === id).map(inp).join("")}</div>` : ""}${T.filter((t) => t.eq_id === id).map(tbl).join("")}</details>`).join("")}
+    ${editable ? '<div class="row" style="margin-top:10px"><button class="btn primary right" id="fx-save">입력 저장</button></div>' : ""}</div>`;
+}
+
 // ───────────────────────── 고객 양식 ─────────────────────────
 // ───────────────────────── 고객 점검양식 (AI 재현 양식) ─────────────────────────
 const FORM_ACCENT = { blue: "#4A7FB0", navy: "#2F4A66", teal: "#3E8A8A", green: "#5A9A7B", plum: "#7A5C8E", slate: "#5F6B7A" };
-const FORM_SEC = { heading: "큰 제목", kv: "이름-값 표", table: "표", visual: "육안 점검", findings: "진단 결과", text: "글 상자", signature: "확인·서명", spacer: "빈 여백", page_break: "다음 장으로" };
+const FORM_SEC = { heading: "큰 제목", kv: "이름-값 표", table: "표", visual: "육안 점검", findings: "진단 결과", health: "종합 판정·장비 헬스", aggr: "Aggregate 현황 (로그)", volumes: "볼륨 현황 (로그)", disks: "디스크 구성 (로그)", steps: "작업 절차", text: "글 상자", signature: "확인·서명", spacer: "빈 여백", page_break: "다음 장으로", eq_start: "장비별 반복 시작", eq_end: "장비별 반복 끝", cover: "표지" };
+const FORM_STEPS = [["analyze", "원본 구조 분석", "쪽·표·칸을 하나씩 읽고, 로그로 채울 칸과 작성 때 입력할 칸을 나눕니다"], ["build", "양식 설계 만들기", "분석한 구조대로 MRS 양식을 만듭니다"], ["verify", "원본과 대조·보완", "원본과 쪽마다 견주어 빠진 칸·잘못 연결된 칸을 고칩니다"]];
+/* 깊은 AI 분석을 단계별로 돌리며 진행 상황을 보여 줍니다. 끝나면 마지막 양식(f)을 돌려줍니다 */
+async function formDeepRun(id, hint, box) {
+  const st = {}; let f = null;
+  const show = (cur, err) => { box.innerHTML = `<div class="fdeep">${FORM_STEPS.map(([k, t, d], i) => `<div class="fd-step ${st[k] || ""}"><i>${st[k] === "done" ? "✓" : st[k] === "run" ? '<span class="spin"></span>' : i + 1}</i><div><b>${t}</b><div class="small muted">${st[k] === "run" ? d + " (단계마다 1~4분)" : st[k] === "err" ? esc(err) : st[k] === "done" && f?.deep?.steps?.[k] ? esc(f.deep.steps[k].model + " · " + f.deep.steps[k].at) : d}</div></div></div>`).join("")}</div>`; };
+  for (const [k] of FORM_STEPS) {
+    st[k] = "run"; show();
+    try { f = await api(`forms/${id}/ai-deep`, { method: "POST", body: { step: k, hint } }); st[k] = "done"; show(); }
+    catch (e) { st[k] = "err"; show(k, e.message); throw e; }
+  }
+  return f;
+}
+/* AI 가 원본을 분석한 결과: 칸마다 어디서 채우는지 */
+function formDeepView(f) {
+  const A = f.deep?.analysis; if (!A) return "";
+  const L = f.src_labels || {}, cls = { log: "normal", report: "sent", input: "warning", rows: "warning", visual: "review", ai: "sent", fixed: "gray", sign: "gray", company: "gray" };
+  const chip = (x) => `<span class="chip ${cls[x.source] || "gray"}">${esc(L[x.source] || x.source)}</span>${x.scope === "eq" ? ' <span class="chip gray">장비별</span>' : ""}`;
+  const cnt = (k) => A.fields.filter((x) => x.source === k).length + A.tables.filter((x) => x.source === k).length;
+  const notes = Object.entries(f.deep.steps || {}).flatMap(([k, v]) => [...(v.changes || []).map((x) => "✓ " + x), ...(v.not_done || []).map((x) => "△ " + x)]);
+  return `<div class="fsec fdeep-view"><div class="row"><b>✦ AI 원본 분석</b><span class="small muted">${esc(A.doc_kind)}${A.customer ? " · 고객 " + esc(A.customer) : ""}${A.submitter ? " · 제출 " + esc(A.submitter) : ""}</span></div>
+    <p class="small" style="margin:2px 0">${esc(A.summary)}</p>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${["log", "report", "input", "rows", "visual", "ai"].filter(cnt).map((k) => `<span class="chip ${cls[k]}">${esc(L[k])} ${cnt(k)}</span>`).join("")}${A.repeat.exists ? `<span class="chip gray">장비마다 반복: ${esc(A.repeat.pages || A.repeat.unit)}</span>` : ""}</div>
+    <details><summary class="small">쪽별 구성 (${A.pages.length}쪽)</summary><table class="t" style="margin-top:6px"><tbody>${A.pages.map((p) => `<tr><td class="small" style="white-space:nowrap">${p.no}쪽</td><td class="small"><b>${esc(p.role)}</b></td><td class="small muted">${p.items.map(esc).join(" · ")}</td></tr>`).join("")}</tbody></table></details>
+    <details><summary class="small">칸별 채우는 방법 (칸 ${A.fields.length}개 · 표 ${A.tables.length}개)</summary><div style="overflow:auto;max-height:420px"><table class="t" style="margin-top:6px"><thead><tr><th>쪽</th><th>위치</th><th>칸</th><th>원본 예시</th><th>채우는 방법</th><th>이유</th></tr></thead><tbody>
+      ${A.fields.map((x) => `<tr><td class="small">${x.page || ""}</td><td class="small muted">${esc(x.section)}</td><td class="small"><b>${esc(x.label)}</b></td><td class="small muted">${esc(x.example)}</td><td class="small" style="white-space:nowrap">${chip(x)}</td><td class="small muted">${esc(x.why)}</td></tr>`).join("")}
+      ${A.tables.map((x) => `<tr><td class="small">${x.page || ""}</td><td class="small muted">표</td><td class="small"><b>${esc(x.title)}</b></td><td class="small muted">${esc(x.columns.join(" | "))}</td><td class="small" style="white-space:nowrap">${chip(x)}</td><td class="small muted">${esc(x.why)}</td></tr>`).join("")}</tbody></table></div></details>
+    ${notes.length || A.cautions.length ? `<details><summary class="small">AI 가 남긴 말 (${notes.length + A.cautions.length})</summary><div class="small" style="margin-top:6px">${[...notes, ...A.cautions.map((x) => "※ " + x)].map(esc).join("<br>")}</div></details>` : ""}</div>`;
+}
 const formTypeLabel = (t) => t ? (S.catalog.report_types[t] || t) : "모든 보고서";
 /* 양식 첫 장 모양을 작은 그림으로 (설계만 보고 그립니다. 값은 {{치환자}} 대신 예시 글자) */
 function formThumb(spec, w = 200) {
@@ -1942,6 +1990,10 @@ function formThumb(spec, w = 200) {
     if (s.type === "signature") return ttl(s) + `<div class="ftb"><div class="fr kv"><b>${esc((s.labels || {}).company || "회사명")}</b><i>${esc(spec.company?.name || "DATANEX")}</i><b>${esc((s.labels || {}).contact || "연락처")}</b><i></i></div><div class="fr kv"><b>${esc((s.labels || {}).engineer || "점검자")}</b><i>${s.engineer_sign ? '<span class="fsign">✍ 서명</span>' : "(서명)"}</i><b>${esc((s.labels || {}).customer || "고객 확인")}</b><i style="text-align:right">(서명)</i></div></div>`;
     if (s.type === "page_break") return '<div class="fpb"></div>';
     if (s.type === "spacer") return `<div style="height:${Math.round(Math.min(s.size || 1, 30) * 12)}px"></div>`;
+    if (s.type === "cover") return `<div class="fcover"><b>${ph(s.title || spec.title)}</b><span style="color:${acc}">[예시 고객사]</span>${(s.lines || []).map((l) => `<small>${ph(l)}</small>`).join("")}<em>${esc(spec.company?.name || "DATANEX")}</em></div><div class="fpb"></div>`;
+    if (s.type === "eq_start") return `<div class="fpb"></div><div class="feq" style="color:${acc};border-color:${acc}">▼ 장비마다 반복${s.title ? " · " + ph(s.title) : ""}</div>`;
+    if (s.type === "eq_end") return `<div class="feq" style="color:${acc};border-color:${acc}">▲ 반복 끝</div>`;
+    if (["aggr", "volumes", "disks", "health", "steps"].includes(s.type)) { const c = s.columns ? s.columns.map((x) => x[0]) : { aggr: ["Aggr", "Total", "Used", "%", "Avail"], volumes: ["Volume", "Total", "Used", "%", "Inode"], disks: ["구분", "전체", "OS", "데이터", "스페어"], health: ["장비", "판정", "점수", "HW", "용량"], steps: ["No.", "단계", "작업", "세부", "분"] }[s.type]; return `<div class="fs" style="border-color:${acc}">${ph(s.title || FORM_SEC[s.type])}</div><div class="ftb"><div class="fr h">${c.slice(0, 8).map((x) => `<i>${esc(x)}</i>`).join("")}</div>${cells(c.length)}${cells(c.length)}</div>`; }
     return "";
   }).join("");
   return `<div class="fth" style="width:${w}px;height:${Math.round(w * 1.414)}px" aria-hidden="true"><div class="fth-in" style="transform:scale(${k})">
@@ -1990,7 +2042,9 @@ function formCreate(custs) {
     <div class="grid g2"><div><label class="f">양식 이름 <span class="small muted">(비우면 양식 제목)</span></label><input type="text" id="fn"></div>
       <div><label class="f">고객 전용 <span class="small muted">(비우면 공용)</span></label><select id="fc"><option value="">공용</option>${custs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
       <div><label class="f">보고서 종류</label><select id="ft"><option value="">모든 보고서</option>${Object.entries(S.catalog.report_types).filter(([k]) => k !== "custom").map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
-      <div><label class="f">AI 로 재현</label><label class="row small" style="gap:6px;margin-top:8px"><input type="checkbox" id="fa" ${ai ? "checked" : "disabled"}> ${ai ? "AI(Claude)가 원본 구조를 읽어 만들기" : "AI 키가 없어 규칙으로 만듭니다"}</label></div></div>
+      <div><label class="f">AI 로 재현</label><label class="row small" style="gap:6px;margin-top:8px"><input type="checkbox" id="fa" ${ai ? "checked" : "disabled"}> ${ai ? "AI(Claude)가 원본을 깊게 분석해 만들기" : "AI 키가 없어 규칙으로 만듭니다"}</label></div></div>
+    ${ai ? '<p class="small muted" style="margin:4px 0 0">샘플을 넣으면 AI 가 ① 쪽·표·칸을 하나씩 분석 → ② 양식 만들기 → ③ 원본과 대조·보완 순서로 처리합니다 (3~10분). 로그로 채울 칸과 보고서 작성 때 입력할 칸을 나누어 주고, 만든 뒤에는 AI 와 대화하며 고칠 수 있습니다.</p>' : ""}
+    <div id="fdeep-box"></div>
     <label class="f">AI 에게 덧붙일 말 <span class="small muted">(선택)</span></label><input type="text" id="fh" placeholder="예: 2페이지 '조치 내역' 표는 장비별로 한 줄씩">
     <p class="small muted">원본 파일 내용이 AI 로 보내집니다. PPT·엑셀·워드는 고객사 이름을 {{customer_name}} 으로 바꿔 보내고, PDF·사진은 그대로 보냅니다. 'AI 사용 안 함' 고객 전용 양식은 AI 로 보내지 않습니다.</p>
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="fs">만들기</button></div>`);
@@ -1998,9 +2052,16 @@ function formCreate(custs) {
   setupDrop($("#fdrop", m), $("#ff", m), (fs) => { file = fs[0]; $("#ffn", m).textContent = "📎 " + file.name; });
   $("#fs", m).onclick = (e) => busy(e.target, async () => {
     const fd = new FormData(); fd.append("name", $("#fn", m).value.trim()); if ($("#fc", m).value) fd.append("customer_id", $("#fc", m).value); fd.append("report_type", $("#ft", m).value);
-    fd.append("use_ai", $("#fa", m).checked ? "1" : "0"); fd.append("hint", $("#fh", m).value); if (file) fd.append("file", file);
-    e.target.closest(".modal").querySelector("#fs").innerHTML = '<span class="spin"></span> 양식을 읽고 있습니다… (AI 는 1분 정도)';
-    const f = await api("forms", { method: "POST", form: fd });
+    const deep = $("#fa", m).checked && !!file;
+    fd.append("use_ai", $("#fa", m).checked ? "1" : "0"); fd.append("deep", deep ? "1" : "0"); fd.append("hint", $("#fh", m).value); if (file) fd.append("file", file);
+    e.target.closest(".modal").querySelector("#fs").innerHTML = '<span class="spin"></span> ' + (deep ? "AI 가 분석하고 있습니다…" : "양식을 읽고 있습니다…");
+    let f = await api("forms", { method: "POST", form: fd });
+    if (f.deep_pending) {
+      $$("input, select, .drop", m).forEach((x) => { x.disabled = true; x.style.pointerEvents = "none"; });
+      try { f = await formDeepRun(f.id, $("#fh", m).value, $("#fdeep-box", m)); }
+      catch (err) { m.remove(); toast("AI 분석이 중간에 멈췄습니다: " + err.message + " 양식 화면의 [AI 로 다시 깊게 분석]으로 이어서 할 수 있습니다.", "err"); location.hash = "#/templates/" + f.id; return; }
+      m.remove(); toast("AI 가 양식을 만들었습니다. 분석 결과와 미리보기를 확인하고, 다른 곳은 AI 와 대화하며 고치세요.", "ok"); location.hash = "#/templates/" + f.id; return;
+    }
     m.remove(); toast(f.warning || "양식을 만들었습니다. 미리보기로 확인하고, 다른 곳은 고치거나 AI 와 대화하며 바꾸세요.", f.warning ? "err" : "ok"); location.hash = "#/templates/" + f.id;
     if (f.ai_notes && (f.ai_notes.changes.length || f.ai_notes.not_done.length)) setTimeout(() => modal(`<h3>AI 가 양식을 만들며 한 일</h3><div class="ai-chat"><div class="bot">${f.ai_notes.changes.map((x) => "✓ " + esc(x)).join("<br>") || "원본 그대로 옮겼습니다."}${f.ai_notes.not_done.length ? `<div class="nd">${f.ai_notes.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div></div><div class="actions"><button class="btn primary" data-close>확인</button></div>`), 900);
   });
@@ -2064,11 +2125,18 @@ async function formEditor(v, id) {
     let b = "";
     if (s.type === "heading") b = inp("text", s.text, "예: 1. 고객 정보");
     else if (s.type === "spacer") b = `<label class="f">여백 크기</label><div class="row" style="gap:6px;align-items:center"><input type="number" data-f="size" data-i="${i}" value="${s.size || 1}" min="0.2" max="30" step="0.1" style="width:90px" ${ed ? "" : "readonly"}><span class="small">cm</span>${ed ? [0.5, 1, 2, 5, 10].map((x) => `<button class="btn sm ghost" data-sz="${x}" data-i="${i}">${x}cm</button>`).join("") : ""}</div><p class="small muted">바로 위 블록과 아래 블록 사이에 세로로 빈 공간을 둡니다 (최대 30cm, PPT·엑셀·PDF 공통). 남은 쪽보다 크면 다음 내용은 다음 장에서 시작합니다.</p>`;
+    else if (s.type === "cover") b = `<label class="f">표지 제목 <span class="small muted">(비우면 문서 제목)</span></label>${inp("title", s.title, "예: 정기점검 보고서")}<label class="f">덧붙일 줄 <span class="small muted">(선택, 한 줄에 하나. 예: {{inspection_date}})</span></label><textarea data-f="clines" data-i="${i}" rows="2" ${ed ? "" : "readonly"}>${esc((s.lines || []).join("\n"))}</textarea><p class="small muted">맨 앞에 표지 한 장을 둡니다. 큰 제목, [고객명], 제출 회사가 자동으로 들어가고 본문은 다음 장부터 시작합니다.</p>`;
+    else if (s.type === "eq_start") b = `<label class="f">장비 첫머리 제목 <span class="small muted">(선택)</span></label>${inp("title", s.title, "예: - 점검 내용 -")}<p class="small muted">여기부터 [장비별 반복 끝]까지를 장비마다 새 장에 되풀이합니다. 안에서는 {{eq.model}}·{{eq.in.키}} 같은 장비 값을 쓰고, 로그 표는 그 장비만 나옵니다.</p>`;
+    else if (s.type === "eq_end") b = "";
     else if (s.type !== "page_break") b = `<label class="f">제목</label>${inp("title", s.title, "표 위 작은 제목 (선택)")}`;
+    if (s.type === "aggr" || s.type === "volumes") b += `<label class="f">열 <span class="small muted">('머리글 = 필드' 를 | 로 나눔. 비우면 MRS 기본 열. 필드: ${s.type === "aggr" ? "name, node, total, used, avail, pct, state, blank" : "name, node, aggr, total, used, avail, pct, inode, state, blank"})</span></label><input type="text" data-f="dcols" data-i="${i}" value="${esc((s.columns || []).map((c) => c[0] + " = " + c[1]).join(" | "))}" placeholder="볼륨명 = name | 전체용량(GB) = total | 사용량(GB) = used" ${ed ? "" : "readonly"}>
+      <div class="row small" style="gap:14px"><label class="row" style="gap:6px"><input type="checkbox" data-f="unitgb" data-i="${i}" ${s.unit === "gb" ? "checked" : ""} ${ed ? "" : "disabled"}> 용량을 GB 숫자로만</label>${s.type === "volumes" ? `<label class="row" style="gap:6px">볼륨 수 <input type="number" data-f="limit" data-i="${i}" value="${s.limit || 10}" min="1" max="50" style="width:70px" ${ed ? "" : "readonly"}></label>` : ""}</div><p class="small muted">값은 로그에서 읽은 것만 넣습니다. blank 열은 빈칸으로 둡니다.</p>`;
+    if (["disks", "health", "steps"].includes(s.type)) b += '<p class="small muted">보고서마다 MRS 가 자동으로 채웁니다.</p>';
     if (s.type === "kv") b += `<label class="f">한 줄에 '이름 | 값' <span class="small muted">(값에 {{치환자}})</span></label><textarea data-f="kvrows" data-i="${i}" rows="${Math.min(10, s.rows.length + 1)}" ${ed ? "" : "readonly"}>${esc(lines(s.rows))}</textarea>
       <label class="row small" style="gap:6px"><input type="checkbox" data-f="cols" data-i="${i}" ${s.cols === 2 ? "checked" : ""} ${ed ? "" : "disabled"}> 한 줄에 두 쌍씩</label>`;
     if (s.type === "table") b += `<label class="f">머리줄 <span class="small muted">(칸은 | 로 나눔)</span></label><input type="text" data-f="columns" data-i="${i}" value="${esc(s.columns.join(" | "))}" ${ed ? "" : "readonly"}>
       <label class="row small" style="gap:6px;margin-top:6px"><input type="checkbox" data-f="repeat" data-i="${i}" ${s.repeat ? "checked" : ""} ${ed ? "" : "disabled"}> 장비마다 한 줄씩 (아래 줄 모양)</label>
+      <label class="row small" style="gap:6px"><input type="checkbox" data-f="history" data-i="${i}" ${s.history ? "checked" : ""} ${ed ? "" : "disabled"}> 점검 이력 표 (과거 줄은 보고서에서 넣고 고치며, 이번 점검 줄은 자동으로 붙음)</label>
       ${s.repeat ? `<input type="text" data-f="row" data-i="${i}" value="${esc((s.row || []).join(" | "))}" placeholder="{{eq.seq}} | {{eq.model}} | {{eq.serial}}" ${ed ? "" : "readonly"}>` : ""}
       <label class="f">고정된 줄 <span class="small muted">(한 줄에 한 행, 칸은 |)</span></label><textarea data-f="rows" data-i="${i}" rows="${Math.min(8, (s.rows || []).length + 1)}" ${ed ? "" : "readonly"}>${esc(lines(s.rows))}</textarea>`;
     if (s.type === "visual") b += `<label class="f">넣을 항목과 양식에 쓰는 이름</label><div class="grid g2" style="gap:4px">${Object.entries(H.visual).map(([k, l]) => `<label class="row small" style="gap:6px"><input type="checkbox" data-vk="${k}" data-i="${i}" ${!s.items || s.items.includes(k) ? "checked" : ""} ${ed ? "" : "disabled"}><input type="text" data-vl="${k}" data-i="${i}" value="${esc((s.labels || {})[k] || "")}" placeholder="${esc(l)}" ${ed ? "" : "readonly"}></label>`).join("")}</div>`;
@@ -2086,7 +2154,7 @@ async function formEditor(v, id) {
     <div class="grid fe-grid">
       <div class="card fe-left"><button class="fth-btn" id="fe-big" aria-label="크게 보기">${formThumb(spec, 300)}</button>
         <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><span class="small muted">예시 내용으로 미리보기</span><button class="btn sm" data-pv="pdf">PDF</button><button class="btn sm" data-pv="pptx">PPT</button><button class="btn sm" data-pv="xlsx">엑셀</button></div>
-        ${ed ? `<h3 style="margin-top:18px">AI 와 대화하며 수정</h3>${H.ai ? `${(f.chat || []).length ? `<div class="ai-chat" id="fe-chat">${f.chat.map((c) => `<div class="me">${esc(c.cmd)}</div><div class="bot">${(c.changes || []).map((x) => "✓ " + esc(x)).join("<br>") || "변경 없음"}${(c.not_done || []).length ? `<div class="nd">${c.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div>`).join("")}</div>` : '<p class="small muted">이전 대화를 기억합니다. "아까 그 표", "원본처럼" 같은 말도 알아듣습니다. 번호는 오른쪽 구성의 번호입니다.</p>'}
+        ${ed ? `<h3 style="margin-top:18px">AI 와 대화하며 수정</h3>${H.ai && f.has_source ? `<button class="btn sm" id="fe-deep" style="width:100%;margin-bottom:8px">✦ AI 로 원본 다시 깊게 분석${f.deep?.analysis ? "" : " (아직 분석 전)"}</button>` : ""}${H.ai ? `${(f.chat || []).length ? `<div class="ai-chat" id="fe-chat">${f.chat.map((c) => `<div class="me">${esc(c.cmd)}</div><div class="bot">${(c.changes || []).map((x) => "✓ " + esc(x)).join("<br>") || "변경 없음"}${(c.not_done || []).length ? `<div class="nd">${c.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div>`).join("")}</div>` : '<p class="small muted">이전 대화를 기억합니다. "아까 그 표", "원본처럼" 같은 말도 알아듣습니다. 번호는 오른쪽 구성의 번호입니다.</p>'}
           <textarea id="fe-ai" rows="3" placeholder="예: 원본 엑셀처럼 3장으로 나눠 줘 / 2번 표에 '계약 번호' 칸 추가 (Ctrl+Enter 로 보내기)"></textarea>
           <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:6px">${["색을 남색으로 바꿔 줘", "서명 칸 이름을 '고객사 확인'으로", "장비 표에 설치 위치 칸 추가", "육안 점검을 다음 장에서 시작"].map((x) => `<button class="btn sm ghost" data-ex="${esc(x)}">${esc(x)}</button>`).join("")}</div>
           <button class="btn primary" id="fe-ai-go" style="margin-top:8px;width:100%">AI 에게 보내기</button><p class="small muted">AI 가 고친 결과를 전/후 그림으로 먼저 보여 드리고, [적용]을 눌러야 저장됩니다. 적용한 뒤에도 수정 기록에서 되돌릴 수 있습니다.</p>` : '<p class="small muted">AI 키가 없어 AI 명령을 쓸 수 없습니다. 오른쪽에서 직접 고치세요.</p>'}` : ""}
@@ -2112,6 +2180,10 @@ async function formEditor(v, id) {
               ${ed ? `<input type="file" id="fe-logo" accept="image/png,image/jpeg" aria-label="로고 파일">${co.logo ? '<button class="btn sm ghost danger" id="fe-logo-rm">로고 빼기</button>' : ""}` : ""}</div>
             ${!co.name ? '<p class="small" style="color:var(--amber-t)">회사명을 적어야 다른 회사로 저장됩니다.</p>' : ""}` : ""}
         </div>
+        ${formDeepView(f)}
+        <div class="fsec" style="margin-top:8px"><div class="row"><b>작성 시 입력 칸</b><span class="small muted">로그로 알 수 없어 엔지니어가 보고서를 만들 때 채우는 칸. 같은 고객의 다음 보고서에는 지난 값이 이어집니다</span></div>
+          <textarea id="fe-inputs" rows="${Math.min(12, (spec.inputs || []).length + 2)}" placeholder="키 | 이름 | 장비별 또는 보고서 | 기본값(선택)   예: cpu | CPU | 장비별" ${ed ? "" : "readonly"}>${esc((spec.inputs || []).map((x) => [x.key, x.label, x.scope === "eq" ? "장비별" : "보고서", (x.multi ? "여러줄 " : "") + (x.default || "")].join(" | ").replace(/ \| $/, "")).join("\n"))}</textarea>
+          <p class="small muted">양식 안에서는 장비별 칸을 {{eq.in.키}}, 보고서 칸을 {{in.키}} 로 씁니다. 줄 수가 달라지는 표(점검 이력·LUN·IP 등)는 '고정된 줄'을 비운 표로 두면 보고서 화면에서 줄을 넣습니다.</p></div>
         <h3 style="margin-top:16px">구성 <span class="small muted">(위에서 아래 순서로 그려집니다)</span></h3>
         <div id="fe-secs">${spec.sections.map(secHtml).join("")}</div>
         ${ed ? `<div class="row" style="gap:6px;margin-top:8px"><select id="fe-addt" style="width:auto">${Object.entries(FORM_SEC).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn sm" id="fe-add">＋ 섹션 추가</button><button class="btn sm ghost right" id="fe-json">고급: 설계 JSON</button></div>` : ""}
@@ -2129,6 +2201,14 @@ async function formEditor(v, id) {
     $("#fe-save").onclick = (e) => busy(e.target, async () => { await save("직접 수정"); toast("저장했습니다.", "ok"); draw(); });
     $("#fe-title").oninput = (e) => { spec.title = e.target.value; mark(); };
     $("#fe-sub").oninput = (e) => { spec.subtitle = e.target.value; mark(); };
+    $("#fe-inputs").oninput = (e) => { spec.inputs = e.target.value.split("\n").map((l) => l.split("|").map((c) => c.trim())).filter((r) => /^[a-z][a-z0-9_]*$/.test(r[0] || "")).map((r) => { const d = r[3] || "", multi = /^여러줄/.test(d); return { key: r[0], label: r[1] || r[0], scope: /장비|eq/.test(r[2] || "") ? "eq" : "report", ...(multi ? { multi: true } : {}), ...(d.replace(/^여러줄\s*/, "") ? { default: d.replace(/^여러줄\s*/, "") } : {}) }; }); mark(); };
+    $("#fe-deep") && ($("#fe-deep").onclick = async () => {
+      if (!(await confirmBox("원본 샘플을 AI 가 처음부터 다시 깊게 분석해 양식을 새로 만듭니다 (3~10분). 지금 구성은 수정 기록에 남아 되돌릴 수 있습니다. 진행할까요?"))) return;
+      if (dirty) await save("AI 깊은 분석 전 저장");
+      const m = modal(`<h3>AI 깊은 분석</h3><div id="fdeep-box"></div><p class="small muted">창을 닫지 말고 기다려 주세요.</p>`);
+      try { await formDeepRun(id, $("#fe-ai") ? $("#fe-ai").value.trim() : "", $("#fdeep-box", m)); m.remove(); toast("AI 가 양식을 다시 만들었습니다.", "ok"); } catch (e) { m.remove(); toast(e.message, "err"); }
+      route();
+    });
     ["#fe-name", "#fe-cust", "#fe-type"].forEach((s) => $(s).addEventListener("change", mark));
     $$('[name="fe-co"]', v).forEach((r) => r.onchange = () => { if (r.value === "other") spec.company = { mode: "other", name: "", ...(spec.company || {}) }; else delete spec.company; mark(); draw(); });
     $$("[data-co]", v).forEach((el) => el.oninput = () => { spec.company[el.dataset.co] = el.value; mark(); });
@@ -2148,6 +2228,11 @@ async function formEditor(v, id) {
         else if (k === "row") s.row = el.value.split("|").map((c) => c.trim());
         else if (k === "rows") s.rows = unl(el.value);
         else if (k === "size") s.size = Math.max(0.2, Math.min(30, +el.value || 1));
+        else if (k === "clines") s.lines = el.value.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 4);
+        else if (k === "history") { if (el.checked) s.history = true; else delete s.history; }
+        else if (k === "dcols") { const c = el.value.split("|").map((x) => x.split("=").map((y) => y.trim())).filter((x) => x.length === 2 && x[1]); if (c.length) s.columns = c; else delete s.columns; }
+        else if (k === "unitgb") { if (el.checked) s.unit = "gb"; else delete s.unit; }
+        else if (k === "limit") s.limit = Math.max(1, Math.min(50, +el.value || 10));
         else if (k === "engineer_sign") { if (el.checked) s.engineer_sign = true; else delete s.engineer_sign; }
         else if (k === "repeat") { s.repeat = el.checked ? "equipment" : undefined; if (el.checked && !s.row) s.row = s.columns.map(() => ""); mark(); return draw(); }
         else s[k] = el.value;
@@ -2161,6 +2246,7 @@ async function formEditor(v, id) {
     $$("[data-rm]", v).forEach((b) => b.onclick = () => { spec.sections.splice(+b.dataset.rm, 1); dirty = true; draw(); });
     $("#fe-add").onclick = () => {
       const t = $("#fe-addt").value;
+      if (t === "cover") { if (!spec.sections.some((x) => x.type === "cover")) spec.sections.unshift({ type: "cover", title: "", lines: [] }); dirty = true; draw(); return; }
       spec.sections.push({ heading: { type: t, text: "새 제목" }, kv: { type: t, title: "", cols: 1, rows: [["항목", ""]] }, table: { type: t, title: "", columns: ["항목", "내용"], rows: [] }, text: { type: t, title: "", text: "" }, spacer: { type: t, size: 1 } }[t] || { type: t, title: t === "page_break" ? undefined : FORM_SEC[t] });
       dirty = true; draw(); $("#fe-secs").lastElementChild?.scrollIntoView({ block: "center" });
     };
@@ -2428,7 +2514,7 @@ async function pageSettings(v) {
     ["메일 발송", ["mail_method", "mail_from", "mail_from_name"]],
     ["일반 SMTP", ["smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_password"]],
     ["Microsoft 365 (OAuth)", ["m365_tenant", "m365_client_id", "m365_client_secret"]],
-    ["Claude AI", ["anthropic_key", "ai_model", "ai_speed", "ai_time_limit"]],
+    ["Claude AI", ["anthropic_key", "ai_model", "ai_speed", "ai_time_limit", "ai_form_model"]],
     ["고객 서명 확인", ["site_url", "sign_days"]],
     ["기존 고객 DB 연동", ["legacy_table"]],
   ];
