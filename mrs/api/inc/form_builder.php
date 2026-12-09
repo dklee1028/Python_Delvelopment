@@ -109,6 +109,46 @@ function fb_default_spec($title = '정기점검 보고서') {
     ]];
 }
 
+/* 서명받은 표준 보고서 → 고객 양식 설계.
+   그 보고서의 포함 항목(켠 것·순서)을 양식 섹션으로 옮깁니다. 값은 굳히지 않고 치환자({{ }})와 자동 표로만 남기므로
+   고객 값·서명 이미지·서명 일시는 양식에 들어가지 않고, 이 양식으로 만드는 보고서마다 새로 채워집니다.
+   $items = inc_resolve 결과. 돌려주는 값: [설계, 양식에 옮기지 못한 항목 이름들] */
+function fb_spec_from_report($type, $typeLabel, $items) {
+    $on = []; $ord = []; $skip = [];
+    foreach ($items as $it) { if (empty($it['on'])) continue; $on[$it['key']] = true; if (!empty($it['no'])) $ord[$it['key']] = (int)$it['no']; }
+    $has = function ($k) use ($on) { return !empty($on[$k]); };
+    $seq = function ($keys) use ($ord, $has) { // 켠 것만, 번호가 있으면 번호 순서대로
+        $keys = array_values(array_filter($keys, $has)); $pos = array_flip($keys);
+        usort($keys, function ($x, $y) use ($ord, $pos) { return [($ord[$x] ?? 9999), $pos[$x]] <=> [($ord[$y] ?? 9999), $pos[$y]]; }); return $keys;
+    };
+    $S = [];
+    if ($has('cover')) $S[] = ['type' => 'cover', 'title' => $typeLabel, 'lines' => ['점검일  {{inspection_date}}', '문서 번호  {{report_no}}']];
+    if ($has('history')) { $S[] = ['type' => 'table', 'title' => '점검 이력', 'columns' => ['점검일', '점검자', '점검 내용', '비고'], 'rows' => [], 'history' => true, 'widths' => [1.2, 1.2, 3.2, 1.6]]; $S[] = ['type' => 'page_break']; }
+    $S[] = ['type' => 'heading', 'text' => '1. 점검 개요'];
+    $S[] = ['type' => 'kv', 'title' => '점검 정보', 'cols' => 2, 'rows' => [['고객명', '{{customer_name}}'], ['점검일', '{{inspection_date}}'], ['설치 장소', '{{customer_site}}'], ['고객 담당', '{{contact_name}}'], ['보고서 번호', '{{report_no}}'], ['종합 판정', '{{overall_status}}']]];
+    $S[] = ['type' => 'table', 'title' => '점검 대상 정보', 'columns' => ['No.', '장비', '모델', 'S/N', 'OS', '판정'], 'repeat' => 'equipment', 'row' => ['{{eq.seq}}', '{{eq.name}}', '{{eq.model}}', '{{eq.serial}}', '{{eq.os}}', '{{eq.status}}'], 'rows' => [], 'widths' => [0.6, 1.8, 1.6, 2, 1.2, 1]];
+    if ($type === 'workplan') { $S[] = ['type' => 'heading', 'text' => '2. 작업 절차']; $S[] = ['type' => 'steps', 'title' => '작업 절차']; }
+    else {
+        $S[] = ['type' => 'heading', 'text' => '2. 점검 결과'];
+        if ($has('health')) $S[] = ['type' => 'health', 'title' => '종합 판정 · 장비 헬스'];
+        foreach ($seq(['criteria', 'scope', 'visual']) as $k) { if ($k === 'visual') $S[] = ['type' => 'visual', 'title' => '육안 점검']; }
+        $eqk = $seq(['disks', 'aggr', 'vol']);
+        if ($eqk) {
+            $S[] = ['type' => 'eq_start', 'title' => '{{eq.name}} ({{eq.model}})'];
+            foreach ($eqk as $k) $S[] = ['type' => ['disks' => 'disks', 'aggr' => 'aggr', 'vol' => 'volumes'][$k], 'title' => ['disks' => '디스크 구성', 'aggr' => 'Aggregate 현황', 'vol' => '볼륨 현황'][$k]];
+            $S[] = ['type' => 'eq_end'];
+        }
+        if ($has('findings')) $S[] = ['type' => 'findings', 'title' => '로그 분석 진단'];
+    }
+    $S[] = ['type' => 'text', 'title' => '엔지니어 진단 의견', 'text' => '{{diagnosis}}'];
+    $S[] = ['type' => 'text', 'title' => '최종 Comment', 'text' => '{{final_comment}}'];
+    $S[] = ['type' => 'signature', 'title' => '확인 및 서명', 'engineer_sign' => $has('eng_sign')];
+    // 양식 설계에 같은 종류의 섹션이 없는 항목 (양식 편집 화면에서 표로 직접 더할 수 있음)
+    foreach ($items as $it) { if (empty($it['on'])) continue; if (in_array($it['key'], $has('health') ? ['scope', 'kpi', 'util'] : ['criteria', 'scope', 'kpi', 'util'], true)) $skip[] = $it['label']; } // 판정 기준 표는 종합 판정 섹션에 함께 나옵니다
+    $nc = count(array_filter($items, function ($it) { return !empty($it['on']) && !empty($it['cmd']); })); if ($nc) $skip[] = "점검 명령어별 결과 {$nc}개";
+    return [fb_clean(['title' => $typeLabel, 'subtitle' => '', 'accent' => 'blue', 'sections' => $S]), $skip];
+}
+
 /* ---------- 값 채우기 ---------- */
 /* 양식에 지정한 제출 회사로 보고서 내용의 회사 정보를 바꿉니다 (세 형식 공통) */
 function fb_logo_path($name) { if (!preg_match('#^[\w\-]+\.(png|jpg)$#', (string)$name)) return null; $p = data_dir() . '/forms/logos/' . $name; return is_file($p) ? $p : null; }

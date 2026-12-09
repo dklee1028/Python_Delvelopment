@@ -152,5 +152,18 @@ t('고른 로그 풀기', sheet_pick_parse('12:5.6;13:;14:7'), [12 => [5, 6], 13
 t('고르지 않으면 빈 목록(기본 로그를 씀)', sheet_pick_parse(''), []);
 t('숫자가 아닌 값은 버림', sheet_pick_parse("1:2 OR 1=1;x:3;4:9.9.0"), [4 => [9]]);
 
+echo "[12] 서명받은 문서 → 고객 양식\n";
+if (!function_exists('fb_spec_from_report')) foreach (['pdf', 'pdf_report', 'form_builder'] as $f) require_once "$api/inc/$f.php";
+$it = function ($k, $on, $no = 0, $cmd = false) { return ['key' => $k, 'label' => $k, 'on' => $on, 'no' => $no, 'cmd' => $cmd]; };
+[$sp, $skip] = fb_spec_from_report('regular', '정기점검 보고서', [$it('cover', true), $it('history', false), $it('eng_sign', true), $it('health', true), $it('criteria', true, 1), $it('scope', true, 2), $it('visual', true, 3),
+    $it('vol', true, 1), $it('disks', true, 2), $it('aggr', false), $it('findings', true, 3), $it('kpi', true), $it('cmd:a1', true, 0, true), $it('cmd:a2', false, 0, true)]);
+$ty = array_column($sp['sections'], 'type');
+t('켠 항목만 섹션으로, 장비별 표는 고른 순서대로', $ty, ['cover', 'heading', 'kv', 'table', 'heading', 'health', 'visual', 'eq_start', 'volumes', 'disks', 'eq_end', 'findings', 'text', 'text', 'signature']);
+t('값은 치환자로만 (고객 값이 굳지 않음)', [$sp['sections'][2]['rows'][0][1], $sp['sections'][12]['text']], ['{{customer_name}}', '{{diagnosis}}']);
+t('엔지니어 서명은 설정만 옮김(이미지 없음)', end($sp['sections'])['engineer_sign'], true);
+t('옮기지 못한 항목을 알려 줌', $skip, ['scope', 'kpi', '점검 명령어별 결과 1개']);
+[$sp2] = fb_spec_from_report('regular', '정기점검 보고서', [$it('history', true)]);
+t('점검 이력은 자동 누적 표로', [$sp2['sections'][0]['type'], !empty($sp2['sections'][0]['history'])], ['table', true]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

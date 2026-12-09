@@ -1140,8 +1140,9 @@ route('POST', 'forms/(\d+)/restore', function ($id) use ($in) {
     if (!isset($h[$i]['spec'])) fail('되돌릴 기록이 없습니다.');
     form_save_spec($f, $h[$i]['spec'], '되돌리기: ' . ($h[$i]['at'] ?? '')); audit('form.restore', $f['name'], $h[$i]['at'] ?? ''); out(form_out(form_get($id), true));
 });
-route('POST', 'forms/(\d+)/copy', function ($id) {
-    $u = need('template.manage'); $f = form_get($id);
+route('POST', 'forms/(\d+)/copy', function ($id) use ($in) {
+    $u = need('template.manage'); $f = form_get($id); $to = (int)($in['customer_id'] ?? 0); // customer_id 를 주면 그 고객 양식으로 복사 (공용 양식 가져오기)
+    if ($to) { if (!one("SELECT id FROM mrs_customer WHERE id=?", [$to])) fail('고객을 찾을 수 없습니다.', 404); if ($f['customer_id'] && (int)$f['customer_id'] !== $to) fail('다른 고객 전용 양식은 가져올 수 없습니다.'); $f['customer_id'] = $to; }
     $nid = ins('mrs_form', ['name' => mb_substr($f['name'] . ' (복사)', 0, 200), 'customer_id' => $f['customer_id'], 'report_type' => $f['report_type'], 'source_name' => $f['source_name'], 'source_path' => null, 'source_text' => $f['source_text'],
         'spec' => $f['spec'], 'history' => '[]', 'ai_model' => $f['ai_model'], 'status' => 'active', 'created_by' => $u['id'], 'created_at' => now(), 'updated_by' => $u['id'], 'updated_at' => now()]);
     audit('form.copy', $f['name']); out(form_out(form_get($nid), true));
@@ -1204,6 +1205,56 @@ route('POST', 'customers/(\d+)/forms', function ($cid) use ($in) {
     ins('mrs_customer_form', ['customer_id' => (int)$cid, 'report_type' => $type, 'form_id' => $fid, 'note' => s($in['note'] ?? '', 300), 'selected_by' => $u['id'], 'selected_at' => now()]);
     audit('form.select', $c['name'], ($fid ? $f['name'] : '표준 양식') . ' · ' . ($type ? REPORT_TYPES[$type] : '모든 보고서'));
     out(['ok' => true]);
+});
+
+/* ===== 서명받은 문서를 고객 양식으로 등록 =====
+   서명이 끝난 보고서의 서명본(PDF) 또는 종이 서명 스캔을 원본 파일로 붙여 그 고객의 양식(mrs_form)을 만듭니다.
+   MRS 가 만든 문서이므로 구성은 파일을 다시 읽지 않고 보고서의 구성 정보에서 그대로 가져옵니다:
+   고객 양식으로 만든 보고서면 그 양식 설계를 복사하고, 표준 보고서면 포함 항목(켠 것·순서)을 양식 섹션으로 옮깁니다.
+   값·서명 이미지·서명 일시는 양식에 넣지 않습니다(치환자·자동 표만). 만든 뒤 양식 편집 화면에서 칸·항목·순서를 고칠 수 있습니다 */
+function report_sign_files($rid) { return all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind IN ('signed','scan') ORDER BY kind='signed' DESC, id DESC", [$rid]); }
+route('POST', 'reports/(\d+)/as-form', function ($id) use ($in) {
+    $u = need('template.manage'); $r = report_get($id); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
+    $files = report_sign_files($id); if (!$files) fail('고객 서명을 받은 문서(서명본 또는 종이 서명 스캔)가 있는 보고서만 양식으로 등록할 수 있습니다.');
+    $fid = (int)($in['file_id'] ?? 0); $sf = $files[0]; if ($fid) { $sf = null; foreach ($files as $x) if ((int)$x['id'] === $fid) $sf = $x; if (!$sf) fail('서명 문서를 찾을 수 없습니다.', 404); }
+    $src = data_dir() . '/' . $sf['stored_path']; if (!is_file($src)) fail('서명 문서 파일이 서버에 없습니다.', 404);
+    $ext = strtolower($sf['file_format']); protect_dir(data_dir() . '/forms'); $rel = 'forms/' . bin2hex(random_bytes(12)) . ".$ext";
+    if (!@copy($src, data_dir() . "/$rel")) fail('양식 원본을 저장할 수 없습니다.', 500);
+    $text = ''; try { $text = fb_extract(data_dir() . "/$rel", $ext); } catch (Throwable $e) { $text = ''; }
+    if ($c['name'] !== '') $text = str_replace($c['name'], '{{customer_name}}', $text);
+    $skip = []; $base = null; $tl = REPORT_TYPES[$r['report_type']] ?? '점검 보고서';
+    // base=standard: 고객 양식으로 만든 보고서라도 표준 보고서 구성에서 만듦 (서명받은 문서가 표준 보고서일 때)
+    if (($in['base'] ?? '') !== 'standard' && $r['form_id'] && ($base = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { $spec = fb_clean(jd($base['spec'], [])); $how = "고객 양식 '{$base['name']}' 설계 복사"; }
+    else { $ctx = build_context($r); [$spec, $skip] = fb_spec_from_report($r['report_type'], $tl, inc_report_items($r, $ctx)); $how = '표준 보고서 구성(포함 항목·순서)에서 만듦'; }
+    $name = s($in['name'] ?? '', 200); if ($name === '') $name = mb_substr($c['name'] . ' ' . $tl . ' (서명본 ' . report_no_disp($r) . ')', 0, 200);
+    $nid = ins('mrs_form', ['name' => $name, 'customer_id' => (int)$c['id'], 'report_type' => $r['report_type'], 'source_name' => mb_substr('서명본 · ' . $sf['filename'], 0, 300), 'source_path' => $rel, 'source_text' => $text,
+        'spec' => je($spec), 'history' => je([['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?? '', 'note' => '서명받은 문서에서 등록: ' . report_no_disp($r) . " · $how", 'spec' => $spec]]),
+        'ai_model' => $base['ai_model'] ?? null, 'status' => 'active', 'created_by' => $u['id'], 'created_at' => now(), 'updated_by' => $u['id'], 'updated_at' => now()]);
+    $applied = false;
+    if (b($in['apply'] ?? false) && in_array('customer.edit', $u['perms'], true)) { // 이후 만드는 이 종류 보고서부터 이 양식으로 (기존 양식 지정 기록에 한 줄)
+        ins('mrs_customer_form', ['customer_id' => (int)$c['id'], 'report_type' => $r['report_type'], 'form_id' => $nid, 'note' => mb_substr('서명본 ' . report_no_disp($r) . ' 에서 등록', 0, 300), 'selected_by' => $u['id'], 'selected_at' => now()]); $applied = true;
+    }
+    audit('form.from_signed', $name, report_no_disp($r) . ' · ' . $sf['filename']);
+    out(['form' => form_out(form_get($nid)), 'how' => $how, 'not_carried' => $skip, 'applied' => $applied]);
+});
+/* ===== 고객 양식 보관함: 이 고객의 양식을 한곳에서 =====
+   새 저장소를 만들지 않고 이미 있는 세 곳을 모아 보여 줍니다:
+   forms = 고객 점검양식(mrs_form, 이 고객 것 + 공용), includes = 보고서·점검표 기본 구성(mrs_customer.include_sel), presets = 저장한 현장 점검표·빈 양식 구성(mrs_sheet_preset) */
+route('GET', 'customers/(\d+)/form-box', function ($cid) {
+    need('report.view'); $c = one("SELECT * FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
+    $cur = all("SELECT * FROM mrs_customer_form WHERE id IN (SELECT MAX(id) FROM mrs_customer_form WHERE customer_id=? GROUP BY report_type)", [$cid]);
+    $forms = [];
+    foreach (all("SELECT * FROM mrs_form WHERE status<>'deleted' AND (customer_id=? OR customer_id IS NULL) ORDER BY customer_id IS NULL, updated_at DESC, id DESC", [$cid]) as $f) {
+        $ap = []; foreach ($cur as $s) if ((int)$s['form_id'] === (int)$f['id']) $ap[] = $s['report_type'] === '' ? '모든 보고서' : (REPORT_TYPES[$s['report_type']] ?? $s['report_type']);
+        $forms[] = ['id' => (int)$f['id'], 'name' => $f['name'], 'shared' => $f['customer_id'] === null, 'report_type' => $f['report_type'] ?: '', 'type_label' => $f['report_type'] ? (REPORT_TYPES[$f['report_type']] ?? '') : '모든 보고서',
+            'source_name' => $f['source_name'] ?: '', 'from_signed' => strncmp((string)$f['source_name'], '서명본 · ', strlen('서명본 · ')) === 0, 'ai' => (bool)$f['ai_model'],
+            'created_at' => substr((string)$f['created_at'], 0, 10), 'updated_at' => substr((string)$f['updated_at'], 0, 16),
+            'reports' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE form_id=? AND customer_id=?", [$f['id'], $cid]), 'last_used' => substr((string)val("SELECT MAX(created_at) FROM mrs_report WHERE form_id=? AND customer_id=?", [$f['id'], $cid]), 0, 10),
+            'applied' => $ap, 'sections' => count((array)(jd($f['spec'], [])['sections'] ?? []))];
+    }
+    $inc = []; $all = jd($c['include_sel'] ?? '', []);
+    foreach (INC_TYPES as $t => $label) { if (!isset($all[$t])) continue; $sel = inc_sel_clean($all[$t]); $inc[] = ['type' => $t, 'label' => $label, 'on' => count($sel['on']), 'off' => count($sel['off'])]; }
+    out(['forms' => $forms, 'includes' => $inc, 'presets' => sheet_presets($cid), 'customer' => ['id' => (int)$c['id'], 'name' => $c['name']]]);
 });
 
 /* ===== 오프라인 수집함: 담당 고객의 장비·관리 IP·명령어를 한 번에 받아 PC 에 보관 ===== */
@@ -1284,6 +1335,8 @@ function report_detail($rid) {
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);
     $d['include'] = report_include_out($r);
+    $d['form_name'] = $r['form_id'] ? (string)val("SELECT name FROM mrs_form WHERE id=?", [$r['form_id']]) : '';
+    $d['sign_files'] = array_map(function ($f) { return ['id' => (int)$f['id'], 'kind' => $f['kind'], 'filename' => $f['filename']]; }, report_sign_files($rid));
     $d['loose_scans'] = (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$r['customer_id']]); // 이 고객에 붙여 둔(보고서에 아직 연결하지 않은) 스캔 수
     $rv = $r['vendor_id'] ?? null; $vv = report_vendor($r); $cv = vendor_resolve(one("SELECT vendor_id FROM mrs_customer WHERE id=?", [$r['customer_id']]) ?: []);
     $d['vendor'] = ['sel' => $rv === null || $rv === '' ? null : (int)$rv, 'name' => company_for($vv)['name'], 'other' => (bool)$vv, 'customer_default' => $cv ? $cv['name'] : '', 'own' => conf('company_name') ?: 'DATANEX'];
