@@ -1317,19 +1317,11 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .wl-kinds2 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; align-items: center; }
 .wl-kinds2 .wl-pick { min-height: 44px; padding: 0 4px; font-size: var(--fs-md); white-space: nowrap; }
 .wl-kinds2 > .small { grid-column: span 4; }
-.wl-pick.wlp-fault { background: rgba(214,69,69,.09); border-color: rgba(214,69,69,.35); }
-.wl-pick.wlp-work { background: rgba(25,105,165,.09); border-color: rgba(25,105,165,.35); }
-.wl-pick.wlp-remote { background: rgba(20,130,140,.10); border-color: rgba(20,130,140,.35); }
-.wl-pick.wlp-part { background: rgba(224,154,43,.12); border-color: rgba(224,154,43,.42); }
-.wl-pick.wlp-mail { background: rgba(46,158,106,.10); border-color: rgba(46,158,106,.35); }
-.wl-pick.wlp-etc { background: rgba(110,120,135,.10); border-color: rgba(110,120,135,.35); }
-.wl-pick.wlp-regular { background: rgba(92,84,190,.10); border-color: rgba(92,84,190,.35); }
-.wl-pick.wlp-special { background: rgba(150,70,170,.10); border-color: rgba(150,70,170,.35); }
-.wl-pick.wlp-fault.on { background: #c23b3b; border-color: #c23b3b; } .wl-pick.wlp-work.on { background: #1969a5; border-color: #1969a5; }
-.wl-pick.wlp-remote.on { background: #14828c; border-color: #14828c; } .wl-pick.wlp-part.on { background: #b67716; border-color: #b67716; }
-.wl-pick.wlp-mail.on { background: #25855a; border-color: #25855a; } .wl-pick.wlp-etc.on { background: #5b6675; border-color: #5b6675; }
-.wl-pick.wlp-regular.on { background: #5c54be; border-color: #5c54be; } .wl-pick.wlp-special.on { background: #9646aa; border-color: #9646aa; }
-.wl-pick[class*="wlp-"].on { color: #fff; }
+/* 색 고침(2026-12-10, 사용자 지시 "색깔을 다 다르게 하라는것이 아니고 옅은 회색으로 하고 선택되면 진하게"): 여덟 개 모두 옅은 회색, 고르면 남색 바탕에 흰 글자 */
+.wl-pick[class*="wlp-"] { background: rgba(110,120,135,.12); border-color: rgba(110,120,135,.35); }
+.wl-pick[class*="wlp-"]:hover { border-color: var(--blue); }
+.wl-pick[class*="wlp-"].on { background: var(--navy); border-color: var(--navy); color: #fff; }
+:root[data-theme="dark"] .wl-pick[class*="wlp-"].on { background: var(--blue); border-color: var(--blue); }
 @media (max-width: 700px) { .wl-kinds2 { gap: 3px; grid-template-columns: repeat(3, minmax(0, 1fr)); } .wl-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wl-kinds2 > .small { grid-column: span 1; } .wl-kinds2 .wl-pick { font-size: 12px; padding: 0; letter-spacing: -.3px; } }
 .wz-vd { margin-top: 12px; } .eq-purge-list { margin: 6px 0 10px 18px; } .eq-purge-list li { margin: 2px 0; }
 

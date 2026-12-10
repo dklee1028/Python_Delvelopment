@@ -455,7 +455,10 @@ const section = (t) => console.log('\n[' + t + ']');
     const kb = await page.$$eval('[data-kind], [data-kindi]', (b) => b.map((x) => { const r = x.getBoundingClientRect(), s = getComputedStyle(x); return { k: x.dataset.kind || x.dataset.kindi, w: Math.round(r.width), h: Math.round(r.height), bg: s.backgroundColor, on: x.classList.contains('on') }; }));
     ok('장애지원~기타 여섯 개와 정기점검·특별점검 버튼의 가로·세로가 같음', kb.length === 8 && new Set(kb.map((x) => x.w)).size === 1 && new Set(kb.map((x) => x.h)).size === 1, kb.map((x) => `${x.k}:${x.w}x${x.h}`).join(' '));
     const off = kb.filter((x) => !x.on);
-    ok('고르지 않은 버튼마다 서로 다른 옅은 색이 입혀져 있음', off.length >= 7 && new Set(off.map((x) => x.bg)).size === off.length && off.every((x) => /rgba\(/.test(x.bg)), off.map((x) => x.bg));
+    ok('고르지 않은 버튼은 모두 같은 옅은 회색 (2026-12-10 "옅은 회색으로 하고 선택되면 진하게")', off.length >= 7 && new Set(off.map((x) => x.bg)).size === 1 && /rgba\(110, 120, 135/.test(off[0].bg), off.map((x) => x.bg));
+    await page.click('[data-kindi="special"]'); await page.waitForTimeout(300); await page.click('[data-kind="part"]'); await page.waitForTimeout(300);
+    const onb = await page.$$eval('[data-kind], [data-kindi]', (b) => b.filter((x) => x.classList.contains('on')).map((x) => { const s = getComputedStyle(x); return { k: x.dataset.kind || x.dataset.kindi, bg: s.backgroundColor, c: s.color }; }));
+    ok('고른 버튼 하나만 진한 남색 바탕에 흰 글자', onb.length === 1 && onb[0].k === 'part' && !/rgba\(110, 120, 135/.test(onb[0].bg) && onb[0].c === 'rgb(255, 255, 255)', onb);
     await shot3(page, '81_분류_버튼_크기와_색.png');
 
     section('점검 시작: 이번 점검에서 빼기 (2026-12-10 "화면에서의 선택만을 제거… 장비등록을 제거하면 안된다")');
