@@ -4,7 +4,7 @@
    규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
 $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service'] as $f) require_once "$api/inc/$f.php";
+foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service', 'done_report'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
 /* 서버 길은 api/index.php + api/routes/*.php, 화면은 assets/js/*.js 로 나뉘어 있어 글자 확인은 모두 이어 붙인 것으로 합니다 */
 function api_route_files($api) { return preg_match('/foreach \(\[([^\]]+)\] as \$rf\)/', file_get_contents("$api/index.php"), $m) ? array_map(function ($x) { return trim($x, " '"); }, explode(',', $m[1])) : []; }
@@ -433,6 +433,23 @@ t('기록·붙임을 지울 때 보관함의 원본은 지우지 않음 (일지 
 t('자동 선택: 작업 일지에서 넣은 지난 자료는 같은 지원 건의 문서만 자동으로 씀', [substr_count($rs9, "(src='worklog' AND incident_id=?)"), strpos($wx9, "'past' => !inc_is_inspect(\$kind)") !== false, strpos($lg9, "if (!empty(\$o['past'])) \$row['used_report_id'] = 0;") !== false], [2, true, true]);
 t('장비 로그로 볼 값이 하나도 없으면 로그가 아님 (작업 일지에 붙인 메모), 하나라도 있으면 로그', [log_looks_real(['system' => []]), log_looks_real(['system' => ['model' => '', 'serial' => null], 'aggregates' => [], 'volumes' => []]), log_looks_real(['system' => ['os_version' => '9.13.1P10']]), log_looks_real(['system' => [], 'log_time' => ['at' => '2026-12-09 10:00:00', 'src' => 'date']])], [false, false, true, true]);
 t('[지난 점검 로그 전부 삭제]에서 작업 일지 자료는 빠짐', strpos($lg9, "COALESCE(l.src,'')<>'worklog'") !== false, true);
+
+echo "[완료 보고서 v40] 장애처리 보고서 · 작업 완료 보고서 (사용자 지시 2026-12-10)\n";
+$lib10 = file_get_contents("$api/lib.php"); $rp10 = file_get_contents("$api/routes/reports.php"); $rc10 = file_get_contents("$api/routes/report_core.php");
+t('문서 이름: 장애처리는 장애처리 보고서, 기타·모르는 유형은 작업 완료 보고서, 그 밖은 {유형} 완료 보고서',
+    [done_title('incident'), done_title('etc'), done_title(''), done_title('없는유형'), done_title('disk')],
+    ['장애처리 보고서', '작업 완료 보고서', '작업 완료 보고서', '작업 완료 보고서', WORK_SUBTYPES['disk'] . ' 완료 보고서']);
+t('완료 보고서는 작업 문서(workplan) 가운데 doc_mode 가 done 인 것만', [report_is_done(['report_type' => 'workplan', 'doc_mode' => 'done']), report_is_done(['report_type' => 'workplan', 'doc_mode' => '']), report_is_done(['report_type' => 'workplan']), report_is_done(['report_type' => 'regular', 'doc_mode' => 'done'])], [true, false, false, false]);
+t('작업 문서 이름표: 작업계획서는 그대로, 완료 보고서는 완료 이름',
+    [work_doc_label(['report_type' => 'workplan', 'doc_mode' => '', 'work_subtype' => 'disk']), work_doc_label(['report_type' => 'workplan', 'doc_mode' => 'done', 'work_subtype' => 'disk']), work_doc_label(['report_type' => 'workplan', 'doc_mode' => 'done', 'work_subtype' => 'incident'])],
+    [WORK_SUBTYPES['disk'] . ' 작업계획서', WORK_SUBTYPES['disk'] . ' 완료 보고서', '장애처리 보고서']);
+$st10 = done_steps([['phase' => ' 12-10 14:00 ', 'activity' => '디스크 교체'], ['phase' => '사전 준비', 'activity' => '확인'], ['activity' => '끝']]);
+t('작업 내용 줄: 적은 순서대로 1, 2, 3 (단계 이름으로 번호를 다시 매기지 않음), 일시는 적은 그대로', [array_column($st10, 'no'), array_column($st10, 'phase'), $st10[0]['activity']], [['1', '2', '3'], ['12-10 14:00', '사전 준비', ''], '디스크 교체']);
+t('교체·납품 부품: 다 빈 줄은 빼고, 적은 값만 (없는 값은 빈칸)', done_parts(['parts' => [['name' => ' 디스크 ', 'pn' => 'X336A-R6', 'sn' => 'S1', 'qty' => '1'], ['name' => '', 'pn' => ' '], ['sn' => 'S2']]]), [['디스크', 'X336A-R6', 'S1', '1', ''], ['', '', 'S2', '', '']]);
+t('빈 값은 - 로 (지어내지 않음)', [done_dash(''), done_dash('  '), done_dash(null), done_dash(' 값 ')], ['-', '-', '-', '값']);
+t('스키마 v40: 보고서의 문서 구분 칸', [SCHEMA_V >= 40, strpos($lib10, "\$add['mrs_report']['doc_mode'] = 'VARCHAR(10)'") !== false, strpos(file_get_contents(dirname($api) . "/database.sql"), 'doc_mode') !== false], [true, true, true]);
+t('문서 구분은 새로 만들 때만 정하고, 고칠 때는 저장된 값을 따름', [strpos($rp10, "'doc_mode' => \$mode") !== false, strpos($rc10, 'r.doc_mode') !== false], [true, true]);
+t('세 가지 출력 모두 완료 보고서 틀로 나감 (PDF·PPT·엑셀)', [strpos(file_get_contents("$api/inc/pdf_report.php"), 'build_pdf_done(') !== false, strpos(file_get_contents("$api/inc/pptx_report.php"), 'build_done_pptx(') !== false, strpos(file_get_contents("$api/inc/xlsx.php"), 'x_done(') !== false], [true, true, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

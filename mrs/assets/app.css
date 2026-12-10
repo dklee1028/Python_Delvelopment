@@ -1277,3 +1277,10 @@ a.chip.note-new { text-decoration: none; }
 .wl-pv-st svg { width: 14px; height: 14px; flex: none; }
 .chip.wl-src { background: #e8f0fb; color: var(--blue); text-decoration: none; }
 @media (max-width: 720px) { .wl-fe { grid-template-columns: 1fr; } .wl-fe select { height: 40px; } }
+/* v40 완료 보고서 내용 편집 */
+.dn-part { display: grid; grid-template-columns: 2fr 1.3fr 2fr .7fr 1.3fr auto; gap: 6px; margin-bottom: 6px; }
+.dn-imp-list { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+.dn-imp-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.dn-imp-row:last-child { border-bottom: 0; } .dn-imp-row .pre { white-space: pre-wrap; font-size: 13px; }
+.dn-imp-row input { margin-top: 3px; flex: none; }
+@media (max-width: 720px) { .dn-part { grid-template-columns: 1fr 1fr; } .dn-imp-row { flex-wrap: wrap; } }

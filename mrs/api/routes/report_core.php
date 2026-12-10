@@ -14,13 +14,13 @@ route('GET', 'catalog', function () {
 });
 function user_name($id) { static $c = []; if (!$id) return ''; if (!isset($c[$id])) $c[$id] = (string)val("SELECT COALESCE(NULLIF(full_name,''), username) FROM mrs_user WHERE id=?", [$id]); return $c[$id]; }
 /* 목록용 열: 큰 열(analysis·plan 등)은 빼고, 고객명과 장비 수는 같은 쿼리에서 함께 가져옵니다 */
-const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at, r.field_out_at, r.field_out_mode, r.field_out_n,
+const REPORT_LIST_COLS = "r.id, r.report_no, r.revision, r.revision_note, r.title, r.customer_id, r.report_type, r.doc_mode, r.work_subtype, r.variant, r.status, r.overall_status, r.inspection_date, r.inspection_src, r.created_at, r.field_out_at, r.field_out_mode, r.field_out_n,
     r.engineer_id, r.created_by, r.updated_at, r.completed_at, r.sent_at, r.approved_at, r.sign_required, r.sign_status, r.signed_at, c.name customer_name, (SELECT COUNT(*) FROM mrs_report_equipment re WHERE re.report_id=r.id) eq_count, (SELECT COUNT(*) FROM mrs_report_file sf WHERE sf.report_id=r.id AND sf.kind IN ('sheet','scan')) scan_count";
 function report_list($where, $p = [], $tail = '') { return array_map('report_brief', all("SELECT " . REPORT_LIST_COLS . " FROM mrs_report r JOIN mrs_customer c ON c.id=r.customer_id WHERE $where $tail", $p)); }
 function report_brief($r) {
     $cn = array_key_exists('customer_name', $r) ? $r['customer_name'] : val("SELECT name FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'revision' => (int)($r['revision'] ?? 0), 'revision_note' => $r['revision_note'] ?? '', 'approval_pending' => approval_needed($r), 'title' => $r['title'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => $cn ?: '',
-        'report_type' => $r['report_type'], 'report_type_label' => REPORT_TYPES[$r['report_type']] ?? $r['report_type'], 'work_subtype' => $r['work_subtype'] ?: '',
+        'report_type' => $r['report_type'], 'report_type_label' => report_is_done($r) ? '완료 보고서' : (REPORT_TYPES[$r['report_type']] ?? $r['report_type']), 'doc_mode' => (string)($r['doc_mode'] ?? ''), 'doc_label' => $r['report_type'] === 'workplan' ? work_doc_label($r) : '', 'work_subtype' => $r['work_subtype'] ?: '',
         'work_subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'variant' => $r['variant'], 'variant_label' => VARIANT_LABEL[$r['variant']] ?? '',
         'status' => $r['status'], 'status_label' => STATUS_KO[$r['status']] ?? $r['status'], 'overall_status' => $r['overall_status'] ?: '', 'overall_label' => $r['overall_status'] ? (STATUS_LONG[$r['overall_status']] ?? '') : NA_TEXT,
         'inspection_date' => (string)$r['inspection_date'], 'inspection_src' => (string)($r['inspection_src'] ?? ''), 'created_date' => substr((string)($r['created_at'] ?? ''), 0, 10), 'equipment_count' => (int)(array_key_exists('eq_count', $r) ? $r['eq_count'] : val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [$r['id']])),

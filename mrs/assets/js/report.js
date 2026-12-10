@@ -82,7 +82,7 @@ async function pageReport(v, id) {
     ${formFillCard(R, editable)}
     ${histCard(R)}
 
-    ${R.report_type === "workplan" && editable ? '<div class="card" style="margin-top:16px" id="planbox"></div><div class="row" style="margin-top:8px"><button class="btn right" id="plan-save">작업 계획 저장</button></div>' : ""}
+    ${R.report_type === "workplan" && editable ? '<div class="card" style="margin-top:16px" id="planbox"></div><div class="row" style="margin-top:8px"><button class="btn right" id="plan-save">' + (R.doc_mode === "done" ? "완료 보고 내용 저장" : "작업 계획 저장") + '</button></div>' : ""}
 
     <div class="card" style="margin-top:16px" id="sec-5"><h3>⑤ 육안 점검 최종 선택 · 엔지니어 최종 Comment <span class="chip critical">필수</span></h3>
       ${R.status === "draft" ? '<div class="muted">보고서(검토본)를 먼저 생성하면 최종 확정 단계가 열립니다.</div>' : `
@@ -185,7 +185,7 @@ async function pageReport(v, id) {
       const plan = Object.assign({}, R.plan || {}, { service: svc }); await api(`reports/${id}/plan`, { method: "PUT", body: { plan } }); R.plan = plan;
       toast("서비스 작업 내역을 저장했습니다. 보고서를 다시 생성하면 반영됩니다.", "ok");
     }));
-    if ($("#planbox")) { planEditor($("#planbox"), R.plan); $("#plan-save").onclick = (e) => busy(e.target, async () => { await api(`reports/${id}/plan`, { method: "PUT", body: { plan: R.plan } }); toast("저장되었습니다. 보고서를 다시 생성하면 반영됩니다.", "ok"); }); }
+    if ($("#planbox")) { if (R.doc_mode === "done") R.plan.doc = "done"; planEditor($("#planbox"), R.plan, { incident: R.incident, subtype: R.work_subtype }); $("#plan-save").onclick = (e) => busy(e.target, async () => { await api(`reports/${id}/plan`, { method: "PUT", body: { plan: R.plan } }); toast("저장되었습니다. 보고서를 다시 생성하면 반영됩니다.", "ok"); }); }
     // 장비가 많을 때: 장비별 입력 개수 표시, 누르면 그 장비 열로 이동 (첫 열 '점검 항목'은 고정)
     const visCnt = () => $$("[data-viscnt]", v).forEach((c) => { const id = c.dataset.viscnt, n = C.visual_items.filter(([k]) => (vis[id] || {})[k]).length; c.textContent = `${n}/${C.visual_items.length}`; c.classList.toggle("done", n === C.visual_items.length); });
     $$("[data-visgo]", v).forEach((b) => b.onclick = () => { const w = $("#vis-wrap"), th = $(`[data-visth="${b.dataset.visgo}"]`, v), first = $("table.vis th", v);
@@ -229,6 +229,7 @@ async function pageReport(v, id) {
     $("#fin-btn") && ($("#fin-btn").onclick = (e) => busy(e.target, async () => {
       const f = await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
       await reload(f.approval?.pending && !f.approval.can_approve ? "최종본이 완성되었습니다. 위험 판정이라 팀장 승인 뒤에 보낼 수 있습니다." : "최종본이 완성되었습니다!"); confetti(); toastWarnings(f);
+      if (f.doc_mode === "done" && f.incident && f.incident.status === "open") toast("연결된 지원 건이 아직 진행 중입니다. 지원 건 화면에서 [완료 처리]를 눌러 마무리하세요.");
       if (f.sign?.required && f.sign.status !== "done" && can("report.send") && !(f.approval?.pending && !f.approval.can_approve)) {
         if (await confirmBox("고객 서명을 받아야 하는 보고서입니다.\n지금 운영담당자에게 서명 요청 메일을 보낼까요?\n\n· 현장에서 바로 받거나 종이 서명본을 올리려면 [나중에]를 누르고 ⑥ 카드에서 고르세요.", "서명 요청", "나중에")) signRequestDialog(R, reload);
       }

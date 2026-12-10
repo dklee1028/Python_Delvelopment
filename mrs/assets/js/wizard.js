@@ -12,6 +12,7 @@ async function pageNew(v, arg) {
   const pre = S.wzPre; S.wzPre = null;
   if (pre && pre.customer_id) { try { W.customer = await api("customers/" + +pre.customer_id); W.step = 2;
     if (pre.type) W.type = pre.type; if (pre.subtype) W.subtype = pre.subtype;
+    if (pre.doc_mode === "done") { W.type = "workplan"; W.done = true; } // 완료 보고서 (v40): 작업 문서 틀에서 끝난 뒤 내는 문서
     const ok = new Set(W.customer.equipment.filter((e) => e.is_active && !e.disposed && !e.maint_off).map((e) => e.id));
     W.eq = (pre.eq || []).filter((x) => ok.has(x)); W.preSkip = (pre.eq || []).length - W.eq.length; if ((pre.eq || []).length) W.eqInit = true; // 넘어온 장비만 미리 체크 (유지보수 중단·파기 장비는 문서에 넣지 않음)
     if (pre.incident_id) W.incident = { id: +pre.incident_id, title: pre.incident_title || "", kind_label: pre.incident_kind_label || "" }; W.preFrom = pre.from || "";
@@ -20,7 +21,7 @@ async function pageNew(v, arg) {
   const steps = ["고객 선택", "문서 종류 · 양식", "장비 · 로그", "세부 정보 · 시작"];
   const wzKeep = () => { if (W.step === 4 && $("#dt")) { if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value; if ($("#ti")) W.title = $("#ti").value; } }; // 단계를 옮겨도 4단계에 적은 값 유지
   const wzBody = () => { wzKeep();
-    return { customer_id: W.customer.id, report_type: W.type, work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti") ? $("#ti").value.trim() : "",
+    return { customer_id: W.customer.id, report_type: W.type, doc_mode: W.type === "workplan" && W.done ? "done" : "", work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti") ? $("#ti").value.trim() : "",
           inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null, site_id: W.type !== "workplan" ? (W.site || null) : null, incident_id: W.incident ? W.incident.id : null }; };
   // 점검 이력 대장: 고른 장비의 소속 사이트가 하나면 그 대장, 아니면 첫 대장 (2개 이상이면 4단계에서 고름)
   const wzSites = async () => { W.sites = await api(`customers/${W.customer.id}/sites`).catch(() => []); const key = W.eq.join(",");
@@ -76,16 +77,16 @@ async function pageNew(v, arg) {
       $("#cq").oninput = list; list();
       $$("[data-cs]", z).forEach((b) => b.onclick = async () => { W.cs = b.dataset.cs; $$("[data-cs]", z).forEach((x) => x.classList.toggle("on", x === b)); S.customers = await api("customers?scope=" + W.cs); list(); });
     } else if (W.step === 2) {
-      const types = [["regular", I.cal, "정기점검 보고서", "정기 예방 점검 결과"], ["special", I.search, "특별점검 보고서", "장애·이상 징후 집중 점검"], ["workplan", I.tool, "작업계획서", "OS·컨트롤러·디스크·장애처리 등"], ["custom", I.puzzle, "고객 양식 보고서", "고객이 요청한 별도 양식"]];
+      const types = [["regular", I.cal, "정기점검 보고서", "정기 예방 점검 결과"], ["special", I.search, "특별점검 보고서", "장애·이상 징후 집중 점검"], ["workplan", I.tool, "작업계획서", "OS·컨트롤러·디스크·장애처리 등"], ["done", I.ok, "완료 보고서", "장애 처리·작업을 끝낸 뒤 고객에게 내는 보고서"], ["custom", I.puzzle, "고객 양식 보고서", "고객이 요청한 별도 양식"]];
       const tpls = await api("templates?customer_id=" + W.customer.id);
       let cforms = await api(`customers/${W.customer.id}/forms`).catch(() => ({ current: [] }));
       const forms = await api("forms").catch(() => []);
       const fbox = await api(`customers/${W.customer.id}/form-box`).catch(() => ({ includes: [], presets: [] }));
-      z.innerHTML = `<div class="card"><h3>문서 종류</h3><div class="pick">${types.map(([k, e, t, d]) => `<div class="opt ${W.type === k ? "on" : ""}" data-t="${k}"><div class="em">${e}</div><b>${t}</b><small>${d}</small></div>`).join("")}</div>
+      z.innerHTML = `<div class="card"><h3>문서 종류</h3><div class="pick">${types.map(([k, e, t, d]) => `<div class="opt ${(k === "done" ? W.type === "workplan" && W.done : W.type === k && !(k === "workplan" && W.done)) ? "on" : ""}" data-t="${k}"><div class="em">${e}</div><b>${t}</b><small>${d}</small></div>`).join("")}</div>
         <div id="sub" style="margin-top:18px"></div></div>`;
       const sub = () => {
         let h = "";
-        if (W.type === "workplan") h += `<h3>작업 유형</h3><div class="pick">${Object.entries(C.work_subtypes).map(([k, l]) => `<div class="opt ${W.subtype === k ? "on" : ""}" data-s="${k}"><b>${esc(l)}</b></div>`).join("")}</div>`;
+        if (W.type === "workplan") h += `<h3>${W.done ? "끝낸 작업의 유형 <span class=\"small muted\" style=\"font-weight:400\">장애 처리를 고르면 문서 이름이 '장애처리 보고서'가 됩니다</span>" : "작업 유형"}</h3><div class="pick">${Object.entries(C.work_subtypes).map(([k, l]) => `<div class="opt ${W.subtype === k ? "on" : ""}" data-s="${k}"><b>${esc(l)}</b></div>`).join("")}</div>`;
         // 고객 전용 양식: 여기서 바로 고르고, 지정된 양식은 '선택됨'으로 표시 (지정은 이 고객·이 보고서 종류에 저장되어 다음에도 씀)
         const cf = cforms.current.filter((x) => x.report_type === W.type || x.report_type === "").sort((a, b) => (b.selected_at > a.selected_at ? 1 : -1))[0]; // 서버와 같이 가장 최근 지정
         const curId = cf && cf.form_id ? cf.form_id : 0, canSel = can("customer.edit");
@@ -119,10 +120,10 @@ async function pageNew(v, arg) {
           catch (e) { toast(e.message, "err"); } };
           o.onclick = (e) => { if (!e.target.closest("[data-wzoom]")) go(); }; o.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
         $$("[data-sf]", z).forEach((o) => { o.onclick = () => { W.std = +o.dataset.sf; sub(); }; o.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); o.onclick(); } }; });
-        $$("[data-s]", z).forEach((o) => o.onclick = () => { W.subtype = o.dataset.s; W.plan = {}; sub(); });
+        $$("[data-s]", z).forEach((o) => o.onclick = () => { W.subtype = o.dataset.s; W.subtypeTouched = true; W.plan = {}; sub(); });
         $$("[data-tp]", z).forEach((o) => o.onclick = () => { W.template_id = W.template_id === +o.dataset.tp ? null : +o.dataset.tp; sub(); });
       };
-      $$("[data-t]", z).forEach((o) => o.onclick = () => { W.type = o.dataset.t; $$("[data-t]", z).forEach((x) => x.classList.toggle("on", x === o)); sub(); });
+      $$("[data-t]", z).forEach((o) => o.onclick = () => { const k = o.dataset.t, dn = k === "done"; if (!!W.done !== dn) W.plan = {}; W.done = dn; W.type = dn ? "workplan" : k; if (dn && !W.subtypeTouched && !W.incident) W.subtype = "incident"; $$("[data-t]", z).forEach((x) => x.classList.toggle("on", x === o)); sub(); });
       sub();
     } else if (W.step === 3) {
       const eqs = W.customer.equipment.filter((e) => e.is_active && !e.disposed);
@@ -218,10 +219,11 @@ async function pageNew(v, arg) {
       });
     } else if (W.step === 4) {
       if (W.type !== "workplan") await wzSites();
+      if (W.type === "workplan" && W.done && !W.plan.steps) W.plan = { doc: "done", steps: [], parts: [], schedule: "", purpose: "", cause: "", result: "", followup: "", workers: [{ company: "", name: S.me.full_name, role: "작업 책임", phone: S.me.phone, email: S.me.email }] };
       if (W.type === "workplan" && !W.plan.steps) W.plan = { steps: JSON.parse(JSON.stringify(C.default_steps[W.subtype] || C.default_steps.etc)), rollback: C.default_rollback[W.subtype] || "", schedule: "", purpose: "", target: "", workers: [{ company: "", name: S.me.full_name, role: "작업 책임", phone: S.me.phone, email: S.me.email }] };
       z.innerHTML = `<div class="card"><h3>기본 정보</h3><div class="grid g3">
         <div><label class="f">${W.type === "workplan" ? "작성일" : "점검일 <span class=\"small muted\">(비우면 로그 수집일자)</span>"}</label><input type="date" id="dt" value="${W.type === "workplan" ? W.date : (W.idate || "")}">${W.type === "workplan" ? "" : '<div class="small muted" style="margin-top:4px">로그 파일 안의 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 점검일로 씁니다. 보고서 생성일은 따로 기록됩니다.</div>'}</div>
-        <div style="grid-column:span 2"><label class="f">보고서 제목 (비우면 자동)</label><input type="text" id="ti" value="${esc(W.title || "")}" placeholder="${esc(W.customer.name)} ${W.type === "workplan" ? esc(C.work_subtypes[W.subtype]) + " 작업계획서" : esc(C.report_types[W.type])}"></div></div>
+        <div style="grid-column:span 2"><label class="f">보고서 제목 (비우면 자동)</label><input type="text" id="ti" value="${esc(W.title || "")}" placeholder="${esc(W.customer.name)} ${W.type === "workplan" ? (W.done ? esc(doneTitle(W.subtype, C)) : esc(C.work_subtypes[W.subtype]) + " 작업계획서") : esc(C.report_types[W.type])}"></div></div>
         ${W.type !== "workplan" ? `<label class="f">Service Code</label><div class="row">${C.service_codes.map((s) => `<label class="chip ${W.codes.includes(s) ? "" : "gray"}" style="cursor:pointer"><input type="checkbox" data-sc="${s}" ${W.codes.includes(s) ? "checked" : ""} hidden>${s}${C.service_profile?.[s] ? ` <span class="small" style="opacity:.75">${esc(C.service_profile[s].label)}</span>` : ""}</label>`).join("")}</div>
           <div class="small muted" style="margin-top:6px">${svcHint(W.codes)}</div>` : ""}
         <label class="sg-toggle row"><input type="checkbox" id="wz-sign" ${W.sign ?? signDefault(W.customer, W.type) ? "checked" : ""}> <span><b>고객 서명 받기</b> <span class="small muted">— 최종 확정 뒤 운영담당자에게 서명을 받고, 서명본을 유지보수 담당자에게 보냅니다. ${W.customer.report_mode === "sign" ? "이 고객은 '서명 확인 필요'로 설정되어 있습니다." : "이 고객은 '일반(바로 메일)'입니다."}</span></span></label>
@@ -229,7 +231,7 @@ async function pageNew(v, arg) {
       $("#wz-site-sel") && ($("#wz-site-sel").onchange = (e) => { wzKeep(); W.site = +e.target.value; W.siteWhy = "pick"; draw(); });
       $("#wz-site-open") && ($("#wz-site-open").onclick = wzSiteOpen);
       $$("[data-sc]", z).forEach((c) => c.parentElement.onclick = (e) => { e.preventDefault(); c.checked = !c.checked; W.codes = c.checked ? [...W.codes, c.dataset.sc] : W.codes.filter((x) => x !== c.dataset.sc); c.parentElement.classList.toggle("gray", !c.checked); const h = c.closest(".row").nextElementSibling; if (h) h.innerHTML = svcHint(W.codes); });
-      if (W.type === "workplan") planEditor($("#planbox"), W.plan);
+      if (W.type === "workplan") planEditor($("#planbox"), W.plan, { incident: W.incident, subtype: W.subtype });
       $("#wz-sign").onchange = (e) => { W.sign = e.target.checked; };
     }
     $("#wz-prev").onclick = () => { wzKeep(); W.step--; draw(); };
@@ -301,7 +303,63 @@ function setupDrop(drop, input, onFiles) {
 // 단계 번호: 단계 이름이 바뀌는 곳마다 1, 2, 3… 같은 단계 안에서는 1-1, 1-2 … (순서를 옮기면 바로 다시 매김)
 const phaseName = (p) => String(p || "").replace(/^\s*\d+(\s*[.\-)]\s*\d+)*\s*[.)]?\s*/, "").trim();
 function stepNumbers(steps) { let pi = 0, si = 0, last = null; return steps.map((s) => { const n = phaseName(s.phase); if (last === null || n !== last) { pi++; si = 0; last = n; } si++; return { no: `${pi}-${si}`, pn: pi, first: si === 1 }; }); }
-function planEditor(box, plan) {
+// 완료 보고서의 문서 이름 (서버 done_title 과 같게)
+const doneTitle = (sub, C) => sub === "incident" ? "장애처리 보고서" : sub === "etc" || !(C.work_subtypes || {})[sub] ? "작업 완료 보고서" : C.work_subtypes[sub] + " 완료 보고서";
+/* 완료 보고서 내용 (v40): 실제로 한 일을 적음. opt.incident 가 있으면 그 지원 건의 작업 일지 기록을 엔지니어가 골라 가져올 수 있음 (자동으로는 넣지 않음) */
+function doneEditor(box, plan, opt = {}) {
+  plan.doc = "done"; plan.steps = plan.steps || []; plan.parts = plan.parts || []; plan.workers = plan.workers || [];
+  const fault = opt.subtype === "incident", inc = opt.incident && can("customer.view") ? opt.incident : null;
+  const draw = () => {
+    box.innerHTML = `<h3>완료 보고 내용</h3><p class="small muted" style="margin:0 0 8px">실제로 한 일만 적습니다. 비워 둔 칸은 보고서에 '-'로 나옵니다. 작업 일지 기록은 내부용이라 자동으로 들어가지 않습니다.</p>
+      <div class="grid g2">
+      <div><label class="f">작업 일시</label><input type="text" data-p="schedule" value="${esc(plan.schedule || "")}" placeholder="예) 2026-12-05(토) 22:00 ~ 02:00"></div>
+      <div><label class="f">작업 장소</label><input type="text" data-p="location" value="${esc(plan.location || "")}"></div></div>
+      <label class="f">${fault ? "장애 내용" : "작업 내용"}</label><input type="text" data-p="purpose" value="${esc(plan.purpose || "")}" placeholder="${fault ? "예) 0a.00.3 디스크 Failed" : "예) ONTAP 9.14.1P5 업그레이드"}">
+      <label class="f">원인 <span class="small muted" style="font-weight:400">확인한 것만 적습니다. 모르면 비워 둡니다</span></label><textarea data-p="cause" rows="2">${esc(plan.cause || "")}</textarea>
+      <div class="row" style="gap:8px;margin-top:10px"><label class="f" style="margin:0">${fault ? "조치 경과" : "작업 내용 상세"} <span class="chip">${plan.steps.length}줄</span></label><span class="right"></span>${inc ? `<button type="button" class="btn sm" id="dn-imp" title="이 문서가 붙은 지원 건의 작업 일지 기록 가운데 고른 것만 가져옵니다">${I.link} 지원 건 기록에서 골라 가져오기</button>` : ""}</div>
+      <div style="overflow:auto"><table class="t steps-table dn-steps"><thead><tr><th style="width:44px">No</th><th style="width:170px">일시</th><th>작업 내용</th><th style="width:34%">세부 사항</th><th style="width:110px">작업자</th><th style="width:110px">비고</th><th></th></tr></thead><tbody>
+      ${plan.steps.map((s, i) => `<tr><td class="mono"><b>${i + 1}</b></td>${["phase", "activity", "detail", "who", "impact"].map((k) => `<td><input type="text" data-s="${i}" data-k="${k}" value="${esc(s[k] || "")}" ${k === "phase" ? 'placeholder="2026-12-05 22:00"' : ""}></td>`).join("")}
+        <td style="white-space:nowrap"><button class="btn sm ghost" data-up="${i}" title="위로" ${i ? "" : "disabled"}>↑</button><button class="btn sm ghost" data-dn="${i}" title="아래로" ${i < plan.steps.length - 1 ? "" : "disabled"}>↓</button><button class="btn sm ghost danger" data-rm="${i}" aria-label="이 줄 지우기">✕</button></td></tr>`).join("") || '<tr><td colspan="7" class="small muted">적은 줄이 없습니다. [＋ 줄 추가]로 한 일을 시간 순서대로 적어 주세요.</td></tr>'}
+      </tbody></table></div><button class="btn sm" id="add-step" style="margin-top:8px">＋ 줄 추가</button>
+      <label class="f">교체 · 납품 부품 <span class="small muted" style="font-weight:400">없으면 비워 둡니다</span></label>
+      ${plan.parts.map((p, i) => `<div class="dn-part">${[["name", "부품명"], ["pn", "Part No."], ["sn", "S/N (기존 → 신규)"], ["qty", "수량"], ["note", "비고"]].map(([k, ph]) => `<input type="text" data-pt="${i}" data-k="${k}" value="${esc(p[k] || "")}" placeholder="${ph}" aria-label="${ph}">`).join("")}<button class="btn sm ghost danger" data-ptx="${i}" aria-label="이 부품 지우기">✕</button></div>`).join("")}
+      <button class="btn sm" id="add-part">＋ 부품 추가</button>
+      <label class="f">${fault ? "조치 후 상태" : "결과"}</label><textarea data-p="result" rows="3" placeholder="예) 교체 후 재구성 완료, 스페어 정상 확인">${esc(plan.result || "")}</textarea>
+      <label class="f">향후 계획 · 권고 <span class="small muted" style="font-weight:400">없으면 비워 둡니다</span></label><textarea data-p="followup" rows="2">${esc(plan.followup || "")}</textarea>
+      <label class="f">담당자</label>${plan.workers.map((w, i) => `<div class="grid g4" style="margin-bottom:6px">${["company", "name", "role", "phone"].map((k) => `<input type="text" data-w="${i}" data-k="${k}" value="${esc(w[k] || "")}" placeholder="${{ company: "회사", name: "이름", role: "역할", phone: "연락처" }[k]}">`).join("")}</div>`).join("")}
+      <button class="btn sm" id="add-w">＋ 담당자 추가</button>`;
+    $$("[data-p]", box).forEach((i) => i.oninput = () => plan[i.dataset.p] = i.value);
+    $$("[data-s]", box).forEach((i) => i.oninput = () => { plan.steps[+i.dataset.s][i.dataset.k] = i.value; });
+    $$("[data-pt]", box).forEach((i) => i.oninput = () => { plan.parts[+i.dataset.pt][i.dataset.k] = i.value; });
+    $$("[data-w]", box).forEach((i) => i.oninput = () => plan.workers[+i.dataset.w][i.dataset.k] = i.value);
+    $$("[data-rm]", box).forEach((b) => b.onclick = () => { plan.steps.splice(+b.dataset.rm, 1); draw(); });
+    $$("[data-ptx]", box).forEach((b) => b.onclick = () => { plan.parts.splice(+b.dataset.ptx, 1); draw(); });
+    $$("[data-up]", box).forEach((b) => b.onclick = () => { const i = +b.dataset.up; if (i > 0) { [plan.steps[i - 1], plan.steps[i]] = [plan.steps[i], plan.steps[i - 1]]; draw(); } });
+    $$("[data-dn]", box).forEach((b) => b.onclick = () => { const i = +b.dataset.dn; if (i < plan.steps.length - 1) { [plan.steps[i + 1], plan.steps[i]] = [plan.steps[i], plan.steps[i + 1]]; draw(); } });
+    $("#add-step", box).onclick = () => { plan.steps.push({ phase: "", activity: "", detail: "", who: S.me.full_name || "", impact: "" }); draw(); };
+    $("#add-part", box).onclick = () => { plan.parts.push({ name: "", pn: "", sn: "", qty: "", note: "" }); draw(); };
+    $("#add-w", box).onclick = () => { plan.workers.push({}); draw(); };
+    if ($("#dn-imp", box)) $("#dn-imp", box).onclick = async () => {
+      let D; try { D = await api("incidents/" + inc.id); } catch (e) { return toast(e.message, "err"); }
+      const ls = D.logs.filter((l) => !l.is_auto).sort((a, b) => (a.work_at > b.work_at ? 1 : -1));
+      const m = modal(`<h3>지원 건 기록에서 골라 가져오기</h3><p class="small muted" style="margin:0 0 8px">${esc(D.kind_label)} · ${esc(D.title)} · 고른 줄만 [${fault ? "조치 경과" : "작업 내용 상세"}]에 들어갑니다. 내부용으로 적은 말이니 가져온 뒤 고객에게 보일 말로 다듬어 주세요.</p>
+        ${ls.length ? `<div class="dn-imp-list">${ls.map((l, i) => `<label class="dn-imp-row"><input type="checkbox" data-il="${i}"><span class="small muted nowrap">${esc(l.work_at.slice(0, 16))}</span><span class="pre grow">${esc(l.body)}</span><span class="small muted nowrap">${esc(l.created_name)}</span></label>`).join("")}</div>` : '<div class="small muted">이 건에 적은 기록이 없습니다.</div>'}
+        ${D.cause ? `<label class="row small" style="margin-top:8px"><input type="checkbox" id="dn-ic"> 건을 완료할 때 적은 <b>원인</b>을 [원인] 칸에 넣기${plan.cause ? " (지금 적힌 내용 뒤에 덧붙임)" : ""}</label>` : ""}
+        ${D.action ? `<label class="row small" style="margin-top:4px"><input type="checkbox" id="dn-ia"> 건을 완료할 때 적은 <b>조치</b>를 [${fault ? "조치 후 상태" : "결과"}] 칸에 넣기${plan.result ? " (지금 적힌 내용 뒤에 덧붙임)" : ""}</label>` : ""}
+        <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="dn-imp-ok">고른 것 가져오기</button></div>`, "wide");
+      $("#dn-imp-ok", m).onclick = () => {
+        const pick = $$("[data-il]:checked", m).map((x) => ls[+x.dataset.il]);
+        pick.forEach((l) => { const [first, ...rest] = String(l.body).split("\n"); plan.steps.push({ phase: l.work_at.slice(0, 16), activity: first.trim(), detail: rest.join(" ").trim(), who: l.created_name || "", impact: "" }); });
+        const add = (k, v) => { plan[k] = plan[k] ? plan[k] + "\n" + v : v; };
+        if ($("#dn-ic", m) && $("#dn-ic", m).checked) add("cause", D.cause); if ($("#dn-ia", m) && $("#dn-ia", m).checked) add("result", D.action);
+        m.remove(); toast(pick.length ? `${pick.length}줄을 가져왔습니다. 고객에게 보일 말로 다듬어 주세요.` : "가져왔습니다.", "ok"); draw();
+      };
+    };
+  };
+  draw();
+}
+function planEditor(box, plan, opt) {
+  if (plan.doc === "done") return doneEditor(box, plan, opt);
   plan.steps = (plan.steps || []).map((s) => ({ ...s, phase: phaseName(s.phase) }));
   const draw = () => {
     const nums = stepNumbers(plan.steps);

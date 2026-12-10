@@ -167,7 +167,7 @@ const INC_DOC_SUBTYPE = ['part' => 'disk', 'fault' => 'incident']; // 건 분류
 function inc_doc_out($r) {
     $wp = $r['report_type'] === 'workplan';
     return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'title' => (string)$r['title'], 'report_type' => (string)$r['report_type'],
-        'type_label' => $wp ? trim((WORK_SUBTYPES[$r['work_subtype']] ?? '') . ' 작업계획서') : (REPORT_TYPES[$r['report_type']] ?? (string)$r['report_type']),
+        'type_label' => $wp ? work_doc_label($r) : (REPORT_TYPES[$r['report_type']] ?? (string)$r['report_type']), 'doc_mode' => (string)($r['doc_mode'] ?? ''),
         'status' => (string)$r['status'], 'status_label' => STATUS_KO[$r['status']] ?? (string)$r['status'], 'locked' => in_array($r['status'], ['completed', 'sent'], true) || ($r['sign_status'] ?? '') === 'done',
         'created_at' => substr((string)$r['created_at'], 0, 16), 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [(int)$r['id']])];
 }
@@ -192,7 +192,7 @@ function inc_auto_line($i, $kind, $body, $me) {
 function inc_link_new_report($r, $in, $me) {
     if (!has_table('mrs_incident') || !inc_has_doc_col()) return null;
     $eq = report_eq_links($r['id']); $names = implode(', ', array_column($eq, 'name')); $no = report_no_disp($r);
-    $label = $r['report_type'] === 'workplan' ? trim((WORK_SUBTYPES[$r['work_subtype']] ?? '') . ' 작업계획서') : (REPORT_TYPES[$r['report_type']] ?? '문서');
+    $label = $r['report_type'] === 'workplan' ? work_doc_label($r) : (REPORT_TYPES[$r['report_type']] ?? '문서');
     $iid = (int)($in['incident_id'] ?? 0);
     if ($iid) {
         $i = one("SELECT * FROM mrs_incident WHERE id=? AND customer_id=?", [$iid, (int)$r['customer_id']]); if (!$i) fail('이 고객의 지원 건이 아닙니다.');

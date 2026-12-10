@@ -441,7 +441,7 @@ function build_xlsx($ctx, $path) {
     $x = new Xlsx(); $x->title = $ctx['report']['title'];
     // 구성: 종합(요약·작업·서비스·육안) → 장비마다 자기 시트(+ 성능) → 마지막 장비 시트 맨 아래에 최종 Comment·서명
     x_summary($x, $ctx);
-    if ($ctx['report']['type'] === 'workplan') x_workplan($x, $ctx);
+    if (!empty($ctx['report']['done'])) x_done($x, $ctx); elseif ($ctx['report']['type'] === 'workplan') x_workplan($x, $ctx);
     x_service($x, $ctx);
     $SEC = $ctx['report']['sections'] ?? service_sections([]);
     if ($SEC['visual'] ?? false) x_visual($x, $ctx);

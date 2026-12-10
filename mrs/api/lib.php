@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '39';
+const SCHEMA_V = '40';
 
 function cfg() {
     static $c = false;
@@ -262,6 +262,8 @@ function install_schema($pdo, $driver) {
     //   mrs_worklog_file.equipment_id·log_id = 이 붙임이 들어간 장비와 보관함 파일. mrs_log_file.src('worklog' = 작업 일지에서 넣음)·worklog_id·incident_id = 어느 기록·지원 건에서 왔는지
     $add['mrs_worklog_file'] = ['equipment_id' => 'INT', 'log_id' => 'INT'];
     $add['mrs_log_file']['src'] = 'VARCHAR(10)'; $add['mrs_log_file']['worklog_id'] = 'INT'; $add['mrs_log_file']['incident_id'] = 'INT';
+    // v39 → v40: 완료 보고서 (장애처리 보고서·작업 완료 보고서). 작업계획서와 같은 작업 문서 틀을 쓰고 mrs_report.doc_mode = 'done' 으로 구분 (빈 값 = 작업계획서·점검 보고서 그대로)
+    $add['mrs_report']['doc_mode'] = 'VARCHAR(10)';
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)

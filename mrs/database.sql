@@ -1,3 +1,4 @@
+-- v40 에서 올릴 때 자동으로 추가: mrs_report.doc_mode ('done' = 완료 보고서: 장애처리 보고서·작업 완료 보고서. 빈 값은 지금까지와 같음). 기존 자료는 바뀌지 않음
 -- v39 에서 올릴 때 자동으로 추가: mrs_worklog_file(equipment_id, log_id) (작업 일지 붙임이 들어간 장비와 보관함 파일), mrs_log_file(src, worklog_id, incident_id) (작업 일지에서 넣은 파일인지, 어느 기록·지원 건인지). 기존 자료는 바뀌지 않음
 -- v38 에서 올릴 때 자동으로 추가: mrs_worklog_equipment · mrs_incident_equipment (기록·지원 건의 장비 여러 대. 이미 있던 장비 한 대는 한 번 옮겨 담고 기존 칸은 그대로 둠), mrs_vendor_case.equipment_id. 기존 자료는 바뀌지 않음
 -- v37 에서 올릴 때 자동으로 추가: mrs_report.incident_id (이 점검 건·문서가 붙은 지원 건 번호). 작업 일지 분류에 regular 정기점검 / special 특별점검 추가. 기존 자료는 바뀌지 않음

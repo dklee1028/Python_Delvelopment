@@ -1123,5 +1123,52 @@ $wj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/worklog.js'); $i
 ok('화면: 붙일 파일마다 넣을 장비를 고르고(기록 추가·이어 적기·더 붙이기), 올릴 때 파일 순서대로 보냄', strpos($wj, 'data-phe') !== false && strpos($ij, 'data-afe') !== false && strpos($wj, 'data-pfe') !== false && strpos($wj, 'equipment_ids[]') !== false && strpos($wj, 'photo_eqs') !== false);
 ok('화면: 붙임에 장비 이름표, 크게 보기에서 [장비 보관함에 넣기]·[장비 바꾸기], 보관함에 [작업 일지] 표시', strpos($wj, 'wl-feq') !== false && strpos($wj, 'data-pveq') !== false && strpos($lj, 'logStateChip') !== false && strpos($lj, 'wl-src') !== false);
 
+section('완료 보고서 4단계 (2026-12-10 "작업일지와 점검.보고서를 물 흐르듯 연계": 장애처리 보고서 · 작업 완료 보고서)');
+$r = post('customers', ['name' => '완료고객']); $cD = (int)$r[1]['id']; $d1 = (int)$mkEq($cD, 'DONEA')[1]['id']; $d2 = (int)$mkEq($cD, 'DONEB')[1]['id']; $d3 = (int)$mkEq($cD, 'DONEC')[1]['id']; $d4 = (int)$mkEq($cD, 'DONED')[1]['id'];
+post("customers/$cD/assign", ['kind' => 'main', 'user_id' => $eng1]);
+$r = post('worklog', $NOW + ['customer_id' => $cD, 'kind' => 'fault', 'body' => "내부메모 디스크 장애\n0a.00.3 Failed 내부용", 'equipment_ids' => [$d1]], 'eng1'); $ID = (int)$r[1]['incident_id'];
+$planD = ['schedule' => '2026-12-10 14:00 ~ 16:00', 'purpose' => '0a.00.3 디스크 장애', 'cause' => '디스크 미디어 오류 누적', 'result' => '교체 후 재구성 완료', 'followup' => '동일 로트 모니터링',
+  'steps' => [['phase' => '2026-12-10 14:00', 'activity' => '장애 디스크 확인', 'detail' => 'disk show -broken', 'who' => '김엔지', 'impact' => ''], ['phase' => '2026-12-10 14:30', 'activity' => '디스크 교체', 'detail' => '핫스왑', 'who' => '김엔지', 'impact' => '무중단']],
+  'parts' => [['name' => '1.2TB SAS', 'pn' => 'X342A-R6', 'sn' => 'WFKF8GVL', 'qty' => '1', 'note' => '장애 교체'], ['name' => '', 'pn' => '', 'sn' => '', 'qty' => '', 'note' => '']], 'workers' => [['company' => 'DATANEX', 'name' => '김엔지', 'role' => '작업', 'phone' => '010-0000-0000']]];
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'incident', 'doc_mode' => 'done', 'equipment_ids' => [$d1], 'incident_id' => $ID, 'plan' => $planD], 'eng1'); $RD = (int)($r[1]['id'] ?? 0);
+ok('지원 건에서 완료 보고서를 만듦: 장애 처리면 이름이 장애처리 보고서, 종류는 완료 보고서', $r[0] === 200 && $r[1]['title'] === '완료고객 장애처리 보고서' && $r[1]['report_type_label'] === '완료 보고서' && $r[1]['doc_label'] === '장애처리 보고서' && $r[1]['doc_mode'] === 'done' && $r[1]['report_type'] === 'workplan', [$r[0], detail($r), $r[1]['title'] ?? '']);
+ok('적은 줄만 들어감: 작업계획서의 기본 절차·롤백을 미리 채우지 않음', count($r[1]['plan']['steps']) === 2 && !isset($r[1]['plan']['rollback']) && $r[1]['plan']['doc'] === 'done', $r[1]['plan'] ?? null);
+$di = get("incidents/$ID", 'eng1')[1]; $dd = $di['docs'][0] ?? null;
+ok('지원 건의 [문서]에 장애처리 보고서로 보이고, 건에 남는 줄에도 그 이름', $dd && $dd['type_label'] === '장애처리 보고서' && $dd['doc_mode'] === 'done' && strpos(implode(' ', array_column($di['logs'], 'body')), '장애처리 보고서') !== false, $dd);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'doc_mode' => 'done', 'equipment_ids' => [$d1, $d2]], 'eng1'); $RD2 = (int)$r[1]['id'];
+ok('작업 유형에 따라 이름: 디스크 교체 완료 보고서, 적은 줄이 없으면 빈 채로', $r[1]['title'] === '완료고객 디스크 교체 완료 보고서' && $r[1]['plan']['steps'] === [] && $r[1]['incident'] === null, [$r[1]['title'] ?? '', $r[1]['plan']['steps'] ?? null]);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'etc', 'doc_mode' => 'done', 'equipment_ids' => [$d1, $d2, $d3, $d4]], 'eng1'); $RD4 = (int)$r[1]['id'];
+ok('기타 작업은 작업 완료 보고서, 장비 수에 따른 세 가지 구성(1대·2~3대·4대 이상)은 다른 문서와 같게', $r[1]['title'] === '완료고객 작업 완료 보고서' && count(array_unique([get("reports/$RD", 'eng1')[1]['variant'], get("reports/$RD2", 'eng1')[1]['variant'], $r[1]['variant']])) === 3, [$r[1]['title'] ?? '', $r[1]['variant'] ?? '']);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'equipment_ids' => [$d1]], 'eng1'); $RW = (int)$r[1]['id'];
+ok('작업계획서는 그대로: 기본 절차와 롤백이 채워지고 이름도 작업계획서', $r[1]['doc_mode'] === '' && count($r[1]['plan']['steps']) > 2 && isset($r[1]['plan']['rollback']) && $r[1]['title'] === '완료고객 디스크 교체 작업계획서' && $r[1]['report_type_label'] === '작업계획서', [$r[1]['title'] ?? '', $r[1]['doc_mode'] ?? null]);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'special', 'doc_mode' => 'done', 'equipment_ids' => [$d1]], 'eng1');
+ok('점검 보고서에는 완료 보고서 표시가 붙지 않음', $r[0] === 200 && $r[1]['doc_mode'] === '' && $r[1]['report_type_label'] === '특별점검 보고서', [$r[1]['doc_mode'] ?? null]);
+$cur = get("reports/$RD", 'eng1')[1];
+$r = put("reports/$RD", ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'incident', 'doc_mode' => '', 'equipment_ids' => [$d1], 'title' => $cur['title'], 'plan' => $cur['plan'], 'inspection_date' => $cur['inspection_date']], 'eng1');
+ok('[정보 수정]으로는 완료 보고서를 작업계획서로 바꿀 수 없음 (만들 때 정함)', $r[0] === 200 && $r[1]['doc_mode'] === 'done' && count($r[1]['plan']['steps']) === 2 && $r[1]['incident']['id'] === $ID, [$r[0], detail($r), $r[1]['doc_mode'] ?? null]);
+// 출력
+$g = $mkDocs($RD, [$d1]); $FD = array_column($g[1]['files'] ?? [], null, 'format');
+ok('PPT · 엑셀 · PDF 세 가지로 만들어지고 파일 이름에 장애처리 보고서', $g[0] === 200 && isset($FD['pptx'], $FD['xlsx'], $FD['pdf']) && mb_strpos($FD['pdf']['filename'], '장애처리_보고서') !== false, [$g[0], detail($g), array_keys($FD)]);
+$dx = squash(zip_text(file_bytes($RD, $FD['xlsx']['id']))); $dp = squash(zip_text(file_bytes($RD, $FD['pptx']['id']))); $dpdf = pdf_text(file_bytes($RD, $FD['pdf']['id']));
+foreach (['엑셀' => $dx, 'PPT' => $dp] as $nm => $tx) {
+    ok("$nm: 원인·조치 경과·교체 부품·조치 후 상태가 적은 대로 들어감", mb_strpos($tx, squash('디스크 미디어 오류 누적')) !== false && mb_strpos($tx, squash('조치 경과')) !== false && mb_strpos($tx, squash('disk show -broken')) !== false && mb_strpos($tx, 'X342A-R6') !== false && mb_strpos($tx, 'WFKF8GVL') !== false && mb_strpos($tx, squash('교체 후 재구성 완료')) !== false && mb_strpos($tx, squash('2026-12-10 14:30')) !== false, mb_substr($tx, 0, 400));
+    ok("$nm: 작업계획서의 롤백 계획·서비스 영향은 없고, 작업 일지의 내부 기록도 들어가지 않음", mb_strpos($tx, '롤백') === false && mb_strpos($tx, squash('서비스 영향')) === false && mb_strpos($tx, '내부메모') === false && mb_strpos($tx, '내부용') === false);
+}
+if ($dpdf !== null) ok('PDF: 장애처리 보고서 제목과 조치 경과·교체 부품·조치 후 상태, 롤백 없음', mb_strpos(squash($dpdf), squash('장애처리 보고서')) !== false && mb_strpos(squash($dpdf), squash('조치 경과')) !== false && mb_strpos($dpdf, 'X342A-R6') !== false && mb_strpos(squash($dpdf), squash('조치 후 상태')) !== false && mb_strpos($dpdf, '롤백') === false, mb_substr((string)$dpdf, 0, 300));
+ok('비어 있는 부품 줄은 출력에 넣지 않음', substr_count($dx, 'X342A-R6') === 1 && mb_strpos($dx, squash('장애 교체')) !== false);
+$g2 = $mkDocs($RD2, [$d1, $d2]); $F2 = array_column($g2[1]['files'] ?? [], null, 'format'); $x2 = squash(zip_text(file_bytes($RD2, $F2['xlsx']['id'])));
+ok('적지 않은 칸은 지어내지 않고 - 로, 적은 줄이 없으면 없다고 표시 (장애가 아니면 원인 칸은 적었을 때만)', $g2[0] === 200 && mb_strpos($x2, squash('적은 내용이 없습니다')) !== false && mb_strpos($x2, squash('작업 내용 상세')) !== false && mb_strpos($x2, '원인') === false && mb_strpos($x2, squash('교체 · 납품 부품')) === false, mb_substr($x2, 0, 300));
+ok('완료 보고서의 AI 조언에는 작업 전 리스크 항목이 없음', mb_strpos((string)get("reports/$RD", 'eng1')[1]['ai_advice'], '작업 리스크') === false);
+// 확정·잠금·건
+$r = put("reports/$RD/finalize", ['visual_inspection' => $visAll([$d1]), 'final_comment' => '조치 완료 확인'], 'eng1');
+ok('다른 문서와 같은 필수 항목(진단 검토·육안 점검·최종 Comment)으로 최종 확정', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true, [$r[0], detail($r)]);
+ok('최종 확정해도 장애 지원 건은 자동으로 닫히지 않음 (엔지니어가 완료 처리)', get("incidents/$ID", 'eng1')[1]['status'] === 'open');
+ok('확정한 완료 보고서는 내용을 고칠 수 없음', put("reports/$RD/plan", ['plan' => ['doc' => 'done', 'steps' => []]], 'eng1')[0] >= 400 && count(get("reports/$RD", 'eng1')[1]['plan']['steps']) === 2);
+eq('문서가 붙은 건은 지울 수 없음 (기존 규칙 그대로)', del("incidents/$ID", [], 'eng1')[0], 409);
+$r = post("incidents/$ID/close", ['cause' => '디스크 불량', 'action' => '교체'], 'eng1'); ok('건을 완료 처리함', $r[0] === 200 && $r[1]['status'] === 'done', detail($r));
+ok('보고서 목록에서 완료 보고서로 보임', (function () use ($RD) { foreach (get('reports?period=all', 'eng1')[1] as $x) if ($x['id'] === $RD) return $x['report_type_label'] === '완료 보고서' && $x['doc_mode'] === 'done'; return false; })());
+$wzj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/wizard.js'); $inj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
+ok('화면: 점검 시작의 문서 종류에 완료 보고서, 지원 건의 [문서]에 만들기 버튼, 완료 처리 뒤 이어 만들기, 건 기록은 골라서만 가져옴', strpos($wzj, '["done", I.ok, "완료 보고서"') !== false && strpos($inj, 'data-mkdoc="done"') !== false && strpos($inj, '를 지금 만들까요?') !== false && strpos($wzj, 'id="dn-imp"') !== false && strpos($wzj, '<input type="checkbox" data-il="${i}">') !== false);
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();
