@@ -3,13 +3,13 @@
    내부용입니다. 고객 보고서와 점검 이력 대장은 건드리지 않습니다. */
 
 const WL_PHOTO_MAX = 10;        // 기록 하나에 붙일 수 있는 사진·파일 수
-const WL_FILE_BYTES = 31457280; // 사진이 아닌 관련 파일 하나의 크기 (30MB)
 /* 사진 말고 붙일 수 있는 관련 파일 (로그·문서·압축). 확장자 → 브라우저에서 바로 볼 때의 종류. 빈 값은 내려받기만 */
 const WL_FILE_EXT = ['txt' => 'text/plain; charset=utf-8', 'log' => 'text/plain; charset=utf-8', 'out' => 'text/plain; charset=utf-8', 'cfg' => 'text/plain; charset=utf-8', 'conf' => 'text/plain; charset=utf-8', 'csv' => 'text/plain; charset=utf-8',
     'json' => 'text/plain; charset=utf-8', 'xml' => 'text/plain; charset=utf-8', 'pdf' => 'application/pdf', 'doc' => '', 'docx' => '', 'xls' => '', 'xlsx' => '', 'ppt' => '', 'pptx' => '', 'hwp' => '', 'hwpx' => '',
     'zip' => '', '7z' => '', 'gz' => '', 'tgz' => '', 'tar' => '', 'eml' => '', 'msg' => ''];
 const WL_PHOTO_EDGE = 1920;     // 긴 변을 이 크기로 줄여 보관
-const WL_PHOTO_BYTES = 15728640; // 올릴 수 있는 사진 하나의 크기 (15MB)
+/* 파일 크기는 프로그램에서 막지 않습니다 (사용자 지시 2026-12-10). 남는 한도는 서버 PHP 설정(upload_max_filesize·post_max_size)뿐이고, 그 값을 화면에 알려 줍니다. 0 = 한도 없음 */
+function wl_upload_max() { $v = array_filter([ini_bytes(ini_get('upload_max_filesize')), ini_bytes(ini_get('post_max_size'))]); return $v ? (int)min($v) : 0; }
 const CASE_REMAIL_DAYS = 7;     // 같은 케이스 알림은 이 날수가 지나야 다시 보냄
 
 /* ---------- 사진 ---------- */
@@ -42,7 +42,6 @@ function wl_photo_fit($w, $h, $edge = WL_PHOTO_EDGE) {
 const WL_PHOTO_PIXELS = 40000000; // 4천만 화소를 넘는 그림은 줄이다가 서버 메모리가 모자랄 수 있어 받지 않음
 function wl_photo_check($f) {
     if (!$f || $f['error'] !== UPLOAD_ERR_OK) fail($f ? upload_err($f['error']) : '사진 파일을 골라 주세요.');
-    if ($f['size'] > WL_PHOTO_BYTES) fail('사진 하나는 15MB 까지 올릴 수 있습니다.');
     $sz = @getimagesize($f['tmp_name']); $ok = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
     if (!$sz || !isset($ok[$sz[2]])) fail('사진(JPG·PNG·GIF·WEBP) 파일만 올릴 수 있습니다: ' . s($f['name'], 80));
     if ($sz[0] * $sz[1] > WL_PHOTO_PIXELS) fail('사진이 너무 큽니다 (가로 ' . (int)$sz[0] . ' × 세로 ' . (int)$sz[1] . '). 4천만 화소 이하로 줄여서 올려 주세요: ' . s($f['name'], 80));
@@ -54,7 +53,6 @@ function wl_attach_ext($f) {
     $sz = @getimagesize($f['tmp_name']); if ($sz && in_array($sz[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true)) { wl_photo_check($f); return ''; }
     $ext = strtolower(pathinfo((string)$f['name'], PATHINFO_EXTENSION));
     if (!isset(WL_FILE_EXT[$ext])) fail('붙일 수 없는 파일 종류입니다: ' . s($f['name'], 80) . ' (사진, 또는 ' . implode('·', array_keys(WL_FILE_EXT)) . ' 파일만 붙일 수 있습니다)');
-    if ($f['size'] > WL_FILE_BYTES) fail('관련 파일 하나는 30MB 까지 올릴 수 있습니다: ' . s($f['name'], 80));
     if ($f['size'] <= 0) fail('빈 파일입니다: ' . s($f['name'], 80));
     return $ext;
 }

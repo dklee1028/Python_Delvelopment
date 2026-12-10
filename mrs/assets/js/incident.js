@@ -38,6 +38,7 @@ async function pageIncidents(v) {
 async function pageIncident(v, id) {
   const load = async () => {
     const D = await api("incidents/" + id), W = D.can_write;
+    S.incFold = S.incFold || {}; const KO = !!S.incFold[id]; // 벤더 케이스 칸은 접어 두고 필요할 때만 펼침 (사용자 지시 2026-12-10). 저장해 다시 그려도 펼친 상태는 그대로
     const days = {}; D.logs.forEach((l) => (days[l.work_at.slice(0, 10)] = days[l.work_at.slice(0, 10)] || []).push(l));
     const caseNo = (cid) => { const k = D.cases.find((x) => x.id === cid); return k ? k.case_no : ""; };
     v.innerHTML = `<div class="card inc-head ${D.status}">
@@ -48,7 +49,9 @@ async function pageIncident(v, id) {
         <dt>접수</dt><dd>${dt(D.opened_at)} · 담당 ${esc(D.owner_name || "-")}</dd>
         ${D.status === "done" ? `<dt>완료</dt><dd>${dt(D.closed_at)}</dd><dt>원인</dt><dd class="pre">${esc(D.cause) || '<span class="muted">적지 않음</span>'}</dd><dt>조치</dt><dd class="pre">${esc(D.action) || '<span class="muted">적지 않음</span>'}</dd>` : ""}</dl>
       ${W ? `<div class="inc-acts">${D.status === "open" ? `<button class="btn primary" id="in-add">${I.plus} 덧붙이기</button><button class="btn" id="in-close">${I.ok} 완료 처리</button>` : `<button class="btn" id="in-add">${I.plus} 덧붙이기</button><button class="btn" id="in-reopen">다시 열기</button>`}<button class="btn" id="in-title">제목 고치기</button><button class="btn danger" id="in-del">삭제</button></div>` : ""}</div>
-    <div class="card" style="margin-top:var(--sp-4)"><div class="row" style="gap:8px"><h3 style="margin:0">벤더 케이스 <span class="muted" style="font-weight:400">${D.cases.length}건</span></h3>${W ? `<span class="right"></span><button class="btn sm" id="in-paste">${I.doc} 벤더 메일 붙여 넣기</button><button class="btn sm" id="in-case">${I.plus} 벤더 케이스 붙이기</button>` : ""}</div>
+    <div class="card" style="margin-top:var(--sp-4)"><div class="row" style="gap:8px"><h3 style="margin:0">벤더 케이스 <span class="muted" style="font-weight:400">${D.cases.length}건</span></h3><span class="right"></span><button class="btn sm" id="in-fold" aria-expanded="${KO ? "true" : "false"}" aria-controls="in-cases">${KO ? "접기" : "펼쳐 보기"}</button></div>
+      ${KO ? "" : `<div class="case-sum small">${D.cases.length ? D.cases.map((k) => `<span class="case-sum-i"><b>${esc(k.vendor)} ${esc(k.case_no)}</b> ${caseChip(k)}</span>`).join("") : '<span class="muted">붙은 벤더 케이스가 없습니다.</span>'}<span class="muted">${W ? "케이스를 붙이거나 진행 기록·RMA·운송장을 넣으려면 [펼쳐 보기]를 누르세요." : "자세한 내용은 [펼쳐 보기]를 누르세요."}</span></div>`}
+      <div id="in-cases" ${KO ? "" : "hidden"}>${W ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm" id="in-paste">${I.doc} 벤더 메일 붙여 넣기</button><button class="btn sm" id="in-case">${I.plus} 벤더 케이스 붙이기</button></div>` : ""}
       ${D.cases.length ? D.cases.map((k) => `<div class="case-box ${k.status === "closed" ? "closed" : ""}" data-case="${k.id}">
         <div class="row" style="gap:8px;flex-wrap:wrap"><b class="case-no">${esc(k.vendor)} ${esc(k.case_no)}</b>${k.priority ? `<span class="chip gray">${esc(k.priority)}</span>` : ""}${caseChip(k)}<span class="small muted">연 날짜 ${esc(k.opened_at)}${k.status === "closed" ? ` · 종료 ${dt(k.closed_at)}` : k.days != null ? ` · ${k.days}일째` : ""}</span></div>
         ${k.status === "closed" ? `<dl class="inc-kv" style="margin-top:8px"><dt>원인</dt><dd class="pre">${esc(k.cause)}</dd><dt>조치</dt><dd class="pre">${esc(k.action)}</dd><dt>교체 부품</dt><dd class="pre">${esc(k.parts) || '<span class="muted">없음</span>'}</dd>${k.rma_no ? `<dt>RMA</dt><dd>${esc(k.rma_no)}</dd>` : ""}${k.tracking_no ? `<dt>운송장</dt><dd>${esc(k.tracking_no)}</dd>` : ""}</dl>
@@ -60,9 +63,10 @@ async function pageIncident(v, id) {
           <div class="case-f"><label class="f" for="kn-${k.id}">진행 기록</label><textarea id="kn-${k.id}" data-knote rows="2" placeholder="벤더 답변, 로그 업로드, 부품 발송, 부품 도착처럼 한 줄씩 적습니다. 벤더 메일 글을 붙여 넣어도 됩니다."></textarea></div>
           <div class="inc-acts"><button class="btn primary sm" data-ksave>진행 기록 · 바꾼 값 저장</button><button class="btn sm" data-kcopy>${I.doc} 벤더에 보낼 요약 복사</button><a class="btn sm" href="https://mysupport.netapp.com/" target="_blank" rel="noopener" data-kna title="케이스 번호를 복사하고 NetApp 지원 사이트를 엽니다. 사이트의 케이스 찾기에 붙여 넣으세요.">${I.link} 번호 복사 · NetApp 지원 사이트</a><button class="btn sm" data-kclose>케이스 종료</button><button class="btn sm danger" data-kdel>삭제</button></div>`
           : `<div class="small muted" style="margin-top:6px">다음 확인일 ${esc(k.next_check) || "-"} · RMA ${esc(k.rma_no) || "-"} · 운송장 ${esc(k.tracking_no) || "-"}</div>`}`}
-      </div>`).join("") : '<div class="small muted" style="margin-top:8px">붙은 벤더 케이스가 없습니다. 벤더 지원이 필요하면 케이스 번호를 붙여 두세요.</div>'}</div>
+      </div>`).join("") : '<div class="small muted" style="margin-top:8px">붙은 벤더 케이스가 없습니다. 벤더 지원이 필요하면 케이스 번호를 붙여 두세요.</div>'}</div></div>
     <div class="card" style="margin-top:var(--sp-4)"><h3>진행 기록 <span class="muted" style="font-weight:400">${D.logs.length}줄 · 최근 것이 위</span></h3>
       ${Object.keys(days).length ? Object.entries(days).map(([d, ls]) => `<div class="inc-day">${esc(d)}</div><ul class="eq-hist-ev inc-logs">${ls.map((l) => `<li class="${l.is_auto ? "inc-auto" : ""}"><span class="muted nowrap">${esc(l.work_at.slice(11))}</span> ${l.is_auto ? "" : wlChip(l.kind)}${l.case_id ? ` <span class="chip gray">케이스 ${esc(caseNo(l.case_id))}</span>` : ""} <span class="pre">${esc(l.body)}</span> <span class="small muted">· ${esc(l.created_name)}</span>${W && !l.is_auto ? ` <a class="small" href="#/wlnew/${l.id}">수정</a> <a class="small" href="#" data-phadd="${l.id}">사진·파일 붙이기</a>` : ""}${wlThumbs(l)}</li>`).join("")}</ul>`).join("") : '<div class="small muted">기록이 없습니다.</div>'}</div>`;
+    $("#in-fold", v).onclick = () => { S.incFold[id] = !KO; load(); };
     if (!W) return;
     const run = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg, "ok"); await load(); } catch (e) { toast(e.message, "err"); } };
     $("#in-add", v).onclick = () => { S.wlPre = { customer_id: D.customer_id, site_id: D.site_id || "", equipment_id: D.equipment_id || "", incident_id: D.id, incident_title: D.title }; location.hash = "#/wlnew"; };

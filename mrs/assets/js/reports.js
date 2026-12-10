@@ -53,7 +53,7 @@ async function pageReports(v) {
   const leaf = (r, seq) => `<div class="rg-leaf${F.sel === r.id && F.seq === seq ? " on" : ""}" role="button" tabindex="0" data-pv="${r.id}" data-seq="${esc(seq)}">
     <b class="rg-d">${esc(dOf(r) || "날짜 없음")}</b><span class="rg-t">${esc(r.report_type_label)}${r.work_subtype_label ? ` · ${esc(r.work_subtype_label)}` : ""}</span><span class="mono small muted">${esc(r.report_no)}</span>
     <span class="rg-ti small">${esc(r.title)}</span>${r.equipment_count > 1 ? `<span class="chip gray" title="${esc((r.equipments || []).map((e) => e.name).join(", "))}">장비 ${r.equipment_count}대</span>` : ""}
-    ${chip(r.overall_status || "normal")}${chip(r.status, r.status_label)}<span class="small muted rg-en">${esc(r.engineer_name || "")}</span></div>`;
+    ${ovChip(r)}${chip(r.status, r.status_label)}<span class="small muted rg-en">${esc(r.engineer_name || "")}</span></div>`;
   // 묶음 한 단계: key 는 펼침 기억과 [이전/다음] 순서에 씁니다
   const grp = (key, icon, name, rs, body, openDefault) => `<details class="rg" data-gk="${esc(key)}" ${(key in F.open ? F.open[key] : openDefault) ? "open" : ""}><summary><span class="rg-name">${icon} ${esc(name)}</span>${meta(rs)}</summary><div class="rg-body">${body}</div></details>`;
   const leaves = (key, rs) => { const s = [...rs].sort((a, b) => dOf(b).localeCompare(dOf(a)) || b.id - a.id); SEQ[key] = s.map((r) => r.id); return s.map((r) => leaf(r, key)).join(""); };
@@ -101,7 +101,7 @@ async function pageReports(v) {
     $$(".rg-leaf", v).forEach((x) => x.classList.toggle("on", +x.dataset.pv === id && x.dataset.seq === seq));
     const gname = (() => { const d = $(`details.rg[data-gk="${CSS.escape(seq)}"] > summary .rg-name`, v); return d ? d.textContent.trim() : ""; })();
     const head = `<div class="rg-pv-nav"><button class="btn sm" id="pv-prev" ${i < ids.length - 1 ? "" : "disabled"} title="같은 묶음의 더 예전 보고서">◀ 이전</button><span class="small grow" style="text-align:center"><b>${esc(gname)}</b><br><span class="muted">${ids.length - i} / ${ids.length} (시점 순)</span></span><button class="btn sm" id="pv-next" ${i > 0 ? "" : "disabled"} title="같은 묶음의 더 최근 보고서">다음 ▶</button><button class="btn sm ghost" id="pv-x" aria-label="미리 보기 닫기">✕</button></div>
-      <div class="rg-pv-h"><div><b>${esc(r.title)}</b><div class="small muted mono">${esc(r.report_no)}</div></div><div class="row" style="gap:4px;flex-wrap:wrap">${chip(r.overall_status || "normal")}${chip(r.status, r.status_label)}</div></div>
+      <div class="rg-pv-h"><div><b>${esc(r.title)}</b><div class="small muted mono">${esc(r.report_no)}</div></div><div class="row" style="gap:4px;flex-wrap:wrap">${ovChip(r)}${chip(r.status, r.status_label)}</div></div>
       <div class="small muted">${esc(r.customer_name)} · 점검일 ${esc(dOf(r) || "-")} · 담당 ${esc(r.engineer_name || "-")}</div>`;
     const bindNav = () => { $("#pv-x").onclick = pvClose; $("#pv-prev").onclick = () => pv(ids[i + 1], seq); $("#pv-next").onclick = () => pv(ids[i - 1], seq); };
     if (!keep || !a.innerHTML) { a.innerHTML = head + '<div class="small muted" style="margin-top:12px">불러오는 중…</div>'; bindNav(); }

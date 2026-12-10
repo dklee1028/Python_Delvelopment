@@ -41,6 +41,8 @@ async function wlShrink(file) {
     return b ? new File([b], (file.name || "photo").replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
   } catch (_) { return file; }
 }
+// 서버(PHP 설정)가 받는 파일 하나의 크기. 프로그램 한도는 없고, 이 값보다 큰 파일은 서버가 받지 못하므로 올리기 전에 알려 줌 (0 = 모름·한도 없음)
+const wlTooBig = (files) => { const mx = +S.wlMax || 0, big = mx ? files.filter((f) => f.size > mx) : []; if (big.length) toast(`${big.map((f) => f.name).join(", ")} 은(는) 이 서버가 받는 크기(파일 하나 ${wlSize(mx)})를 넘어 올릴 수 없습니다. 서버의 올리기 한도를 늘려야 합니다.`, "err"); return big.length > 0; };
 async function wlUpload(id, files) {
   const fd = new FormData(); files.forEach((f, i) => fd.append("files[]", f, f.name || `file${i + 1}`));
   return api(`worklog/${id}/files`, { method: "POST", form: fd });
@@ -81,8 +83,9 @@ function wlPhotoAdd(rid) {
   const inp = document.createElement("input"); inp.type = "file"; inp.multiple = true;
   inp.onchange = async () => {
     const fl = [...inp.files]; if (!fl.length) return;
+    const sh = await Promise.all(fl.map(wlShrink)); if (wlTooBig(sh)) return;
     toast(`${fl.length}개를 올리는 중입니다.`);
-    try { await wlUpload(rid, await Promise.all(fl.map(wlShrink))); toast("붙였습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); }
+    try { await wlUpload(rid, sh); toast("붙였습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); }
   };
   inp.click();
 }
@@ -174,7 +177,7 @@ async function wlqMount(v) {
 async function pageWlNew(v, id) {
   // 인터넷이 안 되면: 받아 둔 고객·장비 목록으로 열고, 적은 기록은 이 기기에 임시 저장
   let O = null, OFFL = !!S.offline, CAT = null;
-  if (!OFFL) { try { O = await api("worklog/options"); } catch (e) { if (!(e instanceof TypeError)) throw e; OFFL = true; } }
+  if (!OFFL) { try { O = await api("worklog/options"); S.wlMax = O.upload_max || 0; } catch (e) { if (!(e instanceof TypeError)) throw e; OFFL = true; } }
   if (OFFL) {
     CAT = WLQ.cat();
     if (id) { v.innerHTML = '<div class="missing">인터넷이 안 되는 동안에는 이미 올린 기록을 고칠 수 없습니다. 새 기록은 적을 수 있습니다.</div>'; return; }
@@ -232,7 +235,7 @@ async function pageWlNew(v, id) {
       </div><div class="wl-col"><div class="wl-f"><label class="f" for="wl-body">내용 <span class="req">*</span></label>
         <textarea id="wl-body" rows="7" placeholder="작업내용을 자세히 기록해 주세요">${esc(F.body)}</textarea>
         ${SR ? `<button type="button" class="btn sm" id="wl-mic" style="margin-top:6px">${I.info} 말로 입력</button> <span class="small muted" id="wl-mic-s"></span>` : ""}</div>
-      <div class="wl-f"><span class="f">사진 · 관련 파일 <span class="small muted" style="font-weight:400">붙이지 않아도 됩니다 · 로그, 문서(PDF·엑셀·워드·한글), 압축 파일도 됩니다 · 기록 하나에 10개까지</span></span>
+      <div class="wl-f"><span class="f">사진 · 관련 파일 <span class="small muted" style="font-weight:400">붙이지 않아도 됩니다 · 로그, 문서(PDF·엑셀·워드·한글), 압축 파일도 됩니다 · 기록 하나에 10개까지 · 크기 제한 없음${S.wlMax ? ` (이 서버는 파일 하나 ${wlSize(S.wlMax)}까지 받습니다)` : ""}</span></span>
         ${curFiles.length || PH.length ? `<div class="wl-phs" style="margin-bottom:6px">${curFiles.map((f, i) => wlThumb(cur.id, f, i)).join("")}${PH.map((ph, i) => /^image\//.test(ph.file.type || "") ? `<span class="wl-ph new"><img src="${ph.url}" alt="새로 붙일 사진 ${i + 1}"><button type="button" data-phx="${i}" aria-label="이 사진 빼기">×</button></span>` : `<span class="wl-fl new">${I.doc}<span>${esc(ph.file.name)}</span><button type="button" data-phx="${i}" aria-label="이 파일 빼기">×</button></span>`).join("")}</div>` : ""}
         <label class="btn sm wl-phbtn"><input type="file" id="wl-ph" multiple hidden>${I.plus} 사진 · 파일 붙이기</label></div>
       <div class="wl-f"><label class="f" for="wl-at">일시</label><input type="datetime-local" id="wl-at" value="${esc(F.work_at)}" max="${wlLocal(new Date(Date.now() + 600000))}">
@@ -269,7 +272,7 @@ async function pageWlNew(v, id) {
     $("#wl-ph", v).onchange = async (e) => {
       keep(); const room = 10 - curFiles.length - PH.length, fl = [...e.target.files];
       if (fl.length > room) toast(`사진과 파일은 기록 하나에 10개까지입니다. ${Math.max(0, room)}개만 붙입니다.`, "err");
-      for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); PH.push({ file: x, url: URL.createObjectURL(x) }); }
+      for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; PH.push({ file: x, url: URL.createObjectURL(x) }); }
       draw();
     };
     $$("[data-phx]", v).forEach((b) => b.onclick = () => { keep(); const [x] = PH.splice(+b.dataset.phx, 1); if (x) URL.revokeObjectURL(x.url); draw(); });
@@ -314,7 +317,7 @@ async function pageWlNew(v, id) {
 
 // 기록 조회: 기간·고객·분류·작성자·찾는 말로 거르고, 고치고 지우고, 엑셀로 내려받기
 async function pageWorklog(v) {
-  const O = await api("worklog/options");
+  const O = await api("worklog/options"); S.wlMax = O.upload_max || 0;
   const F = S.wlF = Object.assign({ from: "", to: "", customer_id: "", equipment_id: "", equipment_name: "", kind: "", user_id: "", q: "", page: 1 }, S.wlF || {});
   const qs = (page) => wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, equipment_id: F.equipment_id, kind: F.kind, user_id: F.user_id, q: F.q, page });
   const load = async () => {
@@ -361,7 +364,7 @@ async function pageWorklog(v) {
 
 // 통계: 기간 안의 분류별 건수, 달별 추이, 고객별·장비별·작성자별
 async function pageWlStats(v) {
-  const O = await api("worklog/options");
+  const O = await api("worklog/options"); S.wlMax = O.upload_max || 0;
   const now = new Date(), y = now.getFullYear(), ymd = (d) => wlLocal(d).slice(0, 10);
   const PRE = { year: ["올해", `${y}-01-01`, ymd(now)], m12: ["최근 12개월", ymd(new Date(y, now.getMonth() - 11, 1)), ymd(now)], last: ["작년", `${y - 1}-01-01`, `${y - 1}-12-31`], month: ["이번 달", ymd(new Date(y, now.getMonth(), 1)), ymd(now)] };
   const F = S.wlSF = Object.assign({ pre: "year", from: PRE.year[1], to: PRE.year[2], customer_id: "" }, S.wlSF || {});

@@ -45,15 +45,15 @@ async function pageUsers(v) {
       <div><label class="row" style="margin-top:28px"><input type="checkbox" id="ua" ${u?.is_active !== false ? "checked" : ""}> 활성</label></div></div>
       <label class="f">세부 권한 (역할 기본값에서 개별 조정)</label><div class="perm-grid" id="pg"></div>
       <div class="actions">${u && u.id !== S.me.id ? '<button class="btn danger" id="udel" style="margin-right:auto">사용자 삭제</button>' : ""}<button class="btn" data-close>취소</button><button class="btn primary" id="us">저장</button></div>`, "wide");
-    // 정 고객이 있으면 받을 사람을 꼭 고르게 합니다 (삭제·비활성 모두)
+    // 정 고객이나 진행 중인 보고서가 있으면 인수인계할 사람을 꼭 고르게 합니다 (삭제·비활성 모두)
     const pickHeir = (title, note) => new Promise((done) => {
-      if (!u.assigned.main) return confirmBox(note).then((ok) => done(ok ? { to_user_id: 0 } : null));
+      if (!u.assigned.main && !u.assigned.open_reports) return confirmBox(note).then((ok) => done(ok ? { to_user_id: 0 } : null));
       const others = users.filter((x) => x.is_active && x.id !== u.id);
-      const d = modal(`<h3>${title}</h3><p class="small">${esc(u.full_name || u.username)}님은 정 담당 고객이 <b>${u.assigned.main}곳</b> 있습니다. 이 고객과 진행 중인 보고서를 넘겨받을 사람을 고르세요.</p>
-        <label class="f" for="heir">넘겨받을 사용자</label><select id="heir"><option value="">선택하세요</option>${others.map((x) => `<option value="${x.id}">${esc(x.full_name || x.username)}${x.dept_name ? " · " + esc(x.dept_name) : ""}</option>`).join("")}</select>
+      const d = modal(`<h3>${title}</h3><p class="small">${esc(u.full_name || u.username)}님은 ${[u.assigned.main ? `정 담당 고객이 <b>${u.assigned.main}곳</b>` : "", u.assigned.open_reports ? `진행 중인 보고서가 <b>${u.assigned.open_reports}건</b>` : ""].filter(Boolean).join(", ")} 있습니다. 인수인계할 담당자를 고르세요. 고객과 진행 중인 보고서가 그 사람에게 넘어갑니다.</p>
+        <label class="f" for="heir">인수인계할 담당자</label><select id="heir"><option value="">선택하세요</option>${others.map((x) => `<option value="${x.id}">${esc(x.full_name || x.username)}${x.dept_name ? " · " + esc(x.dept_name) : ""}</option>`).join("")}</select>
         <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="heir-go">넘기고 진행</button></div>`);
       $("[data-close]", d).addEventListener("click", () => done(null));
-      $("#heir-go", d).onclick = () => { const v = +$("#heir", d).value; if (!v) return toast("넘겨받을 사용자를 고르세요.", "err"); d.remove(); done({ to_user_id: v }); };
+      $("#heir-go", d).onclick = () => { const v = +$("#heir", d).value; if (!v) return toast("인수인계할 담당자를 고르세요.", "err"); d.remove(); done({ to_user_id: v }); };
     });
     $("#udel", m) && ($("#udel", m).onclick = async () => {
       const h = await pickHeir("사용자 삭제", `'${u.full_name || u.username}' 사용자를 삭제할까요?`); if (!h) return;

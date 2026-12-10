@@ -199,7 +199,7 @@ function equip_rows($eqs, $score = false) {
     $rows = [];
     foreach ($eqs as $e) {
         $sub = $e['cells']; $n = count($sub);
-        $one = [$e['seq'], $e['name'], $e['model']]; $tail = [STATUS_TEXT[$e['analysis']['status']] ?? '-']; if ($score) $tail[] = $e['analysis']['score'];
+        $one = [$e['seq'], $e['name'], $e['model']]; $tail = [eq_status_text($e)]; if ($score) $tail[] = $e['analysis']['score'];
         $merge = function ($v, $i, $span, $end) { return $span > 0 ? ['v' => (string)$v, 'rs' => $span] : ['v' => '', 'cont' => true, 'last' => $end]; };
         foreach ($sub as $i => $c) {
             // 이 줄이 속한 노드 칸의 마지막 줄인가

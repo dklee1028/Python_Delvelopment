@@ -248,14 +248,14 @@ function fb_values($ctx, $spec = null) {
 function fb_eq_values($e, $spec = null, $ctx = []) {
     $v = ['eq.seq' => (string)$e['seq'], 'eq.name' => $e['name'], 'eq.hostname' => (string)(((array)($e['parsed']['system'] ?? []))['hostname'] ?? '') ?: (string)$e['name'], /* 로그에 호스트 이름이 없으면 등록한 장비 이름 */ 'eq.label' => (string)($e['label'] ?? ''), 'eq.model' => $e['model'], 'eq.serial' => $e['serial'], 'eq.os' => $e['os_version'], 'eq.status' => $e['analysis']['status_label'] ?? '',
         'eq.score' => (string)($e['analysis']['score'] ?? ''), 'eq.disk' => $e['disk_info'] ?? '', 'eq.location' => $e['location'] ?? '', 'eq.ha' => $e['ha_type'] ?? '',
-        'eq.findings' => implode("\n", array_map(function ($f) { return '· ' . $f['title']; }, array_slice($e['analysis']['findings'] ?? [], 0, 5))) ?: '이상 없음'];
+        'eq.findings' => implode("\n", array_map(function ($f) { return '· ' . $f['title']; }, array_slice($e['analysis']['findings'] ?? [], 0, 5))) ?: (no_finding_row($e)[0] === 'Normal' ? '이상 없음' : NA_TEXT)]; // 로그로 판정했을 때만 '이상 없음'
     foreach (VISUAL_ITEMS as [$k]) $v["eq.vi_$k"] = $e['visual'][$k] ?? '';
     if ($spec) { $ei = (array)(((array)(((array)($ctx['form_extra'] ?? []))['_eq'] ?? []))[(string)($e['id'] ?? '')] ?? []); foreach (fb_inputs($spec) as $d) if ($d['scope'] === 'eq') $v['eq.in.' . $d['key']] = fb_in_val($d, $ei, $ctx); }
     return $v;
 }
 function fb_sub($s, $vals) { return preg_replace_callback('/\{\{\s*([\w.]+)\s*\}\}/', function ($m) use ($vals) { return (string)($vals[$m[1]] ?? ''); }, (string)$s); }
 function fb_tone($v) {
-    $k = mb_strtolower(trim(preg_replace('/^[●▲■–\s]+/u', '', (string)$v))); if ($k === '' || $k === '미확인') return null;
+    $k = mb_strtolower(trim(preg_replace('/^[●▲■–\s]+/u', '', (string)$v))); if ($k === '' || $k === '미확인' || $k === NA_TEXT) return null;
     if (preg_match('/비정상|critical|위험|불량|fail|이상 있음|점검 필요/u', $k)) return 'critical';
     if (preg_match('/warning|요주의|주의|monitor/u', $k)) return 'warning';
     if (preg_match('/^(정상|normal|양호|ok|good)\b|^정상/u', $k)) return 'normal';
@@ -332,7 +332,7 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
             foreach ($B['rows'] as $r) { $c = ['#' . $r['seq'] . ' ' . $r['name'], HEALTH_WORD[$r['status']], $r['score'] === null ? '-' : (string)$r['score']]; foreach ($B['keys'] as $k) { $v = $r['domains'][$k] ?? 'na'; $c[] = HEALTH_MARK[$v] . ' ' . HEALTH_WORD[$v]; } $rows[] = $c; }
             $n = count($rows[0]);
             $out[] = ['t' => 'table', 'title' => '', 'rows' => $rows, 'o' => ['header' => true, 'col_w' => array_merge([2.0, 0.8, 0.6], array_fill(0, $n - 3, 0.9)), 'status' => range(1, $n - 1), 'label_cols' => [], 'align' => array_merge(['l'], array_fill(0, $n - 1, 'c'))]];
-            $out[] = ['t' => 'note', 'text' => "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외) · " . HEALTH_RULE_TEXT];
+            $out[] = ['t' => 'note', 'text' => "● 정상  ▲ 주의  ■ 위험  – 확인 못 함(로그에 해당 출력 없음, 판정 제외) · " . HEALTH_RULE_TEXT];
             if ($s['criteria'] ?? true) $out[] = ['t' => 'table', 'title' => '판정 기준', 'rows' => health_criteria_rows(), 'o' => ['header' => true, 'col_w' => [1.3, 2.6, 2.6, 2.6], 'status' => [], 'label_cols' => [0], 'align' => ['c', 'l', 'l', 'l']]];
             return;
         }

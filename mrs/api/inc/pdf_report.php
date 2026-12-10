@@ -243,7 +243,7 @@ function pdf_vis_tint($r, $c, $v) { return vis_tint($r, $c, $v, C_RED_T, C_GREEN
 function pdf_find_rows($e) { // PPT 와 달리 잘라 내지 않고 전체 문장
     $rows = [['등급', '구분', '진단 내용', '권고 조치']];
     foreach ($e['analysis']['findings'] as $f) $rows[] = [STATUS_TEXT[$f['severity']] ?? $f['severity'], $f['category'], $f['title'] . ($f['detail'] ? ' - ' . $f['detail'] : ''), $f['recommendation']];
-    if (count($rows) === 1) $rows[] = ['Normal', '-', '주요 이상 징후가 발견되지 않았습니다.', '정기 모니터링 유지'];
+    if (count($rows) === 1) $rows[] = no_finding_row($e);
     return $rows;
 }
 function pdf_customer($F) {
@@ -301,7 +301,7 @@ function pdf_health($F) {
         $rows[] = $c;
     }
     $F->table($rows, ['col_w' => array_merge([1.9, 0.8, 0.7], array_fill(0, count($B['keys']), 1.12)), 'size' => 7, 'min_size' => 7, 'zebra' => false, 'align' => array_merge(['l'], array_fill(0, count($B['keys']) + 2, 'c'))]);
-    $F->y -= 6; $F->para("● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 7, C_GREY_T);
+    $F->y -= 6; $F->para("● 정상  ▲ 주의  ■ 위험  – 확인 못 함(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 7, C_GREY_T);
 }
 function pdf_health_criteria($F) {
     $F->section('판정 기준 (Health Criteria)');
@@ -357,17 +357,17 @@ function build_pdf_inspection($ctx, $path) {
         $p->rect($F->m, $F->y, $F->W, 24, C_LIGHT);
         [$bt, $bs] = $p->fit("System {$e['seq']}  |  " . trim("{$e['vendor']} {$e['model']}") . "  (S/N: {$e['serial']})", $F->W - 130, 10, true, 8);
         $p->text($F->m + 10, $F->y + 7 + (10 - $bs) / 2, $bt, $bs, true, C_NAVY);
-        $p->text($F->m, $F->y + 7, !empty($a['health']['judged']) ? (STATUS_TEXT[$a['status']] ?? '') . ' · ' . $a['score'] . '점' : '판정 불가 (로그 없음)', 9, true, !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_NAVY) : C_GREY_T, 'r', $F->W - 10);
+        $p->text($F->m, $F->y + 7, !empty($a['health']['judged']) ? (STATUS_TEXT[$a['status']] ?? '') . ' · ' . $a['score'] . '점' : NA_TEXT . ' (로그 없음)', 9, true, !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_NAVY) : C_GREY_T, 'r', $F->W - 10);
         $F->y += 30;
         $F->table([['시스템명', $e['name'], 'OS 버전 (로그)', $e['os_version'] !== '' ? $e['os_version'] : '']], ['col_w' => [1.0, 3.0, 1.2, 2.8], 'header' => false, 'label_cols' => [0, 2], 'size' => 8]);
         $part = function ($k) use ($F, $e, $ctx, $S, $a, $pa, $cap) {
             if ($k === 'kpi' && !empty($S['system'])) {
-                $failed = count($pa['disks']['failed'] ?? []); $L = $e['disk_layout'] ?? null;
+                $L = $e['disk_layout'] ?? null; [$fd, $sp, $dseen] = disk_kpi($pa, $L); $failed = (int)$fd;
                 if (inc_on($ctx, 'kpi')) { $F->kpis([[($a['score'] ?? '-') . '', '건강 점수', !empty($a['health']['judged']) ? (STATUS_TEXT_COLOR[$a['status']] ?? C_BLUE) : C_GREY_T],
                     [$cap['total_gb'] ? $cap['pct'] . '%' : '-', '데이터 용량 사용률', ($cap['pct'] ?? 0) >= 95 ? C_RED_T : (($cap['pct'] ?? 0) >= 85 ? C_AMBER_T : C_BLUE)],
                     [(string)$a['counts']['critical'], 'Critical 진단', $a['counts']['critical'] ? C_RED_T : C_GREEN_T],
                     [(string)$a['counts']['warning'], 'Warning 진단', $a['counts']['warning'] ? C_AMBER_T : C_GREEN_T],
-                    [(string)$failed, 'Failed Disk · Spare ' . ($L ? $L['spare'] : ($pa['disks']['spare'] ?? 0)), $failed ? C_RED_T : C_GREEN_T]]);
+                    [$fd, 'Failed Disk · Spare ' . $sp, !$dseen ? C_GREY_T : ($failed ? C_RED_T : C_GREEN_T)]]);
                 pdf_domain_chips($F, $e); }
             } elseif ($k === 'util') {
                 if (!empty($S['util']) && !empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 12); if ($un || $ui) { $F->section('시스템 사용률 (CPU · 디스크 · 네트워크)'); if ($un) $F->table($un, ['size' => 7.5, 'col_w' => [1.2, 1.4, 1.4, 1.8, 0.8]]); if ($ui) $F->table($ui, ['size' => 7.5, 'col_w' => [1.2, 1.4, 0.8, 1.0, 1.0, 0.8, 0.8]]); } }

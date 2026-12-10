@@ -236,7 +236,7 @@ function x_summary($x, $ctx) {
     if (count($ctx['equipments']) >= 2 && inc_on($ctx, 'kpi')) {
         $r = x_section($x, $ws, $r, '장비별 Data 용량 사용률 / 건강 점수');
         $s0 = $r; $rows = [['System', 'Data 사용률(%)', '건강 점수', '판정']];
-        foreach ($ctx['equipments'] as $e) $rows[] = ['#' . $e['seq'] . ' ' . $e['model'], $e['analysis']['capacity']['pct'], $e['analysis']['score'] ?? '-', !empty($e['analysis']['health']['judged']) || !isset($e['analysis']['health']) ? STATUS_TEXT[$e['analysis']['status']] : '판정 불가'];
+        foreach ($ctx['equipments'] as $e) $rows[] = ['#' . $e['seq'] . ' ' . $e['model'], $e['analysis']['capacity']['pct'], $e['analysis']['score'] ?? '-', eq_status_text($e)];
         $r = x_table($x, $ws, $r, $rows, ['status_col' => 3]);
         $ws->cf[] = ['B' . ($s0 + 1) . ':C' . ($s0 + count($rows) - 1), 'databar'];
     }
@@ -270,7 +270,7 @@ function x_health($x, $ws, $r, $ctx) {
     }
     $r = x_table($x, $ws, $r, $rows) - 1;
     $ws->merges[] = "A$r:" . col_letter($nc) . $r;
-    $ws->set($r, 1, "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 30;
+    $ws->set($r, 1, "● 정상  ▲ 주의  ■ 위험  – 확인 못 함(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, $x->st->get(['size' => 8, 'color' => C_GREY, 'wrap' => true, 'v' => 'top'])); $ws->heights[$r] = 30;
     return $r + 2;
 }
 /* 판정 기준 표 (요약 시트) */
@@ -415,7 +415,7 @@ function x_visual($x, $ctx) {
     if (empty($ctx['inc_order'])) $r = x_table($x, $ws, $r, x_visual_rows($ctx), x_visual_opt()); // 순서를 골랐으면 육안 점검 표는 요약 시트의 제 번호 자리에
     $r = x_section($x, $ws, $r, '로그 기반 자동 점검 매트릭스');
     $rows = [array_merge(['Category', 'Inspection Item'], array_map(function ($e) { return '#' . $e['seq']; }, $eqs), ['Standard / Criteria'])];
-    foreach (INSPECTION_MATRIX as [$cat, $item, $crit]) { $row = [$cat, $item]; foreach ($eqs as $e) $row[] = $e['checks'][$item] ?? '-'; $row[] = $crit; $rows[] = $row; }
+    foreach (INSPECTION_MATRIX as [$cat, $item, $crit]) { $row = [$cat, $item]; foreach ($eqs as $e) $row[] = $e['checks'][$item] ?? NA_TEXT; $row[] = $crit; $rows[] = $row; }
     x_table($x, $ws, $r, $rows, ['label_cols' => [0], 'tint' => function ($j, $v) { return ['✔' => C_GREEN, '!' => C_AMBER, '✖' => C_RED][$v] ?? null; }]);
 }
 function x_workplan($x, $ctx) {

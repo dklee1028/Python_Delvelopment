@@ -75,7 +75,7 @@ function run_analysis($r, $keepAuto = true) {
         $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf];
         $per[] = $a;
     }
-    $st = $per ? overall_status($per) : 'normal';
+    $st = $per ? overall_status($per) : '';
     upd('mrs_report', ['analysis' => je($out), 'overall_status' => $st, 'updated_at' => now()], $r['id']);
     report_used_logs_sync((int)$r['id'], $out); // 보관함 '보고서 사용' 칸: 이 보고서에 실제로 쓴 로그
     if ($r['report_type'] !== 'workplan' && ($r['inspection_src'] ?? '') !== 'input') report_date_from_logs((int)$r['id']);
@@ -196,7 +196,7 @@ function build_context($r) {
             'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['report_type'] === 'workplan' ? ($r['inspection_date'] ?: today()) : (string)$r['inspection_date'],
             'made' => substr((string)($r['created_at'] ?: now()), 0, 10), // 보고서 생성일 (점검일과 따로)
             'variant' => $r['variant'], 'variant_label' => '', // 1대용·2~3대용·4대 이상용 같은 구분은 보고서에 표시하지 않음
-            'overall_status' => $st, 'overall_label' => $judged ? (STATUS_LONG[$st] ?? '') : '판정 불가 (로그 없음)', 'judged' => $judged,
+            'overall_status' => $st, 'overall_label' => $judged ? (STATUS_LONG[$st] ?? '') : NA_TEXT . ' (로그 없음)', 'judged' => $judged,
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
             'service' => service_rows(jd($r['service_codes'], []), (array)(jd($r['plan'], [])['service'] ?? []))],
         // 연락처는 회사 대표번호가 아니라 보고서 담당 엔지니어(사용자 등록 정보)의 연락처를 사용합니다.

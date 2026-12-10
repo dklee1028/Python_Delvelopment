@@ -77,11 +77,13 @@ function ai_payload($type, $sub, $customer, $eqs, $extra, $guides = true) {
 }
 
 function ai_rule_based($eqs, $type = 'regular') {
-    $st = array_map(function ($e) { return $e['analysis']['status'] ?? 'normal'; }, $eqs);
-    $verdict = in_array('critical', $st, true) ? '위험 (Critical)' : (in_array('warning', $st, true) ? '요주의 (Warning)' : '정상 (Normal)');
+    $ok = function ($e) { return !isset($e['analysis']['health']) ? !empty($e['analysis']) : !empty($e['analysis']['health']['judged']); }; // 로그로 판정한 장비만
+    $st = array_map(function ($e) { return $e['analysis']['status'] ?? 'normal'; }, array_filter($eqs, $ok));
+    $verdict = !$st ? NA_TEXT . ' (로그 없음)' : (in_array('critical', $st, true) ? '위험 (Critical)' : (in_array('warning', $st, true) ? '요주의 (Warning)' : '정상 (Normal)'));
     $L = ["[종합 판정: $verdict]", '', '[주요 진단]']; $n = 1; $recs = [];
     foreach ($eqs as $e) {
         $fs = $e['analysis']['findings'] ?? [];
+        if (!$fs && !$ok($e)) { $L[] = "$n. {$e['label']}: 로그가 없어 확인하지 못했습니다."; $n++; continue; }
         if (!$fs) { $L[] = "$n. {$e['label']}: 주요 지표가 정상 범위 내에서 안정적으로 운영되고 있습니다."; $n++; continue; }
         foreach ($fs as $x) {
             if ($x['severity'] === 'info') continue;
@@ -90,7 +92,7 @@ function ai_rule_based($eqs, $type = 'regular') {
     }
     $L[] = ''; $L[] = '[권고 사항]';
     foreach (array_unique($recs) as $r) $L[] = "- $r";
-    if (!$recs) $L[] = '- 현 상태 유지를 위해 정기적인 모니터링을 권장합니다.';
+    if (!$recs) $L[] = $st ? '- 현 상태 유지를 위해 정기적인 모니터링을 권장합니다.' : '- 장비 로그를 수집해 넣은 뒤 다시 점검하십시오.';
     $G = ai_guide_lines($eqs); if ($G) { $L[] = ''; $L[] = '[조치 방법] (NetApp Knowledge Base·공식 문서 기준)'; foreach ($G as $g) $L[] = $g; }
     if ($type === 'workplan') { $L[] = ''; $L[] = '[작업 리스크]'; $L[] = '- 작업 전 AutoSupport 수집 및 구성 백업을 완료하십시오.'; $L[] = '- HA Takeover 가능 여부와 Spare 디스크 상태를 사전에 확인하십시오.'; }
     return implode("\n", $L);

@@ -152,7 +152,7 @@ function worklog_routes($in) {
             $rec[] = ['customer_id' => (int)$r['customer_id'], 'site_id' => $r['site_id'] ? (int)$r['site_id'] : null, 'customer_name' => $r['customer_name'], 'site_name' => (string)($r['site_name'] ?? '')];
             if (count($rec) >= 5) break;
         }
-        out(['kinds' => WL_KINDS, 'can_write' => in_array('worklog.write', $me['perms'], true),
+        out(['kinds' => WL_KINDS, 'can_write' => in_array('worklog.write', $me['perms'], true), 'upload_max' => function_exists('wl_upload_max') ? wl_upload_max() : 0,
             'customers' => wl_customers($cs, $me), 'recent' => $rec,
             'users' => array_map(function ($u) { return ['id' => (int)$u['id'], 'name' => $u['full_name'] ?: $u['username']]; }, all("SELECT id, username, full_name FROM mrs_user WHERE id IN (SELECT DISTINCT created_by FROM mrs_worklog) ORDER BY full_name, username"))]);
     });

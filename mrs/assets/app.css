@@ -1200,3 +1200,7 @@ td .wl-phs, li .wl-phs { display: flex; }
 .wl-pv-txt { margin: 10px 0; padding: 12px; max-height: 68vh; overflow: auto; background: #0f1b2a; color: #e6edf5; border-radius: 4px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
 .wl-pv-doc { width: 100%; height: 68vh; margin: 10px 0; border: 1px solid var(--line); border-radius: 4px; }
 @media (max-width: 720px) { .wl-fl { height: 40px; max-width: 100%; } .wl-fl.new button { width: 32px; height: 32px; } }
+
+/* 장애 건: 접어 둔 벤더 케이스 한 줄 요약 */
+.case-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.case-sum-i { display: inline-flex; align-items: center; gap: 6px; }

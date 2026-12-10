@@ -11,7 +11,7 @@ function user_out($u) {
         'has_sign' => (bool)user_sign_path($u), 'sign_v' => user_sign_path($u) ? substr(md5((string)$u['sign_file']), 0, 8) : '',
         'dept_id' => empty($u['dept_id']) ? null : (int)$u['dept_id'], 'dept_name' => empty($u['dept_id']) ? '' : (string)val("SELECT name FROM mrs_dept WHERE id=?", [$u['dept_id']]),
 
-        'assigned' => ['main' => (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]),
+        'assigned' => ['open_reports' => open_reports_of($u['id']), 'main' => (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]),
             'sub_all' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE id NOT IN (SELECT customer_id FROM mrs_customer_assign WHERE user_id=? AND kind='main')", [$u['id']])]]; // 정이 아닌 사이트는 모두 부
 }
 route('POST', 'auth/login', function () use ($in) {
@@ -285,13 +285,18 @@ function transfer_main($from, $to, $only = [], $reports = false) {
     audit('assign.transfer', $from['username'] . ' → ' . $to['username'], "{$n}개 고객");
     return $n;
 }
-/* 퇴사·비활성: 정 고객이 있으면 받을 사람을 꼭 정해야 합니다 (빠뜨려 방치되는 고객이 없게) */
+/* 진행 중(확정 전)인 보고서 가운데 이 사용자가 담당 엔지니어인 것의 수 */
+function open_reports_of($uid) { return (int)val("SELECT COUNT(*) FROM mrs_report WHERE engineer_id=? AND status NOT IN ('completed','sent')", [(int)$uid]); }
+/* 퇴사·비활성: 정 고객이나 진행 중인 보고서가 있으면 인수인계할 사람을 꼭 정해야 합니다 (빠뜨려 방치되는 고객·담당자 없는 보고서가 없게. 사용자 지시 2026-12-10) */
 function handover_main($u, $toId) {
-    $cnt = (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]);
-    if (!$cnt) return 0;
+    $cnt = (int)val("SELECT COUNT(*) FROM mrs_customer_assign WHERE user_id=? AND kind='main'", [$u['id']]); $open = open_reports_of($u['id']);
+    if (!$cnt && !$open) return 0;
     $to = $toId ? one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [(int)$toId]) : null;
-    if (!$to || (int)$to['id'] === (int)$u['id']) fail("이 사용자는 정 담당 고객이 {$cnt}곳 있습니다. 고객을 넘겨받을 사용자를 고르세요.", 409);
-    return transfer_main($u, $to, [], true);
+    if (!$to || (int)$to['id'] === (int)$u['id']) fail('이 사용자는 ' . implode(', ', array_filter([$cnt ? "정 담당 고객 {$cnt}곳" : '', $open ? "진행 중인 보고서 {$open}건" : ''])) . '이 있습니다. 인수인계할 사용자를 고르세요.', 409);
+    if ($cnt) return transfer_main($u, $to, [], true);
+    q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status NOT IN ('completed','sent')", [$to['id'], $u['id']]);
+    audit('assign.transfer', $u['username'] . ' → ' . $to['username'], "진행 중인 보고서 {$open}건");
+    return 0;
 }
 /* 담당 고객 이관: 한 사용자의 정/부 배정을 다른 사용자에게 옮깁니다. 보고서·로그·장비는 고객에 붙어 있어 그대로 유지됩니다. */
 route('POST', 'users/(\d+)/transfer', function ($id) use ($in) {

@@ -351,6 +351,22 @@ $fo = function ($p) { return wl_file_out(['id' => 1, 'worklog_id' => 1, 'stored_
 t('붙은 것의 종류: 사진 / 글로 바로 보기 / PDF / 내려받기만', [$fo('worklog/202612/a.jpg'), $fo('worklog/202612/a.log'), $fo('worklog/202612/a.pdf'), $fo('worklog/202612/a.zip')], ['photo', 'text', 'pdf', 'file']);
 t('화면: 내용 칸 안내 글, [사진 · 파일 붙이기], 장애 건 진행 기록마다 붙은 것 보기', [strpos($all, 'placeholder="작업내용을 자세히 기록해 주세요"') !== false, strpos($all, '사진 · 파일 붙이기') !== false, strpos($all, 'accept="image/*" multiple') === false, strpos($all, '사진·파일 붙이기</a>` : ""}${wlThumbs(l)}') !== false, strpos($all, 'wl-pv-txt') !== false], [true, true, true, true, true]);
 
+echo "[확인 못 함] 근거 없는 값은 정상·0 으로 적지 않음, HA 두 노드 버전, 인수인계, 크기 한도 (사용자 지시 2026-12-10)\n";
+$ac = auto_checks(['lines' => 500], ['findings' => []], false);
+t('자동 점검: 파일만 올렸고 해당 출력이 없으면 모두 "확인 못 함"', array_values(array_unique(array_values($ac))), ['확인 못 함']);
+$ac = auto_checks(['lines' => 500, 'disk_layout' => ['total' => 12, 'spare' => 1], 'ha' => ['takeover_possible' => true], 'events' => ['error' => 2]], ['findings' => []], false);
+t('자동 점검: 읽은 영역만 ✔, 나머지는 "확인 못 함"', [$ac['Failed Disks'], $ac['Takeover Possible'], $ac['Controller Health'], $ac['Network Ports Status'], $ac['Aggregate Usage'], $ac['PSU Status']], ['✔', '✔', '✔', '확인 못 함', '확인 못 함', '확인 못 함']);
+t('Failed Disk · Spare: 디스크 출력이 없으면 0 이 아니라 "확인 못 함"', [disk_kpi(['disks' => ['failed' => [], 'spare' => 0]]), disk_kpi(['disks' => ['failed' => [], 'spare' => 0]], ['total' => 24, 'spare' => 2]), disk_kpi(['disks' => ['failed' => [['disk' => '0a.00.5']], 'spare' => 0]])], [['-', '확인 못 함', false], ['0', '2', true], ['1', '0', true]]);
+t('진단이 없을 때: 로그로 판정한 장비만 Normal, 로그가 없으면 "확인 못 함"', [no_finding_row(['has_log' => true, 'analysis' => ['health' => ['judged' => true]]])[0], no_finding_row(['has_log' => false, 'analysis' => []])[0], no_finding_row(['has_log' => true, 'analysis' => ['health' => ['judged' => false]]])[0]], ['Normal', '확인 못 함', '확인 못 함']);
+t('판정한 장비가 없으면 종합 판정은 정상이 아니라 빈 값', [overall_status([['status' => 'normal', 'health' => ['judged' => false]]]), overall_status([['status' => 'normal', 'health' => ['judged' => true]]]), HEALTH_WORD['na']], ['', 'normal', '확인 못 함']);
+$an = file_get_contents("$api/inc/analyzer.php"); $ai = file_get_contents("$api/inc/ai.php"); $fbs = file_get_contents("$api/inc/form_builder.php");
+t('규칙 기반 진단·고객 양식: 로그 없는 장비를 정상·이상 없음으로 쓰지 않음', [strpos($ai, '로그가 없어 확인하지 못했습니다') !== false, strpos($fbs, "no_finding_row(\$e)[0] === 'Normal' ? '이상 없음' : NA_TEXT") !== false], [true, true]);
+t('HA 두 노드 OS 버전: 둘 다 대조하고, 다르면 위험으로 둘 다 적음', [strpos($an, "explode(' / ', \$ver)") !== false, strpos($an, "\$add('critical', '펌웨어/OS', 'HA 노드 OS 버전 불일치: ' . implode(' / ', \$vers)") !== false], [true, true]);
+$as = api_src($api); $all = js_src($api); $xs = file_get_contents("$api/inc/wlextra.php");
+t('사용자 삭제·비활성: 진행 중인 보고서가 있어도 인수인계할 사람을 꼭 고름', [strpos($as, 'if (!$cnt && !$open) return 0;') !== false, strpos($as, "'open_reports' => open_reports_of(\$u['id'])") !== false, strpos($all, '!u.assigned.main && !u.assigned.open_reports') !== false], [true, true, true]);
+t('작업 일지 파일: 프로그램의 크기 한도 없음, 서버 한도는 알려 줌', [strpos($xs, 'WL_FILE_BYTES') === false, strpos($xs, 'WL_PHOTO_BYTES') === false, strpos($xs, 'function wl_upload_max()') !== false, strpos($all, 'wlTooBig') !== false], [true, true, true, true]);
+t('벤더 케이스 칸은 접어 두고 [펼쳐 보기]로 엶', [strpos($all, 'id="in-fold"') !== false, strpos($all, '<div id="in-cases" ${KO ? "" : "hidden"}>') !== false, strpos($all, 'const KO = !!S.incFold[id]') !== false], [true, true, true]);
+
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

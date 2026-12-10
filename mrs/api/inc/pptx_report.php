@@ -126,22 +126,23 @@ function p_vol_rows($e, $lim) {
     if (count($rows) === 1) $rows[] = ['-', '로그 데이터 없음', '-', '-', '-', '-', '-'];
     return $rows;
 }
+function p_ov_color($ctx) { return ($ctx['report']['judged'] ?? true) ? STATUS_COLOR[$ctx['report']['overall_status'] ?: 'normal'] : C_GREY; } // 판정하지 못한 보고서는 초록이 아니라 회색
 function p_find_rows($e, $lim) {
     $rows = [['등급', '구분', '진단 내용', '권고 조치']];
     foreach (array_slice($e['analysis']['findings'], 0, $lim) as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], clip($f['title'] . ' - ' . $f['detail'], 60), clip($f['recommendation'], 44)];
-    if (count($rows) === 1) $rows[] = ['Normal', '-', '주요 이상 징후가 발견되지 않았습니다.', '정기 모니터링 유지'];
+    if (count($rows) === 1) $rows[] = no_finding_row($e);
     return $rows;
 }
 function p_kpis($s, $e, $x, $y, $w) {
     $a = $e['analysis']; $p = $e['parsed']; $g = cm(3.0);
     k_donut($s, $x, $y, $g, $a['score'], '건강 점수', !empty($a['health']['judged']) ? STATUS_COLOR[$a['status']] : null, $a['status_label']);
     $cx = $x + $g + cm(0.4); $cw = (int)(($w - $g - cm(0.4) - cm(0.3) * 3) / 4); $cap = $a['capacity'];
-    $failed = count($p['disks']['failed'] ?? []);
+    [$fd, $sp, $dseen] = disk_kpi($p, $e['disk_layout'] ?? ($p['disk_layout'] ?? null)); $failed = (int)$fd;
     $vals = [
         [$cap['total_gb'] ? $cap['pct'] . '%' : '-', $cap['total_gb'] ? "Data 용량 사용률\n" . human_gb($cap['used_gb']) . ' / ' . human_gb($cap['total_gb']) : 'Data 용량 사용률', $cap['pct'] >= 95 ? C_RED : ($cap['pct'] >= 85 ? C_AMBER : C_BLUE)],
         [(string)$a['counts']['critical'], 'Critical 진단', $a['counts']['critical'] ? C_RED : C_GREEN],
         [(string)$a['counts']['warning'], 'Warning 진단', $a['counts']['warning'] ? C_AMBER : C_GREEN],
-        [(string)$failed, "Failed Disk\nSpare " . ($p['disks']['spare'] ?? 0) . 'EA', $failed ? C_RED : C_GREEN],
+        [$fd, $dseen ? "Failed Disk\nSpare {$sp}EA" : "Failed Disk · Spare\n$sp", !$dseen ? C_GREY : ($failed ? C_RED : C_GREEN)],
     ];
     foreach ($vals as $i => [$v, $l, $c]) k_kpi($s, $cx + $i * ($cw + cm(0.3)), $y + cm(0.2), $cw, cm(2.4), $v, $l, $c, $c);
     return p_domain_chips($s, $e, $x, $y + $g + cm(0.6), $w);
@@ -185,7 +186,7 @@ function p_health($s, $ctx, $y, $sw) {
         $rows[] = $c;
     }
     $y = k_table($s, $m, $y, $W, $rows, ['col_w' => array_merge([2.3, 0.9, 0.7], array_fill(0, count($B['keys']), 1.05)), 'size' => 7, 'row_h' => cm(0.5), 'zebra' => false, 'align' => array_merge(['l'], array_fill(0, count($hd) - 1, 'c'))]);
-    k_text($s, $m, $y + cm(0.03), $W, cm(0.7), "● 정상  ▲ 주의  ■ 위험  – 미확인(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 6.3, false, C_GREY, 'l', 't', 1.05);
+    k_text($s, $m, $y + cm(0.03), $W, cm(0.7), "● 정상  ▲ 주의  ■ 위험  – 확인 못 함(로그에 해당 출력 없음, 판정 제외)\n" . HEALTH_RULE_TEXT, 6.3, false, C_GREY, 'l', 't', 1.05);
     return $y + cm(0.95);
 }
 function p_health_criteria($s, $ctx, $y, $sw) {
@@ -219,7 +220,7 @@ function p_check_matrix($s, $ctx, $y, $sw) {
     $last = '';
     foreach (INSPECTION_MATRIX as [$cat, $item, $crit]) {
         $r = [$cat !== $last ? $cat : '', $item]; $last = $cat;
-        foreach ($eqs as $e) $r[] = $e['checks'][$item] ?? '-';
+        foreach ($eqs as $e) $r[] = $e['checks'][$item] ?? NA_TEXT;
         $r[] = $crit; $rows[] = $r;
     }
     $tint = function ($r, $c, $v) use ($n) { if ($c < 2 || $c >= 2 + $n) return null; return ['✔' => C_GREEN, '!' => C_AMBER, '✖' => C_RED][$v] ?? C_GREY; };
@@ -305,7 +306,7 @@ function p_result_side($s, $ctx, $y, $sw, $bottom, $final = true) {
     $box = max($vb - $y, min($bottom - $y - cm(3.6), cm(0.4) * $need + cm(0.5)));
     $st = $ctx['report']['overall_status'] ?: 'normal'; $rx = $m + $lw + $gap;
     k_rect($s, $rx, $y, $rw, $box, C_PALE, C_LINE);
-    k_rect($s, $rx, $y, cm(0.12), $box, STATUS_COLOR[$st]);
+    k_rect($s, $rx, $y, cm(0.12), $box, p_ov_color($ctx));
     k_text($s, $rx + cm(0.3), $y + cm(0.12), $rw - cm(0.45), $box - cm(0.2), fit_lines($ctx['diagnosis'], (int)(($box - cm(0.3)) / cm(0.4)), $chars), 8, false, C_INK, 'l', 't', 1.1);
     $y = max($vb, $y + $box) + cm(0.25);
     if (!$final) return $y;
@@ -645,7 +646,7 @@ function build_workplan($ctx, $path) {
     $y = max($lb, $rb) + cm(0.4);
     $y = wide_sub($s, $L, $y, $W, '대상 장비 현황');
     $rows = [['No', 'System', 'Model', 'S/N', '현재 OS', '목표 버전/부품', 'HA', '상태', 'Health']];
-    foreach ($ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], clip($e['serial'], 30), $e['os_version'], $plan['target'] ?? '', $e['ha_type'], STATUS_TEXT[$e['analysis']['status']], $e['analysis']['score']];
+    foreach ($ctx['equipments'] as $e) $rows[] = [$e['seq'], $e['name'], $e['model'], clip($e['serial'], 30), $e['os_version'], $plan['target'] ?? '', $e['ha_type'], eq_status_text($e), $e['analysis']['score']];
     $rh = max(cm(0.5), min(cm(0.7), (int)(($bottom - $y) / (count($rows) + 0.5))));
     k_table($s, $L, $y, $W, array_slice($rows, 0, max(2, (int)(($bottom - $y) / $rh))), ['col_w' => [0.5, 1.6, 1.6, 2.6, 1.3, 1.6, 1.0, 1.0, 0.8], 'size' => 8.5, 'row_h' => $rh, 'status_col' => 7]);
 
@@ -695,7 +696,7 @@ function build_workplan($ctx, $path) {
     $rx = $L + $hw + $gap; $ry = wide_sub($s, $rx, $y, $hw, '작업 리스크 진단 (엔지니어 검토)');
     $bxh = $bottom - $ry;
     k_rect($s, $rx, $ry, $hw, $bxh, C_PALE, C_LINE);
-    k_rect($s, $rx, $ry, cm(0.12), $bxh, STATUS_COLOR[$ctx['report']['overall_status'] ?: 'normal']);
+    k_rect($s, $rx, $ry, cm(0.12), $bxh, p_ov_color($ctx));
     k_text($s, $rx + cm(0.35), $ry + cm(0.15), $hw - cm(0.5), $bxh - cm(0.3), fit_lines($ctx['diagnosis'], (int)(($bxh - cm(0.4)) / cm(0.45)), (int)($hw / cm(0.3))), 9.5, false, C_INK, 'l', 't', 1.15);
 
     // 5. 롤백 계획 + 사전 점검(육안) + 최종 의견·서명 (한 장)

@@ -143,6 +143,8 @@ function confetti() {
   loop();
 }
 const chip = (st, label) => `<span class="chip ${esc(st)}"><span class="dot"></span>${esc(label || STATUS[st] || st)}</span>`;
+// 종합 판정 칩: 로그로 판정하지 못한 점검 건은 정상이 아니라 '확인 못 함' (작업계획서는 판정이 없어 예전대로)
+const ovChip = (r, label) => r.overall_status ? chip(r.overall_status, label) : r.report_type === "workplan" ? chip("normal", label) : '<span class="chip gray">확인 못 함</span>';
 const ring = (score, st, size = 84) => `<div class="ring" data-p="${score}" style="--c:${COLOR[st] || "var(--blue)"};width:${size}px;height:${size}px"><b>0</b></div>`;
 const dt = (s) => esc(String(s || "").replace("T", " ").slice(0, 16)); // 날짜·시각은 YYYY-MM-DD HH:mm 로 통일
 const fmtBytes = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n / 1024).toFixed(0) + " KB";
