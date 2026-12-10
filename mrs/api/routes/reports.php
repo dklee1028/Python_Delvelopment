@@ -143,6 +143,8 @@ function report_apply($rid, $in, $isNew) {
 route('POST', 'reports', function () use ($in) {
     $me = need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true); run_analysis(report_get($rid));
     inc_link_new_report(report_get($rid), $in, $me); // 지원 건과 잇기 (v37): 건 화면에서 왔으면 그 건에, 정기·특별점검이면 건을 함께 만듦
+    // v39: 이미 있던 지원 건에서 만든 문서는 그 건의 기록에 붙여 넣은 로그를 자동으로 씀 (건과 이은 뒤에 한 번 더 분석)
+    if (!empty($in['incident_id']) && ($r1 = report_get($rid)) && (int)$r1['incident_id'] && val("SELECT COUNT(*) FROM mrs_log_file WHERE src='worklog' AND kind IS NULL AND incident_id=?", [(int)$r1['incident_id']])) run_analysis($r1, false);
     db()->commit();
     $r = report_get($rid); audit('report.create', $r['report_no'], $r['title']); out(report_detail($rid));
 });

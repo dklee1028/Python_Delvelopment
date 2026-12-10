@@ -26,8 +26,20 @@ const wlPhotoUrl = (f) => apiUrl("worklog/files/" + f.id);
 const wlIsPhoto = (f) => !f.kind || f.kind === "photo";
 const wlSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
 // 붙은 것 하나: 사진은 작은 그림, 관련 파일(로그·문서)은 이름표. 누르면 크게 보거나 내용을 봄
-const wlThumb = (rid, f, i) => wlIsPhoto(f) ? `<button type="button" class="wl-ph" data-ph="${rid}:${i}" aria-label="사진 ${esc(f.name)} 크게 보기"><img src="${wlPhotoUrl(f)}" alt="" loading="lazy"></button>`
-  : `<button type="button" class="wl-fl" data-ph="${rid}:${i}" title="${esc(f.name)} · ${wlSize(f.size)}">${I.doc}<span>${esc(f.name)}</span></button>`;
+// v39: 장비를 정해 붙인 것은 그 장비의 로그·데이터 보관함에 들어가 있음 → 장비 이름표를 붙임. 보관함에서 지운 것은 '원본 없음'
+const wlFeqTag = (f) => f.gone ? '<em class="wl-feq gone">원본 없음</em>' : f.in_store && f.equipment_name ? `<em class="wl-feq" title="${esc(f.equipment_name)} 의 로그·데이터 보관함에 있습니다">${esc(f.equipment_name)}</em>` : "";
+const wlThumb = (rid, f, i) => f.gone ? `<button type="button" class="wl-fl gone" data-ph="${rid}:${i}" title="${esc(f.name)} · 로그·데이터 보관함에서 지웠거나 원본을 정리한 파일입니다">${I.doc}<span>${esc(f.name)}</span>${wlFeqTag(f)}</button>`
+  : wlIsPhoto(f) ? `<button type="button" class="wl-ph${f.in_store ? " st" : ""}" data-ph="${rid}:${i}" aria-label="사진 ${esc(f.name)} 크게 보기${f.in_store && f.equipment_name ? " · " + esc(f.equipment_name) + " 보관함" : ""}"><img src="${wlPhotoUrl(f)}" alt="" loading="lazy">${wlFeqTag(f)}</button>`
+  : `<button type="button" class="wl-fl" data-ph="${rid}:${i}" title="${esc(f.name)} · ${wlSize(f.size)}">${I.doc}<span>${esc(f.name)}</span>${wlFeqTag(f)}</button>`;
+// 붙일 파일마다 넣을 장비 고르기. names = 파일 이름들, eqs = 고를 수 있는 장비 [{id, name}], cur = 파일마다 고른 장비 번호(없으면 ""), attr = select 에 붙일 data 이름
+const wlFeqBox = (names, eqs, cur, attr) => !names.length || !eqs.length || !can("log.upload") ? "" : `<div class="wl-fes"><div class="small muted">넣을 장비를 고르면 그 장비의 로그·데이터 보관함에도 들어갑니다. 고르지 않으면 이 기록에만 붙습니다.</div>
+  ${names.map((n, i) => `<label class="wl-fe"><span class="wl-fe-n" title="${esc(n)}">${esc(n)}</span><select ${attr}="${i}" aria-label="${esc(n)} 을(를) 넣을 장비"><option value="">장비 지정 안 함 (기록에만)</option>${eqs.map((e) => `<option value="${e.id}" ${+cur[i] === e.id ? "selected" : ""}>${esc(e.name)} 보관함에 넣기</option>`).join("")}</select></label>`).join("")}</div>`;
+// 올린 뒤 서버가 알려 준 것: 같은 파일이 이미 있음·수집 일자를 못 찾음(알림), 로그 시리얼이 고른 장비와 다름(옮길지 물음)
+async function wlUpDone(r) {
+  ((r && r.file_notes) || []).filter((n) => !/시리얼/.test(n)).forEach((n) => toast(n, "err"));
+  for (const c of (r && r.serial_checks) || []) await serialCheck({ id: c.log_id }, c);
+  return r;
+}
 function wlThumbs(r) {
   const fs = r.files || []; WLF.set(r.id, fs);
   return fs.length ? `<span class="wl-phs">${fs.map((f, i) => wlThumb(r.id, f, i)).join("")}</span>` : "";
@@ -47,9 +59,15 @@ async function wlShrink(file) {
 }
 // 서버(PHP 설정)가 받는 파일 하나의 크기. 프로그램 한도는 없고, 이 값보다 큰 파일은 서버가 받지 못하므로 올리기 전에 알려 줌 (0 = 모름·한도 없음)
 const wlTooBig = (files) => { const mx = +S.wlMax || 0, big = mx ? files.filter((f) => f.size > mx) : []; if (big.length) toast(`${big.map((f) => f.name).join(", ")} 은(는) 이 서버가 받는 크기(파일 하나 ${wlSize(mx)})를 넘어 올릴 수 없습니다. 서버의 올리기 한도를 늘려야 합니다.`, "err"); return big.length > 0; };
-async function wlUpload(id, files) {
-  const fd = new FormData(); files.forEach((f, i) => fd.append("files[]", f, f.name || `file${i + 1}`));
-  return api(`worklog/${id}/files`, { method: "POST", form: fd });
+async function wlUpload(id, files, eqs) {
+  const fd = new FormData(); files.forEach((f, i) => { fd.append("files[]", f, f.name || `file${i + 1}`); fd.append("equipment_ids[]", (eqs && +eqs[i]) || 0); }); // 파일마다 넣을 장비 (0 = 기록에만)
+  return wlUpDone(await api(`worklog/${id}/files`, { method: "POST", form: fd }));
+}
+// 기록 하나에서 파일의 장비로 고를 수 있는 것: 기록에 고른 장비, 없으면 그 고객의 장비 모두
+async function wlFileEqs(rec) {
+  if (!can("log.upload")) return [];
+  if ((rec.equipments || []).length) return rec.equipments;
+  try { return ((await api("worklog/options/" + rec.customer_id)).equipment || []).map((e) => ({ id: e.id, name: e.name })); } catch (_) { return []; }
 }
 function wlPhotoView(rid, idx) {
   const fs = WLF.get(rid) || []; if (!fs.length) return;
@@ -59,12 +77,14 @@ function wlPhotoView(rid, idx) {
     const f = fs[i];
     const ph = wlIsPhoto(f), url = wlPhotoUrl(f);
     box.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">${ph ? "사진" : "파일"} ${i + 1} / ${fs.length}</h3><span class="small muted">${esc(f.name)} · ${wlSize(f.size)} · ${esc(f.by)} · ${dt(f.at)}</span></div>
-      ${ph ? `<div class="wl-pv-img"><img src="${url}" alt="기록에 붙인 사진 ${i + 1}"></div>`
+      ${f.gone ? "" : ph ? `<div class="wl-pv-img"><img src="${url}" alt="기록에 붙인 사진 ${i + 1}"></div>`
         : f.kind === "text" ? '<pre class="wl-pv-txt" tabindex="0">불러오는 중입니다.</pre>'
         : f.kind === "pdf" ? `<iframe class="wl-pv-doc" title="${esc(f.name)}" src="${url}"></iframe>`
         : `<div class="hint-box" style="margin:10px 0">${I.info}<span>이 파일은 화면에서 바로 볼 수 없습니다. [내려받기]로 받아서 여세요.</span></div>`}
-      <div class="actions">${fs.length > 1 ? '<button class="btn" data-pv="-1">이전</button><button class="btn" data-pv="1">다음</button>' : ""}<a class="btn" href="${url}&dl=1" download="${esc(f.name || "file")}">${I.down} 내려받기</a>${can("worklog.write") ? `<button class="btn danger" data-pvdel>이 ${ph ? "사진" : "파일"} 지우기</button>` : ""}<button class="btn primary" data-pvx>닫기</button></div>`;
-    if (f.kind === "text") { // 로그 같은 글 파일은 앞 300KB 를 그대로 보여 줌 (전체는 내려받기)
+      <div class="wl-pv-st small" id="wl-pv-st">${f.gone ? `${I.warn} 원본이 없습니다. 로그·데이터 보관함에서 지웠거나 원본을 정리한 파일입니다.` : f.in_store ? `${I.info} <b>${esc(f.equipment_name)}</b> 의 로그·데이터 보관함에 들어 있습니다${f.log_parsed ? " (로그로 분석됨)" : ""}.` : "이 기록에만 붙어 있습니다 (장비 보관함에는 없음)."}
+        ${!f.gone && can("worklog.write") && can("log.upload") ? `<button class="btn sm" data-pveq>${f.in_store ? "장비 바꾸기" : "장비 보관함에 넣기"}</button>` : ""}</div>
+      <div class="actions">${fs.length > 1 ? '<button class="btn" data-pv="-1">이전</button><button class="btn" data-pv="1">다음</button>' : ""}${f.gone ? "" : `<a class="btn" href="${url}&dl=1" download="${esc(f.name || "file")}">${I.down} 내려받기</a>`}${can("worklog.write") ? `<button class="btn danger" data-pvdel>이 ${ph ? "사진" : "파일"} ${f.in_store ? "기록에서 떼기" : "지우기"}</button>` : ""}<button class="btn primary" data-pvx>닫기</button></div>`;
+    if (f.kind === "text" && !f.gone) { // 로그 같은 글 파일은 앞 300KB 를 그대로 보여 줌 (전체는 내려받기)
       const pre = $(".wl-pv-txt", box), at = i;
       fetch(url, { credentials: "same-origin" }).then((r) => { if (!r.ok) throw new Error("파일을 불러오지 못했습니다."); return r.blob(); }).then((b) => b.slice(0, 307200).text().then((t) => [t, b.size]))
         .then(([t, n]) => { if (at === i && pre.isConnected) pre.textContent = t + (n > 307200 ? `\n\n… 앞 300KB 만 보여 줍니다. 전체 ${wlSize(n)} 는 [내려받기]로 받으세요.` : ""); })
@@ -76,8 +96,23 @@ function wlPhotoView(rid, idx) {
     if (nv) { i = (i + +nv.dataset.pv + fs.length) % fs.length; draw(); return; }
     if (e.target.closest("[data-pvx]")) { m.remove(); return; }
     if (e.target.closest("[data-pvdel]")) {
-      if (!await confirmBox(`'${fs[i].name}' 을(를) 지울까요? 지운 사실은 감사 기록에 남습니다.`, "지우기")) return;
-      try { await api("worklog/files/" + fs[i].id, { method: "DELETE" }); fs.splice(i, 1); toast("지웠습니다.", "ok"); m.remove(); route(); } catch (err) { toast(err.message, "err"); }
+      const st = fs[i].in_store;
+      if (!await confirmBox(st ? `'${fs[i].name}' 을(를) 이 기록에서 뗄까요? ${fs[i].equipment_name} 의 로그·데이터 보관함에는 그대로 남습니다. 보관함에서도 지우려면 고객 화면의 로그·데이터 보관함에서 지우세요. 뗀 사실은 감사 기록에 남습니다.` : `'${fs[i].name}' 을(를) 지울까요? 지운 사실은 감사 기록에 남습니다.`, st ? "기록에서 떼기" : "지우기")) return;
+      try { await api("worklog/files/" + fs[i].id, { method: "DELETE" }); fs.splice(i, 1); toast(st ? "기록에서 뗐습니다. 보관함에는 남아 있습니다." : "지웠습니다.", "ok"); m.remove(); route(); } catch (err) { toast(err.message, "err"); }
+    }
+    if (e.target.closest("[data-pveq]")) { // 이 붙임의 장비 정하기·바꾸기
+      const f = fs[i];
+      try {
+        const rec = await api("worklog/" + rid), eqs = await wlFileEqs(rec);
+        if (!eqs.length) { toast("이 고객에 고를 수 있는 장비가 없습니다.", "err"); return; }
+        const d = modal(`<h3>${f.in_store ? "장비 바꾸기" : "장비 보관함에 넣기"}</h3><p class="small muted">${esc(f.name)}${f.in_store ? " · 보관함의 이 파일이 고른 장비의 것으로 바뀝니다." : " · 고른 장비의 로그·데이터 보관함에 들어가고, 이 기록에도 그대로 붙어 있습니다."}</p>
+          <label class="f" for="wl-pveq-s">장비</label><select id="wl-pveq-s">${eqs.map((q) => `<option value="${q.id}" ${q.id === f.equipment_id ? "selected" : ""}>${esc(q.name)}</option>`).join("")}</select>
+          <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="wl-pveq-ok">${f.in_store ? "바꾸기" : "넣기"}</button></div>`);
+        $("#wl-pveq-ok", d).onclick = (ev) => busy(ev.target, async () => {
+          const r = await api(`worklog/files/${f.id}/equipment`, { method: "PUT", body: { equipment_id: +$("#wl-pveq-s", d).value } });
+          d.remove(); m.remove(); toast(f.in_store ? "장비를 바꿨습니다." : "장비 보관함에 넣었습니다.", "ok"); await wlUpDone(r); route();
+        });
+      } catch (err) { toast(err.message, "err"); }
     }
   };
   draw();
@@ -88,8 +123,13 @@ function wlPhotoAdd(rid) {
   inp.onchange = async () => {
     const fl = [...inp.files]; if (!fl.length) return;
     const sh = await Promise.all(fl.map(wlShrink)); if (wlTooBig(sh)) return;
-    toast(`${fl.length}개를 올리는 중입니다.`);
-    try { await wlUpload(rid, sh); toast("붙였습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); }
+    const send = async (eqs) => { toast(`${fl.length}개를 올리는 중입니다.`); try { const r = await wlUpload(rid, sh, eqs); toast(r.stored_n ? `붙였습니다. ${r.stored_n}개는 장비 보관함에도 넣었습니다.` : "붙였습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); } };
+    let eqs = []; try { eqs = await wlFileEqs(await api("worklog/" + rid)); } catch (_) {}
+    if (!eqs.length) return send(null);
+    // 기록의 장비가 한 대면 그 장비가 미리 골라져 있음. 여러 대면 파일마다 고름
+    const cur = sh.map(() => eqs.length === 1 ? eqs[0].id : "");
+    const d = modal(`<h3>사진 · 파일 붙이기</h3>${wlFeqBox(sh.map((f) => f.name), eqs, cur, "data-pfe")}<div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="wl-pfe-ok">${I.plus} 붙이기</button></div>`);
+    $("#wl-pfe-ok", d).onclick = () => { const pick = $$("[data-pfe]", d).map((x) => +x.value || 0); d.remove(); send(pick); };
   };
   inp.click();
 }
@@ -136,7 +176,7 @@ const WLQ = {
       for (const it of await this.list()) {
         try {
           const r = await api("worklog", { method: "POST", body: { ...it.data, client_key: it.key } });
-          if (it.photos && it.photos.length && !(r.duplicate && r.files.length)) await wlUpload(r.id, it.photos);
+          if (it.photos && it.photos.length && !(r.duplicate && r.files.length)) await wlUpload(r.id, it.photos, it.photo_eqs || null);
           await this.del(it.key); ok++;
         } catch (e) { if (e instanceof TypeError || !S.me) break; bad++; it.err = e.message; await this.put(it); }
       }
@@ -200,7 +240,11 @@ async function pageWlNew(v, id) {
   const useDraft = !cur && !fixed && !pre.customer_id; let restored = false; // 쓰던 글 되살리기 (다른 화면에서 고객·장비를 정해 온 경우는 빼고)
   if (useDraft) { const d = wlDraft.get(); if (d && O.customers.some((c) => c.id === +d.F.customer_id || !d.F.customer_id)) { Object.assign(F, d.F); if (!Array.isArray(F.equipment_ids)) F.equipment_ids = F.equipment_id ? [+F.equipment_id] : []; restored = true; } }
   eqSync();
-  let PH = []; // 이번에 붙일 사진 [{ file, url }]
+  let PH = []; // 이번에 붙일 사진·파일 [{ file, url, eq }] (eq = 넣을 장비, "" = 기록에만)
+  // 파일의 장비로 고를 수 있는 것: 이 기록에 고른 장비, 없으면 이 고객의 장비 모두
+  const fileEqs = () => { const pick = (F.equipment_ids || []).map((id) => P.equipment.find((x) => x.id === id)).filter(Boolean); return pick.length ? pick : P.equipment; };
+  // 기록의 장비가 바뀌면 파일의 장비도 맞춤: 고를 수 없게 된 장비는 비우고, 아직 안 정한 파일은 기록의 장비가 한 대일 때 그 장비로
+  const phFit = () => { const fe = fileEqs(), one = F.equipment_ids.length === 1 && can("log.upload") ? F.equipment_ids[0] : ""; PH.forEach((x) => { if (x.eq && !fe.some((e) => e.id === +x.eq)) x.eq = ""; if (x.eq === undefined || (x.eq === "" && !x.touched)) x.eq = one; }); };
   const CP = { open: false, q: "", tab: "" }; // 고객 고르기: 찾는 말, 정·부·전체 탭
   let P = { sites: [], equipment: [], incidents: [] };
   const loadP = async () => {
@@ -214,6 +258,7 @@ async function pageWlNew(v, id) {
   const insp0 = () => !!$("#wl-insp", v);
   const keep = () => { const b = $("#wl-body", v), t = $("#wl-at", v); if (b) F.body = b.value; if (t) F.work_at = t.value; if (useDraft) wlDraft.set(F); };
   const draw = () => {
+    phFit();
     const eqs = P.equipment.filter((e) => !F.site_id || !e.site_id || e.site_id === +F.site_id);
     eqSync(); const EQS = new Set(F.equipment_ids), hidEq = P.equipment.filter((e) => EQS.has(e.id) && !eqs.includes(e));
     const cust = O.customers.find((c) => c.id === +F.customer_id) || {}, cname = cust.name || "";
@@ -257,6 +302,7 @@ async function pageWlNew(v, id) {
         ${SR ? `<button type="button" class="btn sm" id="wl-mic" style="margin-top:6px">${I.info} 말로 입력</button> <span class="small muted" id="wl-mic-s"></span>` : ""}</div>
       <div class="wl-f"><span class="f">사진 · 관련 파일 <span class="small muted" style="font-weight:400">붙이지 않아도 됩니다 · 로그, 문서(PDF·엑셀·워드·한글), 압축 파일도 됩니다 · 기록 하나에 10개까지 · 크기 제한 없음${S.wlMax ? ` (이 서버는 파일 하나 ${wlSize(S.wlMax)}까지 받습니다)` : ""}</span></span>
         ${curFiles.length || PH.length ? `<div class="wl-phs" style="margin-bottom:6px">${curFiles.map((f, i) => wlThumb(cur.id, f, i)).join("")}${PH.map((ph, i) => /^image\//.test(ph.file.type || "") ? `<span class="wl-ph new"><img src="${ph.url}" alt="새로 붙일 사진 ${i + 1}"><button type="button" data-phx="${i}" aria-label="이 사진 빼기">×</button></span>` : `<span class="wl-fl new">${I.doc}<span>${esc(ph.file.name)}</span><button type="button" data-phx="${i}" aria-label="이 파일 빼기">×</button></span>`).join("")}</div>` : ""}
+        ${wlFeqBox(PH.map((x) => x.file.name), fileEqs(), PH.map((x) => x.eq), "data-phe")}
         <label class="btn sm wl-phbtn"><input type="file" id="wl-ph" multiple hidden>${I.plus} 사진 · 파일 붙이기</label></div>
       <div class="wl-f"><label class="f" for="wl-at">일시</label><input type="datetime-local" id="wl-at" value="${esc(F.work_at)}" max="${wlLocal(new Date(Date.now() + 600000))}">
         <div class="small muted" style="margin-top:4px">지금 시각이 들어가 있습니다. 지난 일을 적을 때만 바꾸세요. 작성자는 ${esc(S.me.full_name || S.me.username)}(으)로 남습니다.</div></div>
@@ -301,6 +347,7 @@ async function pageWlNew(v, id) {
       for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; PH.push({ file: x, url: URL.createObjectURL(x) }); }
       draw();
     };
+    $$("[data-phe]", v).forEach((x) => x.onchange = () => { const it = PH[+x.dataset.phe]; if (it) { it.eq = +x.value || ""; it.touched = true; } });
     $$("[data-phx]", v).forEach((b) => b.onclick = () => { keep(); const [x] = PH.splice(+b.dataset.phx, 1); if (x) URL.revokeObjectURL(x.url); draw(); });
     const save = (more) => (e) => busy(e.target, async () => {
       keep();
@@ -314,12 +361,12 @@ async function pageWlNew(v, id) {
       if (!OFFL) { try { r = await api(cur ? "worklog/" + cur.id : "worklog", { method: cur ? "PUT" : "POST", body }); } catch (err) { if (!(err instanceof TypeError) || cur) throw err; } }
       if (!r) { // 인터넷이 안 됨: 이 기기에 임시 저장
         const eqn = F.equipment_ids.map((id) => (P.equipment.find((x) => x.id === id) || {}).name).filter(Boolean).join(", "), eq = eqn ? { name: eqn } : null, st = P.sites.find((x) => x.id === +F.site_id);
-        await WLQ.put({ key: body.client_key, uid: S.me.id, data: body, label: { customer: cname, site: st ? st.name : "", equipment: eq ? eq.name : "" }, photos: PH.map((x) => x.file), saved_at: new Date().toISOString() });
+        await WLQ.put({ key: body.client_key, uid: S.me.id, data: body, label: { customer: cname, site: st ? st.name : "", equipment: eq ? eq.name : "" }, photos: PH.map((x) => x.file), photo_eqs: PH.map((x) => +x.eq || 0), saved_at: new Date().toISOString() });
         PH.forEach((x) => URL.revokeObjectURL(x.url)); PH = []; wlDraft.clear(); restored = false; F.key = null; F.body = ""; if (!fixed) { F.kind = ""; F.incident_id = ""; } F.work_at = wlLocal();
         toast("인터넷이 안 되어 이 기기에 임시 저장했습니다. 연결되면 올립니다.", "ok"); draw(); scrollTo(0, 0); return;
       }
       if (PH.length) {
-        try { await wlUpload(r.id, PH.map((x) => x.file)); }
+        try { await wlUpload(r.id, PH.map((x) => x.file), PH.map((x) => x.eq)); }
         catch (err) { toast("기록은 저장했지만 사진·파일을 올리지 못했습니다: " + err.message + " [기록 조회]의 [파일]로 다시 붙일 수 있습니다.", "err"); }
         PH.forEach((x) => URL.revokeObjectURL(x.url)); PH = [];
       }

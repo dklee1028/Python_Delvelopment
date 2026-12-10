@@ -58,7 +58,7 @@ function serialCheck(log, c) {
   return new Promise((done) => {
     const m = c.match;
     const d = modal(`<h3>${I.warn} 장비 시리얼이 다릅니다</h3>
-      <p class="small"><b>${esc(c.file)}</b> 로그의 시리얼은 <b class="mono">${esc(c.log_serial)}</b>인데, 고른 장비 <b>${esc(c.equipment)}</b>의 시리얼은 <span class="mono">${esc(c.equipment_serial)}</span>입니다.</p>
+      <p class="small"><b>${esc(c.file)}</b> 로그의 시리얼은 <b class="mono">${esc(c.log_serial)}</b>인데, 고른 장비 <b>${esc(c.equipment)}</b>의 시리얼은 ${c.equipment_serial ? `<span class="mono">${esc(c.equipment_serial)}</span>입니다.` : "비어 있습니다. 다른 장비의 시리얼이라 채우지 않았습니다."}</p>
       ${m ? `<div class="hint-box">${I.info}<span>이 시리얼은 ${m.other_customer ? `<b>다른 고객</b> <b>${esc(m.customer)}</b>의 ` : ""}<b>${esc(m.equipment)}</b> (S/N <span class="mono">${esc(m.serial)}</span>) 장비와 맞습니다. 잘못 넣었다면 그 장비로 옮기세요.</span></div>`
         : `<p class="small muted">같은 시리얼을 가진 다른 장비가 없습니다. 컨트롤러·메인보드 교체로 시리얼이 바뀌었다면 장비 시리얼을 로그 값으로 갱신하세요.</p>`}
       <div class="actions"><button class="btn" data-close>그대로 두기</button>

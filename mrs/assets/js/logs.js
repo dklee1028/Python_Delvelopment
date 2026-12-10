@@ -77,7 +77,7 @@ async function pageLogs(v, cid) {
     const byMon = {}; shown.forEach((l) => { const k = l.collected_known ? l.collected_at.slice(0, 7) : "?"; (byMon[k] = byMon[k] || []).push(l); }); // 수집 일자 기준 월별, 미확인은 맨 앞 따로
     // 보고서 사용: 이 로그를 실제로 분석에 쓴 보고서 (초기화한 보고서가 아님) + 이번/지난 점검 상태
     const usedLinks = (l) => (l.used_in || []).map((r) => `<a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join(" ");
-    const useCell = (l) => `${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? ` ${usedLinks(l)}` : ' <span class="small muted">보고서에 안 씀</span>'}`;
+    const useCell = (l) => `${logStateChip(l)}${l.etc ? "" : (l.used_in || []).length ? ` ${usedLinks(l)}` : ' <span class="small muted">보고서에 안 씀</span>'}`;
     const arch = c.can_archive_logs;
     $("#tl").innerHTML = ((del || arch) && shown.length ? `<div class="row arch-bulk" style="gap:6px"><label class="small row" style="gap:6px"><input type="checkbox" id="lg-all"> 보이는 ${shown.length}건 모두 고르기</label>
       ${arch ? '<button class="btn sm" id="lg-arch" disabled title="지우지 않고 지난 점검으로 보관">고른 로그를 지난 점검으로</button><button class="btn sm ghost" id="lg-unarch" disabled>고른 로그를 이번 점검으로</button>' : ""}${del ? `<button class="btn sm danger" id="lg-del" disabled>고른 로그 삭제</button>${nPast ? `<button class="btn sm ghost danger" id="lg-del-past">지난 점검 로그 모두 삭제</button>` : ""}<button class="btn sm ghost danger right" id="lg-del-all">이 고객 로그 모두 삭제</button>` : ""}</div>` : "")
@@ -133,7 +133,7 @@ async function pageLogs(v, cid) {
         <td class="small nowrap" data-l="수집 일시">${l.etc ? esc(l.collected_at.replace("T", " ").slice(0, 16)) : colAt(l)} ${colEditBtn(l)}</td>
         <td data-l="파일"><b class="small fname" title="${esc(l.original_name)}">${l.etc ? "📎 " : ""}${esc(l.original_name)}</b><div class="small muted">${fmtBytes(l.size_bytes)}${l.etc ? "" : ` · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}${l.summary.failed_disks ? " · ❗Failed Disk " + l.summary.failed_disks : ""}`}${l.note ? ` · ${esc(l.note.slice(0, 40))}` : ""}</div></td>
         <td data-l="상태">${l.etc ? '<span class="chip gray">기타 파일</span>' : chip(l.summary.status)}</td>
-        <td data-l="보고서">${!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>'}${l.etc ? "" : (l.used_in || []).length ? (l.used_in || []).map((r) => ` <a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join("") : ' <span class="small muted">보고서에 안 씀</span>'}</td>
+        <td data-l="보고서">${logStateChip(l)}${l.etc ? "" : (l.used_in || []).length ? (l.used_in || []).map((r) => ` <a class="chip normal" href="#/report/${r.id}" title="이 로그를 분석에 쓴 보고서 · 점검일 ${esc(r.date || "")}">${esc(r.no)}${r.date ? ` · ${esc(r.date.slice(0, 7))}` : ""}</a>`).join("") : ' <span class="small muted">보고서에 안 씀</span>'}</td>
         <td class="nowrap">${l.etc ? "" : `<button class="btn sm" data-elv="${l.id}">상세</button>`}${l.raw_gone ? "" : `<a class="btn sm" href="${apiUrl(`logs/${l.id}/download`)}" aria-label="원본 내려받기">⬇</a>`}${del ? `<button class="btn sm ghost danger" data-elr="${l.id}" aria-label="${esc(l.original_name)} 삭제">삭제</button>` : ""}</td></tr>`).join("")}`).join("")}</tbody></table></div>`
       : `<div class="small muted">${esc(nm)}에 올린 로그가 없습니다.${up ? " 위 [파일 올리기]로 넣으세요." : ""}</div>`) + eqHistoryHtml(hs); // 올린 로그가 위, 보고서 이력·변경 기록이 아래
     $$("[data-elv]", box).forEach((b) => b.onclick = () => logDetail(+b.dataset.elv));
@@ -223,4 +223,10 @@ function formFillCard(R, editable) {
     ${eqIds.map((id, k) => `<details class="fx-eq" ${k === 0 || eqIds.length <= 2 ? "open" : ""}><summary><b>${esc(eqName(id))}</b> <span class="small muted">입력 칸 ${I.eq.filter((d) => d.eq_id === id).length}개 · 표 ${T.filter((t) => t.eq_id === id).length}개</span></summary>
       ${I.eq.some((d) => d.eq_id === id) ? `<div class="grid g3" style="margin-top:8px">${I.eq.filter((d) => d.eq_id === id).map(inp).join("")}</div>` : ""}${T.filter((t) => t.eq_id === id).map(tbl).join("")}</details>`).join("")}
     ${editable ? '<div class="row" style="margin-top:10px"><button class="btn primary right" id="fx-save">입력 저장</button></div>' : ""}</div>`;
+}
+// 보관함 한 줄의 상태 표시 (v39): 이번 점검 / 지난 점검 / 작업 일지에 붙여 넣은 자료 (누르면 그 지원 건으로)
+function logStateChip(l) {
+  const wl = l.from_worklog ? (l.incident_id ? ` <a class="chip wl-src" href="#/incident/${l.incident_id}" title="작업 일지 기록에 붙여 넣은 파일입니다. 누르면 그 지원 건을 엽니다.">작업 일지</a>` : ' <span class="chip wl-src" title="작업 일지 기록에 붙여 넣은 파일입니다.">작업 일지</span>') : "";
+  if (l.from_worklog && l.past && !l.used_report) return wl.trim(); // 점검 로그가 아니라 지원 기록의 자료 (보고서가 자동으로 집지 않음)
+  return (!l.past ? '<span class="chip sent">이번 점검</span>' : '<span class="chip gray">지난 점검</span>') + wl;
 }

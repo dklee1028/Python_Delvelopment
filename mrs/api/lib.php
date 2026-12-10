@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '38';
+const SCHEMA_V = '39';
 
 function cfg() {
     static $c = false;
@@ -258,6 +258,10 @@ function install_schema($pdo, $driver) {
     $add['mrs_report']['incident_id'] = 'INT';
     // v37 → v38: 장비 여러 대 (mrs_worklog_equipment·mrs_incident_equipment 표), 벤더 케이스가 어느 장비의 것인지 (mrs_vendor_case.equipment_id, 비우면 건의 대표 장비)
     $add['mrs_vendor_case']['equipment_id'] = 'INT';
+    // v38 → v39: 작업 일지에 붙인 파일을 장비별로 로그·데이터 보관함에 (사용자 지시 2026-12-10 "파일이나 자료를 올릴때도 해당 장비 별로").
+    //   mrs_worklog_file.equipment_id·log_id = 이 붙임이 들어간 장비와 보관함 파일. mrs_log_file.src('worklog' = 작업 일지에서 넣음)·worklog_id·incident_id = 어느 기록·지원 건에서 왔는지
+    $add['mrs_worklog_file'] = ['equipment_id' => 'INT', 'log_id' => 'INT'];
+    $add['mrs_log_file']['src'] = 'VARCHAR(10)'; $add['mrs_log_file']['worklog_id'] = 'INT'; $add['mrs_log_file']['incident_id'] = 'INT';
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)

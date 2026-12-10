@@ -1264,3 +1264,16 @@ a.chip.note-new { text-decoration: none; }
 .inc-notes .inc-nf-t { font-size: 16px; }
 .inc-note-list li.new { box-shadow: inset 3px 0 0 var(--red); }
 @media (max-width: 720px) { .inc-nf-h { min-height: 44px; } }
+/* v39 붙임의 장비: 이름표, 파일마다 넣을 장비 고르기, 보관함의 '작업 일지' 표시 */
+.wl-feq { font-style: normal; font-size: 11px; line-height: 1; padding: 3px 5px; border-radius: 3px; background: var(--blue); color: #fff; flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-feq.gone { background: var(--line); color: var(--ink); }
+.wl-ph .wl-feq { position: absolute; left: 0; right: 0; bottom: 0; max-width: none; border-radius: 0; text-align: center; background: rgba(15,27,42,.78); }
+.wl-fl.gone { border-style: dashed; } .wl-fl.gone > span { text-decoration: line-through; }
+.wl-fes { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); display: grid; gap: 6px; }
+.wl-fe { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 260px); gap: 8px; align-items: center; font-size: 13px; }
+.wl-fe-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-fe select { height: 34px; }
+.wl-pv-st { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 10px; border-radius: 4px; background: var(--soft); }
+.wl-pv-st svg { width: 14px; height: 14px; flex: none; }
+.chip.wl-src { background: #e8f0fb; color: var(--blue); text-decoration: none; }
+@media (max-width: 720px) { .wl-fe { grid-template-columns: 1fr; } .wl-fe select { height: 40px; } }

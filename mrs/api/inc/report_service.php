@@ -50,13 +50,15 @@ function run_analysis($r, $keepAuto = true) {
             if ($mine) $auto = true;
         }
         if (!$mine) { // 이 장비 로그를 고르지 않았으면 아직 다른 보고서에 안 쓴 로그 중 점검일 기준 가장 최근 것을 자동으로 씁니다
-            $cw = ' AND (used_report_id IS NULL OR used_report_id=?)'; $ord = ' ORDER BY COALESCE(used_report_id=?, 0) DESC, collected_at DESC, id DESC LIMIT 1'; $rp = [(int)$r['id'], (int)$r['id']];
+            // 작업 일지 기록에 붙여 넣은 로그는 '지난 자료'로 보관되어 다른 보고서가 자동으로 집지 않습니다. 다만 이 보고서가 붙은 지원 건의 기록에 붙인 로그는 이 보고서가 씁니다
+            $inc = (int)($r['incident_id'] ?? 0) ?: -1;
+            $cw = " AND (used_report_id IS NULL OR used_report_id=? OR (src='worklog' AND incident_id=?))"; $ord = ' ORDER BY COALESCE(used_report_id=?, 0) DESC, collected_at DESC, id DESC LIMIT 1'; $rp = [(int)$r['id'], $inc, (int)$r['id']];
             $cw .= ' AND kind IS NULL';
             $lg = one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at<=?$cw$ord", array_merge([$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59'], $rp))
                 ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=?$cw$ord", array_merge([$eq['id']], $rp));
             if ($lg) { $mine = [$lg]; $auto = true;
                 // 같은 때 함께 올린 상대 컨트롤러 로그(7-Mode 처럼 컨트롤러마다 따로 받은 로그)도 같이 씀 → C#1·C#2 시리얼 둘 다
-                foreach (all("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at=? AND id<>? AND kind IS NULL AND (used_report_id IS NULL OR used_report_id=?) ORDER BY id", [$eq['id'], $lg['collected_at'], $lg['id'], (int)$r['id']]) as $o) $mine[] = $o; }
+                foreach (all("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at=? AND id<>? AND kind IS NULL AND (used_report_id IS NULL OR used_report_id=? OR (src='worklog' AND incident_id=?)) ORDER BY id", [$eq['id'], $lg['collected_at'], $lg['id'], (int)$r['id'], $inc]) as $o) $mine[] = $o; }
         }
         $parsed = merge_parsed(array_map('log_parsed', $mine));
         $parsed = filter_volumes($parsed, (string)($eq['exclude_vols'] ?? ''));

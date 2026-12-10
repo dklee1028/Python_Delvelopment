@@ -216,6 +216,59 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('#in-docs [data-mkdoc="workplan"]'); await page.waitForTimeout(1500); await page.click('#wz-next'); await page.waitForTimeout(1200);
     ok('건에서 문서를 만들면 건의 장비가 3단계에 미리 체크됨', (await page.$$eval('#wz input[type="checkbox"]:checked', (c) => c.length)) >= 1);
 
+    section('파일·자료를 장비별로 보관함에 3단계 (2026-12-10 "파일이나 자료를 올릴때도 해당 장비 별로")');
+    const shot3 = async (pg, name) => { if (process.env.UI_SHOTS) await pg.screenshot({ path: path.join(process.env.UI_SHOTS, name), fullPage: false }); };
+    const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    await go(page, '#/wlnew'); { const dx3 = await page.$('#wl-drx'); if (dx3) { await dx3.click(); await page.waitForTimeout(300); } }
+    await page.fill('#wl-cq', '화면'); await page.waitForTimeout(400); { const pk = await page.$('#wl-cres [data-pc]'); if (pk) { await pk.click(); await page.waitForTimeout(700); } }
+    await page.click(`[data-eq="${info.equipment}"]`); await page.waitForTimeout(300); await page.click(`[data-eq="${info.equipment2}"]`); await page.waitForTimeout(300);
+    await page.click('[data-kind="fault"]'); await page.waitForTimeout(300); await page.fill('#wl-body', '붙임 장비별 (화면 시험)');
+    await page.setInputFiles('#wl-ph', [{ name: 'UIA_수집로그.txt', mimeType: 'text/plain', buffer: Buffer.from('UIA::> version\nNetApp Release 9.13.1P10: Wed Jun 19 12:23:45 UTC 2024\n') }, { name: '작업결과.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') }]);
+    await page.waitForSelector('.wl-fes'); await page.waitForTimeout(300);
+    const sel0 = await page.$$eval('[data-phe]', (s) => s.map((x) => x.value + '|' + [...x.options].map((o) => o.textContent.trim()).join('/')));
+    ok('기록 추가: 붙일 파일마다 넣을 장비를 고르는 칸이 생기고, 기록에 고른 장비만 나옴 (두 대면 처음에는 지정 안 함)', sel0.length === 2 && sel0.every((x) => x.startsWith('|장비 지정 안 함 (기록에만)/UIA 보관함에 넣기/UIB 보관함에 넣기')), sel0);
+    await page.selectOption('[data-phe="0"]', String(info.equipment)); await page.waitForTimeout(200);
+    await shot3(page, '31_기록추가_파일마다_장비.png');
+    await page.click(`[data-eq="${info.equipment2}"]`); await page.waitForTimeout(400);
+    ok('기록의 장비를 한 대로 줄이면 아직 안 정한 파일은 그 장비로 맞춰지고, 고른 것은 그대로', (await page.$$eval('[data-phe]', (s) => s.map((x) => x.value))).join(',') === `${info.equipment},${info.equipment}`, await page.$$eval('[data-phe]', (s) => s.map((x) => x.value)));
+    await page.selectOption('[data-phe="1"]', ''); await page.click(`[data-eq="${info.equipment2}"]`); await page.waitForTimeout(400);
+    ok('일부러 [장비 지정 안 함]으로 둔 파일은 그대로 둠', (await page.$$eval('[data-phe]', (s) => s.map((x) => x.value))).join(',') === `${info.equipment},`);
+    await page.selectOption('[data-phe="1"]', String(info.equipment2));
+    await page.click('#wl-save'); await page.waitForTimeout(2200);
+    const h3 = await page.evaluate(() => location.hash);
+    const tags = await page.$$eval('.inc-logs .wl-feq', (t) => t.map((x) => x.innerText.trim()));
+    ok('저장하면 지원 건 화면의 붙임에 들어간 장비 이름표가 붙음', /^#\/incident\/\d+/.test(h3) && tags.join(',') === 'UIA,UIB', [h3, tags]);
+    await shot3(page, '32_지원건_붙임_장비_이름표.png');
+    await page.click('.inc-logs .wl-fl'); await page.waitForSelector('#wl-pv-st');
+    const st3 = (await page.innerText('#wl-pv-st')).replace(/\s+/g, ' ');
+    ok('붙임을 열면 어느 장비 보관함에 있는지와 [장비 바꾸기]가 보이고, 지우기는 [기록에서 떼기]', /UIA 의 로그·데이터 보관함에 들어 있습니다/.test(st3) && /장비 바꾸기/.test(st3) && /기록에서 떼기/.test(await page.innerText('.wl-pv')), st3);
+    await shot3(page, '33_붙임_보기_보관함_안내.png');
+    await page.click('[data-pveq]'); await page.waitForSelector('#wl-pveq-s'); await page.selectOption('#wl-pveq-s', String(info.equipment2)); await page.click('#wl-pveq-ok'); await page.waitForTimeout(1500);
+    ok('[장비 바꾸기]로 다른 장비로 옮기면 이름표가 바뀜', (await page.$$eval('.inc-logs .wl-feq', (t) => t.map((x) => x.innerText.trim()))).join(',') === 'UIB,UIB', await page.$$eval('.inc-logs .wl-feq', (t) => t.map((x) => x.innerText.trim())));
+    // 이어 적기에서도
+    await page.setInputFiles('#ia-ph', [{ name: '랙사진.png', mimeType: 'image/png', buffer: PNG1 }]); await page.waitForSelector('[data-afe]');
+    const afe = await page.$eval('[data-afe]', (x) => [...x.options].map((o) => o.textContent.trim()).join('/'));
+    ok('[이어 적기]에서 붙이는 파일도 장비를 고름 (이 기록의 장비 가운데)', /UIA 보관함에 넣기/.test(afe) && /UIB 보관함에 넣기/.test(afe), afe);
+    await page.click(`[data-aeq="${info.equipment2}"]`); await page.waitForTimeout(700);
+    ok('이 기록의 장비를 한 대로 줄이면 붙일 파일의 장비가 그 장비로 미리 골라짐', (await page.$eval('[data-afe]', (x) => x.value)) === String(info.equipment), await page.$eval('[data-afe]', (x) => x.value));
+    await page.fill('#ia-body', '랙 사진 붙임'); await page.click('#ia-save'); await page.waitForTimeout(1800);
+    ok('이어 적은 줄의 사진에도 장비 이름표', (await page.$$eval('.inc-logs li:first-child .wl-ph .wl-feq', (t) => t.map((x) => x.innerText.trim()))).join(',') === 'UIA');
+    // 이미 적은 줄에 더 붙이기
+    const [fc3] = await Promise.all([page.waitForEvent('filechooser'), page.click('.inc-logs li:first-child [data-phadd]')]);
+    await fc3.setFiles([{ name: '메모.txt', mimeType: 'text/plain', buffer: Buffer.from('메모\n') }]); await page.waitForSelector('[data-pfe]');
+    ok('이미 적은 줄에 [사진·파일 붙이기]를 해도 넣을 장비를 물음 (그 줄의 장비가 한 대면 미리 골라짐)', (await page.$eval('[data-pfe]', (x) => x.value)) === String(info.equipment));
+    await shot3(page, '34_더_붙이기_장비_고르기.png');
+    await page.selectOption('[data-pfe="0"]', ''); await page.click('#wl-pfe-ok'); await page.waitForTimeout(1500);
+    const li1 = await page.$$eval('.inc-logs li:first-child .wl-fl', (t) => t.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
+    ok('[장비 지정 안 함]으로 붙이면 예전처럼 기록에만 붙음 (이름표 없음)', li1.length === 1 && li1[0] === '메모.txt', li1);
+    // 보관함
+    await go(page, '#/logs/' + info.customer); await page.waitForTimeout(600);
+    const lt3 = await text(page);
+    ok('고객의 로그·데이터 보관함에 그 파일들이 장비별로 보이고 [작업 일지] 표시가 붙음', /UIA_수집로그\.txt/.test(lt3) && /작업결과\.pdf/.test(lt3) && (await page.$$('.chip.wl-src')).length >= 3, lt3.slice(0, 300));
+    await shot3(page, '35_보관함_작업일지_표시.png');
+    const href3 = await page.$eval('a.chip.wl-src', (a) => a.getAttribute('href'));
+    ok('[작업 일지] 표시를 누르면 그 지원 건으로 감', href3 === h3, [href3, h3]);
+
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
     for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports']) {

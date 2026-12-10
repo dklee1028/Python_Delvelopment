@@ -308,7 +308,7 @@ t('붙여 넣기: 한글 이름표와 여러 꼴', [wl_paste_rule('케이스 번
 t('붙여 넣기: AI 가 준 값은 글에 그대로 있을 때만 받아들임', wl_paste_verify(['case_no' => '2009955555', 'rma_no' => '9999999999', 'tracking_no' => 'JD014600006281', 'priority' => 'P1'], 'Case 2009955555 shipped, tracking JD014600006281.'), ['case_no' => '2009955555', 'priority' => '', 'rma_no' => '', 'tracking_no' => 'JD014600006281']);
 t('붙여 넣기: 긴 숫자의 일부만 맞는 값은 버림', wl_paste_verify(['case_no' => '2009955555'], 'ref 12009955555999')['case_no'], '');
 t('붙여 넣기: "AI 사용 안 함" 고객의 글은 AI 로 보내지 않고, 찾은 값을 저장하지는 않음', [strpos($wx, "SELECT ai_off FROM mrs_customer") !== false, (bool)preg_match("/route\('POST', 'worklog\/paste'[^\n]*(ins\(|upd\()/", $wx)], [true, false]);
-t('사진·붙여 넣기·알림 시험은 쓰기 권한(알림 시험은 설정 권한), 사진 보기와 오프라인 목록은 로그인한 사람만', [substr_count($wx, "need('worklog.write')"), substr_count($wx, "need('settings.manage')"), substr_count($wx, "need('customer.view')"), substr_count($wx, "route(")], [4, 1, 1, 6]);
+t('사진·붙여 넣기·알림 시험은 쓰기 권한(알림 시험은 설정 권한), 사진 보기와 오프라인 목록은 로그인한 사람만', [substr_count($wx, "need('worklog.write')"), substr_count($wx, "need('settings.manage')"), substr_count($wx, "need('customer.view')"), substr_count($wx, "route(")], [5, 1, 1, 7]); // v39: 붙임의 장비 정하기·바꾸기 길 하나가 늘어남 (쓰기 권한 + 로그 업로드 권한)
 t('두 번 올리기 막기: 같은 표(client_key)로 다시 오면 먼저 올린 기록을 돌려줌', [strpos($wsrc, "SELECT id FROM mrs_worklog WHERE client_key=?") !== false, strpos($wsrc, "'duplicate' => true") !== false], [true, true]);
 t('기록을 지우면 붙은 사진도 지우고, 보고서 표는 건드리지 않음', [strpos($wsrc, 'wl_files_purge($id)') !== false, (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $wx)], [true, false]);
 t('스키마 v33: 사진 표, 두 번 올리기 막는 칸, 알림 보낸 때 칸', [SCHEMA_V >= 33, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_worklog_file') !== false, strpos($lib, "\$add['mrs_worklog']['client_key']") !== false, strpos($lib, "'stale_mailed_at' => 'VARCHAR(19)'") !== false, strpos($db, 'mrs_worklog_file') !== false, strpos($db, 'client_key') !== false, strpos($db, 'stale_mailed_at') !== false], [true, true, true, true, true, true, true]);
@@ -413,6 +413,26 @@ t('화면용 장비 칸: 표에 담긴 장비가 있으면 그것 모두, 없으
 t('스키마 v38: 장비 여러 대 표 둘과 케이스의 장비 칸, 올릴 때 예전 장비 한 대를 옮겨 담음', [SCHEMA_V >= 38, strpos($lib8, 'CREATE TABLE IF NOT EXISTS mrs_worklog_equipment') !== false, strpos($lib8, 'CREATE TABLE IF NOT EXISTS mrs_incident_equipment') !== false, strpos($lib8, "\$add['mrs_vendor_case']['equipment_id'] = 'INT';") !== false, strpos($lib8, 'INSERT INTO mrs_worklog_equipment (worklog_id, equipment_id) SELECT') !== false, strpos($db8, 'mrs_worklog_equipment') !== false && strpos($db8, 'mrs_incident_equipment') !== false], [true, true, true, true, true, true]);
 t('장비로 찾기는 장비 표와 대표 장비 칸을 함께 봄 (기록·지원 건·장비 화면)', [substr_count($wsrc8, "wl_eq_where('mrs_worklog_equipment', 'worklog_id', 'w')") >= 3, strpos($isrc8, "wl_eq_where('mrs_incident_equipment', 'incident_id', 'i')") !== false], [true, true]);
 t('기록을 만들고 고치고 지울 때 장비 표를 함께 맞추고, 건에 없던 장비는 건에 더함', [substr_count($wsrc8, "wl_eq_set('mrs_worklog_equipment', 'worklog_id', \$id, \$eids)"), substr_count($wsrc8, 'inc_eq_add((int)$d[\'incident_id\'], $eids)'), strpos($wsrc8, "wl_eq_set('mrs_worklog_equipment', 'worklog_id', \$id, []);") !== false], [2, 2, true]);
+
+echo "[붙임을 장비별로 보관함에 v39] 작업 일지에 붙인 파일·자료를 장비별로 (사용자 지시 2026-12-10)\n";
+$wx9 = file_get_contents("$api/inc/wlextra.php"); $lg9 = file_get_contents("$api/routes/logs.php"); $rs9 = file_get_contents("$api/inc/report_service.php"); $lib9 = file_get_contents("$api/lib.php");
+$f9 = ['id' => 1, 'worklog_id' => 2, 'original_name' => 'a.txt', 'size_bytes' => 10, 'width' => 0, 'height' => 0, 'uploaded_name' => '김', 'created_at' => '2026-12-10 10:00:00'];
+$o9a = wl_file_out($f9 + ['stored_path' => 'worklog/202612/w2_x.txt']);
+$o9b = wl_file_out($f9 + ['stored_path' => '', 'equipment_id' => 5, 'log_id' => 9, 'l_id' => 9, 'l_path' => 'logs/c1/e7/20261210_100000/a.txt', 'l_eq' => 7, 'l_kind' => null, 'e_name' => 'EQ7']);
+$o9c = wl_file_out($f9 + ['stored_path' => '', 'equipment_id' => 5, 'log_id' => 9, 'l_id' => null, 'l_path' => null, 'l_eq' => null, 'l_kind' => null, 'e_name' => 'EQ5']);
+$o9d = wl_file_out(['original_name' => '랙.jpg', 'width' => 1920, 'height' => 960] + $f9 + ['stored_path' => '', 'log_id' => 9, 'l_id' => 9, 'l_path' => 'logs/c1/e7/20261210_100000/랙.jpg', 'l_eq' => 7, 'l_kind' => 'etc', 'e_name' => 'EQ7']);
+t('붙임 한 줄: 기록에만 붙은 것 / 보관함에 들어간 것(장비는 보관함의 장비를 따름) / 보관함에서 지운 것(원본 없음) / 보관함의 사진',
+    [[$o9a['in_store'], $o9a['equipment_id'], $o9a['gone'], $o9a['kind']], [$o9b['in_store'], $o9b['equipment_id'], $o9b['equipment_name'], $o9b['gone'], $o9b['kind'], $o9b['log_parsed']], [$o9c['in_store'], $o9c['gone'], $o9c['equipment_id']], [$o9d['kind'], $o9d['log_parsed']]],
+    [[false, null, false, 'text'], [true, 7, 'EQ7', false, 'text', true], [false, true, 5], ['photo', false]]);
+t('붙임의 원본 경로: 일지 폴더의 것은 그대로, 보관함의 것은 logs/c·/e·/ 아래만, 그 밖은 열지 않음',
+    [wl_file_path(['stored_path' => 'worklog/202612/w2_x.txt']) === data_dir() . '/worklog/202612/w2_x.txt', wl_file_path(['stored_path' => '', 'l_path' => 'logs/c1/e7/20261210_100000/a.txt']) === data_dir() . '/logs/c1/e7/20261210_100000/a.txt', wl_file_path(['stored_path' => '', 'l_path' => 'logs/c1/e7/../../../config.php']), wl_file_path(['stored_path' => '', 'l_path' => 'reports/x.pdf']), wl_file_own_path(['stored_path' => ''])],
+    [true, true, null, null, null]);
+t('스키마 v39: 붙임의 장비·보관함 파일 칸, 보관함 파일이 온 곳 칸', [SCHEMA_V >= 39, strpos($lib9, "\$add['mrs_worklog_file'] = ['equipment_id' => 'INT', 'log_id' => 'INT'];") !== false, strpos($lib9, "\$add['mrs_log_file']['src'] = 'VARCHAR(10)'") !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'v39 에서 올릴 때') !== false], [true, true, true, true]);
+t('보관함에 넣는 길은 하나 (로그 올리기와 작업 일지 붙임이 같은 함수), 장비 보관함에 넣으려면 로그 업로드 권한', [substr_count($lg9, 'log_store_one('), substr_count($wx9, 'log_store_one('), substr_count($wx9, "in_array('log.upload', \$me['perms'], true)")], [2, 2, 2]);
+t('기록·붙임을 지울 때 보관함의 원본은 지우지 않음 (일지 폴더의 것만)', [substr_count($wx9, 'wl_file_own_path($f)) && is_file($p)) @unlink($p)'), strpos($wx9, "if ((\$p = wl_file_path(\$f)) && is_file(\$p)) @unlink") === false], [2, true]);
+t('자동 선택: 작업 일지에서 넣은 지난 자료는 같은 지원 건의 문서만 자동으로 씀', [substr_count($rs9, "(src='worklog' AND incident_id=?)"), strpos($wx9, "'past' => !inc_is_inspect(\$kind)") !== false, strpos($lg9, "if (!empty(\$o['past'])) \$row['used_report_id'] = 0;") !== false], [2, true, true]);
+t('장비 로그로 볼 값이 하나도 없으면 로그가 아님 (작업 일지에 붙인 메모), 하나라도 있으면 로그', [log_looks_real(['system' => []]), log_looks_real(['system' => ['model' => '', 'serial' => null], 'aggregates' => [], 'volumes' => []]), log_looks_real(['system' => ['os_version' => '9.13.1P10']]), log_looks_real(['system' => [], 'log_time' => ['at' => '2026-12-09 10:00:00', 'src' => 'date']])], [false, false, true, true]);
+t('[지난 점검 로그 전부 삭제]에서 작업 일지 자료는 빠짐', strpos($lg9, "COALESCE(l.src,'')<>'worklog'") !== false, true);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

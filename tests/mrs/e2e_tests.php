@@ -1025,16 +1025,103 @@ ok('장비 화면의 작업 일지: 둘째로 고른 장비에서도 그 기록�
 del("worklog/$WO", [], 'eng1');
 ok('기록을 지우면 그 기록의 장비 줄도 지워짐', (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WO")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id NOT IN (SELECT id FROM mrs_worklog)")->fetchColumn() === 0);
 // 올리기(v37 → v38): 예전 기록·건의 장비 한 대가 장비 표로 옮겨짐
+$SCHEMA_NOW = preg_match("/const SCHEMA_V = '(\\d+)'/", (string)file_get_contents(__DIR__ . '/../../mrs/api/lib.php'), $mm) ? $mm[1] : ''; // 올린 뒤에는 지금 판 번호가 됨
 $nW = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog WHERE equipment_id IS NOT NULL AND is_auto=0")->fetchColumn(); $nI = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE equipment_id IS NOT NULL")->fetchColumn();
 $keepW = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn();
 $pdo->exec("DELETE FROM mrs_worklog_equipment WHERE worklog_id<>$WM"); $pdo->exec("DELETE FROM mrs_incident_equipment"); $pdo->exec("UPDATE mrs_setting SET v='37' WHERE k='schema_v'");
 $one = get("worklog/$WS", 'eng1')[1];
-ok('v37 에서 올리면 예전 기록·건의 장비 한 대가 장비 표로 옮겨지고(줄은 그대로), 이미 여러 대인 기록은 건드리지 않음', (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn() === $nW && (int)$pdo->query("SELECT COUNT(DISTINCT incident_id) FROM mrs_incident_equipment")->fetchColumn() === $nI && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn() === $keepW && $one['equipment_ids'] === [$m3] && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === '38', [$nW, (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn()]);
+ok('v37 에서 올리면 예전 기록·건의 장비 한 대가 장비 표로 옮겨지고(줄은 그대로), 이미 여러 대인 기록은 건드리지 않음', (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn() === $nW && (int)$pdo->query("SELECT COUNT(DISTINCT incident_id) FROM mrs_incident_equipment")->fetchColumn() === $nI && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn() === $keepW && $one['equipment_ids'] === [$m3] && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === $SCHEMA_NOW, [$nW, (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn()]);
 put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m2, $m3]], 'eng1');
 $us = ui_src();
 ok('화면: 기록 추가의 장비는 누를 때마다 고르고 빼는 여러 대 고르기, 저장할 때 모두 보냄', strpos($us, 'aria-multiselectable="true"') !== false && strpos($us, 'equipment_ids: F.equipment_ids') !== false && strpos($us, 'id="wl-eqn"') !== false);
 ok('화면: 건 화면의 장비 여러 대·[장비 고치기], 이어 적기에서 이 기록의 장비 고르기, 케이스의 장비', strpos($us, 'id="in-eqedit"') !== false && strpos($us, 'data-aeq=') !== false && strpos($us, '"어느 장비의 케이스인지"') !== false && strpos($us, 'eq: D.equipment_ids.slice()') !== false);
 ok('화면: 통계의 장비별 표에 여러 대를 어떻게 세는지 적음', strpos($us, '장비마다 한 번씩 세므로') !== false && strpos($us, '장비마다 한 건씩 셉니다') !== false);
+
+section('파일·자료를 장비별로 보관함에 3단계 (2026-12-10 "파일이나 자료를 올릴때도 해당 장비 별로")');
+$r = post('customers', ['name' => '붙임고객']); $cF = (int)$r[1]['id']; $f1e = (int)$mkEq($cF, 'FILEA')[1]['id']; $f2e = (int)$mkEq($cF, 'FILEB')[1]['id']; $f3e = (int)$mkEq($cF, 'FILEC')[1]['id'];
+post("customers/$cF/assign", ['kind' => 'main', 'user_id' => $eng1]);
+$r = post('worklog', $NOW + ['customer_id' => $cF, 'kind' => 'fault', 'body' => 'FILEA·B 장애', 'equipment_ids' => [$f1e, $f2e]], 'eng1'); $WF = (int)$r[1]['id']; $IF = (int)$r[1]['incident_id'];
+$logA = function ($date = 'Wed Dec  9 10:00:00 2026') { return fx_log(['name' => 'FILEA', 'serials' => ['952200007711', '952200007712'], 'date' => $date]); };
+$allLogs = function () use ($cF) { return get("customers/$cF/logs?period=all", 'eng1')[1]; };
+// 로그 파일을 장비 A 로
+$r = upload("worklog/$WF/files", ['equipment_ids[]' => $f1e], 'FILEA_fault.txt', $logA(), 'eng1');
+$fa = $r[1]['files'][0] ?? null; $LA = (int)($fa['log_id'] ?? 0);
+ok('장비를 정해 붙인 로그는 그 장비의 보관함에 들어가고 기록에도 붙어 있음', $r[0] === 200 && $fa && $fa['equipment_id'] === $f1e && $fa['equipment_name'] === 'FILEA' && $fa['in_store'] && $LA > 0 && $fa['kind'] === 'text' && $fa['log_parsed'] && $r[1]['stored_n'] === 1, [$r[0], detail($r), $fa]);
+$la = array_values(array_filter($allLogs(), function ($l) use ($LA) { return $l['id'] === $LA; }))[0] ?? null;
+ok('보관함 목록에 그 파일이 장비 A 것으로 보이고 작업 일지에서 온 것으로 표시됨 (어느 기록·지원 건인지도)', $la && $la['equipment_id'] === $f1e && $la['from_worklog'] === true && $la['worklog_id'] === $WF && $la['incident_id'] === $IF && !$la['etc'], $la);
+ok('로그로 분석됨 (수집 일자는 파일 안의 date 출력 그대로)', $la && $la['collected_known'] && substr($la['collected_at'], 0, 10) === '2026-12-09', $la ? [$la['collected_at'], $la['collected_src']] : null);
+ok('장애 건 기록에 붙인 로그는 이번 점검 로그가 아닌 자료로 보관 (원본 자동 삭제 예정 없음)', $la && $la['past'] === true && $la['raw_purge_at'] === null && $la['used_report'] === null, $la ? [$la['past'], $la['raw_purge_at']] : null);
+ok('비어 있던 장비 시리얼은 로그 값으로 채워짐 (기존 보관함 규칙 그대로)', strpos((string)$pdo->query("SELECT serial FROM mrs_equipment WHERE id=$f1e")->fetchColumn(), '952200007711') !== false);
+$g = call('GET', 'worklog/files/' . $fa['id'], null, 'view1'); ok('기록에서 그 파일을 그대로 엶', $g[0] === 200 && strpos((string)$g[1], 'FILEA') !== false, $g[0]);
+// 사진을 장비 B 로
+$r = upload("worklog/$WF/files", ['equipment_id' => $f2e], '랙 사진.png', fx_png(2400, 1200), 'eng1'); $fb = $r[1]['files'][1] ?? null; $LB = (int)($fb['log_id'] ?? 0);
+ok('사진도 장비를 정하면 그 장비 보관함에 들어감 (줄여서 보관)', $r[0] === 200 && $fb && $fb['kind'] === 'photo' && $fb['equipment_id'] === $f2e && $LB > 0 && (!function_exists('imagecreatetruecolor') || $fb['w'] === 1920), [$r[0], detail($r), $fb]);
+$lb = get("logs/$LB", 'eng1')[1]; ok('보관함의 그 사진은 기타 파일 (분석·보고서 자동 선택에서 빠짐)', ($lb['etc'] ?? null) === true && $lb['from_worklog'] === true, $lb['etc'] ?? null);
+$g = call('GET', 'worklog/files/' . $fb['id'], null, 'eng1'); ok('보관함에 들어간 사진도 기록에서 보임', $g[0] === 200 && strlen((string)$g[1]) > 60, $g[0]);
+ok('일지 폴더에는 사본을 남기지 않음 (원본은 보관함 한 곳)', (string)$pdo->query("SELECT stored_path FROM mrs_worklog_file WHERE id=" . (int)$fb['id'])->fetchColumn() === '');
+// 장비 안 고름
+$r = upload("worklog/$WF/files", [], '메모.txt', "메모\n", 'eng1'); $fc = $r[1]['files'][2] ?? null;
+ok('장비를 고르지 않은 파일은 예전처럼 기록에만 붙음', $r[0] === 200 && $fc && $fc['equipment_id'] === null && !$fc['in_store'] && $r[1]['stored_n'] === 0, $fc);
+eq('보관함에는 둘만 있음', count($allLogs()), 2);
+// 막는 것
+eq('기록에 고르지 않은 장비로는 못 넣음', upload("worklog/$WF/files", ['equipment_id' => $f3e], 'c.txt', "x\n", 'eng1')[0], 400);
+eq('다른 고객의 장비로는 못 넣음', upload("worklog/$WF/files", ['equipment_id' => $e1], 'c.txt', "x\n", 'eng1')[0], 400);
+eq('파기된 장비로는 못 넣음', upload("worklog/$wEtc/files", ['equipment_id' => $eX], 'c.txt', "x\n", 'eng1')[0], 400);
+eq('막힌 뒤에 붙임이 늘지 않음', count(get("worklog/$WF", 'eng1')[1]['files']), 3);
+// 같은 파일 다시
+$r = upload("worklog/$WF/files", ['equipment_id' => $f1e], 'FILEA_again.txt', $logA(), 'eng1'); $fd = $r[1]['files'][3] ?? null;
+ok('같은 내용의 파일을 같은 장비에 또 붙이면 보관함에 새로 넣지 않고 그 파일에 이음 (알려 줌)', $r[0] === 200 && $fd && $fd['log_id'] === $LA && count($r[1]['file_notes']) === 1 && count($allLogs()) === 2, [$r[0], $r[1]['file_notes'] ?? null]);
+// 시리얼 다름: 장비 A 의 로그를 시리얼이 빈 장비 B 에 붙임
+$r = upload("worklog/$WF/files", ['equipment_id' => $f2e], 'wrong.txt', $logA('Wed Dec  9 11:00:00 2026'), 'eng1'); $fw = $r[1]['files'][4] ?? null;
+ok('다른 장비의 시리얼인 로그를 붙이면 알려 줌 (맞는 장비 이름과 함께)', $r[0] === 200 && count($r[1]['serial_checks']) === 1 && ($r[1]['serial_checks'][0]['match']['equipment'] ?? '') === 'FILEA' && $r[1]['serial_checks'][0]['log_id'] === $fw['log_id'], $r[1]['serial_checks'] ?? detail($r));
+ok('그때 시리얼이 비어 있던 장비 B 의 시리얼을 그 값으로 채우지 않음', (string)$pdo->query("SELECT COALESCE(serial,'') FROM mrs_equipment WHERE id=$f2e")->fetchColumn() === '');
+$r = put('worklog/files/' . $fw['id'] . '/equipment', ['equipment_id' => $f1e], 'eng1'); $fw2 = $r[1]['files'][4] ?? null;
+ok('붙임의 장비를 바꾸면 보관함의 장비도 바뀜 (맞는 장비면 알림 없음)', $r[0] === 200 && $fw2['equipment_id'] === $f1e && get('logs/' . $fw['log_id'], 'eng1')[1]['equipment_id'] === $f1e && !$r[1]['serial_checks'], [$r[0], detail($r)]);
+eq('같은 기록이 넣은 파일에 이어진 붙임은 장비를 바꿀 수 있음', put('worklog/files/' . $fd['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1')[0], 200);
+put('worklog/files/' . $fd['id'] . '/equipment', ['equipment_id' => $f1e], 'eng1');
+$r = post('worklog', $NOW + ['customer_id' => $cF, 'kind' => 'etc', 'body' => '보관함에 이미 있던 파일', 'equipment_ids' => [$f3e, $f2e]], 'eng1'); $WG = (int)$r[1]['id'];
+$lx = (int)upload("customers/$cF/logs", ['equipment_id' => $f3e], 'FILEC.txt', fx_log(['name' => 'FILEC', 'serials' => ['952200007731', '952200007732'], 'date' => 'Tue Dec  8 10:00:00 2026']))[1][0]['id'];
+$r = upload("worklog/$WG/files", ['equipment_id' => $f3e], 'FILEC_copy.txt', fx_log(['name' => 'FILEC', 'serials' => ['952200007731', '952200007732'], 'date' => 'Tue Dec  8 10:00:00 2026']), 'eng1'); $fx = $r[1]['files'][0] ?? null;
+ok('보관함에 이미 있던 파일과 같은 것을 붙이면 그 파일에 잇고, 그 파일의 이번 점검 상태는 그대로 둠', $fx && $fx['log_id'] === $lx && get("logs/$lx", 'eng1')[1]['past'] === false && get("logs/$lx", 'eng1')[1]['from_worklog'] === false, $fx);
+eq('이미 보관함에 있던 파일에 이어진 붙임은 여기서 장비를 못 바꿈 (보관함에서)', put('worklog/files/' . $fx['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1')[0], 409);
+// 기록에만 붙어 있던 것을 보관함으로
+$r = put('worklog/files/' . $fc['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1'); $fc2 = $r[1]['files'][2] ?? null;
+ok('기록에만 붙어 있던 파일을 나중에 장비 보관함으로 보냄', $r[0] === 200 && $fc2['in_store'] && $fc2['equipment_id'] === $f2e, [$r[0], detail($r)]);
+ok('장비 로그로 읽히지 않는 글 파일(메모)은 로그가 아니라 기타 파일로 보관 (장비의 최근 로그 상태를 바꾸지 않음)', get('logs/' . $fc2['log_id'], 'eng1')[1]['etc'] === true && $fc2['log_parsed'] === false && !$r[1]['file_notes'], [$fc2, $r[1]['file_notes']]);
+$g = call('GET', 'worklog/files/' . $fc['id'], null, 'eng1'); ok('보낸 뒤에도 기록에서 열림', $g[0] === 200 && strpos((string)$g[1], '메모') !== false);
+eq('장비 지정을 없애지는 못함', put('worklog/files/' . $fc['id'] . '/equipment', ['equipment_id' => 0], 'eng1')[0], 400);
+eq('조회자는 장비를 못 바꿈', put('worklog/files/' . $fc['id'] . '/equipment', ['equipment_id' => $f1e], 'view1')[0], 403);
+// 다른 보고서가 자동으로 집지 않음
+$r = post('reports', ['customer_id' => $cF, 'report_type' => 'regular', 'equipment_ids' => [$f1e], 'title' => '붙임 정기'], 'eng1'); $RF = (int)$r[1]['id'];
+$a = get("reports/$RF", 'eng1')[1]; $IR = (int)$a['incident']['id'];
+ok('장애 기록에 붙인 로그를 다른 정기점검 보고서가 자동으로 집지 않음', $r[0] === 200 && $a['equipments'][0]['log_ids'] === [], $a['equipments'][0]['log_ids'] ?? null);
+// 같은 건의 문서는 자동으로 씀
+$r = post('reports', ['customer_id' => $cF, 'report_type' => 'special', 'equipment_ids' => [$f1e], 'title' => '장애 특별점검', 'incident_id' => $IF], 'eng1'); $RS = (int)$r[1]['id'];
+$a2 = get("reports/$RS", 'eng1')[1];
+ok('그 장애 건에서 만든 특별점검 보고서는 건의 기록에 붙인 로그를 자동으로 씀 (가장 최근 것)', $r[0] === 200 && $a2['equipments'][0]['log_ids'] === [(int)$fw['log_id']], $a2['equipments'][0]['log_ids'] ?? detail($r));
+eq('보고서에 쓴 붙임은 장비를 못 바꿈', put('worklog/files/' . $fw['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1')[0], 409);
+// 점검 건의 기록에 붙인 로그는 이번 점검 로그
+$line = get("incidents/$IR", 'eng1')[1]['logs'][0]['id'];
+$r = upload("worklog/$line/files", ['equipment_id' => $f1e], 'FILEA_insp.txt', $logA('Thu Dec 10 09:00:00 2026'), 'eng1'); $fi = $r[1]['files'][0] ?? null; $LI = (int)($fi['log_id'] ?? 0);
+$li = get("logs/$LI", 'eng1')[1];
+ok('정기점검 건의 기록에 붙인 로그는 이번 점검 로그로 들어감', $r[0] === 200 && $li['past'] === false && $li['from_worklog'] === true && $li['incident_id'] === $IR, [$r[0], detail($r)]);
+post("reports/$RF/relog", [], 'eng1'); $a = get("reports/$RF", 'eng1')[1];
+ok('그 정기점검 보고서에서 로그를 다시 고르면 그 로그를 씀', in_array($LI, $a['equipments'][0]['log_ids'], true), $a['equipments'][0]['log_ids']);
+// 떼기·지우기
+$r = del('worklog/files/' . $fa['id'], [], 'eng1');
+ok('붙임을 기록에서 떼면 보관함에는 그대로 남음', $r[0] === 200 && $r[1]['log_kept'] === true && get("logs/$LA", 'eng1')[0] === 200 && count($r[1]['files']) === 4, [$r[0], detail($r)]);
+eq('보관함에서 지우는 것은 로그 삭제 권한이 있는 사람만', del("logs/$LB", [], 'eng1')[0], 403);
+del("logs/$LB");
+$fb3 = array_values(array_filter(get("worklog/$WF", 'eng1')[1]['files'], function ($f) use ($fb) { return $f['id'] === $fb['id']; }))[0] ?? null;
+ok('보관함에서 지운 파일은 기록에 원본 없음으로 남음 (붙였던 사실은 남김)', $fb3 && $fb3['gone'] === true && !$fb3['in_store'] && call('GET', 'worklog/files/' . $fb['id'], null, 'eng1')[0] === 410, $fb3);
+$n0 = count($allLogs()); $r = post("customers/$cF/logs/delete", ['scope' => 'past']);
+ok('[지난 점검 로그 전부 삭제]는 작업 일지에 붙여 넣은 자료를 지우지 않음', $r[0] === 200 && count($allLogs()) === $n0, [$r[1], $n0, count($allLogs())]);
+del("worklog/$WF", [], 'eng1');
+ok('기록을 지워도 보관함에 들어간 파일은 남음', get('logs/' . $fw['log_id'], 'eng1')[0] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=$WF")->fetchColumn() === 0);
+// 화면
+$wj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/worklog.js'); $ij = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js'); $lj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/logs.js');
+ok('화면: 붙일 파일마다 넣을 장비를 고르고(기록 추가·이어 적기·더 붙이기), 올릴 때 파일 순서대로 보냄', strpos($wj, 'data-phe') !== false && strpos($ij, 'data-afe') !== false && strpos($wj, 'data-pfe') !== false && strpos($wj, 'equipment_ids[]') !== false && strpos($wj, 'photo_eqs') !== false);
+ok('화면: 붙임에 장비 이름표, 크게 보기에서 [장비 보관함에 넣기]·[장비 바꾸기], 보관함에 [작업 일지] 표시', strpos($wj, 'wl-feq') !== false && strpos($wj, 'data-pveq') !== false && strpos($lj, 'logStateChip') !== false && strpos($lj, 'wl-src') !== false);
 
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();
