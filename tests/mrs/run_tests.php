@@ -409,7 +409,7 @@ t('보고서를 만들 때·최종 확정할 때·지울 때·고칠 때·인수
 
 echo "[장비 여러 대 v38] 기록·지원 건에 장비 여러 대 (사용자 지시 2026-12-10)\n";
 $wsrc8 = file_get_contents("$api/inc/worklog.php"); $isrc8 = file_get_contents("$api/inc/incident.php"); $lib8 = file_get_contents("$api/lib.php"); $db8 = file_get_contents(dirname($api) . '/database.sql');
-t('화면용 장비 칸: 표에 담긴 장비가 있으면 그것 모두, 없으면 대표 장비 한 대, 그것도 없으면 빈칸', [wl_eq_fields([['id' => 2, 'name' => 'B'], ['id' => 1, 'name' => 'A']], ['equipment_id' => 2, 'equipment_name' => 'B'])['equipment_names'], wl_eq_fields([], ['equipment_id' => 7, 'equipment_name' => 'OLD', 'equipment_model' => 'M'])['equipment_ids'], wl_eq_fields([], ['equipment_id' => null, 'equipment_name' => ''])], ['B, A', [7], ['equipments' => [], 'equipment_ids' => [], 'equipment_names' => '']]);
+t('화면용 장비 칸: 표에 담긴 장비가 있으면 그것 모두, 없으면 대표 장비 한 대, 그것도 없으면 빈칸', [wl_eq_fields([['id' => 2, 'name' => 'B'], ['id' => 1, 'name' => 'A']], ['equipment_id' => 2, 'equipment_name' => 'B'])['equipment_names'], wl_eq_fields([], ['equipment_id' => 7, 'equipment_name' => 'OLD', 'equipment_model' => 'M'])['equipment_ids'], wl_eq_fields([], ['equipment_id' => null, 'equipment_name' => ''])], ['B, A', [7], ['equipments' => [], 'equipment_ids' => [], 'equipment_names' => '', 'sites' => [], 'site_names' => '']]);
 t('스키마 v38: 장비 여러 대 표 둘과 케이스의 장비 칸, 올릴 때 예전 장비 한 대를 옮겨 담음', [SCHEMA_V >= 38, strpos($lib8, 'CREATE TABLE IF NOT EXISTS mrs_worklog_equipment') !== false, strpos($lib8, 'CREATE TABLE IF NOT EXISTS mrs_incident_equipment') !== false, strpos($lib8, "\$add['mrs_vendor_case']['equipment_id'] = 'INT';") !== false, strpos($lib8, 'INSERT INTO mrs_worklog_equipment (worklog_id, equipment_id) SELECT') !== false, strpos($db8, 'mrs_worklog_equipment') !== false && strpos($db8, 'mrs_incident_equipment') !== false], [true, true, true, true, true, true]);
 t('장비로 찾기는 장비 표와 대표 장비 칸을 함께 봄 (기록·지원 건·장비 화면)', [substr_count($wsrc8, "wl_eq_where('mrs_worklog_equipment', 'worklog_id', 'w')") >= 3, strpos($isrc8, "wl_eq_where('mrs_incident_equipment', 'incident_id', 'i')") !== false], [true, true]);
 t('기록을 만들고 고치고 지울 때 장비 표를 함께 맞추고, 건에 없던 장비는 건에 더함', [substr_count($wsrc8, "wl_eq_set('mrs_worklog_equipment', 'worklog_id', \$id, \$eids)"), substr_count($wsrc8, 'inc_eq_add((int)$d[\'incident_id\'], $eids)'), strpos($wsrc8, "wl_eq_set('mrs_worklog_equipment', 'worklog_id', \$id, []);") !== false], [2, 2, true]);
@@ -450,6 +450,17 @@ t('빈 값은 - 로 (지어내지 않음)', [done_dash(''), done_dash('  '), don
 t('스키마 v40: 보고서의 문서 구분 칸', [SCHEMA_V >= 40, strpos($lib10, "\$add['mrs_report']['doc_mode'] = 'VARCHAR(10)'") !== false, strpos(file_get_contents(dirname($api) . "/database.sql"), 'doc_mode') !== false], [true, true, true]);
 t('문서 구분은 새로 만들 때만 정하고, 고칠 때는 저장된 값을 따름', [strpos($rp10, "'doc_mode' => \$mode") !== false, strpos($rc10, 'r.doc_mode') !== false], [true, true]);
 t('세 가지 출력 모두 완료 보고서 틀로 나감 (PDF·PPT·엑셀)', [strpos(file_get_contents("$api/inc/pdf_report.php"), 'build_pdf_done(') !== false, strpos(file_get_contents("$api/inc/pptx_report.php"), 'build_done_pptx(') !== false, strpos(file_get_contents("$api/inc/xlsx.php"), 'x_done(') !== false], [true, true, true]);
+
+echo "[사이트별 이력] 기록의 사이트 = 고른 장비의 사이트 전부 (사용자 지시 2026-12-10)\n";
+$wk11 = file_get_contents("$api/inc/worklog.php");
+t('기록의 사이트: 적힌 사이트와 고른 장비의 사이트를 겹침 없이 모두 (적힌 것 먼저, 그다음 고른 순서)',
+    [wl_sites_of([['id' => 1, 'site_id' => 5, 'site_name' => '서울'], ['id' => 2, 'site_id' => 6, 'site_name' => '부산'], ['id' => 3, 'site_id' => 5, 'site_name' => '서울']], ['site_id' => null, 'site_name' => '']),
+     wl_sites_of([['id' => 1, 'site_id' => 6, 'site_name' => '부산']], ['site_id' => 5, 'site_name' => '서울'])['site_names'],
+     wl_sites_of([['id' => 1, 'site_id' => null, 'site_name' => '']], ['site_id' => null, 'site_name' => '']),
+     wl_sites_of([], ['site_id' => 5, 'site_name' => '서울'])['sites']],
+    [['sites' => [['id' => 5, 'name' => '서울'], ['id' => 6, 'name' => '부산']], 'site_names' => '서울, 부산'], '서울, 부산', ['sites' => [], 'site_names' => ''], [['id' => 5, 'name' => '서울']]]);
+t('사이트로 찾기는 적힌 사이트·대표 장비·고른 장비를 모두 봄 (값 세 개)', [substr_count(substr($wk11, strpos($wk11, 'function wl_site_where'), 520), 'site_id=?'), strpos($wk11, '"($alias.site_id=? OR EXISTS') !== false, strpos($wk11, "\$w[] = wl_site_where('w'); array_push(\$p, \$sid, \$sid, \$sid);") !== false, strpos($wk11, "'site_id' => 'w.site_id'") === false], [3, true, true, true]);
+t('사이트의 지원 이력 길과 통계의 사이트별 줄', [strpos($wk11, "route('GET', 'sites/(\\d+)/worklog'") !== false, strpos($wk11, "'sites' => \$pack(\$byS") !== false, strpos($wk11, "'no_site' => \$pack(\$noS") !== false], [true, true, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

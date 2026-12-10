@@ -12,7 +12,9 @@ const wlEqNames = (o, max = 3) => { const n = (o.equipments || []).map((e) => e.
 const wlChip = (k) => `<span class="chip wlk wlk-${esc(k)}">${esc(WL_KIND[k] || k)}</span>`;
 const wlLocal = (d = new Date()) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); }; // 이 기기의 지금 시각 YYYY-MM-DDTHH:mm
 const wlQs = (o) => Object.entries(o).filter(([, v]) => v !== "" && v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
-const wlPlace = (r) => esc(r.customer_name) + (r.site_name ? " · " + esc(r.site_name) : "") + (r.customer_ended ? ' <span class="chip gray">계약 종료</span>' : "");
+// 사이트 이름들: 고른 장비의 사이트 전부 (두 곳까지 적고, 넘으면 "A 외 2곳")
+const wlSiteNames = (r) => { const n = (r.sites || []).map((s) => s.name); if (!n.length) return r.site_name || ""; return n.length <= 2 ? n.join(", ") : `${n[0]} 외 ${n.length - 1}곳`; };
+const wlPlace = (r) => esc(r.customer_name) + (wlSiteNames(r) ? " · " + esc(wlSiteNames(r)) : "") + (r.customer_ended ? ' <span class="chip gray">계약 종료</span>' : "");
 // 장비 화면 등 다른 화면의 버튼: [이 장비에 기록] [이 장비 기록 모두 보기]
 addEventListener("click", (e) => {
   const n = e.target.closest("[data-wlnew]"), a = e.target.closest("[data-wlall]");
@@ -235,6 +237,7 @@ async function pageWlNew(v, id) {
     kind: cur ? cur.kind : pre.incident_id ? pre.incident_kind || "fault" : "", body: cur ? cur.body : "", work_at: cur ? cur.work_at.replace(" ", "T") : wlLocal(),
     incident_id: cur ? cur.incident_id || "" : pre.incident_id || "", case_id: cur ? cur.case_id || "" : "" };
   F.equipment_ids = cur ? (cur.equipment_ids || []).slice() : (pre.equipment_ids || (pre.equipment_id ? [+pre.equipment_id] : [])).slice(); // v38: 장비 여러 대. equipment_id 에는 첫 장비(대표)를 맞춰 둠
+  F.sitePick = !cur && !!pre.site_id && !F.equipment_ids.length; // 사이트 화면에서 사이트만 들고 넘어왔으면 그 사이트의 장비로 좁혀 보임
   const eqSync = () => { F.equipment_ids = [...new Set((F.equipment_ids || []).map(Number).filter(Boolean))]; F.equipment_id = F.equipment_ids[0] || ""; };
   const fixed = !cur && pre.incident_id ? pre : null; // 지원 건 화면의 [덧붙이기]에서 온 경우: 그 건에 붙임
   const useDraft = !cur && !fixed && !pre.customer_id; let restored = false; // 쓰던 글 되살리기 (다른 화면에서 고객·장비를 정해 온 경우는 빼고)
@@ -244,6 +247,9 @@ async function pageWlNew(v, id) {
   // 파일의 장비로 고를 수 있는 것: 이 기록에 고른 장비, 없으면 이 고객의 장비 모두
   const fileEqs = () => { const pick = (F.equipment_ids || []).map((id) => P.equipment.find((x) => x.id === id)).filter(Boolean); return pick.length ? pick : P.equipment; };
   // 기록의 장비가 바뀌면 파일의 장비도 맞춤: 고를 수 없게 된 장비는 비우고, 아직 안 정한 파일은 기록의 장비가 한 대일 때 그 장비로
+  // 장비별 붙임 칸을 보일 장비: 점검이 아닌 분류에서 두 대 이상 골랐고 보관함에 넣을 권한이 있을 때
+  const insp0x = () => wlInspect(F.kind);
+  const eqAtt = () => !insp0x() && F.equipment_ids.length >= 2 && can("log.upload") ? F.equipment_ids.map((id) => P.equipment.find((x) => x.id === id)).filter(Boolean) : [];
   const phFit = () => { const fe = fileEqs(), one = F.equipment_ids.length === 1 && can("log.upload") ? F.equipment_ids[0] : ""; PH.forEach((x) => { if (x.eq && !fe.some((e) => e.id === +x.eq)) x.eq = ""; if (x.eq === undefined || (x.eq === "" && !x.touched)) x.eq = one; }); };
   const CP = { open: false, q: "", tab: "" }; // 고객 고르기: 찾는 말, 정·부·전체 탭
   let P = { sites: [], equipment: [], incidents: [] };
@@ -259,7 +265,8 @@ async function pageWlNew(v, id) {
   const keep = () => { const b = $("#wl-body", v), t = $("#wl-at", v); if (b) F.body = b.value; if (t) F.work_at = t.value; if (useDraft) wlDraft.set(F); };
   const draw = () => {
     phFit();
-    const eqs = P.equipment.filter((e) => !F.site_id || !e.site_id || e.site_id === +F.site_id);
+    const sf = F.sitePick ? +F.site_id || 0 : 0; // 사이트를 직접 골랐을 때만 그 사이트의 장비로 좁힘. 장비를 골라 따라온 사이트로는 좁히지 않아 다른 사이트의 장비도 이어서 고를 수 있음
+    const eqs = P.equipment.filter((e) => !sf || !e.site_id || e.site_id === sf);
     eqSync(); const EQS = new Set(F.equipment_ids), hidEq = P.equipment.filter((e) => EQS.has(e.id) && !eqs.includes(e));
     const cust = O.customers.find((c) => c.id === +F.customer_id) || {}, cname = cust.name || "";
     const nMain = O.customers.filter((c) => c.main).length; if (!CP.tab) CP.tab = nMain ? "main" : "all";
@@ -284,12 +291,13 @@ async function pageWlNew(v, id) {
           ${F.customer_id ? '<button type="button" class="btn sm" id="wl-ckeep" style="margin-top:6px">그대로 두기</button>' : ""}`}</div>
       ${F.customer_id && P.sites.length > 1 ? `<div class="wl-f"><span class="f">사이트</span><div class="wl-picks"><button type="button" class="wl-pick ${!F.site_id ? "on" : ""}" data-site="">정하지 않음</button>${P.sites.map((s) => `<button type="button" class="wl-pick ${s.id === +F.site_id ? "on" : ""}" data-site="${s.id}">${esc(s.name)}</button>`).join("")}</div></div>` : ""}
       ${F.customer_id ? `<div class="wl-f" id="wl-eqf"><span class="f">장비 <span class="small muted" style="font-weight:400">여러 대를 고를 수 있습니다 · 고르지 않아도 됩니다${eqs.length >= 4 ? ` · ${eqs.length}대` : ""}</span>${F.equipment_ids.length > 1 ? ` <span class="chip gray" id="wl-eqn">${F.equipment_ids.length}대 고름</span>` : ""}</span>
+        ${eqs.length >= 2 ? `<div class="row wl-eqbar" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><button type="button" class="btn sm" id="wl-eqall" title="보이는 장비를 모두 고릅니다">전체 선택 <span class="muted">${eqs.length}대</span></button>${!sf && P.sites.length > 1 ? P.sites.filter((s) => eqs.some((e) => e.site_id === s.id)).map((s) => `<button type="button" class="btn sm" data-eqsite="${s.id}" title="${esc(s.name)} 사이트의 장비를 모두 고릅니다">${esc(s.name)} 모두 <span class="muted">${eqs.filter((e) => e.site_id === s.id).length}대</span></button>`).join("") : ""}${F.equipment_ids.length ? '<button type="button" class="btn sm ghost" id="wl-eqnone">선택 해제</button>' : ""}</div>` : ""}
         ${eqs.length >= 4 ? `<div class="wl-eqlist" role="listbox" aria-label="장비" aria-multiselectable="true"><button type="button" role="option" aria-selected="${!F.equipment_ids.length}" class="${!F.equipment_ids.length ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" role="option" aria-selected="${EQS.has(e.id)}" class="${EQS.has(e.id) ? "on" : ""}" data-eq="${e.id}"><b>${esc(e.name)}</b>${e.model ? ` <span class="small">${esc(e.model)}</span>` : ""}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`
         : `<div class="wl-picks"><button type="button" class="wl-pick ${!F.equipment_ids.length ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" class="wl-pick ${EQS.has(e.id) ? "on" : ""}" aria-pressed="${EQS.has(e.id)}" data-eq="${e.id}">${esc(e.name)}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`}
         ${hidEq.length ? `<div class="small muted" style="margin-top:4px">다른 사이트의 장비 ${hidEq.length}대(${esc(hidEq.map((e) => e.name).join(", "))})도 골라져 있습니다. 사이트를 [정하지 않음]으로 두면 모든 장비가 보입니다.</div>` : ""}
         ${!P.equipment.length ? `<div class="small muted" style="margin-top:4px">${esc(cname)}에 등록된 장비가 없습니다. 장비 없이 적을 수 있습니다.</div>` : ""}</div>` : ""}
       <div class="wl-f"><span class="f">분류 <span class="req">*</span></span><div class="wl-kinds">${Object.entries(WL_KIND).filter(([k]) => !wlInspect(k)).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div>
-        ${!OFFL && (inInsp || (!fixed && !(cur && cur.incident_id))) ? `<div class="wl-kinds2"><span class="small muted">점검</span>${Object.entries(WL_KIND).filter(([k]) => wlInspect(k)).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kindi="${k}">${l}</button>`).join("")}${inInsp ? "" : '<span class="small muted">점검 건(보고서)과 함께 시작합니다</span>'}</div>` : ""}</div>
+        ${!OFFL && (inInsp || (!fixed && !(cur && cur.incident_id))) ? `<div class="wl-kinds2">${Object.entries(WL_KIND).filter(([k]) => wlInspect(k)).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kindi="${k}">${l}</button>`).join("")}${inInsp ? "" : '<span class="small muted">점검 건(보고서)과 함께 시작합니다</span>'}</div>` : ""}</div>
       ${insp ? `<div class="wl-f wl-insp" id="wl-insp"><span class="f">${WL_KIND[F.kind]}</span>
         <div class="hint-box" style="margin:0 0 8px">${I.info}<span><b>${WL_KIND[F.kind]}은 [점검 시작]에서 시작합니다.</b> 점검 건(보고서)과 ${WL_KIND[F.kind]} 지원 건이 함께 만들어지고, 보고서를 최종 확정하면 지원 건도 자동으로 완료됩니다. 여기서 고른 고객과 장비는 그대로 가져갑니다.</span></div>
         ${can("report.create") ? `<button type="button" class="btn primary" id="wl-goinsp" ${F.customer_id ? "" : "disabled"}>${WL_KIND[F.kind]} 시작하러 가기 →</button>${F.customer_id ? "" : ' <span class="small muted">고객을 먼저 골라 주세요.</span>'}` : '<div class="small muted">점검을 시작하려면 보고서 작성 권한이 필요합니다.</div>'}
@@ -303,12 +311,14 @@ async function pageWlNew(v, id) {
       <div class="wl-f"><span class="f">사진 · 관련 파일 <span class="small muted" style="font-weight:400">붙이지 않아도 됩니다 · 로그, 문서(PDF·엑셀·워드·한글), 압축 파일도 됩니다 · 기록 하나에 10개까지 · 크기 제한 없음${S.wlMax ? ` (이 서버는 파일 하나 ${wlSize(S.wlMax)}까지 받습니다)` : ""}</span></span>
         ${curFiles.length || PH.length ? `<div class="wl-phs" style="margin-bottom:6px">${curFiles.map((f, i) => wlThumb(cur.id, f, i)).join("")}${PH.map((ph, i) => /^image\//.test(ph.file.type || "") ? `<span class="wl-ph new"><img src="${ph.url}" alt="새로 붙일 사진 ${i + 1}"><button type="button" data-phx="${i}" aria-label="이 사진 빼기">×</button></span>` : `<span class="wl-fl new">${I.doc}<span>${esc(ph.file.name)}</span><button type="button" data-phx="${i}" aria-label="이 파일 빼기">×</button></span>`).join("")}</div>` : ""}
         ${wlFeqBox(PH.map((x) => x.file.name), fileEqs(), PH.map((x) => x.eq), "data-phe")}
-        <label class="btn sm wl-phbtn"><input type="file" id="wl-ph" multiple hidden>${I.plus} 사진 · 파일 붙이기</label></div>
+        ${eqAtt().length ? `<div class="wl-eqatt" id="wl-eqatt"><div class="small muted">장비를 ${eqAtt().length}대 골랐습니다. <b>장비마다 따로 붙이면</b> 그 장비의 로그·데이터 보관함에 들어갑니다 (로그는 로그로, 사진·문서는 기타 파일로).</div>
+          ${eqAtt().map((e) => { const n = PH.filter((x) => +x.eq === e.id); return `<div class="wl-eqatt-r"><b>${esc(e.name)}</b>${e.model ? ` <span class="small muted">${esc(e.model)}</span>` : ""}<span class="small ${n.length ? "" : "muted"} grow">${n.length ? `${n.length}개 · ${esc(n.map((x) => x.file.name).join(", "))}` : "붙인 것 없음"}</span><label class="btn sm wl-phbtn"><input type="file" data-pheq="${e.id}" multiple hidden>${I.plus} ${esc(e.name)}에 붙이기</label></div>`; }).join("")}</div>` : ""}
+        <label class="btn sm wl-phbtn"><input type="file" id="wl-ph" multiple hidden>${I.plus} ${eqAtt().length ? "장비와 상관없는 사진 · 파일 붙이기 (기록에만)" : F.equipment_ids.length === 1 && can("log.upload") && !insp0x() ? "사진 · 파일 붙이기 (이 장비 보관함에도 들어감)" : "사진 · 파일 붙이기"}</label></div>
       <div class="wl-f"><label class="f" for="wl-at">일시</label><input type="datetime-local" id="wl-at" value="${esc(F.work_at)}" max="${wlLocal(new Date(Date.now() + 600000))}">
         <div class="small muted" style="margin-top:4px">지금 시각이 들어가 있습니다. 지난 일을 적을 때만 바꾸세요. 작성자는 ${esc(S.me.full_name || S.me.username)}(으)로 남습니다.</div></div>
       <div class="wl-bar">${OFFL ? "" : `<a class="btn" href="${F.incident_id && (fixed || cur) ? "#/incident/" + F.incident_id : "#/worklog"}">취소</a>`}${cur ? "" : '<button class="btn" id="wl-more">저장하고 하나 더</button>'}<button class="btn primary" id="wl-save">${cur ? "고친 내용 저장" : "저장"}</button></div></div>
     </div>`;
-    const pickC = async (cid, sid) => { keep(); if (+cid !== +F.customer_id) { F.equipment_id = ""; F.equipment_ids = []; if (!fixed) { F.incident_id = ""; F.case_id = ""; } } F.customer_id = +cid || ""; F.site_id = +sid || ""; CP.open = false; CP.q = ""; await loadP(); if (!F.site_id && P.sites.length === 1) F.site_id = P.sites[0].id; draw(); };
+    const pickC = async (cid, sid) => { keep(); if (+cid !== +F.customer_id) { F.equipment_id = ""; F.equipment_ids = []; if (!fixed) { F.incident_id = ""; F.case_id = ""; } } F.customer_id = +cid || ""; F.site_id = +sid || ""; F.sitePick = !!F.site_id; CP.open = false; CP.q = ""; await loadP(); if (!F.site_id && P.sites.length === 1) F.site_id = P.sites[0].id; draw(); };
     $$("[data-rec]", v).forEach((b) => b.onclick = () => { const r = O.recent[+b.dataset.rec]; pickC(r.customer_id, r.site_id || ""); });
     if ($("#wl-cchg", v)) $("#wl-cchg", v).onclick = () => { keep(); CP.open = true; draw(); $("#wl-cq", v).focus(); };
     if ($("#wl-ckeep", v)) $("#wl-ckeep", v).onclick = () => { keep(); CP.open = false; draw(); };
@@ -329,7 +339,14 @@ async function pageWlNew(v, id) {
       $$("[data-ct]", v).forEach((b) => b.onclick = () => { CP.tab = b.dataset.ct; $$("[data-ct]", v).forEach((x) => x.classList.toggle("on", x === b)); list(); });
       list(); if (CP.q) search();
     }
-    $$("[data-site]", v).forEach((b) => b.onclick = () => { keep(); F.site_id = +b.dataset.site || ""; if (F.site_id) F.equipment_ids = F.equipment_ids.filter((id) => { const e = P.equipment.find((x) => x.id === id); return !e || !e.site_id || e.site_id === F.site_id; }); eqSync(); draw(); }); // 사이트를 정하면 다른 사이트의 장비는 뺌
+    $$("[data-site]", v).forEach((b) => b.onclick = () => { keep(); F.site_id = +b.dataset.site || ""; F.sitePick = !!F.site_id; if (F.site_id) F.equipment_ids = F.equipment_ids.filter((id) => { const e = P.equipment.find((x) => x.id === id); return !e || !e.site_id || e.site_id === F.site_id; }); eqSync(); draw(); }); // 사이트를 정하면 다른 사이트의 장비는 뺌
+    // 한 번에 고르기 (사용자 지시 2026-12-10 "전체선택으로 할 수 있는 버튼"): 전체 · 사이트별 모두 · 선택 해제. 이미 고른 것은 그대로 두고 더함
+    const eqMany = (ids) => { keep(); F.equipment_ids = ids === null ? [] : [...new Set([...F.equipment_ids, ...ids])].slice(0, 60); eqSync();
+      const st = [...new Set(F.equipment_ids.map((id) => (P.equipment.find((x) => x.id === id) || {}).site_id || 0))]; if (st.length === 1 && st[0]) F.site_id = st[0]; else if (st.length > 1) F.site_id = ""; draw(); };
+    const eqVis = () => { const s0 = F.sitePick ? +F.site_id || 0 : 0; return P.equipment.filter((e) => !s0 || !e.site_id || e.site_id === s0); };
+    if ($("#wl-eqall", v)) $("#wl-eqall", v).onclick = () => eqMany(eqVis().map((e) => e.id));
+    if ($("#wl-eqnone", v)) $("#wl-eqnone", v).onclick = () => eqMany(null);
+    $$("[data-eqsite]", v).forEach((b) => b.onclick = () => eqMany(eqVis().filter((e) => e.site_id === +b.dataset.eqsite).map((e) => e.id)));
     $$("[data-eq]", v).forEach((b) => b.onclick = () => { keep(); const q = +b.dataset.eq || 0; // 누를 때마다 고르고 빼기 (여러 대). [장비 없음]은 모두 빼기
       if (!q) F.equipment_ids = []; else if (F.equipment_ids.includes(q)) F.equipment_ids = F.equipment_ids.filter((x) => x !== q); else F.equipment_ids.push(q);
       eqSync(); const st = [...new Set(F.equipment_ids.map((id) => (P.equipment.find((x) => x.id === id) || {}).site_id || 0))];
@@ -341,12 +358,14 @@ async function pageWlNew(v, id) {
     $$("[data-inc]", v).forEach((b) => b.onclick = () => { keep(); F.incident_id = b.dataset.inc === "new" ? "new" : +b.dataset.inc || ""; draw(); });
     $("#wl-body", v).oninput = keep;
     if ($("#wl-drx", v)) $("#wl-drx", v).onclick = () => { wlDraft.clear(); restored = false; Object.assign(F, { customer_id: "", site_id: "", equipment_id: "", equipment_ids: [], kind: "", body: "" }); P = { sites: [], equipment: [], incidents: [] }; draw(); };
-    $("#wl-ph", v).onchange = async (e) => {
+    const phAdd = (eq) => async (e) => { // eq = 장비별 칸에서 붙이면 그 장비, 아래 단추로 붙이면 정하지 않음
       keep(); const room = 10 - curFiles.length - PH.length, fl = [...e.target.files];
       if (fl.length > room) toast(`사진과 파일은 기록 하나에 10개까지입니다. ${Math.max(0, room)}개만 붙입니다.`, "err");
-      for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; PH.push({ file: x, url: URL.createObjectURL(x) }); }
+      for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; PH.push(eq ? { file: x, url: URL.createObjectURL(x), eq, touched: true } : { file: x, url: URL.createObjectURL(x) }); }
       draw();
     };
+    $("#wl-ph", v).onchange = phAdd(0);
+    $$("[data-pheq]", v).forEach((i) => i.onchange = phAdd(+i.dataset.pheq));
     $$("[data-phe]", v).forEach((x) => x.onchange = () => { const it = PH[+x.dataset.phe]; if (it) { it.eq = +x.value || ""; it.touched = true; } });
     $$("[data-phx]", v).forEach((b) => b.onclick = () => { keep(); const [x] = PH.splice(+b.dataset.phx, 1); if (x) URL.revokeObjectURL(x.url); draw(); });
     const save = (more) => (e) => busy(e.target, async () => {
@@ -394,47 +413,84 @@ async function pageWlNew(v, id) {
 // 기록 조회: 기간·고객·분류·작성자·찾는 말로 거르고, 고치고 지우고, 엑셀로 내려받기
 async function pageWorklog(v) {
   const O = await api("worklog/options"); S.wlMax = O.upload_max || 0;
-  const F = S.wlF = Object.assign({ from: "", to: "", customer_id: "", equipment_id: "", equipment_name: "", kind: "", user_id: "", q: "", page: 1 }, S.wlF || {});
-  const qs = (page) => wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, equipment_id: F.equipment_id, kind: F.kind, user_id: F.user_id, q: F.q, page });
-  const load = async () => {
-    const D = await api("worklog?" + qs(F.page));
-    const any = F.from || F.to || F.customer_id || F.equipment_id || F.kind || F.user_id || F.q;
+  const F = S.wlF = Object.assign({ from: "", to: "", customer_id: "", site_id: "", equipment_id: "", equipment_name: "", kind: "", user_id: "", q: "", page: 1, group: "" }, S.wlF || {});
+  // 컴팩트 보기 (사용자 지시 2026-12-10 "컴팩트하게 보여지게 하고 펼치기를 적극적으로"): 한 줄에는 요약만, 줄을 누르면 그 자리에서 펼침. 펼친 줄·접은 묶음은 화면을 떠났다 와도 기억
+  const OPEN = S.wlOpen = S.wlOpen || new Set(), FOLD = S.wlFold = S.wlFold || new Set();
+  const qs = (page) => wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, site_id: F.site_id, equipment_id: F.equipment_id, kind: F.kind, user_id: F.user_id, q: F.q, page, per: page && F.group ? 200 : "" });
+  const sitesOf = (cid) => ((O.customers.find((c) => c.id === +cid) || {}).sites || []);
+  let D = null;
+  const line1 = (b) => { const s = String(b || "").split("\n").map((x) => x.trim()).filter(Boolean); return { t: s[0] || "", more: s.length > 1 }; };
+  const rowHtml = (r) => { const open = OPEN.has(r.id), l = line1(r.body), nf = (r.files || []).length;
+    return `<tr class="wl-row ${open ? "open" : ""}" data-row="${r.id}" tabindex="0" role="button" aria-expanded="${open}" title="${open ? "누르면 접습니다" : "누르면 펼쳐 전체 내용을 봅니다"}">
+        <td data-l="일시" class="nowrap">${dt(r.work_at)}</td><td data-l="분류">${wlChip(r.kind)}</td><td data-l="고객">${wlPlace(r)}</td>
+        <td data-l="장비" class="${r.equipment_name || (r.equipments || []).length ? "" : "wl-none"}" ${(r.equipments || []).length > 2 ? `title="${esc(r.equipment_names)}"` : ""}>${r.equipment_name || (r.equipments || []).length ? esc(wlEqNames(r, 2)) : '<span class="muted">-</span>'}</td>
+        <td data-l="내용" class="wl-body1"><span class="wl-1l">${esc(l.t)}</span>${l.more ? ' <span class="small muted nowrap">…더 있음</span>' : ""}${nf ? ` <span class="chip gray nowrap" title="붙임 ${nf}개">${I.link} ${nf}</span>` : ""}${r.incident_id ? ' <span class="chip gray nowrap">지원 건</span>' : ""}</td>
+        <td data-l="작성자" class="nowrap">${esc(r.created_name)}</td><td class="wl-tg" aria-hidden="true">${open ? "▾" : "▸"}</td></tr>
+      ${open ? `<tr class="wl-det" data-det="${r.id}"><td colspan="7"><div class="wl-detb">
+        <div class="wl-det-body">${esc(r.body)}${r.edited ? ` <span class="small muted">(고침 ${dt(r.updated_at)})</span>` : ""}</div>
+        <dl class="wl-det-kv">${(r.sites || []).length ? `<div><dt>사이트</dt><dd>${(r.sites || []).map((s) => esc(s.name)).join(", ")}</dd></div>` : ""}
+          <div><dt>장비</dt><dd>${(r.equipments || []).length ? r.equipments.map((e) => `<span class="chip gray">${esc(e.name)}${e.model ? ` <span class="muted">${esc(e.model)}</span>` : ""}</span>`).join(" ") : r.equipment_name ? esc(r.equipment_name) : '<span class="muted">고르지 않음</span>'}</dd></div>
+          <div><dt>적은 때</dt><dd>${dt(r.created_at)} · ${esc(r.created_name)}</dd></div></dl>
+        ${wlThumbs(r)}
+        <div class="row wl-det-act">${r.incident_id ? `<a class="btn sm" href="#/incident/${r.incident_id}">지원 건 보기</a>` : ""}${O.can_write ? `<a class="btn sm" href="#/wlnew/${r.id}">수정</a><button class="btn sm" data-phadd="${r.id}" title="사진이나 관련 파일(로그·문서)을 붙입니다">파일</button><button class="btn sm danger" data-del="${r.id}">삭제</button>` : ""}</div></div></td></tr>` : ""}`; };
+  // 묶어 보기: 고객 › 사이트. 두 사이트에 걸친 기록은 두 사이트 아래에 모두 보임
+  const grouped = () => { const G = new Map();
+    D.rows.forEach((r) => { const c = G.get(r.customer_id) || G.set(r.customer_id, { name: r.customer_name, n: 0, s: new Map() }).get(r.customer_id); c.n++;
+      const ss = (r.sites || []).length ? r.sites : [{ id: 0, name: "사이트 정하지 않음" }];
+      ss.forEach((s) => { const g = c.s.get(s.id) || c.s.set(s.id, { name: s.name, rows: [] }).get(s.id); g.rows.push(r); }); });
+    return [...G.entries()].map(([cid, c]) => { const kc = "c" + cid, fc = FOLD.has(kc);
+      return `<tr class="wl-g1" data-g="${kc}" tabindex="0" role="button" aria-expanded="${!fc}"><td colspan="7"><b>${fc ? "▸" : "▾"} ${esc(c.name)}</b> <span class="chip gray">${c.n}건</span></td></tr>` + (fc ? "" : [...c.s.entries()].map(([sid, g]) => { const ks = kc + "s" + sid, fs = FOLD.has(ks);
+        return `<tr class="wl-g2" data-g="${ks}" tabindex="0" role="button" aria-expanded="${!fs}"><td colspan="7">${fs ? "▸" : "▾"} ${esc(g.name)} <span class="chip gray">${g.rows.length}건</span></td></tr>` + (fs ? "" : g.rows.map(rowHtml).join("")); }).join("")); }).join(""); };
+  const paint = () => {
+    const any = F.from || F.to || F.customer_id || F.site_id || F.equipment_id || F.kind || F.user_id || F.q, ss = F.customer_id ? sitesOf(F.customer_id) : [];
     v.innerHTML = `<div class="card wl-filter">
       <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
         <div><label class="f" for="wf-from">기간</label><div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="wf-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="wf-to" value="${esc(F.to)}" aria-label="끝일"></div></div>
         <div><label class="f" for="wf-c">고객</label><select id="wf-c"><option value="">전체</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+        ${ss.length ? `<div><label class="f" for="wf-s">사이트</label><select id="wf-s"><option value="">전체</option>${ss.map((s) => `<option value="${s.id}" ${s.id === +F.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div>` : ""}
         <div><label class="f" for="wf-k">분류</label><select id="wf-k"><option value="">전체</option>${Object.entries(WL_KIND).map(([k, l]) => `<option value="${k}" ${F.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div><label class="f" for="wf-u">작성자</label><select id="wf-u"><option value="">전체</option>${O.users.map((u) => `<option value="${u.id}" ${u.id === +F.user_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
         <div class="grow" style="min-width:160px"><label class="f" for="wf-q">찾는 말</label><input type="search" id="wf-q" value="${esc(F.q)}" placeholder="내용, 고객, 장비 이름"></div>
         <button class="btn primary" id="wf-go">${I.search} 찾기</button>${any ? '<button class="btn" id="wf-clr">조건 지우기</button>' : ""}
       </div>
       ${F.equipment_id ? `<div class="hint-box" style="margin-top:8px">장비 <b>${esc(F.equipment_name || "#" + F.equipment_id)}</b>의 기록만 보고 있습니다. <button class="btn sm" id="wf-eqx">장비 조건 풀기</button></div>` : ""}
+      ${F.site_id && ss.length ? `<div class="small muted" style="margin-top:6px">사이트로 찾으면 그 사이트의 장비를 고른 기록이 모두 나옵니다. 두 사이트의 장비를 함께 고른 기록은 두 사이트 모두에서 보입니다.</div>` : ""}
     </div>
     <div class="card">
       <div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">기록 <span class="muted" style="font-weight:400">${D.total.toLocaleString()}건</span></h3>
         <span class="wl-cnt">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-cntb ${F.kind === k ? "on" : ""}" data-fk="${k}">${wlChip(k)} <b>${D.by_kind[k] || 0}</b></button>`).join("")}</span>
         <span class="right"></span>${D.total ? `<a class="btn sm" href="${apiUrl("worklog/export?" + qs(""))}" download>${I.down} 엑셀</a>` : ""}${O.can_write ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
-      ${D.rows.length ? `<table class="t mlist wl-t" style="margin-top:10px"><thead><tr><th>일시</th><th>분류</th><th>고객 · 사이트</th><th>장비</th><th>내용</th><th>작성자</th>${O.can_write ? "<th></th>" : ""}</tr></thead><tbody>
-        ${D.rows.map((r) => `<tr><td data-l="일시" class="nowrap">${dt(r.work_at)}</td><td data-l="분류">${wlChip(r.kind)}</td><td data-l="고객">${wlPlace(r)}</td><td data-l="장비" class="${r.equipment_name ? "" : "wl-none"}" ${(r.equipments || []).length > 3 ? `title="${esc(r.equipment_names)}"` : ""}>${r.equipment_name ? esc(wlEqNames(r)) : '<span class="muted">-</span>'}</td>
-          <td data-l="내용" class="wl-body">${esc(r.body)}${r.edited ? ` <span class="small muted">(고침 ${dt(r.updated_at)})</span>` : ""}${r.incident_id ? ` <a class="small nowrap" href="#/incident/${r.incident_id}">지원 건 보기</a>` : ""}${wlThumbs(r)}</td><td data-l="작성자" class="nowrap">${esc(r.created_name)}</td><td class="wl-brk" aria-hidden="true"></td>
-          ${O.can_write ? `<td class="nowrap wl-act"><a class="btn sm" href="#/wlnew/${r.id}">수정</a> <button class="btn sm" data-phadd="${r.id}" title="사진이나 관련 파일(로그·문서)을 붙입니다">파일</button> <button class="btn sm danger" data-del="${r.id}">삭제</button></td>` : ""}</tr>`).join("")}</tbody></table>
+      ${D.rows.length ? `<div class="row wl-view" style="gap:6px;flex-wrap:wrap;margin-top:10px"><div class="tabs" style="margin:0;border:0" role="group" aria-label="보기"><button type="button" data-grp="" class="${F.group ? "" : "on"}">시간순</button><button type="button" data-grp="site" class="${F.group ? "on" : ""}">고객 · 사이트로 묶기</button></div>
+          <span class="right"></span><span class="small muted">줄을 누르면 펼쳐집니다${OPEN.size ? ` · ${D.rows.filter((r) => OPEN.has(r.id)).length}줄 펼침` : ""}</span><button type="button" class="btn sm" id="wf-open">모두 펼치기</button><button type="button" class="btn sm" id="wf-fold">모두 접기</button></div>
+        <table class="t mlist wl-t wl-c" style="margin-top:8px"><thead><tr><th>일시</th><th>분류</th><th>고객 · 사이트</th><th>장비</th><th>내용</th><th>작성자</th><th></th></tr></thead><tbody>
+        ${F.group ? grouped() : D.rows.map(rowHtml).join("")}</tbody></table>
+        ${F.group && D.total > D.rows.length ? `<div class="small muted" style="margin-top:6px">묶음의 건수는 이 쪽에 보이는 ${D.rows.length}건 기준입니다. 전체는 ${D.total.toLocaleString()}건입니다.</div>` : ""}
         ${D.pages > 1 ? `<div class="row" style="justify-content:center;gap:8px;margin-top:12px"><button class="btn sm" id="wf-prev" ${D.page <= 1 ? "disabled" : ""}>이전</button><span class="small muted">${D.page} / ${D.pages}</span><button class="btn sm" id="wf-next" ${D.page >= D.pages ? "disabled" : ""}>다음</button></div>` : ""}`
         : `<div class="empty"><div class="big">${I.folder}</div>${any ? "조건에 맞는 기록이 없습니다." : "아직 기록이 없습니다."}${O.can_write && !any ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/wlnew">${I.plus} 첫 기록 남기기</a></div>` : ""}</div>`}
     </div>`;
-    const read = () => { F.from = $("#wf-from", v).value; F.to = $("#wf-to", v).value; F.customer_id = +$("#wf-c", v).value || ""; F.kind = $("#wf-k", v).value; F.user_id = +$("#wf-u", v).value || ""; F.q = $("#wf-q", v).value.trim(); F.page = 1; };
+    const read = () => { F.from = $("#wf-from", v).value; F.to = $("#wf-to", v).value; const c0 = F.customer_id; F.customer_id = +$("#wf-c", v).value || ""; F.site_id = F.customer_id === c0 && $("#wf-s", v) ? +$("#wf-s", v).value || "" : F.customer_id === c0 ? F.site_id : ""; F.kind = $("#wf-k", v).value; F.user_id = +$("#wf-u", v).value || ""; F.q = $("#wf-q", v).value.trim(); F.page = 1; };
     const go = async () => { read(); try { await load(); } catch (e) { toast(e.message, "err"); } };
-    $("#wf-go", v).onclick = go; ["#wf-c", "#wf-k", "#wf-u", "#wf-from", "#wf-to"].forEach((s) => $(s, v).onchange = go);
+    $("#wf-go", v).onclick = go; ["#wf-c", "#wf-s", "#wf-k", "#wf-u", "#wf-from", "#wf-to"].forEach((s) => $(s, v) && ($(s, v).onchange = go));
     $("#wf-q", v).onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go(); } };
-    if ($("#wf-clr", v)) $("#wf-clr", v).onclick = () => { S.wlF = null; pageWorklog(v); };
+    if ($("#wf-clr", v)) $("#wf-clr", v).onclick = () => { S.wlF = { group: F.group }; pageWorklog(v); };
     if ($("#wf-eqx", v)) $("#wf-eqx", v).onclick = () => { F.equipment_id = ""; F.equipment_name = ""; go(); };
     $$("[data-fk]", v).forEach((b) => b.onclick = () => { read(); F.kind = F.kind === b.dataset.fk ? "" : b.dataset.fk; load(); });
     if ($("#wf-prev", v)) $("#wf-prev", v).onclick = () => { F.page--; load(); }; if ($("#wf-next", v)) $("#wf-next", v).onclick = () => { F.page++; load(); };
+    $$("[data-grp]", v).forEach((b) => b.onclick = () => { if (F.group === b.dataset.grp) return; F.group = b.dataset.grp; F.page = 1; load(); });
+    const keepY = (fn) => { const y = scrollY; fn(); paint(); scrollTo(0, y); };
+    const tog = (set, k) => keepY(() => { if (set.has(k)) set.delete(k); else set.add(k); });
+    const act = (el, fn) => { el.onclick = (e) => { if (e.target.closest("a, button, input, select, textarea")) return; fn(); }; el.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); fn(); } }; };
+    $$("[data-row]", v).forEach((tr) => act(tr, () => tog(OPEN, +tr.dataset.row)));
+    $$("[data-g]", v).forEach((tr) => act(tr, () => tog(FOLD, tr.dataset.g)));
+    if ($("#wf-open", v)) $("#wf-open", v).onclick = () => keepY(() => { D.rows.forEach((r) => OPEN.add(r.id)); FOLD.clear(); });
+    if ($("#wf-fold", v)) $("#wf-fold", v).onclick = () => keepY(() => { D.rows.forEach((r) => OPEN.delete(r.id)); });
     $$("[data-del]", v).forEach((b) => b.onclick = async () => {
       const r = D.rows.find((x) => x.id === +b.dataset.del);
       if (!await confirmBox(`이 기록을 지울까요?\n\n${r.work_at} · ${WL_KIND[r.kind]} · ${r.customer_name}\n${r.body.slice(0, 120)}\n\n지운 내용은 감사 기록에 남습니다.`, "지우기")) return;
-      try { await api("worklog/" + r.id, { method: "DELETE" }); toast("지웠습니다.", "ok"); await load(); } catch (e) { toast(e.message, "err"); }
+      try { await api("worklog/" + r.id, { method: "DELETE" }); OPEN.delete(r.id); toast("지웠습니다.", "ok"); await load(); } catch (e) { toast(e.message, "err"); }
     });
   };
+  const load = async () => { D = await api("worklog?" + qs(F.page)); paint(); };
   await load();
 }
 
@@ -446,6 +502,7 @@ async function pageWlStats(v) {
   const F = S.wlSF = Object.assign({ pre: "year", from: PRE.year[1], to: PRE.year[2], customer_id: "", user_id: "" }, S.wlSF || {});
   const toList = (extra) => { S.wlF = Object.assign({ from: F.from, to: F.to, customer_id: F.customer_id }, F.user_id ? { user_id: F.user_id } : {}, extra); location.hash = "#/worklog"; };
   const K0 = Object.keys(WL_KIND);
+  const TR = S.wlTree = S.wlTree || new Set(); let SEC = {}; try { SEC = JSON.parse(localStorage.getItem("mrs-wl-sec") || "{}") || {}; } catch (_) {}
   const load = async () => {
     const QS = wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, user_id: F.user_id });
     const D = await api("worklog/stats?" + QS);
@@ -455,6 +512,22 @@ async function pageWlStats(v) {
     const kcells = (r) => K.map((k) => `<td data-l="${WL_KIND[k]}" class="num">${r[k] || '<span class="muted">0</span>'}</td>`).join("");
     const khead = K.map((k) => `<th class="num">${WL_KIND[k]}</th>`).join("");
     const m0 = D.months.findIndex((m) => m.total > 0), mShown = m0 > 0 ? D.months.slice(m0) : D.months; // 기록이 처음 생긴 달부터
+    // 컴팩트 보기 (사용자 지시 2026-12-10): 위에는 요약, 아래 표들은 접어 두고 펼침. 고객 › 사이트 › 장비 순으로 내려감. 펼친 곳은 기억
+    const sec = (k) => SEC[k] ? "open" : "";
+    const tg = (k, has) => has ? `<button type="button" class="wl-tgb" data-tk="${k}" aria-expanded="${TR.has(k)}" aria-label="${TR.has(k) ? "접기" : "펼치기"}">${TR.has(k) ? "▾" : "▸"}</button>` : '<span class="wl-tgb none"></span>';
+    const eqRow = (r) => `<tr class="wl-tr3"><td><span class="wl-tgb none"></span><a href="#" data-se="${r.id}" data-name="${esc(r.name)}">${esc(r.name)}</a>${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}${r.installed_at ? ` <span class="small muted nowrap">설치 ${esc(r.installed_at)} (${esc(r.age)})</span>` : ""}</td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`;
+    const treeKeys = () => { const ks = []; D.customers.forEach((c) => { ks.push("c" + c.id, "n" + c.id); }); D.sites.forEach((s) => ks.push("s" + s.id)); return ks; };
+    const tree = () => `<div class="card wl-tree" style="margin-top:var(--sp-4)"><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">고객 › 사이트 › 장비별 기록 수</h3><span class="right"></span>${D.customers.length ? '<button type="button" class="btn sm" id="ws-topen">모두 펼치기</button><button type="button" class="btn sm" id="ws-tfold">모두 접기</button>' : ""}</div>
+      <div class="small muted" style="margin:4px 0 8px">고객을 펼치면 사이트가, 사이트를 펼치면 장비가 나옵니다. 이름을 누르면 그 기록을 조회합니다. 장비를 여러 대 고른 기록은 장비마다 한 번씩 세므로(두 사이트에 걸치면 사이트마다도) 아래 줄의 합이 윗줄보다 클 수 있습니다.</div>
+      ${D.customers.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>고객 › 사이트 › 장비</th>${khead}<th class="num">합계</th></tr></thead><tbody>${D.customers.map((c) => {
+        const ss = D.sites.filter((s) => s.customer_id === c.id), ns = D.no_site.find((x) => x.customer_id === c.id), eqNo = D.equipment.filter((e) => e.customer_id === c.id && !e.site_id), kc = "c" + c.id, has = ss.length > 0 || eqNo.length > 0;
+        let h = `<tr class="wl-tr1"><td>${tg(kc, has)}<a href="#" data-sc="${c.id}">${esc(c.name)}</a>${ss.length ? ` <span class="small muted nowrap">사이트 ${ss.length}곳</span>` : ""}</td>${kcells(c)}<td class="num"><b>${c.total}</b></td></tr>`;
+        if (!has || !TR.has(kc)) return h;
+        ss.forEach((s) => { const es = D.equipment.filter((e) => e.site_id === s.id), ks = "s" + s.id;
+          h += `<tr class="wl-tr2"><td>${tg(ks, es.length > 0)}<a href="#" data-ss="${s.id}" data-c="${c.id}">${esc(s.name)}</a>${es.length ? ` <span class="small muted nowrap">장비 ${es.length}대</span>` : ""}</td>${kcells(s)}<td class="num"><b>${s.total}</b></td></tr>`;
+          if (TR.has(ks)) h += es.map(eqRow).join(""); });
+        if (ns || eqNo.length) { const kn = "n" + c.id; h += `<tr class="wl-tr2"><td>${tg(kn, eqNo.length > 0)}<span class="muted">사이트 정하지 않음</span>${eqNo.length ? ` <span class="small muted nowrap">장비 ${eqNo.length}대</span>` : ""}</td>${kcells(ns || {})}<td class="num"><b>${ns ? ns.total : 0}</b></td></tr>`; if (TR.has(kn)) h += eqNo.map(eqRow).join(""); }
+        return h; }).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>`;
     v.innerHTML = `<div class="card wl-filter"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
         <div><span class="f">기간</span><div class="tabs" style="margin:0;border:0" id="ws-pre">${Object.entries(PRE).map(([k, p]) => `<button data-pre="${k}" class="${F.pre === k ? "on" : ""}">${p[0]}</button>`).join("")}</div></div>
         <div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="ws-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="ws-to" value="${esc(F.to)}" aria-label="끝일"></div>
@@ -472,28 +545,29 @@ async function pageWlStats(v) {
       <div class="small muted wl-inc-bk">접수한 지원 건의 분류: ${IK.map((k) => `${WL_KIND[k]} ${D.incidents.by_kind[k] || 0}`).join(" · ")}</div>
       <dl><div><dt>접수한 지원 건</dt><dd>${D.incidents.opened}</dd></div><div><dt>완료</dt><dd>${D.incidents.done}</dd></div><div><dt>진행 중</dt><dd class="${D.incidents.open ? "red" : ""}">${D.incidents.open}</dd></div>
       <div><dt>완료 건 평균 걸린 시간</dt><dd>${esc(D.incidents.avg_span) || '<span class="muted">완료한 건 없음</span>'}</dd></div><div><dt>연 벤더 케이스</dt><dd>${D.incidents.cases}</dd></div><div><dt>그중 종료</dt><dd>${D.incidents.cases_closed}</dd></div></dl></div>
-    <div class="card" style="margin-top:var(--sp-4)"><h3>달별 기록 수</h3>
+    <details class="card wl-sec" data-sec="months" ${sec("months")} style="margin-top:var(--sp-4)"><summary><h3>달별 기록 수 <span class="chip gray">${mShown.length}개월</span></h3></summary>
       <div class="legend" style="margin-bottom:8px">${K.map((k) => `<span><i class="wlb-${k}"></i>${WL_KIND[k]}</span>`).join("")}</div>
       <div style="overflow:auto"><table class="t wl-mt"><thead><tr><th>달</th><th style="min-width:160px">추이</th>${khead}<th class="num">합계</th></tr></thead><tbody>
         ${mShown.map((m) => `<tr><td class="nowrap">${esc(m.month)}</td><td><div class="wl-stack" style="width:${Math.round(m.total / mx * 100)}%" role="img" aria-label="${esc(m.month)} ${m.total}건">${K.map((k) => m[k] ? `<span class="wlb-${k}" style="flex:${m[k]}" title="${WL_KIND[k]} ${m[k]}"></span>` : "").join("")}</div></td>${K.map((k) => `<td class="num">${m[k] || '<span class="muted">0</span>'}</td>`).join("")}<td class="num"><b>${m.total}</b></td></tr>`).join("")}
-        </tbody></table></div>${m0 > 0 ? `<div class="small muted" style="margin-top:6px">${esc(D.months[0].month)} ~ ${esc(D.months[m0 - 1].month)} (${m0}개월)은 기록이 없어 줄였습니다.</div>` : ""}</div>
-    <div style="margin-top:var(--sp-4)">
-      <div class="card"><h3>고객별</h3>${D.customers.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>고객</th>${khead}<th class="num">합계</th></tr></thead><tbody>
-        ${D.customers.map((r) => `<tr><td><a href="#" data-sc="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
-    </div>
-    ${F.user_id ? "" : `<div class="card" style="margin-top:var(--sp-4)"><h3>엔지니어별 지원 현황 <span class="small muted" style="font-weight:400">전체 비교 · 기록은 작성자, 지원 건은 담당자 기준 · 이름을 누르면 그 사람만 봅니다</span></h3>${D.users.length ? `<div style="overflow:auto"><table class="t wl-st wl-ut"><thead><tr><th>엔지니어</th>${khead}<th class="num">기록 합계</th><th class="num">고객 수</th><th class="num">맡은 지원 건</th><th class="num">완료</th><th class="num">진행 중</th><th>평균 걸린 시간</th><th>마지막 기록일</th></tr></thead><tbody>
-        ${D.users.map((r) => `<tr><td><a href="#" data-su="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td data-l="기록 합계" class="num"><b>${r.total}</b></td><td data-l="고객 수" class="num">${r.customers}</td><td data-l="맡은 지원 건" class="num">${r.inc_opened}</td><td data-l="완료" class="num">${r.inc_done}</td><td data-l="진행 중" class="num ${r.inc_open ? "red" : ""}">${r.inc_open}</td><td data-l="평균 걸린 시간" class="nowrap">${esc(r.inc_avg) || '<span class="muted">-</span>'}</td><td data-l="마지막 기록일" class="nowrap">${esc(r.last_at) || '<span class="muted">-</span>'}</td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>`}
-    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 장애 현황 <span class="small muted" style="font-weight:400">이 기간에 접수한 장애지원 건 · 많은 순 · 건수를 누르면 그 장비의 장애 건으로 갑니다 · 장비를 여러 대 고른 건은 장비마다 한 건씩 셉니다</span></h3>${D.equip_faults.length ? `<div style="overflow:auto"><table class="t wl-st wl-ut"><thead><tr><th>장비</th><th>고객</th><th>설치일</th><th class="num">장애 건</th><th class="num">진행 중</th><th class="num">완료</th><th>평균 걸린 시간</th><th class="num">벤더 케이스</th><th class="num">부품교체 기록</th><th>마지막 장애 접수</th></tr></thead><tbody>
+        </tbody></table></div>${m0 > 0 ? `<div class="small muted" style="margin-top:6px">${esc(D.months[0].month)} ~ ${esc(D.months[m0 - 1].month)} (${m0}개월)은 기록이 없어 줄였습니다.</div>` : ""}</details>
+    ${tree()}
+    ${F.user_id ? "" : `<details class="card wl-sec" data-sec="users" ${sec("users")} style="margin-top:var(--sp-4)"><summary><h3>엔지니어별 지원 현황 <span class="chip gray">${D.users.length}명</span> <span class="small muted" style="font-weight:400">전체 비교 · 기록은 작성자, 지원 건은 담당자 기준 · 이름을 누르면 그 사람만 봅니다</span></h3></summary>${D.users.length ? `<div style="overflow:auto"><table class="t wl-st wl-ut"><thead><tr><th>엔지니어</th>${khead}<th class="num">기록 합계</th><th class="num">고객 수</th><th class="num">맡은 지원 건</th><th class="num">완료</th><th class="num">진행 중</th><th>평균 걸린 시간</th><th>마지막 기록일</th></tr></thead><tbody>
+        ${D.users.map((r) => `<tr><td><a href="#" data-su="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td data-l="기록 합계" class="num"><b>${r.total}</b></td><td data-l="고객 수" class="num">${r.customers}</td><td data-l="맡은 지원 건" class="num">${r.inc_opened}</td><td data-l="완료" class="num">${r.inc_done}</td><td data-l="진행 중" class="num ${r.inc_open ? "red" : ""}">${r.inc_open}</td><td data-l="평균 걸린 시간" class="nowrap">${esc(r.inc_avg) || '<span class="muted">-</span>'}</td><td data-l="마지막 기록일" class="nowrap">${esc(r.last_at) || '<span class="muted">-</span>'}</td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</details>`}
+    <details class="card wl-sec" data-sec="faults" ${sec("faults")} style="margin-top:var(--sp-4)"><summary><h3>장비별 장애 현황 <span class="chip gray">${D.equip_faults.length}대</span> <span class="small muted" style="font-weight:400">이 기간에 접수한 장애지원 건 · 많은 순 · 건수를 누르면 그 장비의 장애 건으로 갑니다 · 장비를 여러 대 고른 건은 장비마다 한 건씩 셉니다</span></h3></summary>${D.equip_faults.length ? `<div style="overflow:auto"><table class="t wl-st wl-ut"><thead><tr><th>장비</th><th>고객</th><th>설치일</th><th class="num">장애 건</th><th class="num">진행 중</th><th class="num">완료</th><th>평균 걸린 시간</th><th class="num">벤더 케이스</th><th class="num">부품교체 기록</th><th>마지막 장애 접수</th></tr></thead><tbody>
         ${D.equip_faults.map((r) => `<tr><td>${esc(r.name)}${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}</td><td data-l="고객">${esc(r.customer_name)}</td><td data-l="설치일" class="nowrap">${r.installed_at ? `${esc(r.installed_at)} <span class="small muted">(${esc(r.age)})</span>` : '<span class="muted">-</span>'}</td><td data-l="장애 건" class="num"><a href="#" data-ef="${r.id}" data-name="${esc(r.name)}"><b>${r.n}</b></a></td><td data-l="진행 중" class="num ${r.open ? "red" : ""}">${r.open}</td><td data-l="완료" class="num">${r.done}</td><td data-l="평균 걸린 시간" class="nowrap">${esc(r.avg_span) || '<span class="muted">-</span>'}</td><td data-l="벤더 케이스" class="num">${r.cases}</td><td data-l="부품교체 기록" class="num">${r.parts ? `<a href="#" data-ep="${r.id}" data-name="${esc(r.name)}">${r.parts}</a>` : '<span class="muted">0</span>'}</td><td data-l="마지막 장애 접수" class="nowrap">${esc(r.last_at)}</td></tr>`).join("")}</tbody></table></div>
-        ${D.fault_no_eq ? `<div class="small muted" style="margin-top:6px">장비를 고르지 않은 장애지원 건 ${D.fault_no_eq}건은 이 표에 없습니다.</div>` : ""}` : `<div class="small muted">이 기간에 장비를 고른 장애지원 건이 없습니다.${D.fault_no_eq ? ` 장비를 고르지 않은 장애지원 건은 ${D.fault_no_eq}건 있습니다.` : ""}</div>`}</div>
-    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 기록 수 <span class="small muted" style="font-weight:400">장애지원 기록이 많은 순 · 설치일은 장비 등록 값 · 장비를 여러 대 고른 기록은 장비마다 한 번씩 세므로 합이 전체 기록 수보다 클 수 있습니다</span></h3>${D.equipment.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>장비</th><th>고객</th><th>설치일</th>${khead}<th class="num">합계</th></tr></thead><tbody>
-        ${D.equipment.map((r) => `<tr><td><a href="#" data-se="${r.id}" data-name="${esc(r.name)}">${esc(r.name)}</a>${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}</td><td>${esc(r.customer_name)}</td><td class="nowrap">${r.installed_at ? `${esc(r.installed_at)} <span class="small muted">(${esc(r.age)})</span>` : '<span class="muted">-</span>'}</td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">장비를 고른 기록이 없습니다.</div>'}</div>`;
+        ${D.fault_no_eq ? `<div class="small muted" style="margin-top:6px">장비를 고르지 않은 장애지원 건 ${D.fault_no_eq}건은 이 표에 없습니다.</div>` : ""}` : `<div class="small muted">이 기간에 장비를 고른 장애지원 건이 없습니다.${D.fault_no_eq ? ` 장비를 고르지 않은 장애지원 건은 ${D.fault_no_eq}건 있습니다.` : ""}</div>`}</details>`;
     const re = async () => { try { await load(); } catch (e) { toast(e.message, "err"); } };
     $$("[data-pre]", v).forEach((b) => b.onclick = () => { F.pre = b.dataset.pre; F.from = PRE[F.pre][1]; F.to = PRE[F.pre][2]; re(); });
     $("#ws-from", v).onchange = (e) => { F.from = e.target.value; F.pre = ""; re(); }; $("#ws-to", v).onchange = (e) => { F.to = e.target.value; F.pre = ""; re(); };
     $("#ws-c", v).onchange = (e) => { F.customer_id = +e.target.value || ""; re(); };
     $$("[data-kk]", v).forEach((b) => b.onclick = () => toList({ kind: b.dataset.kk }));
     $$("[data-sc]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ customer_id: +a.dataset.sc }); });
+    $$("[data-ss]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ customer_id: +a.dataset.c, site_id: +a.dataset.ss }); });
+    const repaint = () => { const y = scrollY; re().then(() => scrollTo(0, y)); };
+    $$("[data-tk]", v).forEach((b) => b.onclick = () => { const k = b.dataset.tk; if (TR.has(k)) TR.delete(k); else TR.add(k); repaint(); });
+    if ($("#ws-topen", v)) $("#ws-topen", v).onclick = () => { treeKeys().forEach((k) => TR.add(k)); repaint(); };
+    if ($("#ws-tfold", v)) $("#ws-tfold", v).onclick = () => { TR.clear(); repaint(); };
+    $$("details[data-sec]", v).forEach((d) => d.ontoggle = () => { SEC[d.dataset.sec] = d.open ? 1 : 0; try { localStorage.setItem("mrs-wl-sec", JSON.stringify(SEC)); } catch (_) {} });
     $$("[data-su]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); F.user_id = +a.dataset.su; re().then(() => scrollTo(0, 0)); });
     $("#ws-u", v).onchange = (e) => { F.user_id = +e.target.value || ""; re(); };
     if ($("#ws-me", v)) $("#ws-me", v).onclick = () => { F.user_id = S.me.id; re(); };

@@ -335,7 +335,7 @@ function siteForm(c, st, done) {
 }
 // 고객의 사이트와 대장. opt.siteId = 처음 열 대장, opt.done = 무엇이든 바뀐 뒤 부름
 async function historyDialog(c, opt = {}) {
-  const ed = hxCanEdit(); let all = false, sites = [], sid = opt.siteId || null;
+  const ed = hxCanEdit(); let all = false, sites = [], sid = opt.siteId || null, tab = opt.tab === "wl" ? "wl" : "hx"; // tab: 점검 이력(대장) / 지원 이력(작업 일지)
   const m = modal(`<h3>사이트 · 점검 이력 대장 · ${esc(c.name)}</h3>
     <ol class="small muted hx-how"><li><b>사이트마다 점검 이력 대장이 하나</b>입니다. 보통 1개이고, 지역별로 나뉘면 사이트를 더 만듭니다. 장비가 어느 사이트인지는 장비 수정 창의 '소속 사이트'에서 고릅니다.</li>
       <li><b>처음에는 대장부터</b> 씁니다. 지난 점검은 [＋ 과거 이력 넣기]로 한 줄씩 직접 넣고, 넣은 줄은 언제든 [수정] [삭제]합니다.</li>
@@ -346,10 +346,12 @@ async function historyDialog(c, opt = {}) {
   const load = async () => {
     sites = await api(`customers/${c.id}/sites`); if (!sites.find((x) => x.id === sid)) sid = (sites[0] || {}).id || null;
     const cur = sites.find((x) => x.id === sid);
-    $("#hx-add", m) && ($("#hx-add", m).hidden = !sid);
+    $("#hx-add", m) && ($("#hx-add", m).hidden = !sid || tab === "wl");
     $("#hx-sites", m).innerHTML = !sites.length ? "" : `<div class="row hx-sitebar"><div class="tabs" style="margin:0">${sites.map((x) => `<button data-hs="${x.id}" class="${x.id === sid ? "on" : ""}">${esc(x.name)} <span class="eqf-n">${x.rows}</span></button>`).join("")}</div>${ed ? '<button class="btn sm ghost" id="hs-add">＋ 사이트 추가</button>' : ""}</div>
       <div class="row small muted hx-siteinfo"><span>장비 <b>${cur.eq}</b>대 · 이 대장을 쓰는 점검 건 <b>${cur.reports}</b>건${cur.last ? ` · 마지막 점검 ${esc(cur.last)}` : ""}${cur.note ? ` · ${esc(cur.note)}` : ""}</span>
-        ${ed ? '<span class="right"></span><button class="btn sm ghost" id="hs-ed">사이트 이름 고치기</button><button class="btn sm ghost danger" id="hs-rm">사이트 지우기</button>' : ""}</div>`;
+        ${ed ? '<span class="right"></span><button class="btn sm ghost" id="hs-ed">사이트 이름 고치기</button><button class="btn sm ghost danger" id="hs-rm">사이트 지우기</button>' : ""}</div>
+      ${can("customer.view") ? `<div class="tabs hx-tabs" role="tablist" style="margin:8px 0 0"><button type="button" role="tab" aria-selected="${tab === "hx"}" data-ht="hx" class="${tab === "hx" ? "on" : ""}">점검 이력 <span class="small muted">(대장 · 고객에게 나가는 문서)</span></button><button type="button" role="tab" aria-selected="${tab === "wl"}" data-ht="wl" class="${tab === "wl" ? "on" : ""}">지원 이력 <span class="small muted">(작업 일지 · 내부용)</span></button></div>` : ""}`;
+    $$("[data-ht]", m).forEach((b) => b.onclick = () => { tab = b.dataset.ht; load(); });
     $$("[data-hs]", m).forEach((b) => b.onclick = () => { sid = +b.dataset.hs; all = false; load(); });
     $("#hs-add", m) && ($("#hs-add", m).onclick = () => siteForm(c, null, async (r) => { sid = r.id; await after(); }));
     $("#hs-ed", m) && ($("#hs-ed", m).onclick = () => siteForm(c, cur, after));
@@ -357,6 +359,15 @@ async function historyDialog(c, opt = {}) {
       try { await api("sites/" + cur.id, { method: "DELETE" }); toast("사이트를 지웠습니다.", "ok"); sid = null; await after(); } catch (e) { toast(e.message, "err"); } });
     if (!sid) { $("#hx-body", m).innerHTML = `<div class="empty"><div class="big">🗓️</div>아직 사이트가 없습니다. 사이트를 만들면 그 사이트의 점검 이력 대장이 생깁니다.${ed ? '<div style="margin-top:10px"><button class="btn sm primary" id="hs-first">＋ 사이트 만들기</button></div>' : ""}</div>`;
       $("#hs-first", m) && ($("#hs-first", m).onclick = () => siteForm(c, null, async (r) => { sid = r.id; await after(); })); return; }
+    if (tab === "wl") { // 이 사이트의 작업 일지 기록: 이 사이트의 장비를 고른 기록 + 이 사이트로 적은 기록. 대장에는 들어가지 않음
+      const w = await api(`sites/${sid}/worklog`);
+      $("#hx-body", m).innerHTML = `<div class="row small" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><b>기록 ${w.total.toLocaleString()}건</b>${Object.entries(WL_KIND).filter(([k]) => w.by_kind[k]).map(([k]) => `<span>${wlChip(k)} ${w.by_kind[k]}</span>`).join("")}<span class="right"></span>${w.total ? '<button type="button" class="btn sm" id="hx-wlall">기록 조회에서 모두 보기</button>' : ""}</div>`
+        + (w.rows.length ? `<div class="table-wrap"><table class="t hx hx-wl"><thead><tr><th>일시</th><th>분류</th><th>장비</th><th>내용</th><th>작성자</th></tr></thead><tbody>${w.rows.map((r) => `<tr><td class="nowrap">${dt(r.work_at)}</td><td>${wlChip(r.kind)}</td><td>${r.equipment_name || (r.equipments || []).length ? esc(wlEqNames(r, 2)) : '<span class="muted">-</span>'}</td><td>${esc(String(r.body).split("\n")[0])}${r.incident_id ? ` <a class="small nowrap" href="#/incident/${r.incident_id}" data-hxgo>지원 건 보기</a>` : ""}</td><td class="nowrap">${esc(r.created_name)}</td></tr>`).join("")}</tbody></table></div>${w.total > w.rows.length ? `<div class="small muted" style="margin-top:6px">최근 ${w.rows.length}건만 보입니다.</div>` : ""}`
+          : `<div class="empty"><div class="big">🗒️</div>'${esc(cur.name)}' 사이트에 적은 작업 일지 기록이 아직 없습니다. 기록 추가에서 이 사이트의 장비를 고르면 여기에 쌓입니다.</div>`)
+        + '<div class="small muted" style="margin-top:8px">지원 이력은 내부용이라 점검 이력 대장과 고객 문서에는 들어가지 않습니다. 두 사이트의 장비를 함께 고른 기록은 두 사이트 모두에 보입니다.</div>';
+      $("#hx-wlall", m) && ($("#hx-wlall", m).onclick = () => { S.wlF = { customer_id: c.id, site_id: sid }; m.remove(); if (location.hash === "#/worklog") render(); else location.hash = "#/worklog"; }); // 이미 기록 조회 화면이면 그 자리에서 다시 그림
+      $$("[data-hxgo]", m).forEach((x) => x.onclick = () => m.remove());
+      return; }
     const d = await api(`sites/${sid}/history${all ? "?all=1" : ""}`);
     $("#hx-body", m).innerHTML = (d.rows.length ? `<div class="table-wrap"><table class="t hx"><thead><tr><th>점검일</th><th>구분</th><th>점검자</th><th>결과</th><th>주요 내용</th><th>입력</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
       ${d.rows.map((h, i) => `<tr><td class="mono">${esc(h.date || "미확인")}</td><td>${esc(h.kind)}</td><td>${esc(h.engineer)}</td><td>${h.result ? chip(h.result, h.result_label) : '<span class="muted">-</span>'}</td><td>${esc(h.note || h.summary)}</td>

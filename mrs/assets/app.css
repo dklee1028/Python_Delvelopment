@@ -1284,3 +1284,33 @@ a.chip.note-new { text-decoration: none; }
 .dn-imp-row:last-child { border-bottom: 0; } .dn-imp-row .pre { white-space: pre-wrap; font-size: 13px; }
 .dn-imp-row input { margin-top: 3px; flex: none; }
 @media (max-width: 720px) { .dn-part { grid-template-columns: 1fr 1fr; } .dn-imp-row { flex-wrap: wrap; } }
+
+/* ---------- 2026-12-10 (스키마 그대로 v40): 사이트 이력 · 컴팩트 보기와 펼치기 · 장비 한 번에 고르기 ---------- */
+/* 작업 일지 장비 목록: 줄 높이를 절반으로 (사용자 지시 "세로 넓이가 너무 크다 절반으로"). 휴대폰은 누르기 쉽게 36px */
+.wl-eqlist button { min-height: 24px; padding: 2px 12px; line-height: 1.35; }
+@media (max-width: 720px) { .wl-eqlist button { min-height: 36px; padding: 4px 12px; } }
+.wl-eqbar .btn .muted { font-weight: 400; } .wl-eqlist button.on .small { color: inherit; opacity: .85; }
+.wl-eqatt { display: grid; gap: 6px; margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); }
+.wl-eqatt-r { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; border-top: 1px solid var(--line); } .wl-eqatt-r .grow { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 기록 조회: 한 줄 요약 + 펼치기 */
+.wl-c td.wl-body1 { max-width: 0; width: 46%; } .wl-c .wl-1l { display: inline-block; max-width: calc(100% - 120px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; } .wl-c td.wl-body1 > .small, .wl-c td.wl-body1 > .chip { vertical-align: middle; } .wl-c td.wl-body1 .chip svg { width: 12px; height: 12px; vertical-align: -2px; }
+.wl-c tr.wl-row { cursor: pointer; } .wl-c tr.wl-row:hover td { background: var(--soft); } .wl-c tr.wl-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.wl-c tr.wl-row.open td { background: var(--soft); border-bottom-color: transparent; } .wl-c td.wl-tg { width: 24px; color: var(--muted); text-align: center; }
+.wl-c tr.wl-det td { background: var(--soft); padding-top: 0; } .wl-detb { display: grid; gap: 8px; padding: 4px 0 8px; }
+.wl-det-body { white-space: pre-line; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; }
+.wl-det-kv { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; } .wl-det-kv div { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; } .wl-det-kv dt { color: var(--muted); font-size: var(--fs-xs); } .wl-det-kv dd { margin: 0; }
+.wl-det-act { gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.wl-c tr.wl-g1 td { background: var(--soft); border-top: 2px solid var(--line-2, var(--line)); cursor: pointer; } .wl-c tr.wl-g2 td { padding-left: 28px; color: var(--ink); font-weight: 600; cursor: pointer; }
+.wl-view .tabs button { min-height: 32px; }
+@media (max-width: 720px) {
+  table.mlist.wl-c td.wl-body1 { flex: 1 1 100%; order: 4; max-width: none; width: auto; } table.mlist.wl-c td.wl-tg { order: 5; margin-left: auto; }
+  table.mlist.wl-c tr.wl-det, table.mlist.wl-c tr.wl-g1, table.mlist.wl-c tr.wl-g2 { display: block; } table.mlist.wl-c tr.wl-det td, table.mlist.wl-c tr.wl-g1 td, table.mlist.wl-c tr.wl-g2 td { display: block; width: auto; }
+  .wl-det-act .btn { min-height: 40px; padding: 0 14px; }
+}
+/* 통계: 고객 › 사이트 › 장비 나무, 접는 칸 */
+.wl-tgb { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-right: 4px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 4px; font-size: 13px; vertical-align: middle; } .wl-tgb.none { cursor: default; }
+button.wl-tgb:hover { background: var(--soft); color: var(--ink); } button.wl-tgb:focus-visible { outline: 2px solid var(--blue); }
+.wl-tree tr.wl-tr1 td:first-child { font-weight: 600; } .wl-tree tr.wl-tr2 td:first-child { padding-left: 28px; } .wl-tree tr.wl-tr3 td:first-child { padding-left: 52px; } .wl-tree tr.wl-tr2 td, .wl-tree tr.wl-tr3 td { background: var(--soft); }
+details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 { margin: 0; display: inline; } details.wl-sec[open] > summary { margin-bottom: 10px; }
+@media (max-width: 720px) { .wl-tgb { width: 36px; height: 36px; } }
+.hx-tabs button .small { font-weight: 400; }
