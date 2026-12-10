@@ -7,7 +7,7 @@ const CASE_ST = { open: "열림", vendor: "벤더 대기", customer: "고객 대
 const caseChip = (k) => `<span class="chip ${k.status === "closed" || k.status === "solved" ? "normal" : "warning"}">${esc(CASE_ST[k.status] || k.status)}</span>${k.stale ? ` <span class="chip critical" title="멈춘 케이스">${esc(k.stale_why)}</span>` : ""}`;
 const incChip = (i) => `<span class="chip ${i.status === "open" ? "critical" : "normal"}">${i.status === "open" ? "진행 중" : "완료"}</span>`;
 const incSpan = (i) => i.span ? (i.status === "open" ? `${esc(i.span)}째` : `걸린 시간 ${esc(i.span)}`) : "";
-const incPlace = (i) => esc(i.customer_name) + (i.site_name ? " · " + esc(i.site_name) : "") + (i.equipment_name ? " · " + esc(i.equipment_name) : "");
+const incPlace = (i) => esc(i.customer_name) + (i.site_name ? " · " + esc(i.site_name) : "") + (i.equipment_name ? " · " + esc(wlEqNames(i)) : "");
 const incRow = (i) => `<a class="inc-row" href="#/incident/${i.id}"><span class="inc-r1">${incChip(i)}${wlChip(i.kind)}${i.overdue ? `<span class="chip critical">미해결 ${i.days}일째</span>` : ""}${i.note_new ? `<span class="chip note-new">새 의견 ${i.note_new}</span>` : ""}<b>${esc(i.title || "(제목 없음)")}</b></span>
   <span class="small muted">${incPlace(i)}</span>
   <span class="inc-r3 small"><span class="muted">${incSpan(i)} · 접수 ${dt(i.opened_at)} · 담당 ${esc(i.owner_name || "-")}</span>${(i.cases || []).map((k) => `<span class="inc-case">${esc(k.vendor)} ${esc(k.case_no)} ${caseChip(k)}</span>`).join("") || '<span class="muted">벤더 케이스 없음</span>'}</span></a>`;
@@ -45,22 +45,24 @@ async function pageIncidents(v, arg) {
 }
 async function pageIncident(v, id) {
   // 이어 적기: 건 화면 안에서 바로 덧붙임 (사용자 지시 2026-12-10: 덧붙일 때 [기록 추가] 화면으로 빠지지 않게). 분류는 건의 분류가 기본
-  const AF = { kind: "", body: "", at: "", files: [], key: null };
+  const AF = { kind: "", body: "", at: "", files: [], key: null, eq: null }; // eq = 이 기록의 장비 (v38: 건에 장비가 여러 대면 고름. 기본은 건의 장비 모두)
   const load = async () => {
     const D = await api("incidents/" + id), W = D.can_write;
     if (!AF.kind) AF.kind = D.kind; if (!AF.at) AF.at = wlLocal();
+    AF.eq = AF.eq ? AF.eq.filter((x) => D.equipment_ids.includes(x)) : D.equipment_ids.slice();
     if (W && !S.wlMax) { try { S.wlMax = (await api("worklog/options")).upload_max || 0; } catch (_) {} }
     S.incFold = S.incFold || {}; const KO = !!S.incFold[id]; // 벤더 케이스 칸은 접어 두고 필요할 때만 펼침 (사용자 지시 2026-12-10). 저장해 다시 그려도 펼친 상태는 그대로
     const days = {}; D.logs.forEach((l) => (days[l.work_at.slice(0, 10)] = days[l.work_at.slice(0, 10)] || []).push(l));
     const pend = D.is_inspect ? D.docs.find((d) => d.report_type !== "workplan" && ["draft", "review"].includes(d.status)) : null; // 점검 분류 건: 끝나지 않은 점검 문서가 있으면 손으로 완료하지 않음
     const AK = Object.entries(WL_KIND).filter(([k]) => D.is_inspect || !wlInspect(k)); // 정기점검·특별점검 분류는 점검으로 시작한 건에서만
     if (!AK.some(([k]) => k === AF.kind)) AF.kind = D.kind;
+    const caseEq = (k) => D.equipments.find((e) => e.id === (k.equipment_id || D.equipment_id)) || null; // 케이스의 장비 (고르지 않았으면 건의 대표 장비)
     const caseNo = (cid) => { const k = D.cases.find((x) => x.id === cid); return k ? k.case_no : ""; };
     v.innerHTML = `<div class="card inc-head ${D.status}">
       <div class="row" style="gap:8px;flex-wrap:wrap">${incChip(D)}${wlChip(D.kind)}${D.overdue ? `<a class="chip critical" href="#/overdue" title="접수한 지 1개월이 지나도 완료하지 않은 건입니다">미해결 ${D.days}일째</a>` : ""}<span class="small muted">${incSpan(D)}</span><a class="btn sm right" href="${D.overdue ? "#/overdue" : "#/incidents"}">목록</a></div>
       <h2 class="inc-title">${esc(D.title || "(제목 없음)")}</h2>
       <dl class="inc-kv"><dt>고객 · 사이트</dt><dd>${esc(D.customer_name)}${D.site_name ? " · " + esc(D.site_name) : ""}</dd>
-        <dt>장비</dt><dd>${D.equipment_name ? `<a href="#/logs/${D.customer_id}">${esc(D.equipment_name)}</a>${D.equipment_model ? " · " + esc(D.equipment_model) : ""}` : '<span class="muted">고르지 않음</span>'}</dd>
+        <dt>장비</dt><dd id="in-eqs">${D.equipments.length ? D.equipments.map((e) => `<span class="in-eq"><a href="#/logs/${D.customer_id}">${esc(e.name)}</a>${e.model ? ` <span class="muted">${esc(e.model)}</span>` : ""}${e.maint_off ? ' <span class="small muted">(유지보수 중단)</span>' : ""}</span>`).join("") + (D.equipments.length > 1 ? ` <span class="chip gray">${D.equipments.length}대</span>` : "") : '<span class="muted">고르지 않음</span>'}${W && !(D.is_inspect && D.docs.length) ? ' <button type="button" class="btn sm ghost" id="in-eqedit">장비 고치기</button>' : ""}</dd>
         <dt>접수</dt><dd>${dt(D.opened_at)} · 담당 ${esc(D.owner_name || "-")}</dd>
         ${D.status === "done" ? `<dt>완료</dt><dd>${dt(D.closed_at)}</dd><dt>원인</dt><dd class="pre">${esc(D.cause) || '<span class="muted">적지 않음</span>'}</dd><dt>조치</dt><dd class="pre">${esc(D.action) || '<span class="muted">적지 않음</span>'}</dd>` : ""}</dl>
       ${W ? `<div class="inc-acts">${D.status === "open" ? `<button class="btn primary" id="in-add">${I.plus} 덧붙이기</button>${pend ? `<a class="btn" id="in-pend" href="#/report/${pend.id}" title="점검 건을 최종 확정하면 이 건은 자동으로 완료됩니다">${I.doc} 보고서 열기 · 최종 확정하면 자동 완료</a>` : `<button class="btn" id="in-close">${I.ok} 완료 처리</button>`}` : `<button class="btn" id="in-add">${I.plus} 덧붙이기</button><button class="btn" id="in-reopen">다시 열기</button>`}<button class="btn" id="in-title">제목 · 분류 고치기</button><button class="btn danger" id="in-del">삭제</button></div>` : ""}</div>
@@ -73,7 +75,7 @@ async function pageIncident(v, id) {
       ${KO ? "" : `<div class="case-sum small">${D.cases.length ? D.cases.map((k) => `<span class="case-sum-i"><b>${esc(k.vendor)} ${esc(k.case_no)}</b> ${caseChip(k)}</span>`).join("") : '<span class="muted">붙은 벤더 케이스가 없습니다.</span>'}<span class="muted">${W ? "케이스를 붙이거나 진행 기록·RMA·운송장을 넣으려면 [펼쳐 보기]를 누르세요." : "자세한 내용은 [펼쳐 보기]를 누르세요."}</span></div>`}
       <div id="in-cases" ${KO ? "" : "hidden"}>${W ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm" id="in-paste">${I.doc} 벤더 메일 붙여 넣기</button><button class="btn sm" id="in-case">${I.plus} 벤더 케이스 붙이기</button></div>` : ""}
       ${D.cases.length ? D.cases.map((k) => `<div class="case-box ${k.status === "closed" ? "closed" : ""}" data-case="${k.id}">
-        <div class="row" style="gap:8px;flex-wrap:wrap"><b class="case-no">${esc(k.vendor)} ${esc(k.case_no)}</b>${k.priority ? `<span class="chip gray">${esc(k.priority)}</span>` : ""}${caseChip(k)}<span class="small muted">연 날짜 ${esc(k.opened_at)}${k.status === "closed" ? ` · 종료 ${dt(k.closed_at)}` : k.days != null ? ` · ${k.days}일째` : ""}</span></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><b class="case-no">${esc(k.vendor)} ${esc(k.case_no)}</b>${D.equipments.length > 1 && caseEq(k) ? `<span class="chip gray" title="이 케이스의 장비">${esc(caseEq(k).name)}</span>` : ""}${k.priority ? `<span class="chip gray">${esc(k.priority)}</span>` : ""}${caseChip(k)}<span class="small muted">연 날짜 ${esc(k.opened_at)}${k.status === "closed" ? ` · 종료 ${dt(k.closed_at)}` : k.days != null ? ` · ${k.days}일째` : ""}</span></div>
         ${k.status === "closed" ? `<dl class="inc-kv" style="margin-top:8px"><dt>원인</dt><dd class="pre">${esc(k.cause)}</dd><dt>조치</dt><dd class="pre">${esc(k.action)}</dd><dt>교체 부품</dt><dd class="pre">${esc(k.parts) || '<span class="muted">없음</span>'}</dd>${k.rma_no ? `<dt>RMA</dt><dd>${esc(k.rma_no)}</dd>` : ""}${k.tracking_no ? `<dt>운송장</dt><dd>${esc(k.tracking_no)}</dd>` : ""}</dl>
           ${W ? `<div class="inc-acts"><button class="btn sm" data-kre>케이스 다시 열기</button><button class="btn sm danger" data-kdel>삭제</button></div>` : ""}`
         : `${W ? `<div class="case-f"><span class="f">상태 <span class="small muted" style="font-weight:400">한 번 눌러 바꿉니다</span></span><div class="case-sts">${["open", "vendor", "customer", "part", "solved"].map((s) => `<button type="button" class="wl-pick ${k.status === s ? "on" : ""}" data-kst="${s}">${CASE_ST[s]}</button>`).join("")}</div></div>
@@ -89,6 +91,7 @@ async function pageIncident(v, id) {
     <div class="card" style="margin-top:var(--sp-4)"><h3>진행 기록 <span class="muted" style="font-weight:400">${D.logs.length}줄 · 최근 것이 위</span></h3>
       ${W ? `<div class="inc-add" id="in-addbox"><label class="f" for="ia-body">이어 적기 <span class="small muted" style="font-weight:400">이 건에 바로 덧붙입니다. 저장해도 이 화면에 그대로 있습니다${D.status === "done" ? " · 완료한 건입니다" : ""}</span></label>
         <div class="wl-kinds">${AK.map(([k, l]) => `<button type="button" class="wl-pick ${AF.kind === k ? "on" : ""}" data-ak="${k}">${l}</button>`).join("")}</div>
+        ${D.equipments.length > 1 ? `<div class="ia-eqs" id="ia-eqs"><span class="small muted">이 기록의 장비</span>${D.equipments.map((e) => `<button type="button" class="wl-pick ${AF.eq.includes(e.id) ? "on" : ""}" aria-pressed="${AF.eq.includes(e.id)}" data-aeq="${e.id}">${esc(e.name)}</button>`).join("")}<span class="small muted">누를 때마다 고르고 뺍니다</span></div>` : ""}
         <textarea id="ia-body" rows="3" placeholder="작업내용을 자세히 기록해 주세요">${esc(AF.body)}</textarea>
         ${AF.files.length ? `<div class="wl-phs">${AF.files.map((f, i) => `<span class="wl-fl new">${I.doc}<span>${esc(f.name)}</span><button type="button" data-afx="${i}" aria-label="이 파일 빼기">×</button></span>`).join("")}</div>` : ""}
         <div class="inc-add-bar"><input type="datetime-local" id="ia-at" aria-label="일시" value="${esc(AF.at)}" max="${wlLocal(new Date(Date.now() + 600000))}"><label class="btn sm wl-phbtn"><input type="file" id="ia-ph" multiple hidden>${I.plus} 사진 · 파일 붙이기</label><span class="right"></span><button class="btn primary" id="ia-save">${I.plus} 덧붙이기 저장</button></div></div>` : ""}
@@ -96,21 +99,22 @@ async function pageIncident(v, id) {
     $("#in-fold", v).onclick = () => { S.incFold[id] = !KO; load(); };
     incNotesBind(v, load);
     // 이 건에서 문서 만들기: 고객·장비·문서 종류를 들고 [점검 시작]으로. 만든 문서는 이 건에 붙음
-    $$("[data-mkdoc]", v).forEach((b) => b.onclick = () => { S.wzPre = { customer_id: D.customer_id, type: b.dataset.mkdoc, subtype: D.doc_subtype || "", eq: D.equipment_id ? [D.equipment_id] : [], incident_id: D.id, incident_title: D.title, incident_kind_label: D.kind_label, from: "incident" }; location.hash = "#/new"; });
+    $$("[data-mkdoc]", v).forEach((b) => b.onclick = () => { S.wzPre = { customer_id: D.customer_id, type: b.dataset.mkdoc, subtype: D.doc_subtype || "", eq: D.equipment_ids.slice(), incident_id: D.id, incident_title: D.title, incident_kind_label: D.kind_label, from: "incident" }; location.hash = "#/new"; });
     if (!W) return;
     const run = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg, "ok"); await load(); } catch (e) { toast(e.message, "err"); } };
     const akeep = () => { const b = $("#ia-body", v), t = $("#ia-at", v); if (b) AF.body = b.value; if (t) AF.at = t.value; };
     $("#in-add", v).onclick = () => { $("#in-addbox", v).scrollIntoView({ block: "center", behavior: "smooth" }); $("#ia-body", v).focus({ preventScroll: true }); };
     $("#ia-body", v).oninput = akeep; $("#ia-at", v).onchange = akeep;
+    $$("[data-aeq]", v).forEach((b) => b.onclick = () => { akeep(); const q = +b.dataset.aeq; AF.eq = AF.eq.includes(q) ? AF.eq.filter((x) => x !== q) : D.equipment_ids.filter((x) => x === q || AF.eq.includes(x)); b.classList.toggle("on", AF.eq.includes(q)); b.setAttribute("aria-pressed", AF.eq.includes(q)); });
     $$("[data-ak]", v).forEach((b) => b.onclick = () => { akeep(); AF.kind = b.dataset.ak; $$("[data-ak]", v).forEach((x) => x.classList.toggle("on", x === b)); $("#ia-body", v).focus(); });
     $("#ia-ph", v).onchange = async (e) => { akeep(); const room = 10 - AF.files.length, fl = [...e.target.files]; if (fl.length > room) toast(`사진과 파일은 기록 하나에 10개까지입니다. ${Math.max(0, room)}개만 붙입니다.`, "err");
       for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; AF.files.push(x); } await load(); $("#ia-body", v).focus(); };
     $$("[data-afx]", v).forEach((b) => b.onclick = async () => { akeep(); AF.files = AF.files.filter((_, i) => i !== +b.dataset.afx); await load(); });
     $("#ia-save", v).onclick = (e) => busy(e.target, async () => {
       akeep(); if (!AF.body.trim()) throw new Error("내용을 적어 주세요.");
-      const r = await api("worklog", { method: "POST", body: { customer_id: D.customer_id, site_id: D.site_id || null, equipment_id: D.equipment_id || null, kind: AF.kind, body: AF.body, work_at: AF.at, incident_id: D.id, client_key: AF.key || (AF.key = wlKey()) } });
+      const r = await api("worklog", { method: "POST", body: { customer_id: D.customer_id, site_id: D.site_id || null, equipment_id: AF.eq[0] || null, equipment_ids: AF.eq, kind: AF.kind, body: AF.body, work_at: AF.at, incident_id: D.id, client_key: AF.key || (AF.key = wlKey()) } });
       if (AF.files.length) { try { await wlUpload(r.id, AF.files); } catch (err) { toast("기록은 저장했지만 사진·파일을 올리지 못했습니다: " + err.message + " 그 줄의 [사진·파일 붙이기]로 다시 붙일 수 있습니다.", "err"); } }
-      Object.assign(AF, { kind: D.kind, body: "", at: "", files: [], key: null }); toast("덧붙였습니다.", "ok"); await load(); $("#ia-body", v).focus({ preventScroll: true });
+      Object.assign(AF, { kind: D.kind, body: "", at: "", files: [], key: null, eq: null }); toast("덧붙였습니다.", "ok"); await load(); $("#ia-body", v).focus({ preventScroll: true });
     });
     $("#ia-body", v).onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#ia-save", v).click(); } };
     if ($("#in-close", v)) $("#in-close", v).onclick = () => {
@@ -123,9 +127,15 @@ async function pageIncident(v, id) {
     };
     if ($("#in-reopen", v)) $("#in-reopen", v).onclick = async () => { if (await confirmBox("이 지원 건을 다시 진행 중으로 열까요?", "다시 열기")) run(() => api(`incidents/${id}/reopen`, { method: "POST", body: {} }), "다시 열었습니다."); };
     $("#in-title", v).onclick = () => formModal("제목 · 분류 고치기", [["title", "제목", "text", true, true], ["kind", "분류", Object.keys(WL_KIND).filter((k) => wlTracked(k) && wlInspect(k) === !!D.is_inspect).map((k) => [k, WL_KIND[k]])]], { title: D.title, kind: D.kind }, async (d) => { await api("incidents/" + id, { method: "PUT", body: d }); await load(); });
+    if ($("#in-eqedit", v)) $("#in-eqedit", v).onclick = async () => {
+      let P = null; try { P = await api("worklog/options/" + D.customer_id); } catch (e) { return toast(e.message, "err"); }
+      if (!P.equipment.length) return toast("이 고객에 등록된 장비가 없습니다.", "err");
+      formModal("이 건의 장비 고치기", [["equipment_ids", "장비 (여러 대를 고를 수 있습니다)", { checks: P.equipment.map((e) => [String(e.id), e.name + (e.model ? " · " + e.model : "") + (e.maint_off ? " (유지보수 중단)" : "")]), hint: "건의 장비만 바꿉니다. 이미 적은 기록마다의 장비는 그대로입니다." }, false, true]],
+        { equipment_ids: D.equipment_ids.map(String) }, async (d) => { await api(`incidents/${id}/equipment`, { method: "PUT", body: { equipment_ids: (d.equipment_ids || []).map(Number) } }); AF.eq = null; await load(); });
+    };
     $("#in-del", v).onclick = async () => { if (!await confirmBox(`이 지원 건을 지울까요?\n\n${D.title}\n\n덧붙인 기록 ${D.logs.length}줄은 지우지 않고 작업 일지에 그대로 남습니다.`, "지우기")) return; try { await api("incidents/" + id, { method: "DELETE" }); toast("지웠습니다.", "ok"); location.hash = "#/incidents"; } catch (e) { toast(e.message, "err"); } };
-    if ($("#in-case", v)) $("#in-case", v).onclick = () => formModal("벤더 케이스 붙이기 (NetApp)", [["case_no", "케이스 번호", "text", true], ["priority", "우선순위", [["", "정하지 않음"], ...D.prios.map((p) => [p, p])]], ["opened_at", "연 날짜", "date"], ["next_check", "다음 확인일 (지나면 멈춘 케이스로 알림)", "date"]],
-      { opened_at: wlLocal().slice(0, 10) }, async (d) => { await api(`incidents/${id}/cases`, { method: "POST", body: d }); await load(); });
+    if ($("#in-case", v)) $("#in-case", v).onclick = () => formModal("벤더 케이스 붙이기 (NetApp)", [["case_no", "케이스 번호", "text", true], ["priority", "우선순위", [["", "정하지 않음"], ...D.prios.map((p) => [p, p])]], ["opened_at", "연 날짜", "date"], ["next_check", "다음 확인일 (지나면 멈춘 케이스로 알림)", "date"], ...(D.equipments.length > 1 ? [["equipment_id", "어느 장비의 케이스인지", D.equipments.map((e) => [e.id, e.name + (e.model ? " · " + e.model : "")])]] : [])],
+      { opened_at: wlLocal().slice(0, 10), equipment_id: D.equipment_id }, async (d) => { await api(`incidents/${id}/cases`, { method: "POST", body: d }); await load(); });
     // 붙여 넣은 벤더 메일 글에서 케이스 번호·우선순위·RMA·운송장을 찾아 칸에 채움. 저장은 엔지니어가 확인한 뒤 직접
     const fillCase = (kid, f, note) => {
       const box = $(`[data-case="${kid}"]`, v); if (!box) return;
@@ -171,7 +181,8 @@ async function pageIncident(v, id) {
       $$("[data-kst]", box).forEach((b) => b.onclick = () => run(() => api("cases/" + k.id, { method: "PUT", body: { ...vals(), status: b.dataset.kst } }), b.dataset.kst === k.status ? "" : `상태를 ${CASE_ST[b.dataset.kst]}(으)로 바꿨습니다.`));
       const sv = $("[data-ksave]", box); if (sv) sv.onclick = () => run(() => api("cases/" + k.id, { method: "PUT", body: vals() }), "저장했습니다.");
       const cp = $("[data-kcopy]", box); if (cp) cp.onclick = () => copyText([`[${k.vendor} 케이스 ${k.case_no}${k.priority ? " · " + k.priority : ""}]`, `고객: ${D.customer_name}${D.site_name ? " / " + D.site_name : ""}`,
-        `장비: ${D.equipment_name || "(고르지 않음)"}${D.equipment_model ? " (" + D.equipment_model + ")" : ""}`, `시리얼: ${D.equipment_serial || "(등록 값 없음)"}`, `OS 버전: ${D.equipment_os || "(등록 값 없음)"}`,
+        ...((q) => [`장비: ${q ? q.name : "(고르지 않음)"}${q && q.model ? " (" + q.model + ")" : ""}`, `시리얼: ${(q && q.serial) || "(등록 값 없음)"}`, `OS 버전: ${(q && q.os) || "(등록 값 없음)"}`])(caseEq(k) || (D.equipment_id ? { name: D.equipment_name, model: D.equipment_model, serial: D.equipment_serial, os: D.equipment_os } : null)),
+        ...(D.equipments.length > 1 ? [`이 건의 다른 장비: ${D.equipments.filter((e) => e !== caseEq(k)).map((e) => e.name).join(", ")}`] : []),
         `증상: ${D.title}`, `접수: ${D.opened_at}`, "경과:", ...D.logs.slice().reverse().filter((l) => !/^(상태: |벤더 케이스 )/.test(l.body)).map((l) => `- ${l.work_at} ${l.body.replace(/\n/g, " / ")}`)].join("\n"));
       const cl = $("[data-kclose]", box); if (cl) cl.onclick = () => formModal(`케이스 종료 · ${esc(k.vendor)} ${esc(k.case_no)}`, [["cause", "원인", "textarea", true, true], ["action", "조치", "textarea", true, true], ["parts", "교체 부품 (파트넘버, 수량, 새 시리얼 · 없으면 비워 둠)", "textarea", false, true]], {},
         async (d) => { await api(`cases/${k.id}/close`, { method: "POST", body: d }); await load(); });

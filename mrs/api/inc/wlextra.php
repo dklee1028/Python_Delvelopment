@@ -29,7 +29,8 @@ function wl_files_map($ids) {
 /* 기록 줄을 화면용으로 바꾸고 사진 목록을 붙임 */
 function wl_outs($rows) {
     $fm = wl_files_map(array_column($rows, 'id'));
-    return array_map(function ($r) use ($fm) { return wl_out($r) + ['files' => $fm[(int)$r['id']] ?? []]; }, $rows);
+    $em = wl_eq_map('mrs_worklog_equipment', 'worklog_id', array_column($rows, 'id'));
+    return array_map(function ($r) use ($fm, $em) { $o = wl_out($r); return $o + wl_eq_fields($em[(int)$r['id']] ?? [], $o) + ['files' => $fm[(int)$r['id']] ?? []]; }, $rows);
 }
 function wl_out1($r) { return wl_outs([$r])[0]; }
 /* 줄였을 때의 크기: 긴 변이 $edge 를 넘으면 비율을 지켜 줄이고, 작으면 그대로 */
@@ -123,7 +124,7 @@ function case_remind_run($force = false) {
     if (!$force && !case_remind_due()) return 0;
     set_setting('case_remind_day', date('Y-m-d'));
     if (!case_remind_on() || !mail_ready()) return 0;
-    $rows = all("SELECT k.*, i.title, i.owner_id, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id");
+    $rows = all("SELECT k.*, i.title, i.owner_id, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=COALESCE(k.equipment_id, i.equipment_id) WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id");
     $box = []; $days = stale_days();
     foreach (case_remind_pick($rows, today(), $days) as $k) {
         $line = case_remind_line($k); $to = case_remind_to($k);

@@ -9,9 +9,10 @@ post("customers/$c/contacts", ['name' => '운영담당', 'email' => 'ops@example
 $e = (int)post("customers/$c/equipment", ['name' => 'UIA', 'vendor' => 'NetApp', 'model' => 'FAS2720'])[1]['id'];
 upload("customers/$c/logs", ['equipment_id' => $e], 'UIA.txt', fx_log(['name' => 'UIA', 'date' => '', 'putty' => date('Y.m.d', time() - 86400) . ' 09:30:00', 'used' => 91]));
 post("customers/$c/assign", ['kind' => 'main']);
+$e2 = (int)post("customers/$c/equipment", ['name' => 'UIB', 'vendor' => 'NetApp', 'model' => 'AFF-A250'])[1]['id']; // 장비 여러 대 고르기 시험용 (로그 없음)
 $w = post('worklog', ['customer_id' => $c, 'kind' => 'fault', 'body' => '디스크 장애 접수 (화면 시험)', 'work_at' => date('Y-m-d H:i', time() - 3600), 'equipment_id' => $e])[1];
 $o = post('worklog', ['customer_id' => $c, 'kind' => 'work', 'body' => '화면 시험 미해결 건', 'work_at' => date('Y-m-d H:i', time() - 40 * 86400), 'equipment_id' => $e])[1]; // 40일 전에 접수해 아직 진행 중인 건
 post('users', ['username' => 'eng1', 'full_name' => '김엔지', 'password' => E2E_PW, 'role' => 'engineer', 'email' => '', 'is_active' => true]); login('eng1');
 post('incidents/' . (int)$o['incident_id'] . '/notes', ['body' => '엔지니어가 먼저 단 의견'], 'eng1')[0] === 200 or fwrite(STDERR, "의견 넣기 실패\n"); // 화면 시험은 admin 으로 보므로 admin 에게는 읽지 않은 의견
-echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'pw' => E2E_PW]) . "\n"; flush();
+echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

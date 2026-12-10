@@ -973,5 +973,68 @@ ok('화면: 점검 시작이 넘어온 고객·장비·종류·지원 건을 받
 ok('화면: 지원 건의 [문서] 칸과 [작업계획서 만들기]·[특별점검 보고서 만들기], 보고서 화면의 연결된 지원 건', strpos($us, 'id="in-docs"') !== false && strpos($us, 'data-mkdoc="workplan"') !== false && strpos($us, 'data-mkdoc="special"') !== false && strpos($us, 'id="rep-inc"') !== false && strpos($us, 'id="rep-inc-logs"') !== false && strpos($us, 'id="rep-inc-pick"') !== false);
 ok('화면: 인터넷이 안 될 때는 점검 분류를 고를 수 없음 (오프라인 임시 저장 대상 아님)', strpos($us, '!OFFL && (inInsp ||') !== false);
 
+section('장비 여러 대 고르기 2단계 (2026-12-10 "작업일지에도 장비 선택시 여러대를 선택가능하게")');
+$r = post('customers', ['name' => '여러대고객']); $cM = (int)$r[1]['id']; $m1 = (int)$mkEq($cM, 'MULTI1')[1]['id']; $m2 = (int)$mkEq($cM, 'MULTI2')[1]['id']; $m3 = (int)$mkEq($cM, 'MULTI3')[1]['id']; $m4 = (int)$mkEq($cM, 'MULTI4')[1]['id'];
+post("customers/$cM/assign", ['kind' => 'main', 'user_id' => $eng1]); post("equipment/$m4/maint", ['off' => true, 'reason' => '계약 변경']);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => "MULTI1·2 동시 장애\n전원 이상", 'equipment_ids' => [$m2, $m1]], 'eng1'); $WM = (int)$r[1]['id']; $IM = (int)$r[1]['incident_id'];
+ok('기록 하나에 장비를 여러 대 고름 (고른 순서대로, 대표 장비는 첫 장비)', $r[0] === 200 && $r[1]['equipment_ids'] === [$m2, $m1] && $r[1]['equipment_id'] === $m2 && $r[1]['equipment_names'] === 'MULTI2, MULTI1' && count($r[1]['equipments']) === 2, [$r[0], detail($r), $r[1]['equipment_ids'] ?? null]);
+$di = get("incidents/$IM", 'eng1')[1];
+ok('그 기록으로 생긴 지원 건도 같은 장비 여러 대를 가짐', $di['equipment_ids'] === [$m2, $m1] && $di['equipment_names'] === 'MULTI2, MULTI1' && $di['logs'][0]['equipment_ids'] === [$m2, $m1], $di['equipment_ids']);
+ok('다른 고객의 장비가 하나라도 섞이면 저장하지 않음', post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'etc', 'body' => 'x', 'equipment_ids' => [$m1, $e1]], 'eng1')[0] >= 400);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'etc', 'body' => '예전 방식 한 대', 'equipment_id' => $m3], 'eng1'); $WS = (int)$r[1]['id'];
+ok('예전처럼 장비 한 대만 보내도 그대로 됨 (오프라인에 남아 있던 기록)', $r[0] === 200 && $r[1]['equipment_ids'] === [$m3] && $r[1]['equipment_id'] === $m3);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'etc', 'body' => '장비 없음', 'equipment_ids' => []], 'eng1');
+ok('장비를 고르지 않아도 됨', $r[0] === 200 && $r[1]['equipment_ids'] === [] && $r[1]['equipment_id'] === null);
+ok('장비로 기록 찾기: 여러 대 가운데 둘째로 고른 장비로도 찾음', in_array($WM, array_column(get("worklog?customer_id=$cM&equipment_id=$m1", 'eng1')[1]['rows'], 'id'), true) && in_array($WM, array_column(get("worklog?customer_id=$cM&equipment_id=$m2", 'eng1')[1]['rows'], 'id'), true) && !in_array($WM, array_column(get("worklog?customer_id=$cM&equipment_id=$m3", 'eng1')[1]['rows'], 'id'), true));
+ok('장비로 지원 건 찾기: 둘째 장비로도 찾음', in_array($IM, array_column(get("incidents?status=all&equipment_id=$m1", 'eng1')[1]['rows'], 'id'), true) && !in_array($IM, array_column(get("incidents?status=all&equipment_id=$m3", 'eng1')[1]['rows'], 'id'), true));
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'part', 'body' => 'MULTI3 디스크도 교체', 'equipment_ids' => [$m3], 'incident_id' => $IM], 'eng1');
+ok('건에 없던 장비를 골라 덧붙이면 건의 장비에 더해짐 (있던 장비는 그대로)', $r[0] === 200 && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m2, $m1, $m3]);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => 'MULTI1 만 재부팅', 'equipment_ids' => [$m1], 'incident_id' => $IM], 'eng1'); $WO = (int)$r[1]['id'];
+ok('건의 장비 가운데 한 대만 골라 덧붙일 수 있고 건의 장비는 줄지 않음', $r[1]['equipment_ids'] === [$m1] && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m2, $m1, $m3]);
+$r = put("worklog/$WM", $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => "MULTI1·2 동시 장애\n전원 이상", 'equipment_ids' => [$m1, $m2, $m3], 'incident_id' => $IM], 'eng1');
+ok('기록을 고쳐 장비를 더하고 순서를 바꿈', $r[0] === 200 && $r[1]['equipment_ids'] === [$m1, $m2, $m3] && $r[1]['equipment_id'] === $m1);
+$r = put("worklog/$WM", $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => '내용만 고침', 'equipment_id' => $m1, 'incident_id' => $IM], 'eng1');
+ok('예전 화면이 대표 장비 한 대만 보내 고쳐도 고른 여러 대는 그대로', $r[0] === 200 && $r[1]['equipment_ids'] === [$m1, $m2, $m3] && $r[1]['body'] === '내용만 고침');
+$st = get('worklog/stats?from=' . date('Y') . "-01-01&customer_id=$cM", 'eng1')[1]; $se = array_column($st['equipment'], null, 'id');
+ok('통계 장비별 기록 수: 그 장비가 들어간 기록마다 한 번씩 (합은 전체 기록 수보다 클 수 있음)', ($se[$m1]['total'] ?? 0) === 2 && ($se[$m2]['total'] ?? 0) === 1 && ($se[$m3]['total'] ?? 0) === 3 && $se[$m1]['fault'] === 2 && $se[$m3]['part'] === 1 && $st['total'] === 5 && array_sum(array_column($st['equipment'], 'total')) === 6, [array_column($st['equipment'], 'total', 'name'), $st['total']]);
+$sf = array_column($st['equip_faults'], null, 'id');
+ok('통계 장비별 장애 현황: 여러 대를 고른 장애 건은 장비마다 한 건', ($sf[$m1]['n'] ?? 0) === 1 && ($sf[$m2]['n'] ?? 0) === 1 && ($sf[$m3]['n'] ?? 0) === 1 && $st['incidents']['opened'] === 1, array_column($st['equip_faults'], 'n', 'name'));
+$r = put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m2]], 'eng1');
+ok('건의 장비 고치기: 건의 장비만 바뀌고 이미 적은 기록의 장비는 그대로', $r[0] === 200 && $r[1]['equipment_ids'] === [$m1, $m2] && get("worklog/$WM", 'eng1')[1]['equipment_ids'] === [$m1, $m2, $m3], [$r[0], detail($r)]);
+ok('건의 장비 고치기는 작업 일지 권한, 다른 고객 장비는 안 됨', put("incidents/$IM/equipment", ['equipment_ids' => [$m1]], 'view1')[0] === 403 && put("incidents/$IM/equipment", ['equipment_ids' => [$e1]], 'eng1')[0] >= 400 && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m1, $m2]);
+$k1 = post("incidents/$IM/cases", ['case_no' => '2009990101', 'opened_at' => date('Y-m-d'), 'equipment_id' => $m2], 'eng1'); $k2 = post("incidents/$IM/cases", ['case_no' => '2009990102', 'opened_at' => date('Y-m-d')], 'eng1');
+ok('벤더 케이스가 어느 장비의 것인지 고름 (건의 장비 중에서만, 안 고르면 대표 장비)', $k1[0] === 200 && $k1[1]['equipment_id'] === $m2 && $k2[1]['equipment_id'] === null && post("incidents/$IM/cases", ['case_no' => '2009990103', 'opened_at' => date('Y-m-d'), 'equipment_id' => $m3], 'eng1')[0] >= 400, [$k1[0], detail($k1)]);
+$xm = squash(zip_text(call('GET', 'worklog/report?from=' . date('Y') . "-01-01&customer_id=$cM", null, 'eng1')[1]));
+ok('기간 보고 엑셀: 기록의 장비 칸에 고른 장비 모두, 케이스에는 그 케이스의 장비', mb_strpos($xm, 'MULTI1, MULTI2, MULTI3') !== false && mb_strpos($xm, '2009990101') !== false, mb_substr($xm, 0, 300));
+$sd = array_column(get('dashboard', 'eng1')[1]['worklog']['incidents']['open'], null, 'id');
+ok('대시보드의 진행 중 지원 건에도 장비 여러 대가 보임', ($sd[$IM]['equipment_names'] ?? '') === 'MULTI1, MULTI2', $sd[$IM]['equipment_names'] ?? null);
+$r = post('reports', ['customer_id' => $cM, 'report_type' => 'workplan', 'work_subtype' => 'incident', 'equipment_ids' => [$m1, $m2, $m3], 'inspection_date' => date('Y-m-d'), 'incident_id' => $IM], 'eng1'); $RM = (int)$r[1]['id'];
+ok('건에서 장비 여러 대로 작업계획서를 만들고, 문서에만 넣은 장비는 건의 장비에도 더해짐', $r[0] === 200 && $r[1]['equipment_count'] === 3 && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m1, $m2, $m3] && get("incidents/$IM", 'eng1')[1]['docs'][0]['equipment_count'] === 3, [$r[0], detail($r)]);
+$dd = get("incidents/$IM", 'eng1')[1];
+put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m4]], 'eng1');
+ok('유지보수 중단 장비도 기록·건에는 고를 수 있고(기록은 남김), 건 화면이 문서에는 못 넣는다고 알려 줌', get("incidents/$IM", 'eng1')[1]['equipment_off'] === 1 && $dd['equipment_off'] === 0 && get("incidents/$IM", 'eng1')[1]['equipments'][1]['maint_off'] === true);
+// 정기점검: 점검 지원 건의 장비 = 문서의 장비 모두
+$r = post('reports', ['customer_id' => $cM, 'report_type' => 'regular', 'equipment_ids' => [$m1, $m2, $m3]], 'eng1'); $RM2 = (int)$r[1]['id']; $IM2 = $incOf($RM2); $di = get("incidents/$IM2", 'eng1')[1];
+ok('[점검 시작]으로 만든 점검 지원 건과 시작 줄은 문서의 장비 모두를 가짐', $di['equipment_ids'] === [$m1, $m2, $m3] && $di['logs'][0]['equipment_ids'] === [$m1, $m2, $m3], $di['equipment_ids']);
+$edit($RM2, ['equipment_ids' => [$m2, $m3]]);
+ok('[정보 수정]으로 문서의 장비를 바꾸면 점검 지원 건의 장비도 그대로 따라감', get("incidents/$IM2", 'eng1')[1]['equipment_ids'] === [$m2, $m3]);
+$r = put("incidents/$IM2/equipment", ['equipment_ids' => [$m1]], 'eng1');
+ok('점검 지원 건의 장비는 건 화면에서 못 고침 (보고서의 [정보 수정]에서)', $r[0] >= 400 && mb_strpos(detail($r), '정보 수정') !== false);
+ok('장비 화면의 작업 일지: 둘째로 고른 장비에서도 그 기록이 보임', in_array($WM, array_column(get("equipment/$m2/history", 'eng1')[1]['worklog']['rows'] ?? [], 'id'), true), array_keys(get("equipment/$m2/history", 'eng1')[1] ?? []));
+// 지우면 장비 표도 정리
+del("worklog/$WO", [], 'eng1');
+ok('기록을 지우면 그 기록의 장비 줄도 지워짐', (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WO")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id NOT IN (SELECT id FROM mrs_worklog)")->fetchColumn() === 0);
+// 올리기(v37 → v38): 예전 기록·건의 장비 한 대가 장비 표로 옮겨짐
+$nW = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog WHERE equipment_id IS NOT NULL AND is_auto=0")->fetchColumn(); $nI = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE equipment_id IS NOT NULL")->fetchColumn();
+$keepW = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn();
+$pdo->exec("DELETE FROM mrs_worklog_equipment WHERE worklog_id<>$WM"); $pdo->exec("DELETE FROM mrs_incident_equipment"); $pdo->exec("UPDATE mrs_setting SET v='37' WHERE k='schema_v'");
+$one = get("worklog/$WS", 'eng1')[1];
+ok('v37 에서 올리면 예전 기록·건의 장비 한 대가 장비 표로 옮겨지고(줄은 그대로), 이미 여러 대인 기록은 건드리지 않음', (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn() === $nW && (int)$pdo->query("SELECT COUNT(DISTINCT incident_id) FROM mrs_incident_equipment")->fetchColumn() === $nI && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn() === $keepW && $one['equipment_ids'] === [$m3] && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === '38', [$nW, (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn()]);
+put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m2, $m3]], 'eng1');
+$us = ui_src();
+ok('화면: 기록 추가의 장비는 누를 때마다 고르고 빼는 여러 대 고르기, 저장할 때 모두 보냄', strpos($us, 'aria-multiselectable="true"') !== false && strpos($us, 'equipment_ids: F.equipment_ids') !== false && strpos($us, 'id="wl-eqn"') !== false);
+ok('화면: 건 화면의 장비 여러 대·[장비 고치기], 이어 적기에서 이 기록의 장비 고르기, 케이스의 장비', strpos($us, 'id="in-eqedit"') !== false && strpos($us, 'data-aeq=') !== false && strpos($us, '"어느 장비의 케이스인지"') !== false && strpos($us, 'eq: D.equipment_ids.slice()') !== false);
+ok('화면: 통계의 장비별 표에 여러 대를 어떻게 세는지 적음', strpos($us, '장비마다 한 번씩 세므로') !== false && strpos($us, '장비마다 한 건씩 셉니다') !== false);
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

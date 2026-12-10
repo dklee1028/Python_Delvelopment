@@ -100,6 +100,7 @@ function case_out($c) {
     return ['id' => (int)$c['id'], 'incident_id' => (int)$c['incident_id'], 'vendor' => $c['vendor'], 'case_no' => $c['case_no'], 'priority' => (string)$c['priority'], 'status' => $c['status'], 'status_label' => CASE_STATUS[$c['status']] ?? $c['status'],
         'opened_at' => (string)$c['opened_at'], 'closed_at' => substr((string)($c['closed_at'] ?? ''), 0, 16), 'status_at' => substr((string)($c['status_at'] ?? ''), 0, 16), 'next_check' => (string)($c['next_check'] ?? ''),
         'rma_no' => (string)($c['rma_no'] ?? ''), 'tracking_no' => (string)($c['tracking_no'] ?? ''), 'cause' => (string)($c['cause'] ?? ''), 'action' => (string)($c['action'] ?? ''), 'parts' => (string)($c['parts'] ?? ''),
+        'equipment_id' => !empty($c['equipment_id']) ? (int)$c['equipment_id'] : null,
         'stale' => $st !== '', 'stale_why' => $st, 'days' => ($sp = inc_span($c['opened_at'] . ' 00:00:00', ($c['closed_at'] ?? '') ?: now())) === null ? null : intdiv($sp, 86400)];
 }
 function inc_out($i, $cases = null) {
@@ -113,7 +114,27 @@ function inc_out($i, $cases = null) {
         'owner_id' => (int)$i['owner_id'], 'owner_name' => (string)$i['owner_name'], 'cause' => (string)($i['cause'] ?? ''), 'action' => (string)($i['action'] ?? ''),
         'overdue' => inc_is_overdue($i), 'days' => $open ? inc_days($i['opened_at']) : null];
     if ($cases !== null) $o['cases'] = array_map('case_out', $cases);
-    return $o;
+    return $o + wl_eq_fields(inc_eq_of((int)$i['id']), $o);
+}
+/* 건의 장비 (v38: 여러 대). 목록을 그릴 때는 inc_eq_prime 으로 한 번에 읽어 둠 */
+function inc_eq_cache($set = null, $drop = null) { static $c = []; if ($set !== null) $c = $set + $c; if ($drop !== null) unset($c[$drop]); return $c; }
+function inc_eq_prime($ids) { $ids = array_values(array_unique(array_map('intval', $ids))); if (!$ids) return; inc_eq_cache(wl_eq_map('mrs_incident_equipment', 'incident_id', $ids) + array_fill_keys($ids, [])); }
+function inc_eq_of($iid) { $c = inc_eq_cache(); if (!array_key_exists($iid, $c)) { inc_eq_prime([$iid]); $c = inc_eq_cache(); } return $c[$iid] ?? []; }
+/* 건의 장비를 통째로 정함. 대표 장비(equipment_id)는 첫 장비, 사이트는 모두 같은 사이트일 때만 따라감 */
+function inc_eq_put($iid, $ids, $touchSite = false) {
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    wl_eq_set('mrs_incident_equipment', 'incident_id', $iid, $ids); inc_eq_cache(null, (int)$iid);
+    $d = ['equipment_id' => $ids ? $ids[0] : null, 'updated_at' => now()];
+    if ($touchSite && $ids) { $st = array_values(array_unique(array_map('intval', array_column(all("SELECT site_id FROM mrs_equipment WHERE id IN (" . implode(',', $ids) . ")"), 'site_id')))); if (count($st) === 1 && $st[0]) $d['site_id'] = $st[0]; }
+    upd('mrs_incident', $d, $iid);
+}
+/* 덧붙인 기록이 건에 없던 장비를 골랐으면 건의 장비에 더함 (빼지는 않음) */
+function inc_eq_add($iid, $ids) {
+    if (!$ids || !wl_eq_has('mrs_incident_equipment')) return;
+    $i = one("SELECT id, equipment_id FROM mrs_incident WHERE id=?", [(int)$iid]); if (!$i) return;
+    $have = array_column(inc_eq_of((int)$iid), 'id'); if (!$have && $i['equipment_id']) $have = [(int)$i['equipment_id']];
+    $new = array_values(array_diff(array_map('intval', $ids), $have)); if (!$new) return;
+    inc_eq_put($iid, array_merge($have, $new));
 }
 function inc_get($id) { $r = one("SELECT " . INC_COLS . INC_FROM . " WHERE i.id=?", [(int)$id]); if (!$r) fail('지원 건을 찾을 수 없습니다.', 404); return $r; }
 function case_get($id) { $r = one("SELECT * FROM mrs_vendor_case WHERE id=?", [(int)$id]); if (!$r) fail('벤더 케이스를 찾을 수 없습니다.', 404); return $r; }
@@ -121,13 +142,16 @@ function inc_cases($id) { return all("SELECT * FROM mrs_vendor_case WHERE incide
 /* 여러 지원 건의 케이스를 한 번에 (목록용) */
 function inc_cases_map($ids) {
     $m = []; if (!$ids) return $m;
+    inc_eq_prime($ids); // 목록을 그릴 때 건의 장비도 한 번에 읽어 둠 (v38)
     foreach (all("SELECT * FROM mrs_vendor_case WHERE incident_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY id") as $c) $m[(int)$c['incident_id']][] = $c;
     return $m;
 }
 /* 기타가 아닌 기록을 저장할 때: 붙일 지원 건이 없으면 새로 만듦. 건의 분류 = 이 기록의 분류 */
-function inc_create_from($d, $me) {
-    return (int)ins('mrs_incident', ['customer_id' => $d['customer_id'], 'site_id' => $d['site_id'], 'equipment_id' => $d['equipment_id'], 'title' => inc_title_from($d['body']), 'kind' => inc_kindv($d['kind']), 'status' => 'open', 'opened_at' => $d['work_at'],
+function inc_create_from($d, $me, $eids = null) {
+    $iid = (int)ins('mrs_incident', ['customer_id' => $d['customer_id'], 'site_id' => $d['site_id'], 'equipment_id' => $d['equipment_id'], 'title' => inc_title_from($d['body']), 'kind' => inc_kindv($d['kind']), 'status' => 'open', 'opened_at' => $d['work_at'],
         'owner_id' => $me['id'], 'owner_name' => s($me['full_name'] ?: $me['username'], 100), 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
+    wl_eq_set('mrs_incident_equipment', 'incident_id', $iid, $eids ?? ($d['equipment_id'] ? [(int)$d['equipment_id']] : []));
+    return $iid;
 }
 /* 기록의 지원 건·케이스 연결 확인: 같은 고객의 것이어야 함. [incident_id, case_id] */
 function inc_link_input($in, $cid) {
@@ -173,6 +197,7 @@ function inc_link_new_report($r, $in, $me) {
     if ($iid) {
         $i = one("SELECT * FROM mrs_incident WHERE id=? AND customer_id=?", [$iid, (int)$r['customer_id']]); if (!$i) fail('이 고객의 지원 건이 아닙니다.');
         upd('mrs_report', ['incident_id' => $iid], $r['id']);
+        inc_eq_add($iid, array_map('intval', array_column($eq, 'id'))); // 문서에 넣은 장비가 건에 없었으면 건의 장비에도 더함
         inc_auto_line($i, $i['kind'], "문서를 만들었습니다: $label $no" . ($names !== '' ? " · $names" : ''), $me);
         return $iid;
     }
@@ -185,9 +210,11 @@ function inc_link_new_report($r, $in, $me) {
     $iid = (int)ins('mrs_incident', $d + ['title' => mb_substr((string)$r['title'], 0, 200), 'kind' => $kind, 'status' => 'open', 'opened_at' => now(),
         'owner_id' => $own['id'], 'owner_name' => s($own['full_name'] ?: $own['username'], 100), 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
     upd('mrs_report', ['incident_id' => $iid], $r['id']);
+    $rq = array_map('intval', array_column($eq, 'id')); wl_eq_set('mrs_incident_equipment', 'incident_id', $iid, $rq);
     // 점검을 시작한 사실은 사람이 한 일이므로 작업 일지 기록 한 줄로 남깁니다 (조회·통계에 정기점검·특별점검으로 잡힘)
-    ins('mrs_worklog', $d + ['kind' => $kind, 'body' => WL_KINDS[$kind] . " 시작 · 점검 건 $no" . ($names !== '' ? "\n대상 장비: $names" : ''), 'work_at' => date('Y-m-d H:i:00'), 'incident_id' => $iid, 'is_auto' => 0,
+    $wid = ins('mrs_worklog', $d + ['kind' => $kind, 'body' => WL_KINDS[$kind] . " 시작 · 점검 건 $no" . ($names !== '' ? "\n대상 장비: $names" : ''), 'work_at' => date('Y-m-d H:i:00'), 'incident_id' => $iid, 'is_auto' => 0,
         'created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now(), 'updated_at' => now()]);
+    wl_eq_set('mrs_worklog_equipment', 'worklog_id', $wid, $rq);
     return $iid;
 }
 /* 보고서를 최종 확정했을 때: 점검 분류 건이면 자동으로 완료. 열린 벤더 케이스가 있거나 이 건에 아직 끝나지 않은 다른 점검 문서가 있으면 그대로 둡니다 */
@@ -212,7 +239,7 @@ function inc_on_report_delete($r, $me) {
     $man = all("SELECT id FROM mrs_worklog WHERE incident_id=? AND is_auto=0", [$iid]); $ids = array_map('intval', array_column($man, 'id'));
     $files = $ids && has_table('mrs_worklog_file') ? (int)val("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id IN (" . implode(',', $ids) . ")") : 0;
     $pristine = count($man) <= 1 && !$files && !(int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [$iid]) && !(has_table('mrs_incident_note') && (int)val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [$iid]));
-    if ($pristine) { q("DELETE FROM mrs_worklog WHERE incident_id=?", [$iid]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [$iid]); q("DELETE FROM mrs_incident WHERE id=?", [$iid]); audit('incident.delete', '', '#' . $iid . " 점검 건 $no 을 지워 함께 지움"); return; }
+    if ($pristine) { q("DELETE FROM mrs_worklog WHERE incident_id=?", [$iid]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [$iid]); wl_eq_set('mrs_incident_equipment', 'incident_id', $iid, []); q("DELETE FROM mrs_worklog_equipment WHERE worklog_id NOT IN (SELECT id FROM mrs_worklog)"); q("DELETE FROM mrs_incident WHERE id=?", [$iid]); audit('incident.delete', '', '#' . $iid . " 점검 건 $no 을 지워 함께 지움"); return; }
     upd('mrs_incident', ['status' => 'done', 'closed_at' => now(), 'action' => s(trim((string)($i['action'] ?? '') . "\n점검 건 $no 을 지워 닫음"), 1000), 'updated_at' => now()], $iid);
     inc_auto_line($i, $i['kind'], "점검 건 $no 을 지워 이 건을 닫았습니다. 적어 둔 기록은 그대로 남습니다.", $me);
 }
@@ -233,7 +260,7 @@ function inc_sync_report($r, $old = null) {
     $d = [];
     if (in_array($r['report_type'], INC_INSPECT, true) && $r['report_type'] !== $i['kind']) $d['kind'] = $r['report_type'];
     $eq = report_eq_links($r['id']); $ids = array_map('intval', array_column($eq, 'id'));
-    if ($ids && !in_array((int)$i['equipment_id'], $ids, true)) { $d['equipment_id'] = $ids[0]; $d['site_id'] = ((int)val("SELECT site_id FROM mrs_equipment WHERE id=?", [$ids[0]])) ?: null; }
+    if ($ids && $ids !== array_column(inc_eq_of($iid), 'id')) inc_eq_put($iid, $ids, true); // 점검 건의 장비 = 문서의 장비 (여러 대 모두)
     if ($old && (string)$old['title'] !== (string)$r['title'] && (string)$i['title'] === mb_substr((string)$old['title'], 0, 200)) $d['title'] = mb_substr((string)$r['title'], 0, 200);
     if ($d) upd('mrs_incident', $d + ['updated_at' => now()], $iid);
 }
@@ -250,7 +277,7 @@ function inc_dash() {
     $me = me(); $um = inc_unread_map($me ? (int)$me['id'] : 0);
     $open = array_map(function ($i) use ($cm, $um) { return inc_out($i, $cm[(int)$i['id']] ?? []) + ['note_new' => $um[(int)$i['id']] ?? 0]; }, $rows);
     $stale = [];
-    foreach (all("SELECT k.*, i.title, i.kind inc_kind, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id") as $k) {
+    foreach (all("SELECT k.*, i.title, i.kind inc_kind, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=COALESCE(k.equipment_id, i.equipment_id) WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id") as $k) {
         $o = case_out($k); if (!$o['stale']) continue;
         $stale[] = $o + ['title' => $k['title'], 'kind' => inc_kindv($k['inc_kind'] ?? ''), 'customer_name' => $k['customer_name'], 'equipment_name' => (string)($k['equipment_name'] ?? '')];
     }
@@ -268,7 +295,7 @@ function inc_stats($from, $to, $cid = 0, $uid = 0) {
     foreach ($rows as $i) { $o = inc_out($i, $cm[(int)$i['id']] ?? []); $e['list'][] = $o; $e['opened']++; $e['by_kind'][$o['kind']]++; if ($o['status'] === 'done') { $e['done']++; $spans[] = $o['span_sec']; } else $e['open']++; }
     $e['avg_span'] = inc_avg_span($spans);
     $w = " WHERE k.opened_at>=? AND k.opened_at<=?"; $p = [$from, $to]; if ($cid > 0) { $w .= ' AND i.customer_id=?'; $p[] = (int)$cid; } if ($uid > 0) { $w .= ' AND i.owner_id=?'; $p[] = (int)$uid; }
-    foreach (all("SELECT k.*, i.title, i.kind inc_kind, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id$w ORDER BY k.opened_at DESC, k.id DESC LIMIT 2000", $p) as $k) {
+    foreach (all("SELECT k.*, i.title, i.kind inc_kind, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=COALESCE(k.equipment_id, i.equipment_id)$w ORDER BY k.opened_at DESC, k.id DESC LIMIT 2000", $p) as $k) {
         $e['case_list'][] = case_out($k) + ['title' => (string)$k['title'], 'kind_label' => WL_KINDS[inc_kindv($k['inc_kind'] ?? '')], 'customer_name' => (string)$k['customer_name'], 'equipment_name' => (string)($k['equipment_name'] ?? '')];
         $e['cases']++; if ($k['status'] === 'closed') $e['cases_closed']++;
     }
@@ -328,7 +355,8 @@ function incident_routes($in) {
         $um = inc_unread_map((int)$me['id']); // 내가 읽지 않은 의견이 있는 건
         if ((int)g('unread', 0)) $w[] = 'i.id IN (' . ($um ? implode(',', array_keys($um)) : '0') . ')';
         $fw = []; $fp = []; // 고객·장비로 거른 조건 (탭의 건수도 같은 조건으로 셈)
-        foreach (['customer_id' => 'i.customer_id', 'equipment_id' => 'i.equipment_id'] as $k => $col) if ((int)g($k, 0) > 0) { $w[] = "$col=?"; $p[] = (int)g($k); $fw[] = "$col=?"; $fp[] = (int)g($k); }
+        foreach (['customer_id' => 'i.customer_id'] as $k => $col) if ((int)g($k, 0) > 0) { $w[] = "$col=?"; $p[] = (int)g($k); $fw[] = "$col=?"; $fp[] = (int)g($k); }
+        if (($qe = (int)g('equipment_id', 0)) > 0) { $x = wl_eq_where('mrs_incident_equipment', 'incident_id', 'i'); $w[] = $x; $fw[] = $x; array_push($p, $qe, $qe); array_push($fp, $qe, $qe); } // 장비를 여러 대 고른 건도 그 장비로 찾음 (v38)
         $cnt = function ($st) use ($fw, $fp) { return (int)val("SELECT COUNT(*) FROM mrs_incident i WHERE " . implode(' AND ', array_merge(['i.status=?'], $fw)), array_merge([$st], $fp)); };
         $bk = array_fill_keys(INC_KINDS, 0); foreach (all("SELECT i.kind, COUNT(*) n FROM mrs_incident i" . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . " GROUP BY i.kind", $p) as $r) $bk[inc_kindv($r['kind'])] += (int)$r['n'];
         $kd = (string)g('kind', ''); if (inc_tracked($kd)) { $w[] = 'i.kind=?'; $p[] = $kd; }
@@ -344,7 +372,7 @@ function incident_routes($in) {
         $ns = inc_notes($id, (int)$me['id']);
         out(inc_out($i, inc_cases($id)) + ['notes' => $ns, 'note_n' => count($ns), 'note_new' => count(array_filter($ns, function ($n) { return $n['is_new']; })), 'me_id' => (int)$me['id'], 'can_manage' => in_array('settings.manage', $me['perms'], true), 'logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days(),
             'docs' => inc_docs($id), 'can_doc' => in_array('report.create', $me['perms'], true), 'doc_subtype' => INC_DOC_SUBTYPE[$i['kind']] ?? '', 'is_inspect' => inc_is_inspect($i['kind']),
-            'equipment_off' => $i['equipment_id'] ? !empty(val("SELECT maint_off_at FROM mrs_equipment WHERE id=?", [(int)$i['equipment_id']])) : false]);
+            'equipment_off' => count(array_filter(inc_eq_of((int)$id) ?: ($i['equipment_id'] ? [['maint_off' => !empty(val("SELECT maint_off_at FROM mrs_equipment WHERE id=?", [(int)$i['equipment_id']]))]] : []), function ($q) { return $q['maint_off']; }))]);
     });
     route('PUT', 'incidents/(\d+)', function ($id) use ($in) {
         need('worklog.write'); $i = inc_get($id); $t = s($in['title'] ?? '', 200); if ($t === '') fail('제목을 적어 주세요.');
@@ -375,10 +403,18 @@ function incident_routes($in) {
         need('worklog.write'); $i = inc_get($id);
         if ((int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$id])) fail('벤더 케이스가 붙어 있어 지울 수 없습니다. 케이스를 먼저 지워 주세요.');
         if (($nd = inc_doc_count($id))) fail("이 건에 문서(점검 건·보고서)가 {$nd}개 붙어 있어 지울 수 없습니다. 문서를 먼저 지우거나, 건은 완료 처리로 닫아 주세요.", 409);
-        q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident_note WHERE incident_id=?", [(int)$id]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
+        q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident_note WHERE incident_id=?", [(int)$id]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [(int)$id]); wl_eq_set('mrs_incident_equipment', 'incident_id', $id, []); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
         audit('incident.delete', $i['customer_name'], '#' . (int)$id . ' ' . $i['title'] . ' · 접수 ' . substr((string)$i['opened_at'], 0, 16)); out(['ok' => true]);
     });
 
+    /* 건의 장비 고치기 (v38: 여러 대). 점검 분류 건의 장비는 점검 건(보고서)의 [정보 수정]에서 바꿉니다 */
+    route('PUT', 'incidents/(\d+)/equipment', function ($id) use ($in) {
+        need('worklog.write'); $i = inc_get($id);
+        if (inc_is_inspect($i['kind']) && inc_doc_count($id)) fail('점검 건의 장비는 점검 건(보고서) 화면의 [정보 수정]에서 바꿉니다. 바꾸면 이 건의 장비도 따라 바뀝니다.');
+        [$eids] = wl_eq_input(['equipment_ids' => (array)($in['equipment_ids'] ?? [])], (int)$i['customer_id']);
+        $old = implode(', ', array_column(inc_eq_of((int)$id), 'name')); inc_eq_put((int)$id, $eids, true);
+        audit('incident.edit', $i['customer_name'], '#' . (int)$id . ' 장비: ' . ($old ?: '없음') . ' → ' . (implode(', ', array_column(inc_eq_of((int)$id), 'name')) ?: '없음')); out(inc_out(inc_get($id), inc_cases($id)));
+    });
     /* 이미 만든 문서를 이 건에 붙이기 / 떼기 (문서 내용은 바꾸지 않고 연결만). 잠긴 문서는 연결도 바꾸지 않습니다 */
     route('PUT', 'reports/(\d+)/incident', function ($rid) use ($in) {
         $me = need('report.edit'); $r = report_get($rid); report_lock_check($r); if (!inc_has_doc_col()) fail('DB 를 최신으로 올린 뒤 쓸 수 있습니다.', 500);
@@ -424,6 +460,8 @@ function incident_routes($in) {
     };
     route('POST', 'incidents/(\d+)/cases', function ($id) use ($in, $caseIn) {
         $me = need('worklog.write'); $i = inc_get($id); $d = $caseIn($in);
+        // v38: 건에 장비가 여러 대면 케이스가 어느 장비의 것인지 고를 수 있음 (건의 장비 중에서만). 고르지 않으면 건의 대표 장비
+        if (($ke = (int)($in['equipment_id'] ?? 0))) { if (!in_array($ke, array_column(inc_eq_of((int)$id), 'id'), true) && $ke !== (int)$i['equipment_id']) fail('이 지원 건의 장비 중에서 골라 주세요.'); $d['equipment_id'] = $ke; }
         if ($i['status'] !== 'open') fail('완료한 지원 건에는 벤더 케이스를 붙일 수 없습니다. 지원 건을 먼저 [다시 열기] 해 주세요.');
         if (one("SELECT id FROM mrs_vendor_case WHERE incident_id=? AND case_no=?", [(int)$id, $d['case_no']])) fail('이 지원 건에 같은 번호의 케이스가 이미 있습니다.');
         $kid = ins('mrs_vendor_case', $d + ['incident_id' => (int)$id, 'vendor' => CASE_VENDOR, 'status' => 'open', 'status_at' => now(), 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);

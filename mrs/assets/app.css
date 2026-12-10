@@ -1109,6 +1109,8 @@ button.inc-row.inc-pickrow { width: 100%; background: none; border: 0; border-to
 .rep-inc { align-items: center; gap: 8px; flex-wrap: wrap; } .rep-inclogs { max-height: 50vh; overflow: auto; display: grid; gap: 8px; }
 .rep-inclog { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; } .rep-inclog .pre { white-space: pre-wrap; margin-top: 4px; }
 .wl-insp .btn.primary { min-height: 44px; }
+.in-eq { display: inline-block; margin-right: 10px; } .ia-eqs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0; } .ia-eqs .wl-pick { min-height: 36px; padding: 0 12px; }
+@media (max-width: 720px) { .ia-eqs .wl-pick { min-height: 44px; } }
 .wl-kinds2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; } .wl-kinds2 .wl-pick { min-height: 44px; padding: 0 14px; white-space: nowrap; } .wz-inc { margin: 0 0 12px; }
 .inc-r1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .inc-r1 b { color: var(--ink); font-size: var(--fs-base); }
 .inc-r3 { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; } .inc-case { display: inline-flex; gap: 6px; align-items: center; }

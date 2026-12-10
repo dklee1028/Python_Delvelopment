@@ -184,6 +184,38 @@ const section = (t) => console.log('\n[' + t + ']');
     await go(page, '#/overdue');
     ok('미해결 장애 및 작업의 분류에는 점검 분류가 없음', !/정기점검/.test(await text(page)) && !/특별점검/.test(await text(page)));
 
+    section('장비 여러 대 고르기 2단계 (2026-12-10 "작업일지에도 장비 선택시 여러대를 선택가능하게")');
+    await go(page, '#/wlnew'); { const dx2 = await page.$('#wl-drx'); if (dx2) { await dx2.click(); await page.waitForTimeout(300); } }
+    await page.fill('#wl-cq', '화면'); await page.waitForTimeout(400); { const pk = await page.$('#wl-cres [data-pc]'); if (pk) { await pk.click(); await page.waitForTimeout(700); } }
+    await page.click(`[data-eq="${info.equipment}"]`); await page.waitForTimeout(300); await page.click(`[data-eq="${info.equipment2}"]`); await page.waitForTimeout(300);
+    const on2 = await page.$$eval('[data-eq].on', (b) => b.map((x) => x.innerText.trim()));
+    ok('기록 추가: 장비를 누를 때마다 더 골라져 두 대가 함께 골라짐 ("2대 고름")', on2.join(',') === 'UIA,UIB' && /2대 고름/.test(await page.innerText('#wl-eqf')), on2);
+    await page.click(`[data-eq="${info.equipment}"]`); await page.waitForTimeout(300);
+    ok('고른 장비를 다시 누르면 그 장비만 빠짐', (await page.$$eval('[data-eq].on', (b) => b.map((x) => x.innerText.trim()))).join(',') === 'UIB');
+    await page.click('[data-eq=""]'); await page.waitForTimeout(300);
+    ok('[장비 없음]을 누르면 모두 빠짐', (await page.$$eval('[data-eq].on', (b) => b.map((x) => x.innerText.trim()))).join(',') === '장비 없음');
+    await page.click(`[data-eq="${info.equipment2}"]`); await page.waitForTimeout(300); await page.click(`[data-eq="${info.equipment}"]`); await page.waitForTimeout(300);
+    await page.click('[data-kind="fault"]'); await page.waitForTimeout(300); await page.fill('#wl-body', '두 대 동시 장애 (화면 시험)'); await page.click('#wl-save'); await page.waitForTimeout(1500);
+    await go(page, '#/worklog');
+    const rowM = await page.$$eval('tr', (t) => t.map((x) => x.innerText.replace(/\s+/g, ' ')).filter((x) => x.includes('두 대 동시 장애')));
+    ok('저장한 기록이 [기록 조회]에 고른 장비 두 대와 함께 보임 (고른 순서)', rowM.length === 1 && /UIB, UIA/.test(rowM[0]), rowM);
+    await go(page, '#/incidents');
+    await page.click('a.inc-row:has-text("두 대 동시 장애")'); await page.waitForTimeout(1200);
+    const hm = await page.evaluate(() => location.hash), eqs = (await page.innerText('#in-eqs')).replace(/\s+/g, ' ');
+    ok('그 기록으로 생긴 지원 건 화면에 장비 두 대와 [장비 고치기]', /^#\/incident\/\d+/.test(hm) && /UIB/.test(eqs) && /UIA/.test(eqs) && /2대/.test(eqs) && (await page.$('#in-eqedit')) !== null, eqs);
+    const aeq = await page.$$eval('[data-aeq]', (b) => b.map((x) => x.innerText.trim() + (x.classList.contains('on') ? '*' : '')));
+    ok('[이어 적기]에서 이 기록의 장비를 고를 수 있고 기본은 건의 장비 모두', aeq.join(',') === 'UIB*,UIA*', aeq);
+    await page.click(`[data-aeq="${info.equipment}"]`); await page.fill('#ia-body', 'UIB 만 조치'); await page.click('#ia-save'); await page.waitForTimeout(1200);
+    ok('한 대만 골라 이어 적어도 건의 장비는 그대로 두 대, 다음 줄의 기본은 다시 모두', /UIB 만 조치/.test(await page.innerText('.inc-logs li')) && /2대/.test(await page.innerText('#in-eqs')) && (await page.$$('[data-aeq].on')).length === 2);
+    await page.click('#in-eqedit'); await page.waitForTimeout(900);
+    const cks = await page.$$eval('[data-ck="equipment_ids"]', (c) => c.map((x) => x.checked));
+    ok('[장비 고치기] 창에 이 고객의 장비가 체크 상자로, 지금 장비가 체크되어 있음', cks.length === 2 && cks.every(Boolean), cks);
+    await page.uncheck(`[data-ck="equipment_ids"][value="${info.equipment2}"]`); await page.click('#fm-save'); await page.waitForTimeout(1200);
+    const eq1 = (await page.innerText('#in-eqs')).replace(/\s+/g, ' ');
+    ok('장비를 한 대로 줄이면 건 화면에 바로 반영되고 이어 적기의 장비 고르기는 사라짐', /UIA/.test(eq1) && !/UIB/.test(eq1) && (await page.$('#ia-eqs')) === null, eq1);
+    await page.click('#in-docs [data-mkdoc="workplan"]'); await page.waitForTimeout(1500); await page.click('#wz-next'); await page.waitForTimeout(1200);
+    ok('건에서 문서를 만들면 건의 장비가 3단계에 미리 체크됨', (await page.$$eval('#wz input[type="checkbox"]:checked', (c) => c.length)) >= 1);
+
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
     for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports']) {

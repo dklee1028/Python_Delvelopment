@@ -1,3 +1,4 @@
+-- v38 에서 올릴 때 자동으로 추가: mrs_worklog_equipment · mrs_incident_equipment (기록·지원 건의 장비 여러 대. 이미 있던 장비 한 대는 한 번 옮겨 담고 기존 칸은 그대로 둠), mrs_vendor_case.equipment_id. 기존 자료는 바뀌지 않음
 -- v37 에서 올릴 때 자동으로 추가: mrs_report.incident_id (이 점검 건·문서가 붙은 지원 건 번호). 작업 일지 분류에 regular 정기점검 / special 특별점검 추가. 기존 자료는 바뀌지 않음
 -- v36 에서 올릴 때 자동으로 추가: mrs_incident_seen (지원 건 의견 읽음: 사람마다 건별로 마지막으로 본 의견 번호). 기존 자료는 바뀌지 않음
 -- v35 에서 올릴 때 자동으로 추가: mrs_incident_note (지원 건 의견: 누가 언제 썼는지 남는 의견). 기존 자료는 바뀌지 않음
@@ -116,6 +117,12 @@ CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id);
 -- 지원 건 의견 (v35)
 CREATE TABLE IF NOT EXISTS mrs_incident_note (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, body TEXT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_incnote_inc ON mrs_incident_note (incident_id);
+CREATE TABLE IF NOT EXISTS mrs_worklog_equipment (id INT AUTO_INCREMENT PRIMARY KEY, worklog_id INT NOT NULL, equipment_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_wleq_w ON mrs_worklog_equipment (worklog_id);
+CREATE INDEX idx_wleq_e ON mrs_worklog_equipment (equipment_id);
+CREATE TABLE IF NOT EXISTS mrs_incident_equipment (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, equipment_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_inceq_i ON mrs_incident_equipment (incident_id);
+CREATE INDEX idx_inceq_e ON mrs_incident_equipment (equipment_id);
 CREATE TABLE IF NOT EXISTS mrs_incident_seen (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, user_id INT NOT NULL, last_note_id INT NOT NULL DEFAULT 0, seen_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_incseen_user ON mrs_incident_seen (user_id, incident_id);
 CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at);

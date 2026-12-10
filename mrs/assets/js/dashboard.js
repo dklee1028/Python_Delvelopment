@@ -23,7 +23,7 @@ async function pageDashboard(v) {
     ${can("worklog.write") ? `<a class="btn primary sm wl-dashbtn" href="#/wlnew">${I.plus} 기록</a>` : ""}${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 점검 시작</a>' : ""}</div>
   ${d.worklog ? incDashHtml(d.worklog.incidents) : ""}
   ${d.worklog && d.worklog.today_mine_n ? `<div class="card wl-today"><div class="row" style="gap:8px"><h3 style="margin:0">오늘 내 기록 <span class="muted" style="font-weight:400">${d.worklog.today_mine_n}건</span></h3><span class="small muted">이번 달 전체 ${d.worklog.month_n}건</span><a class="btn sm right" href="#/worklog">기록 조회</a></div>
-    <ul class="eq-hist-ev" style="margin-top:8px">${d.worklog.today_mine.map((r) => `<li><span class="muted nowrap">${esc(r.work_at.slice(11))}</span> ${wlChip(r.kind)} <b>${esc(r.customer_name)}</b>${r.equipment_name ? " · " + esc(r.equipment_name) : ""} ${esc(r.body)}</li>`).join("")}</ul></div>` : ""}
+    <ul class="eq-hist-ev" style="margin-top:8px">${d.worklog.today_mine.map((r) => `<li><span class="muted nowrap">${esc(r.work_at.slice(11))}</span> ${wlChip(r.kind)} <b>${esc(r.customer_name)}</b>${r.equipment_name ? " · " + esc(wlEqNames(r)) : ""} ${esc(r.body)}</li>`).join("")}</ul></div>` : ""}
   ${d.unassigned ? `<a class="hint-box dash-warn" href="#/customers" data-unas>${I.warn}<span>정 담당이 정해지지 않은 고객이 <b>${d.unassigned}곳</b> 있습니다. 점검이 빠지지 않도록 담당을 정해 주세요. <u>고객 보기</u></span></a>` : ""}
   <div class="grid g5 dash-kpi" style="margin-top:10px">
     ${[["위험 · 요주의 장비", risky.length, "risk"], ["고객", d.customers, "customers"], ["관리 장비", d.equipment, "eq"], ["보관 로그 · 최근 3개월", d.logs, "logs"], ["보고서 · 3개월+진행 중", d.reports, "reports"]].map(([l, n, k]) =>
