@@ -493,7 +493,7 @@ section('작업 일지: 기록 추가·조회·통계 (2026-12-09 ~ 12-10)');
 $ago = function ($min) { return date('Y-m-d H:i', time() - $min * 60); };
 $r = post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => '기타 한 줄 기록 시험', 'work_at' => $ago(120)], 'eng1'); $wEtc = (int)($r[1]['id'] ?? 0);
 ok('기타 분류는 한 줄 기록으로 끝남(지원 건이 안 생김)', $r[0] === 200 && $wEtc && empty($r[1]['incident_id']), $r);
-eq('분류 여섯 가지', array_values(get('worklog/stats', 'eng1')[1]['kinds']), ['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '기타']);
+eq('분류 여섯 가지에 정기점검·특별점검을 더함 (v37, 사용자 지시 2026-12-10)', array_values(get('worklog/stats', 'eng1')[1]['kinds']), ['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '정기점검', '특별점검', '기타']);
 ok('고객·분류·내용이 없으면 저장 안 됨', post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => '', 'work_at' => $ago(10)], 'eng1')[0] === 400 && post('worklog', ['customer_id' => $cA, 'kind' => '', 'body' => 'x', 'work_at' => $ago(10)], 'eng1')[0] === 400);
 ok('미래 일시는 저장 안 됨', post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => 'x', 'work_at' => date('Y-m-d H:i', time() + 7200)], 'eng1')[0] === 400);
 ok('조회자는 기록을 못 씀', post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => 'x', 'work_at' => $ago(10)], 'view1')[0] === 403);
@@ -511,8 +511,13 @@ ok('지원 건에 이어 적으면 새 건이 아니라 같은 건의 진행 기
 ok('진행 기록은 최근 것이 위', mb_strpos($d['logs'][0]['body'], '이어 적기') !== false);
 has('건 화면에 [이어 적기] 칸이 있고 기록 추가 화면으로 보내지 않음', ui_src(), 'in-addbox');
 $r = get('incidents?status=open&customer_id=' . $cA, 'eng1')[1]; $rows = $r['rows'] ?? $r['items'] ?? [];
-ok('지원 건 목록(진행 중)에 다섯 건', count($rows) === 5, array_keys($r));
-ok('고객에게 진행 중인 건이 [기록 추가]의 고를 목록에 나옴', count(get("worklog/options/$cA", 'eng1')[1]['incidents']) === 5);
+// v37: 앞에서 [점검 시작]으로 만든 점검 건마다 정기점검·특별점검 지원 건이 함께 생깁니다. 작업 일지로 만든 다섯 건은 그대로 다섯 건이고, 점검 분류 건은 DB 의 진행 중 점검 건 수와 같아야 합니다
+$notInsp = function ($x) { return !in_array($x['kind'], ['regular', 'special'], true); };
+$nInspA = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE customer_id=$cA AND status='open' AND kind IN ('regular','special')")->fetchColumn();
+$nInspAll = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE status='open' AND kind IN ('regular','special')")->fetchColumn();
+ok('지원 건 목록(진행 중)에 다섯 건', count(array_filter($rows, $notInsp)) === 5 && count($rows) === 5 + $nInspA, [count($rows), $nInspA]);
+$oi = get("worklog/options/$cA", 'eng1')[1]['incidents'];
+ok('고객에게 진행 중인 건이 [기록 추가]의 고를 목록에 나옴', count(array_filter($oi, $notInsp)) === 5 && count($oi) === 5 + $nInspA);
 $r = put("incidents/$IF", ['title' => 'TESTA 디스크 장애', 'kind' => 'fault'], 'eng1'); eq('지원 건 제목 고침', $r[1]['title'] ?? null, 'TESTA 디스크 장애');
 ok('지원 건 분류를 기타로는 못 바꿈', put("incidents/$IF", ['title' => 'x', 'kind' => 'etc'], 'eng1')[0] === 400);
 
@@ -534,7 +539,7 @@ $pdo->exec("UPDATE mrs_vendor_case SET status_at='" . date('Y-m-d H:i:s', time()
 $c1 = get("incidents/$IF", 'eng1')[1]['cases'][0]; $dash = get('dashboard', 'eng1')[1];
 ok('7일 넘게 상태가 그대로면 멈춘 케이스', $c1['stale'] === true && (int)get("incidents/$IF", 'eng1')[1]['stale_days'] === 7, $c1);
 $wd = $dash['worklog'] ?? $dash['wl'] ?? null;
-ok('대시보드에 진행 중 지원 건·멈춘 케이스', $wd && (int)$wd['incidents']['open_n'] === 5 && (int)$wd['incidents']['stale_n'] === 1, array_keys($dash));
+ok('대시보드에 진행 중 지원 건·멈춘 케이스', $wd && (int)$wd['incidents']['open_n'] === 5 + $nInspAll && (int)$wd['incidents']['stale_n'] === 1, array_keys($dash));
 $pdo->exec("UPDATE mrs_vendor_case SET status_at='" . date('Y-m-d H:i:s') . "', next_check='" . date('Y-m-d', time() - 86400) . "' WHERE id=$K2");
 ok('다음 확인일이 지나도 멈춘 케이스', get("incidents/$IW", 'eng1')[1]['cases'][0]['stale'] === true);
 mail_on(); $n0 = count(mails()); $pdo->exec("UPDATE mrs_user SET email='eng1@datanex.example' WHERE id=$eng1");
@@ -556,7 +561,8 @@ ok('잘못 적은 기록을 지우면 빈 지원 건도 함께 지워짐', $r[0]
 
 section('작업 일지: 조회·통계·기간 보고·붙임 파일');
 $r = get('worklog?customer_id=' . $cA, 'eng1')[1];
-ok('기록 조회: 시스템이 남긴 자동 줄은 빠짐', $r['total'] === 8 && !array_filter($r['rows'], function ($x) { return $x['is_auto']; }), [$r['total'], $r['by_kind']]);
+$nInspLog = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog WHERE customer_id=$cA AND is_auto=0 AND kind IN ('regular','special')")->fetchColumn(); // v37: 점검을 시작한 줄 (점검 건마다 한 줄)
+ok('기록 조회: 시스템이 남긴 자동 줄은 빠짐', $r['total'] === 8 + $nInspLog && $r['total'] - $r['by_kind']['regular'] - $r['by_kind']['special'] === 8 && !array_filter($r['rows'], function ($x) { return $x['is_auto']; }), [$r['total'], $r['by_kind']]);
 ok('분류로 거르기', get("worklog?customer_id=$cA&kind=fault", 'eng1')[1]['total'] === 2 && get("worklog?customer_id=$cA&kind=etc", 'eng1')[1]['total'] === 1);
 ok('글로 찾기(내용)', get('worklog?q=' . rawurlencode('디스크 교체함'), 'eng1')[1]['total'] === 1);
 ok('엔지니어로 거르기', get("worklog?user_id=$eng2", 'eng1')[1]['total'] === 1);
@@ -565,7 +571,7 @@ sleep(1); $r = put("worklog/$wEtc", ['customer_id' => $cA, 'kind' => 'etc', 'bod
 ok('수정은 엔지니어 누구나, 고친 표시와 감사 기록', $r[0] === 200 && $r[1]['edited'] === true && $r[1]['body'] === '기타 한 줄 기록 고침', $r);
 ok('예전 한 줄 기록은 내용만 고쳐도 건이 안 생김', empty($r[1]['incident_id']));
 $st = get('worklog/stats?from=' . date('Y') . '-01-01', 'eng1')[1];
-ok('통계: 분류별 건수', $st['total'] === 8 && $st['by_kind']['fault'] === 2 && $st['by_kind']['etc'] === 1, $st['by_kind']);
+ok('통계: 분류별 건수', $st['total'] - $st['by_kind']['regular'] - $st['by_kind']['special'] === 8 && $st['by_kind']['fault'] === 2 && $st['by_kind']['etc'] === 1, $st['by_kind']);
 ok('통계: 고객별·장비별·달별', count($st['customers']) >= 1 && count($st['equipment']) >= 1 && count($st['months']) >= 1);
 $u = array_column($st['users'], null, 'id');
 ok('통계: 엔지니어별 비교', isset($u[$eng1], $u[$eng2]), array_keys($u));
@@ -861,6 +867,425 @@ eq('없는 건에는 읽음 표시를 못 남김', post('incidents/99999999/note
 ok('건을 지우면 그 건의 새 의견도 대시보드에서 빠짐', del("incidents/$OU", [], 'eng1')[0] === 200 && $dashN('eng2') === $b2 && get("incidents/$OU", 'eng1')[0] === 404, [$dashN('eng2'), $b2]);
 $us = ui_src();
 ok('화면: 의견 칸은 접어 두고 머리에 "의견 N개 · 새 의견 M", 펼치면 읽음 표시를 남김', strpos($us, 'function incNotesFold') !== false && strpos($us, '의견 ${n}개') !== false && strpos($us, '새 의견 ${nNew}') !== false && strpos($us, '/notes/seen') !== false);
+
+section('작업 일지 ↔ 점검·보고서 잇기 1단계 (2026-12-10 "작업일지와 점검.보고서를 물 흐르듯 연계", "정기정검,특별점검을 별도 분류로")');
+$r = post('customers', ['name' => '연계고객']); $cL = (int)$r[1]['id']; $eL1 = (int)$mkEq($cL, 'LINK1')[1]['id']; $eL2 = (int)$mkEq($cL, 'LINK2')[1]['id']; $eL3 = (int)$mkEq($cL, 'LINK3')[1]['id'];
+post("customers/$cL/assign", ['kind' => 'main', 'user_id' => $eng1]);
+post("equipment/$eL3/maint", ['off' => true, 'reason' => '계약 변경']);
+upload("customers/$cL/logs", ['equipment_id' => $eL1], 'LINK1.txt', fx_log(['name' => 'LINK1', 'serials' => ['952200003331', '952200003332'], 'date' => 'Tue Dec  1 10:00:00 2026']));
+$incOf = function ($rid) use ($pdo) { return (int)$pdo->query("SELECT incident_id FROM mrs_report WHERE id=" . (int)$rid)->fetchColumn(); };
+$NOW = ['work_at' => date('Y-m-d H:i')];
+$incRow = function ($iid) use ($pdo) { return $pdo->query("SELECT * FROM mrs_incident WHERE id=" . (int)$iid)->fetch(PDO::FETCH_ASSOC); };
+// ── 정기점검: [점검 시작] → 지원 건이 함께 생김 → 최종 확정하면 자동 완료
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'regular', 'equipment_ids' => [$eL1, $eL2]], 'eng1'); $RL = (int)$r[1]['id']; $IL = $incOf($RL); $il = $incRow($IL);
+ok('[점검 시작]으로 정기점검을 만들면 정기점검 지원 건이 진행 중으로 함께 생김', $RL && $IL && $il['kind'] === 'regular' && $il['status'] === 'open' && (int)$il['customer_id'] === $cL && (int)$il['owner_id'] === $eng1, $il);
+$d = get("reports/$RL", 'eng1')[1];
+ok('점검 건 화면에 연결된 지원 건이 보임', ($d['incident']['id'] ?? 0) === $IL && $d['incident']['kind_label'] === '정기점검' && $d['incident']['status'] === 'open' && $d['incident']['log_n'] === 1, $d['incident'] ?? null);
+$di = get("incidents/$IL", 'eng1')[1];
+ok('지원 건 화면에 그 점검 건이 문서로 보임 (번호·종류·상태)', count($di['docs']) === 1 && $di['docs'][0]['id'] === $RL && $di['docs'][0]['report_no'] === $d['report_no'] && $di['docs'][0]['type_label'] === '정기점검 보고서' && $di['docs'][0]['locked'] === false && $di['is_inspect'] === true, $di['docs']);
+ok('점검을 시작한 사실이 작업 일지 기록 한 줄로 남음 (정기점검, 사람 기록)', count($di['logs']) === 1 && $di['logs'][0]['kind'] === 'regular' && $di['logs'][0]['is_auto'] === false && mb_strpos($di['logs'][0]['body'], $d['report_no']) !== false && mb_strpos($di['logs'][0]['body'], 'LINK1, LINK2') !== false, $di['logs']);
+ok('기록 조회·통계에 정기점검으로 잡힘', get("worklog?customer_id=$cL&kind=regular", 'eng1')[1]['total'] === 1 && get('worklog/stats?from=' . date('Y') . "-01-01&customer_id=$cL", 'eng1')[1]['by_kind']['regular'] === 1);
+$r = post('worklog', $NOW + ['customer_id' => $cL, 'kind' => 'regular', 'body' => '건 없이 정기점검'], 'eng1');
+ok('[기록 추가]에서 정기점검·특별점검을 건 없이 바로 만들 수는 없음 ([점검 시작]으로 안내)', $r[0] >= 400 && mb_strpos(detail($r), '점검 시작') !== false && post('worklog', $NOW + ['customer_id' => $cL, 'kind' => 'special', 'body' => 'x'], 'eng1')[0] >= 400, [$r[0], detail($r)]);
+$r = post('worklog', $NOW + ['customer_id' => $cL, 'equipment_id' => $eL1, 'kind' => 'regular', 'body' => '현장 점검: 팬 소음 확인', 'incident_id' => $IL], 'eng1'); $WL1 = (int)$r[1]['id'];
+ok('시작한 점검의 지원 건에는 정기점검 기록을 이어 적을 수 있음', $r[0] === 200 && $r[1]['incident_id'] === $IL && $r[1]['kind'] === 'regular', [$r[0], detail($r)]);
+ok('점검 중 다른 분류(부품교체)의 일도 그 건에 이어 적을 수 있음', post('worklog', $NOW + ['customer_id' => $cL, 'equipment_id' => $eL1, 'kind' => 'part', 'body' => '팬 교체', 'incident_id' => $IL], 'eng1')[0] === 200);
+$r = post('worklog', $NOW + ['customer_id' => $cL, 'kind' => 'fault', 'body' => "LINK2 디스크 장애\n고객 전화", 'equipment_id' => $eL2], 'eng1'); $IFL = (int)$r[1]['incident_id'];
+ok('정기점검 분류는 점검으로 시작한 건에만: 장애 건에는 못 적음', post('worklog', $NOW + ['customer_id' => $cL, 'kind' => 'regular', 'body' => 'x', 'incident_id' => $IFL], 'eng1')[0] >= 400);
+ok('지원 건 분류는 점검 ↔ 그 밖 사이에서 못 바꿈 (정기 ↔ 특별은 됨)', put("incidents/$IL", ['title' => 't', 'kind' => 'fault'], 'eng1')[0] >= 400 && put("incidents/$IFL", ['title' => 'LINK2 디스크 장애', 'kind' => 'regular'], 'eng1')[0] >= 400 && put("incidents/$IL", ['title' => $il['title'], 'kind' => 'special'], 'eng1')[0] === 200 && put("incidents/$IL", ['title' => $il['title'], 'kind' => 'regular'], 'eng1')[0] === 200);
+$r = post("incidents/$IL/close", ['cause' => '', 'action' => ''], 'eng1');
+ok('보고서 최종 확정 전에는 점검 건을 손으로 완료하지 못함 (보고서 없이 마감 불가)', $r[0] === 409 && mb_strpos(detail($r), '최종 확정') !== false, [$r[0], detail($r)]);
+$r = del("incidents/$IL", [], 'eng1');
+ok('문서가 붙은 지원 건은 지우지 못함', $r[0] === 409 && mb_strpos(detail($r), '문서') !== false && $incRow($IL) !== false, [$r[0], detail($r)]);
+$od = get('incidents/overdue', 'eng1')[1]; $pdo->exec("UPDATE mrs_incident SET opened_at='" . date('Y-m-d H:i:s', time() - 86400 * 45) . "' WHERE id IN ($IL, $IFL)");
+$od2 = get('incidents/overdue', 'eng1')[1]; $ids2 = array_column($od2['rows'], 'id');
+ok('미해결 장애 및 작업에는 점검 분류 건이 들어가지 않음 (장애 건은 들어감)', in_array($IFL, $ids2, true) && !in_array($IL, $ids2, true) && $od2['total'] === $od['total'] + 1 && !isset($od2['kinds']['regular']) && !isset($od2['by_kind']['special']) && get("incidents/$IL", 'eng1')[1]['overdue'] === false, [$ids2, array_keys($od2['kinds'])]);
+$pdo->exec("UPDATE mrs_incident SET opened_at='" . date('Y-m-d H:i:s', time() - 3600) . "' WHERE id IN ($IL, $IFL)");
+$edit = function ($rid, $ch, $as = 'eng1') { $x = get("reports/$rid", $as)[1]; return put("reports/$rid", $ch + ['customer_id' => $x['customer_id'], 'report_type' => $x['report_type'], 'work_subtype' => $x['work_subtype'] ?? '', 'title' => $x['title'], 'inspection_date' => $x['inspection_date'], 'inspection_auto' => false, 'equipment_ids' => $x['equipment_ids'], 'log_ids' => $x['log_ids'], 'service_codes' => $x['service_codes'], 'engineer_id' => $x['engineer_id']], $as); };
+$r = $edit($RL, ['engineer_id' => $eng2]); $o1 = (int)$incRow($IL)['owner_id']; $edit($RL, ['engineer_id' => $eng1]);
+ok('[정보 수정]으로 보고서 담당 엔지니어를 바꾸면 점검 건의 담당도 따라 바뀜', $r[0] === 200 && $o1 === $eng2 && (int)$incRow($IL)['owner_id'] === $eng1, [$r[0], detail($r), $o1]);
+$r = $edit($RL, ['report_type' => 'special']); $k1 = $incRow($IL)['kind']; $edit($RL, ['report_type' => 'regular']);
+ok('[정보 수정]으로 정기 ↔ 특별을 바꾸면 점검 건의 분류도 따라 바뀜', $r[0] === 200 && $k1 === 'special' && $incRow($IL)['kind'] === 'regular', [$r[0], detail($r), $k1]);
+$r = $edit($RL, ['equipment_ids' => [$eL2]]); $q1 = (int)$incRow($IL)['equipment_id']; $edit($RL, ['equipment_ids' => [$eL1, $eL2]]);
+ok('[정보 수정]으로 장비를 바꾸면 점검 건의 장비도 문서의 장비로 맞춰짐', $r[0] === 200 && $q1 === $eL2 && in_array((int)$incRow($IL)['equipment_id'], [$eL1, $eL2], true), [$r[0], detail($r), $q1]);
+$t0 = $incRow($IL)['title']; $r = $edit($RL, ['title' => '연계고객 12월 정기점검']); $t1 = $incRow($IL)['title']; put("incidents/$IL", ['title' => '손으로 고친 제목', 'kind' => 'regular'], 'eng1'); $edit($RL, ['title' => '또 바꾼 문서 제목']);
+ok('문서 제목을 바꾸면 건 제목도 따라가되, 엔지니어가 건 제목을 따로 고쳤으면 그대로 둠', $t1 === '연계고객 12월 정기점검' && $incRow($IL)['title'] === '손으로 고친 제목', [$t0, $t1, $incRow($IL)['title']]);
+$mkDocs($RL, [$eL1, $eL2]);
+$bLogs = count(get("incidents/$IL", 'eng1')[1]['logs']);
+$r = put("reports/$RL/finalize", ['visual_inspection' => $visAll([$eL1, $eL2]), 'final_comment' => '연계 시험 최종 의견'], 'eng1');
+$il = $incRow($IL); $di = get("incidents/$IL", 'eng1')[1];
+ok('보고서를 최종 확정하면 점검 지원 건이 자동으로 완료됨', $r[0] === 200 && $il['status'] === 'done' && $il['closed_at'] !== null && mb_strpos((string)$il['action'], '최종 확정') !== false, [$r[0], detail($r), $il['status']]);
+ok('자동 완료는 시스템 줄로 남고(통계 건수에 안 들어감) 문서는 최종본으로 보임', count($di['logs']) === $bLogs + 1 && $di['logs'][0]['is_auto'] === true && $di['docs'][0]['locked'] === true && get("worklog?customer_id=$cL&kind=regular", 'eng1')[1]['total'] === 2, [count($di['logs']), $bLogs]);
+ok('최종 확정한 문서는 건에 붙이거나 떼는 것도 못 함 (잠금)', put("reports/$RL/incident", ['incident_id' => $IFL], 'eng1')[0] >= 400 && put("reports/$RL/incident", ['incident_id' => null], 'eng1')[0] >= 400 && $incOf($RL) === $IL);
+$hs = $pdo->query("SELECT COUNT(*) FROM mrs_inspect_history WHERE report_id=$RL")->fetchColumn();
+ok('점검 이력 대장에는 전과 같이 한 줄만 쌓임 (지원 건 때문에 겹쳐 쌓이지 않음)', (int)$hs === 1, $hs);
+// ── 장애 건 → 작업계획서 → (완료는 엔지니어가)
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'equipment_ids' => [$eL2], 'inspection_date' => date('Y-m-d'), 'incident_id' => $IFL], 'eng1'); $RWL = (int)$r[1]['id'];
+$di = get("incidents/$IFL", 'eng1')[1];
+ok('지원 건 화면에서 만든 작업계획서는 그 건에 붙음 (새 건이 생기지 않음)', $r[0] === 200 && $incOf($RWL) === $IFL && count($di['docs']) === 1 && $di['docs'][0]['type_label'] === '디스크 교체 작업계획서' && $r[1]['incident']['id'] === $IFL, [$r[0], detail($r), $di['docs']]);
+ok('문서를 만든 사실은 건에 시스템 줄로 남음', $di['logs'][0]['is_auto'] === true && mb_strpos($di['logs'][0]['body'], '문서를 만들었습니다') !== false && mb_strpos($di['logs'][0]['body'], 'LINK2') !== false, $di['logs'][0]);
+ok('건에서 문서를 만들 때 장애지원은 장애 처리, 부품교체는 디스크 교체가 기본 작업 종류', $di['doc_subtype'] === 'incident' && $di['can_doc'] === true && get("incidents/$IFL", 'view1')[1]['can_doc'] === false);
+$nInc = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE customer_id=$cL")->fetchColumn();
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'workplan', 'work_subtype' => 'os_upgrade', 'equipment_ids' => [$eL1], 'inspection_date' => date('Y-m-d')], 'eng1'); $RW0 = (int)$r[1]['id'];
+ok('건 없이 만든 작업계획서는 지금처럼 건 없이 남음', $r[0] === 200 && $incOf($RW0) === 0 && $r[1]['incident'] === null && (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE customer_id=$cL")->fetchColumn() === $nInc);
+ok('다른 고객의 지원 건에는 문서를 붙여 만들 수 없음', post('reports', ['customer_id' => $cA, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'equipment_ids' => [$e1], 'inspection_date' => date('Y-m-d'), 'incident_id' => $IFL], 'eng1')[0] >= 400);
+$pk = get("customers/$cL/incidents-pick", 'eng1')[1];
+ok('붙일 수 있는 지원 건 목록: 그 고객의 건만, 점검 분류 건은 빠짐', in_array($IFL, array_column($pk, 'id'), true) && !in_array($IL, array_column($pk, 'id'), true) && count(array_filter($pk, function ($x) use ($cL) { return (int)$x['customer_id'] !== $cL; })) === 0, array_column($pk, 'id'));
+$r = put("reports/$RW0/incident", ['incident_id' => $IFL], 'eng1');
+ok('이미 만든 문서를 지원 건에 붙임 (문서 내용은 그대로)', $r[0] === 200 && $r[1]['incident']['id'] === $IFL && $r[1]['title'] === get("reports/$RW0", 'eng1')[1]['title'] && count(get("incidents/$IFL", 'eng1')[1]['docs']) === 2, [$r[0], detail($r)]);
+ok('조회자는 문서를 붙이거나 떼지 못함', put("reports/$RW0/incident", ['incident_id' => null], 'view1')[0] === 403);
+ok('점검 분류 건에는 다른 문서를 붙이지 못하고, 점검 건의 연결은 떼지 못함', put("reports/$RW0/incident", ['incident_id' => $IL], 'eng1')[0] >= 400);
+$r = put("reports/$RW0/incident", ['incident_id' => null], 'eng1');
+ok('문서를 건에서 뗌 (둘 다 남고 연결만 풀림)', $r[0] === 200 && $r[1]['incident'] === null && get("reports/$RW0", 'eng1')[0] === 200 && count(get("incidents/$IFL", 'eng1')[1]['docs']) === 1);
+$mkDocs($RWL, [$eL2]); $r = put("reports/$RWL/finalize", ['visual_inspection' => [], 'final_comment' => ''], 'eng1');
+ok('작업계획서를 최종 확정해도 장애 건은 자동으로 닫히지 않음 (작업은 아직 안 했으므로)', $incRow($IFL)['status'] === 'open', [$r[0], detail($r)]);
+// 건의 기록을 다 지워도 문서가 붙은 건은 남음
+foreach (get("incidents/$IFL", 'eng1')[1]['logs'] as $l) if (!$l['is_auto']) del('worklog/' . $l['id'], [], 'eng1');
+ok('문서가 붙은 건은 사람이 적은 기록을 다 지워도 남음', $incRow($IFL) !== false && $incOf($RWL) === $IFL);
+ok('작업 일지 기록은 문서(보고서) 내용에 자동으로 들어가지 않음', mb_strpos(json_encode(get("reports/$RWL", 'eng1')[1], JSON_UNESCAPED_UNICODE), '고객 전화') === false && mb_strpos(json_encode(get("reports/$RL", 'eng1')[1], JSON_UNESCAPED_UNICODE), '팬 소음 확인') === false);
+// ── 장애 건에서 특별점검 보고서: 그 건에 붙고 새 점검 건이 생기지 않음, 확정해도 장애 건은 그대로
+$r = post('worklog', $NOW + ['customer_id' => $cL, 'kind' => 'fault', 'body' => 'LINK1 이상 징후', 'equipment_id' => $eL1], 'eng1'); $IF2 = (int)$r[1]['incident_id'];
+$nInc = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE customer_id=$cL")->fetchColumn();
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'special', 'equipment_ids' => [$eL1], 'incident_id' => $IF2], 'eng1'); $RS = (int)$r[1]['id'];
+ok('장애 건에서 만든 특별점검 보고서는 그 장애 건에 붙음 (특별점검 건이 따로 생기지 않음)', $incOf($RS) === $IF2 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE customer_id=$cL")->fetchColumn() === $nInc);
+// ── 특별점검을 [점검 시작]에서 바로: 특별점검 건, 지우면 정리
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'special', 'equipment_ids' => [$eL2]], 'eng1'); $RS2 = (int)$r[1]['id']; $IS2 = $incOf($RS2);
+ok('[점검 시작]으로 만든 특별점검은 특별점검 지원 건', $incRow($IS2)['kind'] === 'special' && (int)$incRow($IS2)['equipment_id'] === $eL2);
+ok('유지보수 중단 장비는 건에서 넘겨도 문서에 넣지 못함 (기존 규칙 그대로)', post('reports', ['customer_id' => $cL, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'equipment_ids' => [$eL3], 'inspection_date' => date('Y-m-d'), 'incident_id' => $IF2], 'eng1')[0] >= 400 && count(get("incidents/$IF2", 'eng1')[1]['docs']) === 1);
+ok('점검 건을 지우면, 따로 적은 것이 없는 점검 지원 건도 함께 지워짐 (주인 없는 진행 중 건이 남지 않음)', del("reports/$RS2")[0] === 200 && $incRow($IS2) === false && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=$IS2")->fetchColumn() === 0);
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'special', 'equipment_ids' => [$eL2]], 'eng1'); $RS3 = (int)$r[1]['id']; $IS3 = $incOf($RS3);
+post('worklog', $NOW + ['customer_id' => $cL, 'kind' => 'special', 'body' => '특별점검 중 적은 기록', 'incident_id' => $IS3], 'eng1');
+ok('적어 둔 기록이 있으면 점검 건을 지워도 기록은 남고 건만 닫힘', del("reports/$RS3")[0] === 200 && $incRow($IS3)['status'] === 'done' && get("worklog?customer_id=$cL&kind=special", 'eng1')[1]['total'] >= 2 && get("incidents/$IS3", 'eng1')[1]['docs'] === []);
+ok('장애 건에 붙은 문서를 지우면 건은 그대로 남고 지웠다는 줄만 남음', del("reports/$RS")[0] === 200 && $incRow($IF2)['status'] === 'open' && mb_strpos(get("incidents/$IF2", 'eng1')[1]['logs'][0]['body'], '문서를 지웠습니다') !== false);
+// ── 열린 벤더 케이스가 있으면 자동 완료하지 않음
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'regular', 'equipment_ids' => [$eL1]], 'eng1'); $RK = (int)$r[1]['id']; $IK = $incOf($RK);
+$k = post("incidents/$IK/cases", ['case_no' => '2009990001', 'opened_at' => date('Y-m-d')], 'eng1');
+$mkDocs($RK, [$eL1]); $r = put("reports/$RK/finalize", ['visual_inspection' => $visAll([$eL1]), 'final_comment' => '케이스 열린 채 확정'], 'eng1');
+ok('열린 벤더 케이스가 있으면 최종 확정해도 점검 지원 건을 자동 완료하지 않음 (보고서는 확정됨)', $r[0] === 200 && $r[1]['status'] === 'completed' && $incRow($IK)['status'] === 'open', [$r[0], detail($r)]);
+// ── 인수인계: 진행 중 점검 문서의 담당이 넘어가면 점검 건 담당도 넘어감
+$r = $mk('eng4', '최연계', 'engineer'); $eng4 = (int)$r[1]['id']; login('eng4');
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'regular', 'equipment_ids' => [$eL2]], 'eng4'); $RH2 = (int)$r[1]['id']; $IH2 = $incOf($RH2);
+$r = del("users/$eng4", ['to_user_id' => $eng2]);
+ok('사용자를 지우며 인수인계하면 진행 중 점검 문서와 그 점검 지원 건의 담당이 함께 넘어감', $r[0] === 200 && (int)$pdo->query("SELECT engineer_id FROM mrs_report WHERE id=$RH2")->fetchColumn() === $eng2 && (int)$incRow($IH2)['owner_id'] === $eng2, [$r[0], detail($r), $incRow($IH2)['owner_id']]);
+$us = ui_src();
+ok('화면: 기록 추가의 점검 분류는 [점검 시작]으로 넘기고 고른 고객·장비를 들고 감', strpos($us, 'data-kindi=') !== false && strpos($us, 'id="wl-goinsp"') !== false && strpos($us, 'S.wzPre = { customer_id: +F.customer_id, type: F.kind') !== false);
+ok('화면: 점검 시작이 넘어온 고객·장비·종류·지원 건을 받고, 만든 문서를 건에 붙임', strpos($us, 'const pre = S.wzPre; S.wzPre = null;') !== false && strpos($us, 'incident_id: W.incident ? W.incident.id : null') !== false && strpos($us, 'id="wz-incx"') !== false);
+ok('화면: 지원 건의 [문서] 칸과 [작업계획서 만들기]·[특별점검 보고서 만들기], 보고서 화면의 연결된 지원 건', strpos($us, 'id="in-docs"') !== false && strpos($us, 'data-mkdoc="workplan"') !== false && strpos($us, 'data-mkdoc="special"') !== false && strpos($us, 'id="rep-inc"') !== false && strpos($us, 'id="rep-inc-logs"') !== false && strpos($us, 'id="rep-inc-pick"') !== false);
+ok('화면: 인터넷이 안 될 때는 점검 분류를 고를 수 없음 (오프라인 임시 저장 대상 아님)', strpos($us, '!OFFL && (inInsp ||') !== false);
+
+section('장비 여러 대 고르기 2단계 (2026-12-10 "작업일지에도 장비 선택시 여러대를 선택가능하게")');
+$r = post('customers', ['name' => '여러대고객']); $cM = (int)$r[1]['id']; $m1 = (int)$mkEq($cM, 'MULTI1')[1]['id']; $m2 = (int)$mkEq($cM, 'MULTI2')[1]['id']; $m3 = (int)$mkEq($cM, 'MULTI3')[1]['id']; $m4 = (int)$mkEq($cM, 'MULTI4')[1]['id'];
+post("customers/$cM/assign", ['kind' => 'main', 'user_id' => $eng1]); post("equipment/$m4/maint", ['off' => true, 'reason' => '계약 변경']);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => "MULTI1·2 동시 장애\n전원 이상", 'equipment_ids' => [$m2, $m1]], 'eng1'); $WM = (int)$r[1]['id']; $IM = (int)$r[1]['incident_id'];
+ok('기록 하나에 장비를 여러 대 고름 (고른 순서대로, 대표 장비는 첫 장비)', $r[0] === 200 && $r[1]['equipment_ids'] === [$m2, $m1] && $r[1]['equipment_id'] === $m2 && $r[1]['equipment_names'] === 'MULTI2, MULTI1' && count($r[1]['equipments']) === 2, [$r[0], detail($r), $r[1]['equipment_ids'] ?? null]);
+$di = get("incidents/$IM", 'eng1')[1];
+ok('그 기록으로 생긴 지원 건도 같은 장비 여러 대를 가짐', $di['equipment_ids'] === [$m2, $m1] && $di['equipment_names'] === 'MULTI2, MULTI1' && $di['logs'][0]['equipment_ids'] === [$m2, $m1], $di['equipment_ids']);
+ok('다른 고객의 장비가 하나라도 섞이면 저장하지 않음', post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'etc', 'body' => 'x', 'equipment_ids' => [$m1, $e1]], 'eng1')[0] >= 400);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'etc', 'body' => '예전 방식 한 대', 'equipment_id' => $m3], 'eng1'); $WS = (int)$r[1]['id'];
+ok('예전처럼 장비 한 대만 보내도 그대로 됨 (오프라인에 남아 있던 기록)', $r[0] === 200 && $r[1]['equipment_ids'] === [$m3] && $r[1]['equipment_id'] === $m3);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'etc', 'body' => '장비 없음', 'equipment_ids' => []], 'eng1');
+ok('장비를 고르지 않아도 됨', $r[0] === 200 && $r[1]['equipment_ids'] === [] && $r[1]['equipment_id'] === null);
+ok('장비로 기록 찾기: 여러 대 가운데 둘째로 고른 장비로도 찾음', in_array($WM, array_column(get("worklog?customer_id=$cM&equipment_id=$m1", 'eng1')[1]['rows'], 'id'), true) && in_array($WM, array_column(get("worklog?customer_id=$cM&equipment_id=$m2", 'eng1')[1]['rows'], 'id'), true) && !in_array($WM, array_column(get("worklog?customer_id=$cM&equipment_id=$m3", 'eng1')[1]['rows'], 'id'), true));
+ok('장비로 지원 건 찾기: 둘째 장비로도 찾음', in_array($IM, array_column(get("incidents?status=all&equipment_id=$m1", 'eng1')[1]['rows'], 'id'), true) && !in_array($IM, array_column(get("incidents?status=all&equipment_id=$m3", 'eng1')[1]['rows'], 'id'), true));
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'part', 'body' => 'MULTI3 디스크도 교체', 'equipment_ids' => [$m3], 'incident_id' => $IM], 'eng1');
+ok('건에 없던 장비를 골라 덧붙이면 건의 장비에 더해짐 (있던 장비는 그대로)', $r[0] === 200 && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m2, $m1, $m3]);
+$r = post('worklog', $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => 'MULTI1 만 재부팅', 'equipment_ids' => [$m1], 'incident_id' => $IM], 'eng1'); $WO = (int)$r[1]['id'];
+ok('건의 장비 가운데 한 대만 골라 덧붙일 수 있고 건의 장비는 줄지 않음', $r[1]['equipment_ids'] === [$m1] && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m2, $m1, $m3]);
+$r = put("worklog/$WM", $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => "MULTI1·2 동시 장애\n전원 이상", 'equipment_ids' => [$m1, $m2, $m3], 'incident_id' => $IM], 'eng1');
+ok('기록을 고쳐 장비를 더하고 순서를 바꿈', $r[0] === 200 && $r[1]['equipment_ids'] === [$m1, $m2, $m3] && $r[1]['equipment_id'] === $m1);
+$r = put("worklog/$WM", $NOW + ['customer_id' => $cM, 'kind' => 'fault', 'body' => '내용만 고침', 'equipment_id' => $m1, 'incident_id' => $IM], 'eng1');
+ok('예전 화면이 대표 장비 한 대만 보내 고쳐도 고른 여러 대는 그대로', $r[0] === 200 && $r[1]['equipment_ids'] === [$m1, $m2, $m3] && $r[1]['body'] === '내용만 고침');
+$st = get('worklog/stats?from=' . date('Y') . "-01-01&customer_id=$cM", 'eng1')[1]; $se = array_column($st['equipment'], null, 'id');
+ok('통계 장비별 기록 수: 그 장비가 들어간 기록마다 한 번씩 (합은 전체 기록 수보다 클 수 있음)', ($se[$m1]['total'] ?? 0) === 2 && ($se[$m2]['total'] ?? 0) === 1 && ($se[$m3]['total'] ?? 0) === 3 && $se[$m1]['fault'] === 2 && $se[$m3]['part'] === 1 && $st['total'] === 5 && array_sum(array_column($st['equipment'], 'total')) === 6, [array_column($st['equipment'], 'total', 'name'), $st['total']]);
+$sf = array_column($st['equip_faults'], null, 'id');
+ok('통계 장비별 장애 현황: 여러 대를 고른 장애 건은 장비마다 한 건', ($sf[$m1]['n'] ?? 0) === 1 && ($sf[$m2]['n'] ?? 0) === 1 && ($sf[$m3]['n'] ?? 0) === 1 && $st['incidents']['opened'] === 1, array_column($st['equip_faults'], 'n', 'name'));
+$r = put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m2]], 'eng1');
+ok('건의 장비 고치기: 건의 장비만 바뀌고 이미 적은 기록의 장비는 그대로', $r[0] === 200 && $r[1]['equipment_ids'] === [$m1, $m2] && get("worklog/$WM", 'eng1')[1]['equipment_ids'] === [$m1, $m2, $m3], [$r[0], detail($r)]);
+ok('건의 장비 고치기는 작업 일지 권한, 다른 고객 장비는 안 됨', put("incidents/$IM/equipment", ['equipment_ids' => [$m1]], 'view1')[0] === 403 && put("incidents/$IM/equipment", ['equipment_ids' => [$e1]], 'eng1')[0] >= 400 && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m1, $m2]);
+$k1 = post("incidents/$IM/cases", ['case_no' => '2009990101', 'opened_at' => date('Y-m-d'), 'equipment_id' => $m2], 'eng1'); $k2 = post("incidents/$IM/cases", ['case_no' => '2009990102', 'opened_at' => date('Y-m-d')], 'eng1');
+ok('벤더 케이스가 어느 장비의 것인지 고름 (건의 장비 중에서만, 안 고르면 대표 장비)', $k1[0] === 200 && $k1[1]['equipment_id'] === $m2 && $k2[1]['equipment_id'] === null && post("incidents/$IM/cases", ['case_no' => '2009990103', 'opened_at' => date('Y-m-d'), 'equipment_id' => $m3], 'eng1')[0] >= 400, [$k1[0], detail($k1)]);
+$xm = squash(zip_text(call('GET', 'worklog/report?from=' . date('Y') . "-01-01&customer_id=$cM", null, 'eng1')[1]));
+ok('기간 보고 엑셀: 기록의 장비 칸에 고른 장비 모두, 케이스에는 그 케이스의 장비', mb_strpos($xm, 'MULTI1, MULTI2, MULTI3') !== false && mb_strpos($xm, '2009990101') !== false, mb_substr($xm, 0, 300));
+$sd = array_column(get('dashboard', 'eng1')[1]['worklog']['incidents']['open'], null, 'id');
+ok('대시보드의 진행 중 지원 건에도 장비 여러 대가 보임', ($sd[$IM]['equipment_names'] ?? '') === 'MULTI1, MULTI2', $sd[$IM]['equipment_names'] ?? null);
+$r = post('reports', ['customer_id' => $cM, 'report_type' => 'workplan', 'work_subtype' => 'incident', 'equipment_ids' => [$m1, $m2, $m3], 'inspection_date' => date('Y-m-d'), 'incident_id' => $IM], 'eng1'); $RM = (int)$r[1]['id'];
+ok('건에서 장비 여러 대로 작업계획서를 만들고, 문서에만 넣은 장비는 건의 장비에도 더해짐', $r[0] === 200 && $r[1]['equipment_count'] === 3 && get("incidents/$IM", 'eng1')[1]['equipment_ids'] === [$m1, $m2, $m3] && get("incidents/$IM", 'eng1')[1]['docs'][0]['equipment_count'] === 3, [$r[0], detail($r)]);
+$dd = get("incidents/$IM", 'eng1')[1];
+put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m4]], 'eng1');
+ok('유지보수 중단 장비도 기록·건에는 고를 수 있고(기록은 남김), 건 화면이 문서에는 못 넣는다고 알려 줌', get("incidents/$IM", 'eng1')[1]['equipment_off'] === 1 && $dd['equipment_off'] === 0 && get("incidents/$IM", 'eng1')[1]['equipments'][1]['maint_off'] === true);
+// 정기점검: 점검 지원 건의 장비 = 문서의 장비 모두
+$r = post('reports', ['customer_id' => $cM, 'report_type' => 'regular', 'equipment_ids' => [$m1, $m2, $m3]], 'eng1'); $RM2 = (int)$r[1]['id']; $IM2 = $incOf($RM2); $di = get("incidents/$IM2", 'eng1')[1];
+ok('[점검 시작]으로 만든 점검 지원 건과 시작 줄은 문서의 장비 모두를 가짐', $di['equipment_ids'] === [$m1, $m2, $m3] && $di['logs'][0]['equipment_ids'] === [$m1, $m2, $m3], $di['equipment_ids']);
+$edit($RM2, ['equipment_ids' => [$m2, $m3]]);
+ok('[정보 수정]으로 문서의 장비를 바꾸면 점검 지원 건의 장비도 그대로 따라감', get("incidents/$IM2", 'eng1')[1]['equipment_ids'] === [$m2, $m3]);
+$r = put("incidents/$IM2/equipment", ['equipment_ids' => [$m1]], 'eng1');
+ok('점검 지원 건의 장비는 건 화면에서 못 고침 (보고서의 [정보 수정]에서)', $r[0] >= 400 && mb_strpos(detail($r), '정보 수정') !== false);
+ok('장비 화면의 작업 일지: 둘째로 고른 장비에서도 그 기록이 보임', in_array($WM, array_column(get("equipment/$m2/history", 'eng1')[1]['worklog']['rows'] ?? [], 'id'), true), array_keys(get("equipment/$m2/history", 'eng1')[1] ?? []));
+// 지우면 장비 표도 정리
+del("worklog/$WO", [], 'eng1');
+ok('기록을 지우면 그 기록의 장비 줄도 지워짐', (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WO")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id NOT IN (SELECT id FROM mrs_worklog)")->fetchColumn() === 0);
+// 올리기(v37 → v38): 예전 기록·건의 장비 한 대가 장비 표로 옮겨짐
+$SCHEMA_NOW = preg_match("/const SCHEMA_V = '(\\d+)'/", (string)file_get_contents(__DIR__ . '/../../mrs/api/lib.php'), $mm) ? $mm[1] : ''; // 올린 뒤에는 지금 판 번호가 됨
+$nW = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog WHERE equipment_id IS NOT NULL AND is_auto=0")->fetchColumn(); $nI = (int)$pdo->query("SELECT COUNT(*) FROM mrs_incident WHERE equipment_id IS NOT NULL")->fetchColumn();
+$keepW = (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn();
+$pdo->exec("DELETE FROM mrs_worklog_equipment WHERE worklog_id<>$WM"); $pdo->exec("DELETE FROM mrs_incident_equipment"); $pdo->exec("UPDATE mrs_setting SET v='37' WHERE k='schema_v'");
+$one = get("worklog/$WS", 'eng1')[1];
+ok('v37 에서 올리면 예전 기록·건의 장비 한 대가 장비 표로 옮겨지고(줄은 그대로), 이미 여러 대인 기록은 건드리지 않음', (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn() === $nW && (int)$pdo->query("SELECT COUNT(DISTINCT incident_id) FROM mrs_incident_equipment")->fetchColumn() === $nI && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_equipment WHERE worklog_id=$WM")->fetchColumn() === $keepW && $one['equipment_ids'] === [$m3] && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === $SCHEMA_NOW, [$nW, (int)$pdo->query("SELECT COUNT(DISTINCT worklog_id) FROM mrs_worklog_equipment")->fetchColumn()]);
+put("incidents/$IM/equipment", ['equipment_ids' => [$m1, $m2, $m3]], 'eng1');
+$us = ui_src();
+ok('화면: 기록 추가의 장비는 누를 때마다 고르고 빼는 여러 대 고르기, 저장할 때 모두 보냄', strpos($us, 'aria-multiselectable="true"') !== false && strpos($us, 'equipment_ids: F.equipment_ids') !== false && strpos($us, 'id="wl-eqn"') !== false);
+ok('화면: 건 화면의 장비 여러 대·[장비 고치기], 이어 적기에서 이 기록의 장비 고르기, 케이스의 장비', strpos($us, 'id="in-eqedit"') !== false && strpos($us, 'data-aeq=') !== false && strpos($us, '"어느 장비의 케이스인지"') !== false && strpos($us, 'eq: D.equipment_ids.slice()') !== false);
+ok('화면: 통계의 장비별 표에 여러 대를 어떻게 세는지 적음', strpos($us, '장비마다 한 번씩 세므로') !== false && strpos($us, '장비마다 한 건씩 셉니다') !== false);
+
+section('파일·자료를 장비별로 보관함에 3단계 (2026-12-10 "파일이나 자료를 올릴때도 해당 장비 별로")');
+$r = post('customers', ['name' => '붙임고객']); $cF = (int)$r[1]['id']; $f1e = (int)$mkEq($cF, 'FILEA')[1]['id']; $f2e = (int)$mkEq($cF, 'FILEB')[1]['id']; $f3e = (int)$mkEq($cF, 'FILEC')[1]['id'];
+post("customers/$cF/assign", ['kind' => 'main', 'user_id' => $eng1]);
+$r = post('worklog', $NOW + ['customer_id' => $cF, 'kind' => 'fault', 'body' => 'FILEA·B 장애', 'equipment_ids' => [$f1e, $f2e]], 'eng1'); $WF = (int)$r[1]['id']; $IF = (int)$r[1]['incident_id'];
+$logA = function ($date = 'Wed Dec  9 10:00:00 2026') { return fx_log(['name' => 'FILEA', 'serials' => ['952200007711', '952200007712'], 'date' => $date]); };
+$allLogs = function () use ($cF) { return get("customers/$cF/logs?period=all", 'eng1')[1]; };
+// 로그 파일을 장비 A 로
+$r = upload("worklog/$WF/files", ['equipment_ids[]' => $f1e], 'FILEA_fault.txt', $logA(), 'eng1');
+$fa = $r[1]['files'][0] ?? null; $LA = (int)($fa['log_id'] ?? 0);
+ok('장비를 정해 붙인 로그는 그 장비의 보관함에 들어가고 기록에도 붙어 있음', $r[0] === 200 && $fa && $fa['equipment_id'] === $f1e && $fa['equipment_name'] === 'FILEA' && $fa['in_store'] && $LA > 0 && $fa['kind'] === 'text' && $fa['log_parsed'] && $r[1]['stored_n'] === 1, [$r[0], detail($r), $fa]);
+$la = array_values(array_filter($allLogs(), function ($l) use ($LA) { return $l['id'] === $LA; }))[0] ?? null;
+ok('보관함 목록에 그 파일이 장비 A 것으로 보이고 작업 일지에서 온 것으로 표시됨 (어느 기록·지원 건인지도)', $la && $la['equipment_id'] === $f1e && $la['from_worklog'] === true && $la['worklog_id'] === $WF && $la['incident_id'] === $IF && !$la['etc'], $la);
+ok('로그로 분석됨 (수집 일자는 파일 안의 date 출력 그대로)', $la && $la['collected_known'] && substr($la['collected_at'], 0, 10) === '2026-12-09', $la ? [$la['collected_at'], $la['collected_src']] : null);
+ok('장애 건 기록에 붙인 로그는 이번 점검 로그가 아닌 자료로 보관 (원본 자동 삭제 예정 없음)', $la && $la['past'] === true && $la['raw_purge_at'] === null && $la['used_report'] === null, $la ? [$la['past'], $la['raw_purge_at']] : null);
+ok('비어 있던 장비 시리얼은 로그 값으로 채워짐 (기존 보관함 규칙 그대로)', strpos((string)$pdo->query("SELECT serial FROM mrs_equipment WHERE id=$f1e")->fetchColumn(), '952200007711') !== false);
+$g = call('GET', 'worklog/files/' . $fa['id'], null, 'view1'); ok('기록에서 그 파일을 그대로 엶', $g[0] === 200 && strpos((string)$g[1], 'FILEA') !== false, $g[0]);
+// 사진을 장비 B 로
+$r = upload("worklog/$WF/files", ['equipment_id' => $f2e], '랙 사진.png', fx_png(2400, 1200), 'eng1'); $fb = $r[1]['files'][1] ?? null; $LB = (int)($fb['log_id'] ?? 0);
+ok('사진도 장비를 정하면 그 장비 보관함에 들어감 (줄여서 보관)', $r[0] === 200 && $fb && $fb['kind'] === 'photo' && $fb['equipment_id'] === $f2e && $LB > 0 && (!function_exists('imagecreatetruecolor') || $fb['w'] === 1920), [$r[0], detail($r), $fb]);
+$lb = get("logs/$LB", 'eng1')[1]; ok('보관함의 그 사진은 기타 파일 (분석·보고서 자동 선택에서 빠짐)', ($lb['etc'] ?? null) === true && $lb['from_worklog'] === true, $lb['etc'] ?? null);
+$g = call('GET', 'worklog/files/' . $fb['id'], null, 'eng1'); ok('보관함에 들어간 사진도 기록에서 보임', $g[0] === 200 && strlen((string)$g[1]) > 60, $g[0]);
+ok('일지 폴더에는 사본을 남기지 않음 (원본은 보관함 한 곳)', (string)$pdo->query("SELECT stored_path FROM mrs_worklog_file WHERE id=" . (int)$fb['id'])->fetchColumn() === '');
+// 장비 안 고름
+$r = upload("worklog/$WF/files", [], '메모.txt', "메모\n", 'eng1'); $fc = $r[1]['files'][2] ?? null;
+ok('장비를 고르지 않은 파일은 예전처럼 기록에만 붙음', $r[0] === 200 && $fc && $fc['equipment_id'] === null && !$fc['in_store'] && $r[1]['stored_n'] === 0, $fc);
+eq('보관함에는 둘만 있음', count($allLogs()), 2);
+// 막는 것
+eq('기록에 고르지 않은 장비로는 못 넣음', upload("worklog/$WF/files", ['equipment_id' => $f3e], 'c.txt', "x\n", 'eng1')[0], 400);
+eq('다른 고객의 장비로는 못 넣음', upload("worklog/$WF/files", ['equipment_id' => $e1], 'c.txt', "x\n", 'eng1')[0], 400);
+eq('파기된 장비로는 못 넣음', upload("worklog/$wEtc/files", ['equipment_id' => $eX], 'c.txt', "x\n", 'eng1')[0], 400);
+eq('막힌 뒤에 붙임이 늘지 않음', count(get("worklog/$WF", 'eng1')[1]['files']), 3);
+// 같은 파일 다시
+$r = upload("worklog/$WF/files", ['equipment_id' => $f1e], 'FILEA_again.txt', $logA(), 'eng1'); $fd = $r[1]['files'][3] ?? null;
+ok('같은 내용의 파일을 같은 장비에 또 붙이면 보관함에 새로 넣지 않고 그 파일에 이음 (알려 줌)', $r[0] === 200 && $fd && $fd['log_id'] === $LA && count($r[1]['file_notes']) === 1 && count($allLogs()) === 2, [$r[0], $r[1]['file_notes'] ?? null]);
+// 시리얼 다름: 장비 A 의 로그를 시리얼이 빈 장비 B 에 붙임
+$r = upload("worklog/$WF/files", ['equipment_id' => $f2e], 'wrong.txt', $logA('Wed Dec  9 11:00:00 2026'), 'eng1'); $fw = $r[1]['files'][4] ?? null;
+ok('다른 장비의 시리얼인 로그를 붙이면 알려 줌 (맞는 장비 이름과 함께)', $r[0] === 200 && count($r[1]['serial_checks']) === 1 && ($r[1]['serial_checks'][0]['match']['equipment'] ?? '') === 'FILEA' && $r[1]['serial_checks'][0]['log_id'] === $fw['log_id'], $r[1]['serial_checks'] ?? detail($r));
+ok('그때 시리얼이 비어 있던 장비 B 의 시리얼을 그 값으로 채우지 않음', (string)$pdo->query("SELECT COALESCE(serial,'') FROM mrs_equipment WHERE id=$f2e")->fetchColumn() === '');
+$r = put('worklog/files/' . $fw['id'] . '/equipment', ['equipment_id' => $f1e], 'eng1'); $fw2 = $r[1]['files'][4] ?? null;
+ok('붙임의 장비를 바꾸면 보관함의 장비도 바뀜 (맞는 장비면 알림 없음)', $r[0] === 200 && $fw2['equipment_id'] === $f1e && get('logs/' . $fw['log_id'], 'eng1')[1]['equipment_id'] === $f1e && !$r[1]['serial_checks'], [$r[0], detail($r)]);
+eq('같은 기록이 넣은 파일에 이어진 붙임은 장비를 바꿀 수 있음', put('worklog/files/' . $fd['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1')[0], 200);
+put('worklog/files/' . $fd['id'] . '/equipment', ['equipment_id' => $f1e], 'eng1');
+$r = post('worklog', $NOW + ['customer_id' => $cF, 'kind' => 'etc', 'body' => '보관함에 이미 있던 파일', 'equipment_ids' => [$f3e, $f2e]], 'eng1'); $WG = (int)$r[1]['id'];
+$lx = (int)upload("customers/$cF/logs", ['equipment_id' => $f3e], 'FILEC.txt', fx_log(['name' => 'FILEC', 'serials' => ['952200007731', '952200007732'], 'date' => 'Tue Dec  8 10:00:00 2026']))[1][0]['id'];
+$r = upload("worklog/$WG/files", ['equipment_id' => $f3e], 'FILEC_copy.txt', fx_log(['name' => 'FILEC', 'serials' => ['952200007731', '952200007732'], 'date' => 'Tue Dec  8 10:00:00 2026']), 'eng1'); $fx = $r[1]['files'][0] ?? null;
+ok('보관함에 이미 있던 파일과 같은 것을 붙이면 그 파일에 잇고, 그 파일의 이번 점검 상태는 그대로 둠', $fx && $fx['log_id'] === $lx && get("logs/$lx", 'eng1')[1]['past'] === false && get("logs/$lx", 'eng1')[1]['from_worklog'] === false, $fx);
+eq('이미 보관함에 있던 파일에 이어진 붙임은 여기서 장비를 못 바꿈 (보관함에서)', put('worklog/files/' . $fx['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1')[0], 409);
+// 기록에만 붙어 있던 것을 보관함으로
+$r = put('worklog/files/' . $fc['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1'); $fc2 = $r[1]['files'][2] ?? null;
+ok('기록에만 붙어 있던 파일을 나중에 장비 보관함으로 보냄', $r[0] === 200 && $fc2['in_store'] && $fc2['equipment_id'] === $f2e, [$r[0], detail($r)]);
+ok('장비 로그로 읽히지 않는 글 파일(메모)은 로그가 아니라 기타 파일로 보관 (장비의 최근 로그 상태를 바꾸지 않음)', get('logs/' . $fc2['log_id'], 'eng1')[1]['etc'] === true && $fc2['log_parsed'] === false && !$r[1]['file_notes'], [$fc2, $r[1]['file_notes']]);
+$g = call('GET', 'worklog/files/' . $fc['id'], null, 'eng1'); ok('보낸 뒤에도 기록에서 열림', $g[0] === 200 && strpos((string)$g[1], '메모') !== false);
+eq('장비 지정을 없애지는 못함', put('worklog/files/' . $fc['id'] . '/equipment', ['equipment_id' => 0], 'eng1')[0], 400);
+eq('조회자는 장비를 못 바꿈', put('worklog/files/' . $fc['id'] . '/equipment', ['equipment_id' => $f1e], 'view1')[0], 403);
+// 다른 보고서가 자동으로 집지 않음
+$r = post('reports', ['customer_id' => $cF, 'report_type' => 'regular', 'equipment_ids' => [$f1e], 'title' => '붙임 정기'], 'eng1'); $RF = (int)$r[1]['id'];
+$a = get("reports/$RF", 'eng1')[1]; $IR = (int)$a['incident']['id'];
+ok('장애 기록에 붙인 로그를 다른 정기점검 보고서가 자동으로 집지 않음', $r[0] === 200 && $a['equipments'][0]['log_ids'] === [], $a['equipments'][0]['log_ids'] ?? null);
+// 같은 건의 문서는 자동으로 씀
+$r = post('reports', ['customer_id' => $cF, 'report_type' => 'special', 'equipment_ids' => [$f1e], 'title' => '장애 특별점검', 'incident_id' => $IF], 'eng1'); $RS = (int)$r[1]['id'];
+$a2 = get("reports/$RS", 'eng1')[1];
+ok('그 장애 건에서 만든 특별점검 보고서는 건의 기록에 붙인 로그를 자동으로 씀 (가장 최근 것)', $r[0] === 200 && $a2['equipments'][0]['log_ids'] === [(int)$fw['log_id']], $a2['equipments'][0]['log_ids'] ?? detail($r));
+eq('보고서에 쓴 붙임은 장비를 못 바꿈', put('worklog/files/' . $fw['id'] . '/equipment', ['equipment_id' => $f2e], 'eng1')[0], 409);
+// 점검 건의 기록에 붙인 로그는 이번 점검 로그
+$line = get("incidents/$IR", 'eng1')[1]['logs'][0]['id'];
+$r = upload("worklog/$line/files", ['equipment_id' => $f1e], 'FILEA_insp.txt', $logA('Thu Dec 10 09:00:00 2026'), 'eng1'); $fi = $r[1]['files'][0] ?? null; $LI = (int)($fi['log_id'] ?? 0);
+$li = get("logs/$LI", 'eng1')[1];
+ok('정기점검 건의 기록에 붙인 로그는 이번 점검 로그로 들어감', $r[0] === 200 && $li['past'] === false && $li['from_worklog'] === true && $li['incident_id'] === $IR, [$r[0], detail($r)]);
+post("reports/$RF/relog", [], 'eng1'); $a = get("reports/$RF", 'eng1')[1];
+ok('그 정기점검 보고서에서 로그를 다시 고르면 그 로그를 씀', in_array($LI, $a['equipments'][0]['log_ids'], true), $a['equipments'][0]['log_ids']);
+// 떼기·지우기
+$r = del('worklog/files/' . $fa['id'], [], 'eng1');
+ok('붙임을 기록에서 떼면 보관함에는 그대로 남음', $r[0] === 200 && $r[1]['log_kept'] === true && get("logs/$LA", 'eng1')[0] === 200 && count($r[1]['files']) === 4, [$r[0], detail($r)]);
+eq('보관함에서 지우는 것은 로그 삭제 권한이 있는 사람만', del("logs/$LB", [], 'eng1')[0], 403);
+del("logs/$LB");
+$fb3 = array_values(array_filter(get("worklog/$WF", 'eng1')[1]['files'], function ($f) use ($fb) { return $f['id'] === $fb['id']; }))[0] ?? null;
+ok('보관함에서 지운 파일은 기록에 원본 없음으로 남음 (붙였던 사실은 남김)', $fb3 && $fb3['gone'] === true && !$fb3['in_store'] && call('GET', 'worklog/files/' . $fb['id'], null, 'eng1')[0] === 410, $fb3);
+$n0 = count($allLogs()); $r = post("customers/$cF/logs/delete", ['scope' => 'past']);
+ok('[지난 점검 로그 전부 삭제]는 작업 일지에 붙여 넣은 자료를 지우지 않음', $r[0] === 200 && count($allLogs()) === $n0, [$r[1], $n0, count($allLogs())]);
+del("worklog/$WF", [], 'eng1');
+ok('기록을 지워도 보관함에 들어간 파일은 남음', get('logs/' . $fw['log_id'], 'eng1')[0] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=$WF")->fetchColumn() === 0);
+// 화면
+$wj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/worklog.js'); $ij = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js'); $lj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/logs.js');
+ok('화면: 붙일 파일마다 넣을 장비를 고르고(기록 추가·이어 적기·더 붙이기), 올릴 때 파일 순서대로 보냄', strpos($wj, 'data-phe') !== false && strpos($ij, 'data-afe') !== false && strpos($wj, 'data-pfe') !== false && strpos($wj, 'equipment_ids[]') !== false && strpos($wj, 'photo_eqs') !== false);
+ok('화면: 붙임에 장비 이름표, 크게 보기에서 [장비 보관함에 넣기]·[장비 바꾸기], 보관함에 [작업 일지] 표시', strpos($wj, 'wl-feq') !== false && strpos($wj, 'data-pveq') !== false && strpos($lj, 'logStateChip') !== false && strpos($lj, 'wl-src') !== false);
+
+section('완료 보고서 4단계 (2026-12-10 "작업일지와 점검.보고서를 물 흐르듯 연계": 장애처리 보고서 · 작업 완료 보고서)');
+$r = post('customers', ['name' => '완료고객']); $cD = (int)$r[1]['id']; $d1 = (int)$mkEq($cD, 'DONEA')[1]['id']; $d2 = (int)$mkEq($cD, 'DONEB')[1]['id']; $d3 = (int)$mkEq($cD, 'DONEC')[1]['id']; $d4 = (int)$mkEq($cD, 'DONED')[1]['id'];
+post("customers/$cD/assign", ['kind' => 'main', 'user_id' => $eng1]);
+$r = post('worklog', $NOW + ['customer_id' => $cD, 'kind' => 'fault', 'body' => "내부메모 디스크 장애\n0a.00.3 Failed 내부용", 'equipment_ids' => [$d1]], 'eng1'); $ID = (int)$r[1]['incident_id'];
+$planD = ['schedule' => '2026-12-10 14:00 ~ 16:00', 'purpose' => '0a.00.3 디스크 장애', 'cause' => '디스크 미디어 오류 누적', 'result' => '교체 후 재구성 완료', 'followup' => '동일 로트 모니터링',
+  'steps' => [['phase' => '2026-12-10 14:00', 'activity' => '장애 디스크 확인', 'detail' => 'disk show -broken', 'who' => '김엔지', 'impact' => ''], ['phase' => '2026-12-10 14:30', 'activity' => '디스크 교체', 'detail' => '핫스왑', 'who' => '김엔지', 'impact' => '무중단']],
+  'parts' => [['name' => '1.2TB SAS', 'pn' => 'X342A-R6', 'sn' => 'WFKF8GVL', 'qty' => '1', 'note' => '장애 교체'], ['name' => '', 'pn' => '', 'sn' => '', 'qty' => '', 'note' => '']], 'workers' => [['company' => 'DATANEX', 'name' => '김엔지', 'role' => '작업', 'phone' => '010-0000-0000']]];
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'incident', 'doc_mode' => 'done', 'equipment_ids' => [$d1], 'incident_id' => $ID, 'plan' => $planD], 'eng1'); $RD = (int)($r[1]['id'] ?? 0);
+ok('지원 건에서 완료 보고서를 만듦: 장애 처리면 이름이 장애처리 보고서, 종류는 완료 보고서', $r[0] === 200 && $r[1]['title'] === '완료고객 장애처리 보고서' && $r[1]['report_type_label'] === '완료 보고서' && $r[1]['doc_label'] === '장애처리 보고서' && $r[1]['doc_mode'] === 'done' && $r[1]['report_type'] === 'workplan', [$r[0], detail($r), $r[1]['title'] ?? '']);
+ok('적은 줄만 들어감: 작업계획서의 기본 절차·롤백을 미리 채우지 않음', count($r[1]['plan']['steps']) === 2 && !isset($r[1]['plan']['rollback']) && $r[1]['plan']['doc'] === 'done', $r[1]['plan'] ?? null);
+$di = get("incidents/$ID", 'eng1')[1]; $dd = $di['docs'][0] ?? null;
+ok('지원 건의 [문서]에 장애처리 보고서로 보이고, 건에 남는 줄에도 그 이름', $dd && $dd['type_label'] === '장애처리 보고서' && $dd['doc_mode'] === 'done' && strpos(implode(' ', array_column($di['logs'], 'body')), '장애처리 보고서') !== false, $dd);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'doc_mode' => 'done', 'equipment_ids' => [$d1, $d2]], 'eng1'); $RD2 = (int)$r[1]['id'];
+ok('작업 유형에 따라 이름: 디스크 교체 완료 보고서, 적은 줄이 없으면 빈 채로', $r[1]['title'] === '완료고객 디스크 교체 완료 보고서' && $r[1]['plan']['steps'] === [] && $r[1]['incident'] === null, [$r[1]['title'] ?? '', $r[1]['plan']['steps'] ?? null]);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'etc', 'doc_mode' => 'done', 'equipment_ids' => [$d1, $d2, $d3, $d4]], 'eng1'); $RD4 = (int)$r[1]['id'];
+ok('기타 작업은 작업 완료 보고서, 장비 수에 따른 세 가지 구성(1대·2~3대·4대 이상)은 다른 문서와 같게', $r[1]['title'] === '완료고객 작업 완료 보고서' && count(array_unique([get("reports/$RD", 'eng1')[1]['variant'], get("reports/$RD2", 'eng1')[1]['variant'], $r[1]['variant']])) === 3, [$r[1]['title'] ?? '', $r[1]['variant'] ?? '']);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'disk', 'equipment_ids' => [$d1]], 'eng1'); $RW = (int)$r[1]['id'];
+ok('작업계획서는 그대로: 기본 절차와 롤백이 채워지고 이름도 작업계획서', $r[1]['doc_mode'] === '' && count($r[1]['plan']['steps']) > 2 && isset($r[1]['plan']['rollback']) && $r[1]['title'] === '완료고객 디스크 교체 작업계획서' && $r[1]['report_type_label'] === '작업계획서', [$r[1]['title'] ?? '', $r[1]['doc_mode'] ?? null]);
+$r = post('reports', ['customer_id' => $cD, 'report_type' => 'special', 'doc_mode' => 'done', 'equipment_ids' => [$d1]], 'eng1');
+ok('점검 보고서에는 완료 보고서 표시가 붙지 않음', $r[0] === 200 && $r[1]['doc_mode'] === '' && $r[1]['report_type_label'] === '특별점검 보고서', [$r[1]['doc_mode'] ?? null]);
+$cur = get("reports/$RD", 'eng1')[1];
+$r = put("reports/$RD", ['customer_id' => $cD, 'report_type' => 'workplan', 'work_subtype' => 'incident', 'doc_mode' => '', 'equipment_ids' => [$d1], 'title' => $cur['title'], 'plan' => $cur['plan'], 'inspection_date' => $cur['inspection_date']], 'eng1');
+ok('[정보 수정]으로는 완료 보고서를 작업계획서로 바꿀 수 없음 (만들 때 정함)', $r[0] === 200 && $r[1]['doc_mode'] === 'done' && count($r[1]['plan']['steps']) === 2 && $r[1]['incident']['id'] === $ID, [$r[0], detail($r), $r[1]['doc_mode'] ?? null]);
+// 출력
+$g = $mkDocs($RD, [$d1]); $FD = array_column($g[1]['files'] ?? [], null, 'format');
+ok('PPT · 엑셀 · PDF 세 가지로 만들어지고 파일 이름에 장애처리 보고서', $g[0] === 200 && isset($FD['pptx'], $FD['xlsx'], $FD['pdf']) && mb_strpos($FD['pdf']['filename'], '장애처리_보고서') !== false, [$g[0], detail($g), array_keys($FD)]);
+$dx = squash(zip_text(file_bytes($RD, $FD['xlsx']['id']))); $dp = squash(zip_text(file_bytes($RD, $FD['pptx']['id']))); $dpdf = pdf_text(file_bytes($RD, $FD['pdf']['id']));
+foreach (['엑셀' => $dx, 'PPT' => $dp] as $nm => $tx) {
+    ok("$nm: 원인·조치 경과·교체 부품·조치 후 상태가 적은 대로 들어감", mb_strpos($tx, squash('디스크 미디어 오류 누적')) !== false && mb_strpos($tx, squash('조치 경과')) !== false && mb_strpos($tx, squash('disk show -broken')) !== false && mb_strpos($tx, 'X342A-R6') !== false && mb_strpos($tx, 'WFKF8GVL') !== false && mb_strpos($tx, squash('교체 후 재구성 완료')) !== false && mb_strpos($tx, squash('2026-12-10 14:30')) !== false, mb_substr($tx, 0, 400));
+    ok("$nm: 작업계획서의 롤백 계획·서비스 영향은 없고, 작업 일지의 내부 기록도 들어가지 않음", mb_strpos($tx, '롤백') === false && mb_strpos($tx, squash('서비스 영향')) === false && mb_strpos($tx, '내부메모') === false && mb_strpos($tx, '내부용') === false);
+}
+if ($dpdf !== null) ok('PDF: 장애처리 보고서 제목과 조치 경과·교체 부품·조치 후 상태, 롤백 없음', mb_strpos(squash($dpdf), squash('장애처리 보고서')) !== false && mb_strpos(squash($dpdf), squash('조치 경과')) !== false && mb_strpos($dpdf, 'X342A-R6') !== false && mb_strpos(squash($dpdf), squash('조치 후 상태')) !== false && mb_strpos($dpdf, '롤백') === false, mb_substr((string)$dpdf, 0, 300));
+ok('비어 있는 부품 줄은 출력에 넣지 않음', substr_count($dx, 'X342A-R6') === 1 && mb_strpos($dx, squash('장애 교체')) !== false);
+$g2 = $mkDocs($RD2, [$d1, $d2]); $F2 = array_column($g2[1]['files'] ?? [], null, 'format'); $x2 = squash(zip_text(file_bytes($RD2, $F2['xlsx']['id'])));
+ok('적지 않은 칸은 지어내지 않고 - 로, 적은 줄이 없으면 없다고 표시 (장애가 아니면 원인 칸은 적었을 때만)', $g2[0] === 200 && mb_strpos($x2, squash('적은 내용이 없습니다')) !== false && mb_strpos($x2, squash('작업 내용 상세')) !== false && mb_strpos($x2, '원인') === false && mb_strpos($x2, squash('교체 · 납품 부품')) === false, mb_substr($x2, 0, 300));
+ok('완료 보고서의 AI 조언에는 작업 전 리스크 항목이 없음', mb_strpos((string)get("reports/$RD", 'eng1')[1]['ai_advice'], '작업 리스크') === false);
+// 확정·잠금·건
+$r = put("reports/$RD/finalize", ['visual_inspection' => $visAll([$d1]), 'final_comment' => '조치 완료 확인'], 'eng1');
+ok('다른 문서와 같은 필수 항목(진단 검토·육안 점검·최종 Comment)으로 최종 확정', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true, [$r[0], detail($r)]);
+ok('최종 확정해도 장애 지원 건은 자동으로 닫히지 않음 (엔지니어가 완료 처리)', get("incidents/$ID", 'eng1')[1]['status'] === 'open');
+ok('확정한 완료 보고서는 내용을 고칠 수 없음', put("reports/$RD/plan", ['plan' => ['doc' => 'done', 'steps' => []]], 'eng1')[0] >= 400 && count(get("reports/$RD", 'eng1')[1]['plan']['steps']) === 2);
+eq('문서가 붙은 건은 지울 수 없음 (기존 규칙 그대로)', del("incidents/$ID", [], 'eng1')[0], 409);
+$r = post("incidents/$ID/close", ['cause' => '디스크 불량', 'action' => '교체'], 'eng1'); ok('건을 완료 처리함', $r[0] === 200 && $r[1]['status'] === 'done', detail($r));
+ok('보고서 목록에서 완료 보고서로 보임', (function () use ($RD) { foreach (get('reports?period=all', 'eng1')[1] as $x) if ($x['id'] === $RD) return $x['report_type_label'] === '완료 보고서' && $x['doc_mode'] === 'done'; return false; })());
+$wzj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/wizard.js'); $inj = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
+ok('화면: 점검 시작의 문서 종류에 완료 보고서, 지원 건의 [문서]에 만들기 버튼, 완료 처리 뒤 이어 만들기, 건 기록은 골라서만 가져옴', strpos($wzj, '["done", I.ok, "완료 보고서"') !== false && strpos($inj, 'data-mkdoc="done"') !== false && strpos($inj, '를 지금 만들까요?') !== false && strpos($wzj, 'id="dn-imp"') !== false && strpos($wzj, '<input type="checkbox" data-il="${i}">') !== false);
+
+section('사이트별 이력 · 컴팩트 보기 · 한 번에 고르기 (2026-12-10 "해당장비별로도 이력이 남고 사이트별로도 이력이 남아야", "컴팩트하게 보여지게 하고 펼치기를 적극적으로")');
+$r = post('customers', ['name' => '사이트고객']); $cS = (int)$r[1]['id']; post("customers/$cS/assign", ['kind' => 'main', 'user_id' => $eng1]);
+$sA = (int)post("customers/$cS/sites", ['name' => '서울센터'])[1]['id']; $sB = (int)post("customers/$cS/sites", ['name' => '부산센터'])[1]['id'];
+$qa1 = (int)$mkEq($cS, 'SITEA1', ['site_id' => $sA])[1]['id']; $qa2 = (int)$mkEq($cS, 'SITEA2', ['site_id' => $sA])[1]['id']; $qb1 = (int)$mkEq($cS, 'SITEB1', ['site_id' => $sB])[1]['id']; $qn = (int)$mkEq($cS, 'SITENONE')[1]['id'];
+foreach ([[$qa1, $sA, 'SITEA1'], [$qa2, $sA, 'SITEA2'], [$qb1, $sB, 'SITEB1']] as [$q, $s, $nm]) put("equipment/$q", ['name' => $nm, 'vendor' => 'NetApp', 'model' => 'FAS2720', 'site_id' => $s]);
+$w1 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => "서울만 한 대\n둘째 줄", 'equipment_ids' => [$qa1]], 'eng1')[1]['id'];
+$w2 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '서울 두 대', 'equipment_ids' => [$qa1, $qa2]], 'eng1')[1]['id'];
+$w3 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '서울과 부산에 걸침', 'equipment_ids' => [$qa1, $qb1]], 'eng1')[1]['id'];
+$w4 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '장비 없이 부산', 'site_id' => $sB], 'eng1')[1]['id'];
+$w5 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '사이트 없는 장비', 'equipment_ids' => [$qn]], 'eng1')[1]['id'];
+$w6 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '아무것도 안 고름'], 'eng1')[1]['id'];
+ok('기록 여섯 줄을 만듦 (한 사이트 한 대·두 대, 두 사이트에 걸침, 장비 없이 사이트만, 사이트 없는 장비, 아무것도 없음)', $w1 && $w2 && $w3 && $w4 && $w5 && $w6);
+$ids = function ($q) { $r = get($q, 'eng1'); $x = array_column($r[1]['rows'], 'id'); sort($x); return $x; };
+eq('서울센터로 찾으면 서울 장비를 고른 기록이 모두 나옴 (두 사이트에 걸친 기록 포함)', $ids("worklog?customer_id=$cS&site_id=$sA"), [$w1, $w2, $w3]);
+eq('부산센터로 찾으면 걸친 기록과 장비 없이 부산으로 적은 기록이 나옴', $ids("worklog?customer_id=$cS&site_id=$sB"), [$w3, $w4]);
+$row = function ($id) use ($cS) { foreach (get("worklog?customer_id=$cS", 'eng1')[1]['rows'] as $x) if ($x['id'] === $id) return $x; return null; };
+$x3 = $row($w3); $x4 = $row($w4); $x5 = $row($w5); $x1 = $row($w1);
+ok('두 사이트에 걸친 기록은 사이트 두 곳이 모두 적혀 나옴 (예전에는 사이트 없음으로 저장)', array_column($x3['sites'], 'name') === ['서울센터', '부산센터'] && $x3['site_names'] === '서울센터, 부산센터' && $x3['site_id'] === null, $x3['sites']);
+ok('한 사이트의 기록·장비 없이 적은 기록·사이트 없는 장비의 기록', array_column($x1['sites'], 'id') === [$sA] && array_column($x4['sites'], 'id') === [$sB] && $x5['sites'] === [] && $x5['site_names'] === '');
+ok('장비마다 어느 사이트인지 함께 나옴', array_column($x3['equipments'], 'site_name') === ['서울센터', '부산센터']);
+eq('장비별 이력은 그대로: 그 장비를 고른 기록 모두', $ids("worklog?customer_id=$cS&equipment_id=$qa1"), [$w1, $w2, $w3]);
+$st = get("worklog/stats?customer_id=$cS&from=" . date('Y') . '-01-01', 'eng1')[1]; $bs = []; foreach ($st['sites'] as $s) $bs[$s['name']] = $s;
+ok('통계에 사이트별 줄: 서울 3, 부산 2 (걸친 기록은 사이트마다 한 번, 같은 사이트의 장비 두 대는 한 번만)', ($bs['서울센터']['total'] ?? 0) === 3 && ($bs['부산센터']['total'] ?? 0) === 2 && $bs['서울센터']['customer_id'] === $cS && $bs['서울센터']['etc'] === 3, $st['sites']);
+ok('사이트가 없는 기록은 따로 셈 (사이트 없는 장비 1 + 아무것도 안 고름 1)', count($st['no_site']) === 1 && $st['no_site'][0]['total'] === 2 && $st['no_site'][0]['customer_id'] === $cS, $st['no_site']);
+$be = []; foreach ($st['equipment'] as $e) $be[$e['name']] = $e;
+ok('장비별 줄에 고객과 사이트가 붙어 고객 › 사이트 › 장비로 내려갈 수 있음', $be['SITEA1']['site_id'] === $sA && $be['SITEB1']['site_id'] === $sB && $be['SITENONE']['site_id'] === null && $be['SITEA1']['customer_id'] === $cS && $be['SITEA1']['total'] === 3);
+ok('고객 합계는 기록 수 그대로 6', $st['total'] === 6 && $st['customers'][0]['total'] === 6);
+$sw = get("sites/$sA/worklog", 'eng1');
+ok('사이트 화면의 지원 이력: 그 사이트의 기록과 분류별 수', $sw[0] === 200 && $sw[1]['total'] === 3 && $sw[1]['by_kind']['etc'] === 3 && count($sw[1]['rows']) === 3 && $sw[1]['site']['name'] === '서울센터', detail($sw));
+eq('없는 사이트의 지원 이력은 404', get('sites/999999/worklog', 'eng1')[0], 404);
+$hx = get("sites/$sA/history", 'eng1');
+ok('점검 이력 대장에는 작업 일지 기록이 들어가지 않음 (대장은 고객 문서, 일지는 내부용)', $hx[0] === 200 && count($hx[1]['rows']) === 0, detail($hx));
+$xl = zip_text(call('GET', "worklog/export?customer_id=$cS", null, 'eng1')[1]);
+ok('엑셀의 사이트 칸에도 걸친 사이트가 모두 적힘', mb_strpos($xl, '서울센터, 부산센터') !== false);
+$pg = get("worklog?customer_id=$cS&per=200", 'eng1')[1]; $pg0 = get("worklog?customer_id=$cS&per=99999", 'eng1')[1]; $pg1 = get("worklog?customer_id=$cS", 'eng1')[1];
+ok('묶어 보기는 한 쪽에 200줄까지, 평소는 50줄 그대로', $pg['per'] === 200 && $pg0['per'] === 200 && $pg1['per'] === 50);
+$wjs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/worklog.js'); $cjs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/customers.js'); $css = (string)file_get_contents(__DIR__ . '/../../mrs/assets/app.css');
+ok('화면: 기록 조회는 한 줄 요약에 펼치기, 사이트로 찾기, 고객·사이트로 묶기, 모두 펼치기·접기', strpos($wjs, 'data-row="${r.id}"') !== false && strpos($wjs, 'class="wl-det"') !== false && strpos($wjs, 'id="wf-s"') !== false && strpos($wjs, 'data-grp="site"') !== false && strpos($wjs, 'id="wf-open"') !== false && strpos($wjs, 'id="wf-fold"') !== false);
+ok('화면: 통계는 고객 › 사이트 › 장비로 펼치고, 긴 표(달별·엔지니어별·장비별 장애)는 접어 둠', strpos($wjs, '고객 › 사이트 › 장비별 기록 수') !== false && substr_count($wjs, '<details class="card wl-sec"') === 3 && strpos($wjs, 'data-tk="${k}"') !== false);
+ok('화면: 사이트 창에 점검 이력과 지원 이력을 나란히', strpos($cjs, 'data-ht="wl"') !== false && strpos($cjs, 'sites/${sid}/worklog') !== false);
+ok('화면: 장비 한 번에 고르기(전체·사이트별·해제), 장비별 붙임 칸, 점검 줄 앞 이름표 없음', strpos($wjs, 'id="wl-eqall"') !== false && strpos($wjs, 'data-eqsite="${s.id}"') !== false && strpos($wjs, 'id="wl-eqnone"') !== false && strpos($wjs, 'data-pheq="${e.id}"') !== false && strpos($wjs, '<div class="wl-kinds2"><span class="small muted">점검</span>') === false);
+ok('화면: 작업 일지 장비 목록의 줄 높이를 절반으로 (44 → 24, 휴대폰 36)', strpos($css, '.wl-eqlist button { min-height: 24px;') !== false && strpos($css, '.wl-eqlist button { min-height: 36px;') !== false);
+ok('화면: 점검 시작은 넘겨받은 장비만 보이고 체크함 (자동 체크 안 함)', strpos((string)file_get_contents(__DIR__ . '/../../mrs/assets/js/wizard.js'), 'W.eqInit = true; W.eqOnly = W.eq.length > 0;') !== false);
+
+section('지원 건 목록을 사이트로 찾기 (2026-12-10 "사이트로 찾는 칸을 넣어줘")');
+$i1 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'fault', 'body' => '서울과 부산 동시 장애', 'equipment_ids' => [$qa1, $qb1]], 'eng1')[1]['incident_id'];
+$i2 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'work', 'body' => '서울 작업', 'equipment_ids' => [$qa2]], 'eng1')[1]['incident_id'];
+$i3 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'remote', 'body' => '부산 원격 (장비 없이)', 'site_id' => $sB], 'eng1')[1]['incident_id'];
+$i4 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'part', 'body' => '사이트 없는 장비 부품', 'equipment_ids' => [$qn]], 'eng1')[1]['incident_id'];
+ok('지원 건 네 개를 만듦 (두 사이트에 걸침, 서울만, 장비 없이 부산, 사이트 없는 장비)', $i1 && $i2 && $i3 && $i4 && count(array_unique([$i1, $i2, $i3, $i4])) === 4);
+$iids = function ($q) { $r = get($q, 'eng1'); $x = array_column($r[1]['rows'], 'id'); sort($x); return [$x, $r[1]['counts']['open'], array_sum($r[1]['by_kind'])]; };
+eq('서울센터로 찾으면 서울 장비가 들어간 건 (걸친 건 포함), 탭의 건수와 분류별 수도 같은 조건', $iids("incidents?status=open&customer_id=$cS&site_id=$sA"), [[$i1, $i2], 2, 2]);
+eq('부산센터로 찾으면 걸친 건과 장비 없이 부산으로 적은 건', $iids("incidents?status=open&customer_id=$cS&site_id=$sB"), [[$i1, $i3], 2, 2]);
+eq('사이트를 고르지 않으면 그 고객의 건 모두', $iids("incidents?status=open&customer_id=$cS"), [[$i1, $i2, $i3, $i4], 4, 4]);
+eq('사이트와 분류를 함께 걸 수 있음', $iids("incidents?status=open&customer_id=$cS&site_id=$sB&kind=remote")[0], [$i3]);
+eq('없는 사이트로 찾으면 빈 목록 (오류 아님)', $iids("incidents?status=open&customer_id=$cS&site_id=999999")[0], []);
+$one = get("incidents/$i1", 'eng1')[1];
+ok('걸친 건은 사이트 두 곳이 모두 적혀 나옴', array_column($one['sites'], 'name') === ['서울센터', '부산센터'] && $one['site_names'] === '서울센터, 부산센터', $one['sites'] ?? null);
+post("incidents/$i1/close", ['cause' => '원인', 'action' => '조치'], 'eng1');
+eq('완료한 건은 완료 탭에서 같은 사이트 조건으로 찾음', [$iids("incidents?status=done&customer_id=$cS&site_id=$sB")[0], $iids("incidents?status=open&customer_id=$cS&site_id=$sB")[0]], [[$i1], [$i3]]);
+$ijs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
+ok('화면: 지원 건 목록에 고객·사이트 고르는 칸과 조건 지우기', strpos($ijs, 'id="inc-c"') !== false && strpos($ijs, 'id="inc-s"') !== false && strpos($ijs, 'id="inc-fx"') !== false && strpos($ijs, '"&site_id=" + S.incSite') !== false);
+
+section('장비 완전 삭제 · 화면에서만 빼기 (2026-12-10 "장비등록을 제거하면 안된다", "파기는 장비등록현황에서만… 완전 삭제도")');
+$p1 = (int)$mkEq($cS, 'PURGE1', ['site_id' => $sA])[1]['id']; $p2 = (int)$mkEq($cS, 'PURGE2', ['site_id' => $sA])[1]['id']; $p3 = (int)$mkEq($cS, 'PURGE3')[1]['id'];
+$wp = post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'work', 'body' => '완전 삭제할 장비와 남는 장비 작업', 'equipment_ids' => [$p1, $qa2]], 'eng1')[1]; $WP = (int)$wp['id']; $IP = (int)$wp['incident_id'];
+$wq = post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '완전 삭제할 장비만 고른 기록', 'equipment_ids' => [$p1]], 'eng1')[1]; $WQ = (int)$wq['id'];
+$up = upload("worklog/$WP/files", ['equipment_ids[]' => $p1], 'PURGE1_log.txt', fx_log(['name' => 'PURGE1', 'serials' => ['952200009911', '952200009912']]), 'eng1');
+$LP = (int)($up[1]['files'][0]['log_id'] ?? 0); $lpPath = (string)$pdo->query("SELECT stored_path FROM mrs_log_file WHERE id=$LP")->fetchColumn();
+$u1 = get("equipment/$p1/usage", 'admin')[1];
+ok('완전 삭제 전에 딸린 것을 알려 줌 (로그 1 · 작업 일지 2 · 지원 건 1, 보고서 없음)', $LP > 0 && $u1['logs'] === 1 && $u1['worklogs'] === 2 && $u1['incidents'] === 1 && $u1['reports'] === 0 && $u1['blocked'] === '' && $u1['can'] === true, $u1);
+$rp = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$p2]], 'eng1'); $RP = (int)$rp[1]['id'];
+$u2 = get("equipment/$p2/usage", 'admin')[1]; $x2 = post("equipment/$p2/purge", ['confirm' => 'PURGE2'], 'admin');
+ok('보고서에 들어간 장비는 완전 삭제하지 않음 (파기로 안내)', $RP > 0 && $u2['reports'] === 1 && $u2['can'] === false && mb_strpos($u2['blocked'], '파기') !== false && $x2[0] >= 400 && mb_strpos(detail($x2), '보고서 1건') !== false && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p2")->fetchColumn() === 1, [$u2, detail($x2)]);
+ok('장비 이름을 똑같이 적지 않으면 지우지 않음', post("equipment/$p1/purge", ['confirm' => 'purge'], 'admin')[0] >= 400 && post("equipment/$p1/purge", [], 'admin')[0] >= 400 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p1")->fetchColumn() === 1);
+eq('조회 권한만 있으면 완전 삭제도, 딸린 것 보기도 못 함', [post("equipment/$p1/purge", ['confirm' => 'PURGE1'], 'view1')[0], get("equipment/$p1/usage", 'view1')[0]], [403, 403]);
+$x1 = post("equipment/$p1/purge", ['confirm' => 'PURGE1'], 'admin');
+ok('완전 삭제: 장비 등록과 보관한 로그(파일까지)가 지워짐', $x1[0] === 200 && $x1[1]['deleted'] === true && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p1")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=$p1")->fetchColumn() === 0 && $lpPath !== '' && !file_exists($E2E['dir'] . '/data/' . $lpPath) && get("equipment/$p1/usage", 'admin')[0] === 404, [$x1[0], detail($x1), $lpPath]);
+$a = get("worklog/$WP", 'eng1')[1]; $b2 = get("worklog/$WQ", 'eng1')[1]; $ip = get("incidents/$IP", 'eng1')[1];
+ok('작업 일지 기록과 지원 건은 남고 그 장비 연결만 떨어짐 (남은 장비가 대표 장비)', $a['body'] === '완전 삭제할 장비와 남는 장비 작업' && $a['equipment_ids'] === [$qa2] && $a['equipment_id'] === $qa2 && $ip['equipment_ids'] === [$qa2] && $b2['equipment_ids'] === [] && $b2['equipment_id'] === null, [$a['equipment_ids'] ?? null, $ip['equipment_ids'] ?? null, $b2['equipment_ids'] ?? null]);
+ok('장비만 고른 기록은 장비가 지워져도 그 사이트의 기록으로 남음', ($b2['site_id'] ?? null) === $sA && in_array($WQ, array_column(get("sites/$sA/worklog", 'eng1')[1]['rows'], 'id'), true), $b2['site_id'] ?? null);
+ok('붙임 파일은 기록에 남고 보관함 연결만 지워짐', (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=$WP")->fetchColumn() === 1 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=$WP AND (log_id IS NOT NULL OR equipment_id IS NOT NULL)")->fetchColumn() === 0);
+ok('딸린 것이 없는 장비는 바로 완전 삭제', post("equipment/$p3/purge", ['confirm' => 'PURGE3'], 'admin')[0] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p3")->fetchColumn() === 0);
+ok('보고서에 들어간 장비는 파기와 복원이 그대로 됨', post("equipment/$p2/dispose", ['note' => '철수'], 'admin')[0] === 200 && post("equipment/$p2/restore", [], 'admin')[0] === 200 && get("reports/$RP", 'eng1')[0] === 200);
+$wz = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/wizard.js'); $ljs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/logs.js'); $cjs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/customers.js');
+ok('화면: 점검 시작의 장비 칸은 [이번 점검에서 빼기]만 있고 서버에 장비를 지우라고 하지 않음', strpos($wz, '이번 점검에서 빼기') !== false && strpos($wz, 'removeEquipment') === false && !preg_match('/equipment\/[^;]{0,80}method: "DELETE"/', $wz) && strpos($wz, '/purge') === false && strpos($wz, '/dispose') === false && strpos($wz, '🗑 삭제') === false);
+ok('화면: 장비·로그 보관함에는 장비 삭제·파기 버튼이 없음 (복원과 수정만)', strpos($ljs, 'data-lrm') === false && strpos($ljs, 'removeEquipment') === false && strpos($ljs, '/dispose') === false && strpos($ljs, '/purge') === false && strpos($ljs, 'data-lrs') !== false);
+ok('화면: 파기와 완전 삭제는 장비 등록 현황에만 (이름을 적어야 지움)', strpos($cjs, 'data-dsp="${e.id}"') !== false && strpos($cjs, 'function purgeEquipment') !== false && strpos($cjs, 'id="pg-n"') !== false && strpos($cjs, 'function removeEquipment') === false && substr_count($cjs . $wz . $ljs, 'or_dispose') === 0);
+
+section('점검 시작에서 점검 회사 고르기 · 직접 적기 (2026-12-10 "점검회사를 선택하거나 기입할 수 있게")');
+$nv0 = (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn();
+$rv = post('reports', ['customer_id' => $cS, 'report_type' => 'regular', 'equipment_ids' => [$qa2], 'vendor_name' => '  한빛점검서비스 '], 'eng1'); $RV = (int)$rv[1]['id'];
+$vid = (int)$pdo->query("SELECT id FROM mrs_vendor WHERE name='한빛점검서비스'")->fetchColumn();
+ok('직접 적은 회사 이름으로 보고서가 만들어지고 제출 회사 목록에 올라감', $rv[0] === 200 && $rv[1]['vendor']['name'] === '한빛점검서비스' && $rv[1]['vendor']['other'] === true && $vid > 0 && (int)$rv[1]['vendor']['sel'] === $vid && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn() === $nv0 + 1, $rv[1]['vendor'] ?? detail($rv));
+$rv2 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_name' => '한빛점검서비스'], 'eng1');
+ok('같은 이름을 다시 적으면 있는 회사를 씀 (두 번 올리지 않음)', (int)$rv2[1]['vendor']['sel'] === $vid && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn() === $nv0 + 1);
+$rv3 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_id' => $vid], 'eng1'); $rv4 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_id' => 0], 'eng1'); $rv5 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2]], 'eng1');
+ok('목록에서 고르면 그 회사, 자사를 고르면 자사, 안 고르면 고객 기본을 따름', $rv3[1]['vendor']['name'] === '한빛점검서비스' && $rv4[1]['vendor']['sel'] === 0 && $rv4[1]['vendor']['other'] === false && $rv5[1]['vendor']['sel'] === null, [$rv3[1]['vendor'] ?? null, $rv4[1]['vendor'] ?? null, $rv5[1]['vendor'] ?? null]);
+ok('없는 회사 번호로는 만들지 않음', post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_id' => 99999], 'eng1')[0] >= 400);
+$R5v = (int)$rv5[1]['id']; $pv = put("reports/$R5v/vendor", ['vendor_name' => '새로적은점검회사'], 'eng1');
+ok('만든 보고서에서도 회사 이름을 직접 적어 바꿀 수 있음', $pv[0] === 200 && $pv[1]['vendor']['name'] === '새로적은점검회사' && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn() === $nv0 + 2, detail($pv));
+ok('예전처럼 번호로 바꾸거나 고객 기본으로 되돌리는 것도 그대로', put("reports/$R5v/vendor", ['vendor_id' => $vid], 'eng1')[1]['vendor']['name'] === '한빛점검서비스' && put("reports/$R5v/vendor", ['vendor_id' => null], 'eng1')[1]['vendor']['sel'] === null);
+ok('조회 권한만 있으면 점검 회사를 바꾸지 못함', put("reports/$R5v/vendor", ['vendor_name' => '몰래'], 'view1')[0] === 403 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor WHERE name='몰래'")->fetchColumn() === 0);
+ok('화면: 점검 시작 4단계에 점검 회사 고르기와 직접 적기 칸', strpos($wz, 'id="wz-vd"') !== false && strpos($wz, 'id="wz-vdn"') !== false && strpos($wz, '＋ 직접 적기…') !== false && strpos($wz, 'vendor_name: W.vdName') !== false && strpos($cjs, '<option value="new">＋ 직접 적기…</option>') !== false);
+
+section('깜빡임 · 버튼 크기와 색 · 보관함 고객 찾기 · 출력 (2026-12-10)');
+$nav = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/nav.js'); $css = (string)file_get_contents(__DIR__ . '/../../mrs/assets/app.css'); $core = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/core.js');
+$wjs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/worklog.js'); $ijs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
+ok('깜빡임: 떠오르는 움직임은 다른 화면으로 옮길 때(#view.enter)만, 화면 안에서 다시 그릴 때는 없음', strpos($css, '#view.enter > .card') !== false && !preg_match('/^\s*#view > \.card[^{]*\{ animation: rise-in/m', $css) && strpos($nav, 'view.classList.add("enter")') !== false && strpos($nav, 'if (!moved) return;') !== false);
+ok('깜빡임: 화면을 옮길 때 앞 화면을 그대로 두었다가 바꿈 (빈 틀은 처음에만)', strpos($nav, 'view.appendChild(n.cloneNode(true))') !== false && strpos($nav, 'view.classList.add("stale")') !== false && strpos($nav, 'view.style.animation = "none"') === false);
+ok('분류 버튼: 점검 줄도 같은 여섯 칸 격자, 모두 옅은 회색이고 고르면 남색 (분류마다 다른 색 아님)', strpos($css, '.wl-kinds2 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));') !== false && strpos($css, '.wl-pick[class*="wlp-"] { background: rgba(110,120,135,.12);') !== false && strpos($css, '.wl-pick[class*="wlp-"].on { background: var(--navy);') !== false && substr_count($css, '.wl-pick.wlp-') === 0 && substr_count($wjs, 'class="wl-pick wlp-${k} ') === 2);
+ok('보관함: 고객 찾기 칸과 고르는 목록이 나란히', strpos($ljs, 'id="lc-q"') !== false && strpos($ljs, 'id="lc"') !== false && strpos($ljs, 'data-lcp="${x.id}"') !== false);
+ok('보관함: 장비 줄마다 지원 기록 출력 (일·월·년·기간)', strpos($ljs, 'data-eqprt="${e.id}"') !== false && strpos($wjs, 'function eqWorklogPrint') !== false && strpos($wjs, '["day", "일"], ["month", "월"], ["year", "년"], ["range", "기간"]') !== false);
+ok('출력: 기록 조회·통계·지원 건 목록·지원 건 상세·미해결에 출력 버튼', strpos($wjs, 'id="wf-print"') !== false && strpos($wjs, 'id="ws-print"') !== false && strpos($ijs, 'id="inc-print"') !== false && strpos($ijs, 'id="in-print"') !== false && strpos($ijs, 'id="od-print"') !== false && strpos($core, 'function mrsPrint(') !== false && strpos($core, '내부용') !== false);
+$d1 = date('Y-m-d'); $pr = get("worklog?equipment_id=$qa2&from=$d1&to=$d1&per=200", 'eng1')[1]; $pr0 = get("worklog?equipment_id=$qa2&from=2001-01-01&to=2001-12-31&per=200", 'eng1')[1];
+ok('장비 지원 기록은 기간으로 좁혀 읽음 (오늘 것은 나오고 옛 기간은 0건)', $pr['total'] >= 1 && in_array($WP, array_column($pr['rows'], 'id'), true) && $pr0['total'] === 0, [$pr['total'], $pr0['total']]);
 
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

@@ -11,6 +11,7 @@ function log_out($lg, $names = []) {
         'past' => isset($lg['used_report_id']) && $lg['used_report_id'] !== null, 'raw_purge_at' => !empty($lg['used_at']) && ($lg['stored_path'] ?? '') !== '' ? date('Y-m-d', strtotime($lg['used_at'] . ' +1 year')) : null, 'raw_gone' => ($lg['stored_path'] ?? '') === '',
         'used_report' => !empty($lg['used_report_id']) ? ['id' => (int)$lg['used_report_id'], 'no' => $lg['used_report_no'] ?? ''] : null,
         'original_name' => $lg['original_name'], 'size_bytes' => (int)$lg['size_bytes'], 'note' => $lg['note'] ?: '', 'etc' => ($lg['kind'] ?? '') === 'etc',
+        'from_worklog' => ($lg['src'] ?? '') === 'worklog', 'worklog_id' => (int)($lg['worklog_id'] ?? 0) ?: null, 'incident_id' => (int)($lg['incident_id'] ?? 0) ?: null, // 작업 일지 기록에 붙여서 들어온 파일
         'summary' => ['model' => $sys['model'] ?? null, 'os_version' => $sys['os_version'] ?? null, 'aggregates' => count($p['aggregates'] ?? []), 'volumes' => count($p['volumes'] ?? []),
             'failed_disks' => count($p['disks']['failed'] ?? []), 'events' => ['emergency' => $p['events']['emergency'] ?? 0, 'alert' => $p['events']['alert'] ?? 0, 'error' => $p['events']['error'] ?? 0],
             'status' => $a['status'] ?? 'normal', 'score' => $a['score'] ?? null]];
@@ -35,35 +36,12 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     // 수집 일시: 파일 내용(PuTTY 헤더·date 출력·AutoSupport)이 우선. 없으면 엔지니어가 넣은 값, 그것도 없으면 '확인 안 됨'(빈 근거)으로 둠
     $inAt = trim((string)($_POST['collected_at'] ?? '')); $inTs = $inAt !== '' ? strtotime($inAt) : false; $ts = time();
     $note = s($_POST['note'] ?? '', 500); $ids = []; $warn = []; $chk = []; $dup = []; $force = b($_POST['force_dup'] ?? false);
-    protect_dir(data_dir() . '/logs');
     foreach ($files as $f) {
         if ($f['error'] !== UPLOAD_ERR_OK) fail($f['name'] . ': ' . upload_err($f['error']));
         if ($f['size'] > 200 * 1048576) fail($f['name'] . ': 200MB 를 초과합니다.', 413);
-        $data = (string)file_get_contents($f['tmp_name']);
-        // 같은 장비에 내용이 똑같은 로그가 이미 있으면 새로 보관하지 않고 그 로그를 돌려줌
-        // (사용자가 '그래도 새로 보관'을 고르면 force_dup=1 로 다시 올림)
-        $same = $force ? null : one("SELECT id FROM mrs_log_file WHERE equipment_id=? AND sha256=? ORDER BY id DESC LIMIT 1", [$eid, hash('sha256', $data)]);
-        if ($same) { $ids[] = (int)$same['id']; $dup[(int)$same['id']] = $f['name']; continue; }
-        // 사진·문서 등 로그가 아닌 파일은 '기타 파일'로 보관만 (분석·보고서 자동 선택에서 빠짐)
-        $etc = !is_log_name($f['name']);
-        $parsed = $etc ? ['system' => []] : parse_file($f['name'], $data); $sys = (array)$parsed['system'];
-        $target = $eid;
-        // 로그 시리얼이 고른 장비와 다르면: 같은 시리얼을 가진 다른 장비(다른 고객 포함)를 찾아 옮기기를 권하고, 없으면 시리얼 갱신을 권합니다
-        $ser = explode(' / ', $sys['serial'] ?? '')[0]; $sc = $etc ? null : serial_check($ser, $eqRow);
-        if (!$eqRow['serial'] && $ser) { upd('mrs_equipment', ['serial' => mb_substr($sys['serial'], 0, 200), 'updated_at' => now()], $eid); $eqRow['serial'] = $sys['serial']; } // 비어 있으면 로그 값으로 채움
-        $lt = $etc ? null : ($parsed['log_time'] ?? null);
-        if ($lt) { $when = $lt['at']; $src = $lt['src']; } elseif ($inTs) { $when = date('Y-m-d H:i:s', $inTs); $src = 'input'; } else { $when = now(); $src = ''; }
-        if (!$lt && !$etc) $warn[] = "{$f['name']}: 파일 내용에서 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 찾지 못했습니다." . ($src ? ' 입력한 수집 일시로 기록했습니다.' : ' 보관함에서 수집 일자를 직접 넣어 주세요.');
-        $rel = "logs/c$cid/" . ($target ? "e$target" : 'unassigned') . '/' . date('Ymd_His', $ts);
-        $dir = data_dir() . '/' . $rel; if (!is_dir($dir)) mkdir($dir, 0755, true);
-        $name = safe_name($f['name']); $k = 1; $base = $name;
-        while (is_file("$dir/$name")) $name = pathinfo($base, PATHINFO_FILENAME) . '_' . (++$k) . (pathinfo($base, PATHINFO_EXTENSION) ? '.' . pathinfo($base, PATHINFO_EXTENSION) : '');
-        if (!move_uploaded_file($f['tmp_name'], "$dir/$name") && !rename($f['tmp_name'], "$dir/$name")) fail('파일을 저장할 수 없습니다. data 폴더 쓰기 권한을 확인하세요.', 500);
-        $ids[] = ins('mrs_log_file', ['customer_id' => (int)$cid, 'equipment_id' => $target, 'collected_at' => $when, 'collected_src' => $src, 'original_name' => mb_substr($f['name'], 0, 300), 'stored_path' => "$rel/$name",
-            'size_bytes' => strlen($data), 'sha256' => hash('sha256', $data), 'parsed' => $etc ? '' : je($parsed), 'kind' => $etc ? 'etc' : null, 'status' => $etc ? 'etc' : null, 'note' => $note, 'uploaded_by' => me()['id'], 'created_at' => now(), 'updated_at' => now()]);
-        if (!$etc) log_stat_fill('id=?', [end($ids)]);
-        if ($sc) { $chk[end($ids)] = $sc + ['file' => $f['name']]; $warn[] = "{$f['name']}: 로그 시리얼($ser)이 고른 장비 '{$eqRow['name']}'의 시리얼과 다릅니다."; }
-        if (!empty($parsed['access'])) eq_access_fill($target, $parsed['access']);
+        $one = log_store_one($cid, $eqRow, $f, ['force' => $force, 'in_ts' => $inTs, 'note' => $note, 'ts' => $ts]);
+        $ids[] = $one['id']; if ($one['dup']) { $dup[$one['id']] = $f['name']; continue; }
+        if ($one['chk']) $chk[$one['id']] = $one['chk']; foreach ($one['warn'] as $x) $warn[] = $x;
     }
     audit('log.upload', $cust['name'], implode(', ', array_column($files, 'name')));
     $names = eq_names($cid);
@@ -71,6 +49,49 @@ route('POST', 'customers/(\d+)/logs', function ($cid) {
     if ($warn && $res) $res[0]['warnings'] = $warn;
     out($res);
 });
+/* 올린 파일 하나를 장비의 보관함에 넣음 (로그 올리기와 작업 일지 붙임이 함께 씀).
+   $f = [name, tmp_name]. $o: force(같은 파일이 있어도 새로), in_ts(엔지니어가 넣은 수집 일시), note, ts, size_only(너무 커서 분석하지 않고 보관만),
+   src·worklog_id·incident_id(작업 일지에서 넣은 것), past(이번 점검 로그로 두지 않고 지난 자료로 보관. 원본 자동 삭제 대상도 아님)
+   돌려주는 값 [id, dup(같은 파일이 이미 있어 그 파일을 돌려줌), chk(시리얼이 다를 때), warn[], etc] */
+function log_store_one($cid, &$eqRow, $f, $o = []) {
+    $eid = (int)$eqRow['id']; $big = !empty($o['size_only']); $ts = $o['ts'] ?? time(); $warn = [];
+    $data = $big ? '' : (string)file_get_contents($f['tmp_name']); $sha = $big ? hash_file('sha256', $f['tmp_name']) : hash('sha256', $data); $bytes = $big ? (int)filesize($f['tmp_name']) : strlen($data);
+    // 같은 장비에 내용이 똑같은 로그가 이미 있으면 새로 보관하지 않고 그 로그를 돌려줌
+    // (사용자가 '그래도 새로 보관'을 고르면 force_dup=1 로 다시 올림)
+    $same = !empty($o['force']) ? null : one("SELECT id FROM mrs_log_file WHERE equipment_id=? AND sha256=? ORDER BY id DESC LIMIT 1", [$eid, $sha]);
+    if ($same) return ['id' => (int)$same['id'], 'dup' => true, 'chk' => null, 'warn' => [], 'etc' => false];
+    // 사진·문서 등 로그가 아닌 파일은 '기타 파일'로 보관만 (분석·보고서 자동 선택에서 빠짐)
+    $etc = $big || !is_log_name($f['name']);
+    $parsed = $etc ? ['system' => []] : parse_file($f['name'], $data);
+    // 작업 일지에 붙인 글 파일(메모·작업 결과 등)이 장비 로그로 읽히지 않으면 로그로 치지 않고 기타 파일로 보관 (장비의 '최근 로그' 상태가 메모 때문에 바뀌지 않게)
+    if (!$etc && !empty($o['etc_if_unknown']) && !log_looks_real($parsed)) { $etc = true; $parsed = ['system' => []]; }
+    $sys = (array)$parsed['system'];
+    // 로그 시리얼이 고른 장비와 다르면: 같은 시리얼을 가진 다른 장비(다른 고객 포함)를 찾아 옮기기를 권하고, 없으면 시리얼 갱신을 권합니다
+    $ser = explode(' / ', $sys['serial'] ?? '')[0]; $sc = $etc ? null : serial_check($ser, $eqRow);
+    if (!$eqRow['serial'] && $ser) {
+        // 비어 있으면 로그 값으로 채움. 다만 그 시리얼을 이미 다른 장비가 쓰고 있으면 (장비를 잘못 고른 것일 수 있으므로) 채우지 않고 알림 (v39)
+        $sc = serial_check($ser, ['serial' => "\x01"] + $eqRow); if ($sc && !$sc['match']) $sc = null; if ($sc) $sc['equipment_serial'] = '';
+        if (!$sc) { upd('mrs_equipment', ['serial' => mb_substr($sys['serial'], 0, 200), 'updated_at' => now()], $eid); $eqRow['serial'] = $sys['serial']; }
+    }
+    $lt = $etc ? null : ($parsed['log_time'] ?? null); $inTs = $o['in_ts'] ?? false;
+    if ($lt) { $when = $lt['at']; $src = $lt['src']; } elseif ($inTs) { $when = date('Y-m-d H:i:s', $inTs); $src = 'input'; } else { $when = now(); $src = ''; }
+    if (!$lt && !$etc) $warn[] = "{$f['name']}: 파일 내용에서 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 찾지 못했습니다." . ($src ? ' 입력한 수집 일시로 기록했습니다.' : ' 보관함에서 수집 일자를 직접 넣어 주세요.');
+    protect_dir(data_dir() . '/logs');
+    $rel = "logs/c$cid/e$eid/" . date('Ymd_His', $ts);
+    $dir = data_dir() . '/' . $rel; if (!is_dir($dir)) mkdir($dir, 0755, true);
+    $name = safe_name($f['name']); $k = 1; $base = $name;
+    while (is_file("$dir/$name")) $name = pathinfo($base, PATHINFO_FILENAME) . '_' . (++$k) . (pathinfo($base, PATHINFO_EXTENSION) ? '.' . pathinfo($base, PATHINFO_EXTENSION) : '');
+    if (!move_uploaded_file($f['tmp_name'], "$dir/$name") && !rename($f['tmp_name'], "$dir/$name")) fail('파일을 저장할 수 없습니다. data 폴더 쓰기 권한을 확인하세요.', 500);
+    $row = ['customer_id' => (int)$cid, 'equipment_id' => $eid, 'collected_at' => $when, 'collected_src' => $src, 'original_name' => mb_substr($f['name'], 0, 300), 'stored_path' => "$rel/$name",
+        'size_bytes' => $bytes, 'sha256' => $sha, 'parsed' => $etc ? '' : je($parsed), 'kind' => $etc ? 'etc' : null, 'status' => $etc ? 'etc' : null, 'note' => (string)($o['note'] ?? ''), 'uploaded_by' => me()['id'], 'created_at' => now(), 'updated_at' => now()];
+    if (!empty($o['src'])) $row += ['src' => (string)$o['src'], 'worklog_id' => (int)($o['worklog_id'] ?? 0) ?: null, 'incident_id' => (int)($o['incident_id'] ?? 0) ?: null];
+    if (!empty($o['past'])) $row['used_report_id'] = 0; // used_at 은 비워 둠 = 1년 뒤 원본 자동 삭제 대상이 아님
+    $id = ins('mrs_log_file', $row);
+    if (!$etc) log_stat_fill('id=?', [$id]);
+    if ($sc) { $sc += ['file' => $f['name']]; $warn[] = $sc['equipment_serial'] === '' ? "{$f['name']}: 로그 시리얼($ser)은 다른 장비 '{$sc['match']['equipment']}'의 시리얼입니다. 고른 장비 '{$eqRow['name']}'의 시리얼은 채우지 않았습니다." : "{$f['name']}: 로그 시리얼($ser)이 고른 장비 '{$eqRow['name']}'의 시리얼과 다릅니다."; }
+    if (!empty($parsed['access'])) eq_access_fill($eid, $parsed['access']);
+    return ['id' => (int)$id, 'dup' => false, 'chk' => $sc, 'warn' => $warn, 'etc' => $etc];
+}
 /* 로그로 분석할 파일인지 (확장자 기준). 아니면 기타 파일 */
 function is_log_name($n) { return !preg_match('/\.[A-Za-z0-9]{1,5}$/', $n) || preg_match('/\.(txt|log|out|text|zip|gz|tgz|tar|asup|cfg|conf)$/i', $n); }
 function serial_check($ser, $eq) {
@@ -168,7 +189,7 @@ route('POST', 'customers/(\d+)/logs/delete', function ($cid) use ($in) {
     need('log.delete'); $c = one("SELECT name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
     $scope = (string)($in['scope'] ?? ''); $p = [$cid];
     if ($scope === 'all') $w = '';
-    elseif ($scope === 'past') $w = ' AND l.used_report_id IS NOT NULL';
+    elseif ($scope === 'past') $w = " AND l.used_report_id IS NOT NULL AND COALESCE(l.src,'')<>'worklog'"; // 작업 일지 기록에 붙여 넣은 자료는 '지난 점검 로그'가 아니므로 남김 (하나씩 고르면 지울 수 있음)
     else { $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (!$ids) fail('삭제할 로그를 고르세요.'); $w = ' AND l.id IN (' . implode(',', array_slice($ids, 0, 1000)) . ')'; }
     $rows = all("SELECT l.id, l.stored_path FROM mrs_log_file l WHERE l.customer_id=?$w", $p);
     foreach ($rows as $l) { if ($l['stored_path'] !== '') @unlink(data_dir() . '/' . $l['stored_path']); q("DELETE FROM mrs_report_log WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_report_log_used WHERE log_id=?", [$l['id']]); q("DELETE FROM mrs_log_file WHERE id=?", [$l['id']]); }

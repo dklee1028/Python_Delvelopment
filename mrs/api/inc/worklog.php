@@ -3,8 +3,56 @@
    사용자 결정(이동구 2026-12-09): 분류 여섯 가지 / 엔지니어 누구나 쓰고 고치고 지움 / 내부용(고객 보고서에는 넣지 않음)
    / 유지보수 제외·중단 장비와 계약이 끝난 고객도 기록 가능 / 오래된 장비는 장비 설치일(mrs_equipment.installed_at) 기준
    보고서(mrs_report)·점검 이력 대장(mrs_inspect_history)은 건드리지 않습니다. 잠긴 보고서를 바꾸는 길이 없습니다. */
-const WL_KINDS = ['fault' => '장애지원', 'work' => '작업지원', 'remote' => '원격지원', 'part' => '부품교체', 'mail' => '메일대응', 'etc' => '기타'];
+const WL_KINDS = ['fault' => '장애지원', 'work' => '작업지원', 'remote' => '원격지원', 'part' => '부품교체', 'mail' => '메일대응', 'regular' => '정기점검', 'special' => '특별점검', 'etc' => '기타'];
 const WL_PAGE = 50;
+
+/* ---------- 장비 여러 대 (v38) ----------
+   기록·지원 건이 고른 장비를 모두 담는 표: mrs_worklog_equipment(worklog_id) · mrs_incident_equipment(incident_id). 순서는 고른 순서(id 순).
+   equipment_id 칸에는 첫 장비를 그대로 둬 예전 화면·엑셀이 그대로 돕니다. 시스템이 남긴 자동 줄은 장비 표에 넣지 않습니다. */
+const WL_EQ_MAX = 60;
+/* 입력에서 장비 번호들을 읽음: equipment_ids(여러 대) 가 있으면 그것, 없으면 예전처럼 equipment_id 한 대. 모두 그 고객의 장비여야 함 */
+function wl_eq_input($in, $cid) {
+    $raw = array_key_exists('equipment_ids', $in) && is_array($in['equipment_ids']) ? $in['equipment_ids'] : [($in['equipment_id'] ?? 0)];
+    $ids = array_values(array_unique(array_filter(array_map('intval', $raw)))); if (count($ids) > WL_EQ_MAX) fail('장비는 한 번에 ' . WL_EQ_MAX . '대까지 고를 수 있습니다.');
+    if (!$ids) return [[], null];
+    $rows = []; foreach (all("SELECT id, site_id FROM mrs_equipment WHERE customer_id=? AND id IN (" . implode(',', $ids) . ")", [(int)$cid]) as $e) $rows[(int)$e['id']] = $e;
+    if (count($rows) !== count($ids)) fail('이 고객의 장비가 아닙니다.');
+    $sites = array_values(array_unique(array_map(function ($id) use ($rows) { return (int)$rows[$id]['site_id']; }, $ids)));
+    return [$ids, count($sites) === 1 && $sites[0] ? $sites[0] : null]; // 고른 장비가 모두 같은 사이트일 때만 그 사이트를 따라감
+}
+function wl_eq_has($t) { static $h = []; return $h[$t] ??= has_table($t); }
+function wl_eq_set($table, $col, $id, $ids) {
+    if (!wl_eq_has($table)) return;
+    q("DELETE FROM $table WHERE $col=?", [(int)$id]); foreach ($ids as $e) ins($table, [$col => (int)$id, 'equipment_id' => (int)$e]);
+}
+/* 여러 줄(건)의 장비를 한 번에: [번호 => [{id,name,model,maint_off}]] */
+function wl_eq_map($table, $col, $ids) {
+    $m = []; $ids = array_values(array_unique(array_filter(array_map('intval', $ids)))); if (!$ids || !wl_eq_has($table)) return $m;
+    foreach (all("SELECT x.$col pid, e.id, e.name, e.model, e.maint_off_at, e.serial, e.os_version, e.site_id, st.name site_name FROM $table x JOIN mrs_equipment e ON e.id=x.equipment_id LEFT JOIN mrs_site st ON st.id=e.site_id WHERE x.$col IN (" . implode(',', $ids) . ") ORDER BY x.id") as $r)
+        $m[(int)$r['pid']][] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'model' => (string)$r['model'], 'maint_off' => !empty($r['maint_off_at']), 'serial' => (string)($r['serial'] ?? ''), 'os' => (string)($r['os_version'] ?? ''), 'site_id' => !empty($r['site_id']) ? (int)$r['site_id'] : null, 'site_name' => (string)($r['site_name'] ?? '')];
+    return $m;
+}
+/* 화면용 장비 칸: 표에 담긴 것이 있으면 그것, 없으면(예전 자료·자동 줄) 대표 장비 한 대 */
+function wl_eq_fields($list, $o) {
+    if (!$list && !empty($o['equipment_id']) && (string)($o['equipment_name'] ?? '') !== '') $list = [['id' => (int)$o['equipment_id'], 'name' => (string)$o['equipment_name'], 'model' => (string)($o['equipment_model'] ?? ''), 'maint_off' => false]];
+    return ['equipments' => $list, 'equipment_ids' => array_column($list, 'id'), 'equipment_names' => implode(', ', array_column($list, 'name'))] + wl_sites_of($list, $o);
+}
+/* 기록(건)의 사이트 (사용자 지시 2026-12-10 "사이트별로도 이력이 남아야"): 따로 저장하지 않고, 고른 장비가 있는 사이트 전부 + 기록에 적힌 사이트.
+   장비를 두 사이트에서 골랐으면 두 사이트의 이력에 모두 나옵니다. 장비 없이 적은 기록은 고른 사이트 한 곳 */
+function wl_sites_of($list, $o) {
+    $s = []; if (!empty($o['site_id']) && (string)($o['site_name'] ?? '') !== '') $s[(int)$o['site_id']] = (string)$o['site_name'];
+    foreach ($list as $e) if (!empty($e['site_id']) && (string)($e['site_name'] ?? '') !== '') $s[(int)$e['site_id']] ??= (string)$e['site_name'];
+    $out = []; foreach ($s as $id => $n) $out[] = ['id' => $id, 'name' => $n];
+    return ['sites' => $out, 'site_names' => implode(', ', array_values($s))];
+}
+/* 거르기: 그 사이트의 기록 = 기록에 적힌 사이트이거나, 고른 장비(대표 장비 포함) 가운데 그 사이트의 장비가 있는 것. 값은 같은 사이트 번호 세 번 */
+function wl_site_where($alias = 'w') {
+    return "($alias.site_id=? OR EXISTS (SELECT 1 FROM mrs_equipment q1 WHERE q1.id=$alias.equipment_id AND q1.site_id=?) OR " . (wl_eq_has('mrs_worklog_equipment') ? "EXISTS (SELECT 1 FROM mrs_worklog_equipment x1 JOIN mrs_equipment q2 ON q2.id=x1.equipment_id WHERE x1.worklog_id=$alias.id AND q2.site_id=?)" : "0=?") . ")";
+}
+/* 기록 ↔ 사이트 짝 (겹침 없이). 통계의 사이트별 집계가 씀 */
+const WL_SITE_PAIRS = "(SELECT x1.worklog_id, q2.site_id FROM mrs_worklog_equipment x1 JOIN mrs_equipment q2 ON q2.id=x1.equipment_id WHERE q2.site_id IS NOT NULL UNION SELECT w1.id, w1.site_id FROM mrs_worklog w1 WHERE w1.site_id IS NOT NULL UNION SELECT w2.id, q1.site_id FROM mrs_worklog w2 JOIN mrs_equipment q1 ON q1.id=w2.equipment_id WHERE q1.site_id IS NOT NULL)";
+/* 거르기: 그 장비가 들어간 기록(건). 장비 표와 대표 장비 칸을 함께 봄 */
+function wl_eq_where($table, $col, $alias) { return wl_eq_has($table) ? "($alias.equipment_id=? OR EXISTS (SELECT 1 FROM $table x WHERE x.$col=$alias.id AND x.equipment_id=?))" : "($alias.equipment_id=? OR 0=?)"; }
 
 function wl_kind($v) { $v = (string)$v; return isset(WL_KINDS[$v]) ? $v : ''; }
 /* 날짜 글자 확인: YYYY-MM-DD 만 받음. 틀리면 빈칸 */
@@ -45,7 +93,9 @@ function wl_where($g) {
     $f = wl_date($g['from'] ?? ''); $t = wl_date($g['to'] ?? '');
     if ($f !== '') { $w[] = 'w.work_at>=?'; $p[] = "$f 00:00:00"; }
     if ($t !== '') { $w[] = 'w.work_at<=?'; $p[] = "$t 23:59:59"; }
-    foreach (['customer_id' => 'w.customer_id', 'site_id' => 'w.site_id', 'equipment_id' => 'w.equipment_id', 'user_id' => 'w.created_by'] as $k => $col) if ((int)($g[$k] ?? 0) > 0) { $w[] = "$col=?"; $p[] = (int)$g[$k]; }
+    foreach (['customer_id' => 'w.customer_id', 'user_id' => 'w.created_by'] as $k => $col) if ((int)($g[$k] ?? 0) > 0) { $w[] = "$col=?"; $p[] = (int)$g[$k]; }
+    if (($sid = (int)($g['site_id'] ?? 0)) > 0) { $w[] = wl_site_where('w'); array_push($p, $sid, $sid, $sid); } // 사이트가 섞인 기록도 그 사이트로 찾음
+    if ((int)($g['equipment_id'] ?? 0) > 0) { $w[] = wl_eq_where('mrs_worklog_equipment', 'worklog_id', 'w'); $p[] = (int)$g['equipment_id']; $p[] = (int)$g['equipment_id']; } // 여러 대를 고른 기록도 그 장비로 찾음 (v38)
     if (($k = wl_kind($g['kind'] ?? '')) !== '') { $w[] = 'w.kind=?'; $p[] = $k; }
     $kw = mb_substr(trim((string)($g['q'] ?? '')), 0, 100);
     if ($kw !== '') { $lk = '%' . strtr($kw, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%'; // 찾는 말 속의 % 와 _ 는 글자 그대로 찾음
@@ -67,21 +117,21 @@ function wl_get($id) { $r = one("SELECT " . WL_COLS . WL_FROM . " WHERE w.id=?",
 /* 입력 확인. 고객은 필수, 사이트·장비는 그 고객의 것이어야 함. 장비만 골랐으면 장비의 소속 사이트를 따라감 */
 function wl_input($in) {
     $cid = (int)($in['customer_id'] ?? 0); $c = $cid ? one("SELECT id, name FROM mrs_customer WHERE id=?", [$cid]) : null; if (!$c) fail('고객을 골라 주세요.');
-    $kind = wl_kind($in['kind'] ?? ''); if ($kind === '') fail('분류를 골라 주세요. (장애지원, 작업지원, 원격지원, 부품교체, 메일대응, 기타)');
+    $kind = wl_kind($in['kind'] ?? ''); if ($kind === '') fail('분류를 골라 주세요. (장애지원, 작업지원, 원격지원, 부품교체, 메일대응, 기타 · 정기점검과 특별점검은 [점검 시작]에서)');
     $body = s($in['body'] ?? '', 5000); if ($body === '') fail('내용을 적어 주세요.');
     $at = wl_datetime($in['work_at'] ?? ''); if ($at === '') fail('일시를 확인해 주세요. (예: 2026-12-09 14:30)');
     if ($at > date('Y-m-d H:i:s', time() + 600)) fail('일시는 지금보다 뒤일 수 없습니다.');
-    $eid = (int)($in['equipment_id'] ?? 0) ?: null; $sid = (int)($in['site_id'] ?? 0) ?: null;
-    if ($eid) { $e = one("SELECT id, site_id FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $cid]); if (!$e) fail('이 고객의 장비가 아닙니다.'); if (!$sid && $e['site_id']) $sid = (int)$e['site_id']; }
+    $sid = (int)($in['site_id'] ?? 0) ?: null;
+    [$eids, $esite] = wl_eq_input($in, $cid); $eid = $eids ? $eids[0] : null; if (!$sid && $esite) $sid = $esite;
     if ($sid && !one("SELECT id FROM mrs_site WHERE id=? AND customer_id=?", [$sid, $cid])) fail('이 고객의 사이트가 아닙니다.');
     [$iid, $kid] = inc_link_input($in, $cid); // 지원 건·벤더 케이스에 덧붙이는 줄 (v32)
-    return [['customer_id' => $cid, 'site_id' => $sid, 'equipment_id' => $eid, 'kind' => $kind, 'body' => $body, 'work_at' => $at, 'incident_id' => $iid, 'case_id' => $kid], $c];
+    return [['customer_id' => $cid, 'site_id' => $sid, 'equipment_id' => $eid, 'kind' => $kind, 'body' => $body, 'work_at' => $at, 'incident_id' => $iid, 'case_id' => $kid], $c, $eids];
 }
 /* 장비 한 대의 작업 일지 (장비 이력 화면용, 최근 것이 위) */
 function wl_for_equipment($eid, $limit = 50) {
     if (!has_table('mrs_worklog')) return ['total' => 0, 'rows' => [], 'by_kind' => (object)[]];
-    $rows = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.equipment_id=? AND w.is_auto=0 ORDER BY w.work_at DESC, w.id DESC LIMIT " . (int)$limit, [(int)$eid]);
-    $bk = []; foreach (all("SELECT kind, COUNT(*) n FROM mrs_worklog WHERE equipment_id=? AND is_auto=0 GROUP BY kind", [(int)$eid]) as $r) $bk[$r['kind']] = (int)$r['n'];
+    $rows = all("SELECT " . WL_COLS . WL_FROM . " WHERE " . wl_eq_where('mrs_worklog_equipment', 'worklog_id', 'w') . " AND w.is_auto=0 ORDER BY w.work_at DESC, w.id DESC LIMIT " . (int)$limit, [(int)$eid, (int)$eid]);
+    $bk = []; foreach (all("SELECT w.kind, COUNT(*) n FROM mrs_worklog w WHERE " . wl_eq_where('mrs_worklog_equipment', 'worklog_id', 'w') . " AND w.is_auto=0 GROUP BY w.kind", [(int)$eid, (int)$eid]) as $r) $bk[$r['kind']] = (int)$r['n'];
     return ['total' => array_sum($bk), 'rows' => wl_outs($rows), 'by_kind' => (object)$bk];
 }
 /* 대시보드: 오늘 내가 적은 기록(최근 5줄)과 이번 달 전체 건수 */
@@ -110,7 +160,13 @@ function wl_stats($g) {
     $kcols = implode(', ', array_map(function ($k) { return "SUM(CASE WHEN w.kind='$k' THEN 1 ELSE 0 END) k_$k"; }, array_keys(WL_KINDS)));
     $pack = function ($rows, $extra) { return array_map(function ($r) use ($extra) { $o = $extra($r) + ['total' => (int)$r['n']]; foreach (array_keys(WL_KINDS) as $k) $o[$k] = (int)$r["k_$k"]; return $o; }, $rows); };
     $byC = all("SELECT w.customer_id id, c.name, COUNT(*) n, $kcols" . WL_FROM . $w . " GROUP BY w.customer_id, c.name ORDER BY n DESC, c.name LIMIT 200", $p);
-    $byE = all("SELECT w.equipment_id id, e.name, e.model, e.installed_at, c.name cname, COUNT(*) n, $kcols" . WL_FROM . $w . " AND w.equipment_id IS NOT NULL GROUP BY w.equipment_id, e.name, e.model, e.installed_at, c.name ORDER BY k_fault DESC, n DESC, e.name LIMIT 200", $p);
+    // 장비별: 그 장비가 들어간 기록 수. 한 기록에 장비를 여러 대 골랐으면 장비마다 한 번씩 세므로 장비별 합은 전체 기록 수보다 클 수 있음 (v38)
+    $WE = " FROM mrs_worklog w JOIN mrs_customer c ON c.id=w.customer_id JOIN (SELECT worklog_id, equipment_id FROM mrs_worklog_equipment UNION SELECT id, equipment_id FROM mrs_worklog WHERE equipment_id IS NOT NULL AND is_auto=0) x ON x.worklog_id=w.id JOIN mrs_equipment e ON e.id=x.equipment_id";
+    $byE = all("SELECT x.equipment_id id, e.name, e.model, e.installed_at, e.site_id, w.customer_id, c.name cname, COUNT(*) n, $kcols" . $WE . $w . " GROUP BY x.equipment_id, e.name, e.model, e.installed_at, e.site_id, w.customer_id, c.name ORDER BY k_fault DESC, n DESC, e.name LIMIT 200", $p);
+    // 사이트별: 그 사이트의 기록 수 (고른 장비의 사이트 전부 + 기록에 적힌 사이트). 두 사이트에 걸친 기록은 사이트마다 한 번씩 세므로 사이트별 합은 고객 합계보다 클 수 있음
+    $WS = " FROM mrs_worklog w JOIN mrs_customer c ON c.id=w.customer_id JOIN " . WL_SITE_PAIRS . " x ON x.worklog_id=w.id JOIN mrs_site s ON s.id=x.site_id LEFT JOIN mrs_equipment e ON e.id=w.equipment_id";
+    $byS = wl_eq_has('mrs_worklog_equipment') ? all("SELECT x.site_id id, s.name, w.customer_id, c.name cname, COUNT(*) n, $kcols" . $WS . $w . " GROUP BY x.site_id, s.name, w.customer_id, c.name ORDER BY c.name, s.name LIMIT 500", $p) : [];
+    $noS = wl_eq_has('mrs_worklog_equipment') ? all("SELECT w.customer_id id, COUNT(*) n, $kcols" . WL_FROM . $w . " AND NOT EXISTS (SELECT 1 FROM " . WL_SITE_PAIRS . " x WHERE x.worklog_id=w.id) GROUP BY w.customer_id", $p) : [];
     $byU = all("SELECT w.created_by id, w.created_name name, COUNT(*) n, COUNT(DISTINCT w.customer_id) nc, MAX(w.work_at) last_at, $kcols" . WL_FROM . $w . " GROUP BY w.created_by, w.created_name ORDER BY n DESC, w.created_name LIMIT 100", $p);
     $inc = inc_stats($g['from'], $g['to'], $g['customer_id'], $g['user_id']);
     /* 엔지니어별 지원 현황: 기록 수(작성자)에 맡은 지원 건(담당자)의 접수·완료·진행 중·평균 걸린 시간을 붙임. 기록 없이 건만 맡은 사람도 줄에 넣음 */
@@ -120,16 +176,22 @@ function wl_stats($g) {
     foreach ($ui as $id => $x) $users[] = ['id' => (int)$id, 'name' => $x['name'], 'customers' => 0, 'last_at' => '', 'total' => 0] + array_fill_keys(array_keys(WL_KINDS), 0) + ['inc_opened' => $x['opened'], 'inc_done' => $x['done'], 'inc_open' => $x['open'], 'inc_avg' => inc_avg_span($x['spans'])];
     /* 장비별 장애 현황: 이 기간에 접수한 장애지원 건을 장비별로. 벤더 케이스는 그 건에 붙은 것, 부품교체는 그 장비의 부품교체 기록 수 */
     $ef = []; $noEq = 0; $partN = []; foreach ($byE as $r) $partN[(int)$r['id']] = (int)$r['k_part'];
-    foreach ($inc['list'] as $i) { if ($i['kind'] !== 'fault') continue; if (!$i['equipment_id']) { $noEq++; continue; }
-        $u = &$ef[$i['equipment_id']]; if (!$u) $u = ['id' => $i['equipment_id'], 'name' => $i['equipment_name'], 'model' => $i['equipment_model'], 'customer_name' => $i['customer_name'], 'installed_at' => $i['equipment_installed'], 'age' => wl_age_text($i['equipment_installed']), 'n' => 0, 'open' => 0, 'done' => 0, 'cases' => 0, 'last_at' => '', 'spans' => []];
-        $u['n']++; $u['cases'] += count($i['cases'] ?? []); if ($i['status'] === 'done') { $u['done']++; $u['spans'][] = $i['span_sec']; } else $u['open']++; $u['last_at'] = max($u['last_at'], substr($i['opened_at'], 0, 10)); unset($u); }
+    $eqInfo = []; // 건의 둘째 장비부터는 설치일을 따로 읽음
+    foreach ($inc['list'] as $i) { if ($i['kind'] !== 'fault') continue; if (!$i['equipment_ids']) { $noEq++; continue; }
+        foreach ($i['equipments'] as $q) { // 장비를 여러 대 고른 장애 건은 장비마다 한 건씩 셈 (그 장비가 들어간 건 수)
+            if ($q['id'] === $i['equipment_id']) $inst = $i['equipment_installed']; else { $eqInfo[$q['id']] ??= (string)val("SELECT installed_at FROM mrs_equipment WHERE id=?", [$q['id']]); $inst = $eqInfo[$q['id']]; }
+            $u = &$ef[$q['id']]; if (!$u) $u = ['id' => $q['id'], 'name' => $q['name'], 'model' => $q['model'], 'customer_name' => $i['customer_name'], 'installed_at' => $inst, 'age' => wl_age_text($inst), 'n' => 0, 'open' => 0, 'done' => 0, 'cases' => 0, 'last_at' => '', 'spans' => []];
+            $u['n']++; $u['cases'] += count(array_filter($i['cases'] ?? [], function ($k) use ($q, $i) { return ($k['equipment_id'] ?? null) ? $k['equipment_id'] === $q['id'] : $q['id'] === $i['equipment_id'] || count($i['equipment_ids']) === 1; }));
+            if ($i['status'] === 'done') { $u['done']++; $u['spans'][] = $i['span_sec']; } else $u['open']++; $u['last_at'] = max($u['last_at'], substr($i['opened_at'], 0, 10)); unset($u); } }
     $ef = array_values(array_map(function ($u) use ($partN) { $u['avg_span'] = inc_avg_span($u['spans']); unset($u['spans']); $u['parts'] = $partN[$u['id']] ?? 0; return $u; }, $ef));
     usort($ef, function ($a, $b) { return [$b['n'], $b['open'], $a['name']] <=> [$a['n'], $a['open'], $b['name']]; });
     $uname = $g['user_id'] ? (string)(one("SELECT full_name, username FROM mrs_user WHERE id=?", [$g['user_id']])['full_name'] ?? '') : '';
     if ($g['user_id'] && $uname === '') $uname = (string)val("SELECT username FROM mrs_user WHERE id=?", [$g['user_id']]);
     return ['from' => $g['from'], 'to' => $g['to'], 'customer_id' => $g['customer_id'], 'user_id' => $g['user_id'], 'user_name' => $uname, 'total' => array_sum($bk), 'kinds' => WL_KINDS, 'by_kind' => $bk, 'months' => $months,
         'customers' => $pack($byC, function ($r) { return ['id' => (int)$r['id'], 'name' => $r['name']]; }),
-        'equipment' => $pack($byE, function ($r) { return ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'model' => (string)$r['model'], 'customer_name' => $r['cname'], 'installed_at' => (string)($r['installed_at'] ?? ''), 'age' => wl_age_text($r['installed_at'] ?? '')]; }),
+        'sites' => $pack($byS, function ($r) { return ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'customer_id' => (int)$r['customer_id'], 'customer_name' => (string)$r['cname']]; }),
+        'no_site' => $pack($noS, function ($r) { return ['customer_id' => (int)$r['id']]; }),
+        'equipment' => $pack($byE, function ($r) { return ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'model' => (string)$r['model'], 'customer_id' => (int)$r['customer_id'], 'site_id' => !empty($r['site_id']) ? (int)$r['site_id'] : null, 'customer_name' => $r['cname'], 'installed_at' => (string)($r['installed_at'] ?? ''), 'age' => wl_age_text($r['installed_at'] ?? '')]; }),
         'users' => $users, 'equip_faults' => $ef, 'fault_no_eq' => $noEq, 'incidents' => $inc];
 }
 /* 오래된 장비인가: 설치일에서 오늘까지 꽉 찬 햇수가 기준 이상. 설치일을 모르면 판단하지 않음(false) */
@@ -141,8 +203,8 @@ function wl_old($years, $cid = 0, $today = null) {
     if ($cid > 0) { $w .= ' AND e.customer_id=?'; $p[] = (int)$cid; }
     $eq = all("SELECT e.id, e.name, e.model, e.serial, e.installed_at, e.maint_off_at, e.customer_id, c.name cname, c.contract_ended_at, s.name sname FROM mrs_equipment e JOIN mrs_customer c ON c.id=e.customer_id LEFT JOIN mrs_site s ON s.id=e.site_id WHERE $w ORDER BY e.installed_at, c.name, e.name", $p);
     $y1 = date('Y-m-d', strtotime("$today -1 year")) . ' 00:00:00';
-    $inc = []; foreach (all("SELECT equipment_id id, COUNT(*) n, SUM(CASE WHEN opened_at>=? THEN 1 ELSE 0 END) n1, SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) nopen, MAX(opened_at) last FROM mrs_incident WHERE equipment_id IS NOT NULL AND kind='fault' GROUP BY equipment_id", [$y1]) as $r) $inc[(int)$r['id']] = $r;
-    $part = []; foreach (all("SELECT equipment_id id, COUNT(*) n FROM mrs_worklog WHERE kind='part' AND is_auto=0 AND equipment_id IS NOT NULL GROUP BY equipment_id") as $r) $part[(int)$r['id']] = (int)$r['n'];
+    $inc = []; foreach (all("SELECT equipment_id id, COUNT(*) n, SUM(CASE WHEN opened_at>=? THEN 1 ELSE 0 END) n1, SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) nopen, MAX(opened_at) last FROM (SELECT i.id, i.opened_at, i.status, x.equipment_id FROM mrs_incident i JOIN (SELECT incident_id, equipment_id FROM mrs_incident_equipment UNION SELECT id, equipment_id FROM mrs_incident WHERE equipment_id IS NOT NULL) x ON x.incident_id=i.id WHERE i.kind='fault') z GROUP BY equipment_id", [$y1]) as $r) $inc[(int)$r['id']] = $r;
+    $part = []; foreach (all("SELECT x.equipment_id id, COUNT(*) n FROM mrs_worklog w JOIN (SELECT worklog_id, equipment_id FROM mrs_worklog_equipment UNION SELECT id, equipment_id FROM mrs_worklog WHERE equipment_id IS NOT NULL AND is_auto=0) x ON x.worklog_id=w.id WHERE w.kind='part' AND w.is_auto=0 GROUP BY x.equipment_id") as $r) $part[(int)$r['id']] = (int)$r['n'];
     $rows = []; $unknown = 0;
     foreach ($eq as $e) {
         if (wl_date($e['installed_at'] ?? '') === '') { $unknown++; continue; }
@@ -182,35 +244,54 @@ function worklog_routes($in) {
     route('GET', 'worklog', function () {
         need('customer.view'); [$w, $p] = wl_where($_GET); $page = max(1, (int)g('page', 1));
         $total = (int)val("SELECT COUNT(*)" . WL_FROM . $w, $p);
-        $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT " . WL_PAGE . " OFFSET " . (($page - 1) * WL_PAGE), $p);
+        $per = min(200, max(WL_PAGE, (int)g('per', WL_PAGE))); // 묶어 보기는 한 쪽에 200줄까지
+        $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT " . $per . " OFFSET " . (($page - 1) * $per), $p);
         $bk = array_fill_keys(array_keys(WL_KINDS), 0); foreach (all("SELECT w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY w.kind", $p) as $r) if (isset($bk[$r['kind']])) $bk[$r['kind']] = (int)$r['n'];
-        out(['total' => $total, 'page' => $page, 'pages' => max(1, (int)ceil($total / WL_PAGE)), 'by_kind' => $bk, 'rows' => wl_outs($rows)]);
+        out(['total' => $total, 'page' => $page, 'pages' => max(1, (int)ceil($total / $per)), 'per' => $per, 'by_kind' => $bk, 'rows' => wl_outs($rows)]);
     });
-    route('GET', 'worklog/(\d+)', function ($id) { need('customer.view'); out(wl_out1(wl_get($id))); });
+    /* 사이트의 지원 이력 (사이트 화면): 그 사이트의 작업 일지 기록. 점검 이력 대장과는 따로 보임 (대장은 고객에게 나가는 문서, 작업 일지는 내부용) */
+    route('GET', 'sites/(\d+)/worklog', function ($id) {
+        need('customer.view'); $s = one("SELECT id, customer_id, name FROM mrs_site WHERE id=?", [(int)$id]); if (!$s) fail('사이트를 찾을 수 없습니다.', 404);
+        [$w, $p] = wl_where(['site_id' => (int)$id, 'customer_id' => (int)$s['customer_id']]);
+        $bk = array_fill_keys(array_keys(WL_KINDS), 0); $total = 0; foreach (all("SELECT w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY w.kind", $p) as $r) { if (isset($bk[$r['kind']])) $bk[$r['kind']] = (int)$r['n']; $total += (int)$r['n']; }
+        $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT 30", $p);
+        out(['site' => ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'customer_id' => (int)$s['customer_id']], 'total' => $total, 'by_kind' => $bk, 'rows' => wl_outs($rows)]);
+    });
+    route('GET', 'worklog/(\d+)', function ($id) { need('customer.view'); $r = wl_get($id);
+        out(wl_out1($r) + ['incident_kind' => !empty($r['incident_id']) ? (string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]) : '']); });
     route('POST', 'worklog', function () use ($in) {
-        $me = need('worklog.write'); [$d, $c] = wl_input($in);
+        $me = need('worklog.write'); [$d, $c, $eids] = wl_input($in);
         // 오프라인에서 적어 둔 기록: 올리다 끊겨 다시 올려도 한 번만 들어가게 함
         $ck = preg_match('/^[A-Za-z0-9\-]{8,40}$/', (string)($in['client_key'] ?? '')) ? (string)$in['client_key'] : null;
         if ($ck && ($dup = one("SELECT id FROM mrs_worklog WHERE client_key=?", [$ck]))) out(wl_out1(wl_get($dup['id'])) + ['duplicate' => true]);
         $d['client_key'] = $ck;
-        if (inc_tracked($d['kind']) && !$d['incident_id']) $d['incident_id'] = inc_create_from($d, $me); // 기타가 아닌 기록 = 지원 건 '진행 중' 시작 (v34: 장애지원에서 다섯 분류로 넓힘)
+        if (inc_is_inspect($d['kind']) && !$d['incident_id']) fail('정기점검·특별점검은 [점검 시작]에서 시작합니다. 점검 건과 지원 건이 함께 만들어집니다. (이미 시작한 점검에 덧붙이려면 그 지원 건을 골라 주세요)');
+        if (inc_is_inspect($d['kind']) && !inc_is_inspect((string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$d['incident_id']]))) fail('정기점검·특별점검 분류는 점검으로 시작한 지원 건에만 적을 수 있습니다.');
+        if (inc_tracked($d['kind']) && !$d['incident_id']) $d['incident_id'] = inc_create_from($d, $me, $eids); // 기타가 아닌 기록 = 지원 건 '진행 중' 시작 (v34: 장애지원에서 다섯 분류로 넓힘)
+        elseif ($d['incident_id']) inc_eq_add((int)$d['incident_id'], $eids); // 건에 없던 장비를 골라 덧붙이면 건의 장비에도 더함 (v38)
         $id = ins('mrs_worklog', $d + ['created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now(), 'updated_at' => now()]);
+        wl_eq_set('mrs_worklog_equipment', 'worklog_id', $id, $eids);
         audit('worklog.add', $c['name'], WL_KINDS[$d['kind']] . ' · ' . mb_substr($d['body'], 0, 80)); out(wl_out1(wl_get($id)));
     });
     route('PUT', 'worklog/(\d+)', function ($id) use ($in) {
-        $me = need('worklog.write'); $old = wl_get($id); [$d, $c] = wl_input($in);
+        $me = need('worklog.write'); $old = wl_get($id);
+        if (!array_key_exists('equipment_ids', $in) && (int)($in['equipment_id'] ?? 0) === (int)$old['equipment_id'] && (int)($in['customer_id'] ?? 0) === (int)$old['customer_id']) $in['equipment_ids'] = array_column(wl_eq_map('mrs_worklog_equipment', 'worklog_id', [(int)$id])[(int)$id] ?? [], 'id') ?: [(int)$old['equipment_id']]; // 예전 화면(오프라인에 남은 것)이 장비 한 대만 보내면 고른 여러 대는 그대로 둠
+        [$d, $c, $eids] = wl_input($in);
         if (!array_key_exists('incident_id', $in) && !array_key_exists('case_id', $in) && (int)$old['customer_id'] === $d['customer_id']) { $d['incident_id'] = $old['incident_id'] ?: null; $d['case_id'] = $old['case_id'] ?: null; } // 화면이 연결을 안 보내면 그대로 둠
         // 고칠 때는 분류를 바꾼 경우에만 새 건을 만듦. v33 까지 한 줄로 끝난 작업지원·원격지원·부품교체·메일대응 기록은 내용만 고쳐도 건이 생기지 않게 그대로 둠 (장애지원은 예전 그대로)
-        if (inc_tracked($d['kind']) && !$d['incident_id'] && ($d['kind'] === 'fault' || $d['kind'] !== $old['kind'] || !empty($in['new_incident']))) $d['incident_id'] = inc_create_from($d, $me);
-        upd('mrs_worklog', $d + ['updated_by' => $me['id'], 'updated_at' => now()], $id);
+        if (inc_is_inspect($d['kind']) && !$d['incident_id']) fail('정기점검·특별점검은 [점검 시작]에서 시작합니다. 이 기록의 분류로는 고를 수 없습니다.');
+        if (inc_is_inspect($d['kind']) && !inc_is_inspect((string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$d['incident_id']]))) fail('정기점검·특별점검 분류는 점검으로 시작한 지원 건에만 적을 수 있습니다.');
+        if (inc_tracked($d['kind']) && !$d['incident_id'] && ($d['kind'] === 'fault' || $d['kind'] !== $old['kind'] || !empty($in['new_incident']))) $d['incident_id'] = inc_create_from($d, $me, $eids);
+        elseif ($d['incident_id']) inc_eq_add((int)$d['incident_id'], $eids);
+        upd('mrs_worklog', $d + ['updated_by' => $me['id'], 'updated_at' => now()], $id); wl_eq_set('mrs_worklog_equipment', 'worklog_id', $id, $eids);
         audit('worklog.edit', $c['name'], '#' . (int)$id . ' ' . WL_KINDS[$d['kind']] . ($old['body'] !== $d['body'] ? ' · 예전 내용: ' . mb_substr((string)$old['body'], 0, 200) : '')); out(wl_out1(wl_get($id)));
     });
     /* 지우기: 엔지니어 누구나 가능. 지운 내용은 감사 기록에 남깁니다 */
     route('DELETE', 'worklog/(\d+)', function ($id) {
-        need('worklog.write'); $r = wl_get($id); $np = wl_files_purge($id); q("DELETE FROM mrs_worklog WHERE id=?", [(int)$id]);
+        need('worklog.write'); $r = wl_get($id); $np = wl_files_purge($id); q("DELETE FROM mrs_worklog WHERE id=?", [(int)$id]); wl_eq_set('mrs_worklog_equipment', 'worklog_id', $id, []);
         // 지원 건을 시작한 기록을 잘못 적어 지운 경우: 남은 기록도 벤더 케이스도 없으면 빈 지원 건도 함께 지움
-        if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [(int)$r['incident_id']])) {
-            q("DELETE FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]); audit('incident.delete', $r['customer_name'], '#' . (int)$r['incident_id'] . ' 기록이 모두 지워져 함께 지움');
+        if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [(int)$r['incident_id']]) && !inc_doc_count($r['incident_id'])) { // 문서가 붙은 건은 기록을 다 지워도 남김 (v37)
+            q("DELETE FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]); wl_eq_set('mrs_incident_equipment', 'incident_id', $r['incident_id'], []); audit('incident.delete', $r['customer_name'], '#' . (int)$r['incident_id'] . ' 기록이 모두 지워져 함께 지움');
         }
         audit('worklog.delete', $r['customer_name'], '#' . (int)$id . ' ' . (WL_KINDS[$r['kind']] ?? $r['kind']) . ' ' . substr((string)$r['work_at'], 0, 16) . ' · ' . mb_substr((string)$r['body'], 0, 300) . ' · 작성 ' . $r['created_name'] . ($np ? " · 사진 {$np}장도 지움" : ''));
         out(['ok' => true]);
@@ -255,9 +336,11 @@ function worklog_routes($in) {
         x_table($x, $ws, $r, $tb);
         [$w, $p] = wl_where(['from' => $D['from'], 'to' => $D['to'], 'customer_id' => $D['customer_id'], 'user_id' => $D['user_id']]);
         $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT 5000", $p);
+        $XM = wl_eq_map('mrs_worklog_equipment', 'worklog_id', array_column($rows, 'id')); $XE = array_map(function ($l) { return implode(', ', array_column($l, 'name')); }, $XM); // 장비를 여러 대 고른 기록은 모두 적음
+        $XS = function ($l) use ($XM) { return wl_sites_of($XM[(int)$l['id']] ?? [], $l)['site_names']; }; // 사이트도 고른 장비의 사이트 전부
         $ws = $x->sheet('기록'); $ws->widths = [1 => 17, 2 => 11, 3 => 22, 4 => 16, 5 => 20, 6 => 60, 7 => 12]; $r = x_title($x, $ws, '기록', $sub . ' · ' . count($rows) . '줄' . ($D['total'] > count($rows) ? ' (최근 5,000줄까지)' : ''), 7);
         $tb = [['일시', '분류', '고객', '사이트', '장비', '내용', '작성자']];
-        foreach ($rows as $l) $tb[] = [substr((string)$l['work_at'], 0, 16), WL_KINDS[$l['kind']] ?? $l['kind'], (string)$l['customer_name'], (string)($l['site_name'] ?? ''), (string)($l['equipment_name'] ?? ''), ['v' => (string)$l['body'], 'align' => 'l'], (string)$l['created_name']];
+        foreach ($rows as $l) $tb[] = [substr((string)$l['work_at'], 0, 16), WL_KINDS[$l['kind']] ?? $l['kind'], (string)$l['customer_name'], $XS($l), (string)($XE[(int)$l['id']] ?? ($l['equipment_name'] ?? '')), ['v' => (string)$l['body'], 'align' => 'l'], (string)$l['created_name']];
         x_table($x, $ws, $r, $tb);
         $tmp = tempnam(sys_get_temp_dir(), 'wl'); $x->save($tmp); register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
         audit('worklog.report', '', $D['from'] . '~' . $D['to'] . ($cname !== '' ? " $cname" : ''));
@@ -267,11 +350,13 @@ function worklog_routes($in) {
     route('GET', 'worklog/export', function () {
         $me = need('customer.view'); [$w, $p] = wl_where($_GET);
         $rows = all("SELECT " . WL_COLS . WL_FROM . $w . " ORDER BY w.work_at DESC, w.id DESC LIMIT 5000", $p);
+        $XM = wl_eq_map('mrs_worklog_equipment', 'worklog_id', array_column($rows, 'id')); $XE = array_map(function ($l) { return implode(', ', array_column($l, 'name')); }, $XM); // 장비를 여러 대 고른 기록은 모두 적음
+        $XS = function ($l) use ($XM) { return wl_sites_of($XM[(int)$l['id']] ?? [], $l)['site_names']; }; // 사이트도 고른 장비의 사이트 전부
         $x = new Xlsx(); $ws = $x->sheet('작업 일지'); $ws->widths = [1 => 17, 2 => 11, 3 => 22, 4 => 16, 5 => 20, 6 => 60, 7 => 12];
         $f = wl_date(g('from')); $t = wl_date(g('to'));
         $r = x_title($x, $ws, '작업 일지', '내부용 · ' . ($f || $t ? ($f ?: '처음') . ' ~ ' . ($t ?: '오늘') : '전체 기간') . ' · ' . count($rows) . '건 · 내려받은 때 ' . now() . ' · ' . ($me['full_name'] ?: $me['username']), 7);
         $tb = [['일시', '분류', '고객', '사이트', '장비', '내용', '작성자']];
-        foreach ($rows as $l) $tb[] = [substr((string)$l['work_at'], 0, 16), WL_KINDS[$l['kind']] ?? $l['kind'], (string)$l['customer_name'], (string)($l['site_name'] ?? ''), (string)($l['equipment_name'] ?? ''), ['v' => (string)$l['body'], 'align' => 'l'], (string)$l['created_name']];
+        foreach ($rows as $l) $tb[] = [substr((string)$l['work_at'], 0, 16), WL_KINDS[$l['kind']] ?? $l['kind'], (string)$l['customer_name'], $XS($l), (string)($XE[(int)$l['id']] ?? ($l['equipment_name'] ?? '')), ['v' => (string)$l['body'], 'align' => 'l'], (string)$l['created_name']];
         x_table($x, $ws, $r, $tb);
         $tmp = tempnam(sys_get_temp_dir(), 'wl'); $x->save($tmp); register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
         audit('worklog.export', '', count($rows) . '건');

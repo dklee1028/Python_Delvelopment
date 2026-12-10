@@ -102,22 +102,25 @@ function report_apply($rid, $in, $isNew) {
     if ($type === 'custom' && !$tid) fail('고객 양식 보고서는 양식을 선택해야 합니다.');
     if ($tid && !one("SELECT id FROM mrs_report_template WHERE id=?", [$tid])) fail('양식을 찾을 수 없습니다.');
     $sub = s($in['work_subtype'] ?? '', 30); $plan = (array)($in['plan'] ?? []);
+    // v40 완료 보고서: 만들 때 정하고 그 뒤에는 바꾸지 않음 (작업계획서와 완료 보고서는 다른 문서)
+    $mode = $isNew ? ($type === 'workplan' && ($in['doc_mode'] ?? '') === 'done' ? 'done' : '') : ($type === 'workplan' ? (string)val("SELECT doc_mode FROM mrs_report WHERE id=?", [(int)$rid]) : '');
     if ($type === 'workplan') {
         $sub = isset(WORK_SUBTYPES[$sub]) ? $sub : 'etc'; $ds = default_steps(); // 모르는 종류는 기타 작업으로
-        if (empty($plan['steps'])) $plan['steps'] = $ds[$sub] ?? $ds['etc'];
-        if (!isset($plan['rollback'])) $plan['rollback'] = DEFAULT_ROLLBACK[$sub] ?? '';
+        if ($mode === 'done') { $plan['doc'] = 'done'; $plan['steps'] = array_values((array)($plan['steps'] ?? [])); unset($plan['rollback']); } // 한 일만 적는 문서: 기본 절차·롤백을 미리 채우지 않음
+        else { if (empty($plan['steps'])) $plan['steps'] = $ds[$sub] ?? $ds['etc'];
+            if (!isset($plan['rollback'])) $plan['rollback'] = DEFAULT_ROLLBACK[$sub] ?? ''; }
         if (!isset($plan['location'])) $plan['location'] = $cust['site'] ?: $cust['address'];
     }
-    $label = $type === 'workplan' ? (WORK_SUBTYPES[$sub] ?? '') . ' 작업계획서' : REPORT_TYPES[$type];
+    $label = $type === 'workplan' ? ($mode === 'done' ? done_title($sub) : (WORK_SUBTYPES[$sub] ?? '') . ' 작업계획서') : REPORT_TYPES[$type];
     // 점검일: 정기·특별점검은 엔지니어가 넣지 않으면 로그 수집일자로 (run_analysis 뒤 report_date_from_logs). 작업계획서는 작성일
     $idate = s($in['inspection_date'] ?? '', 20); $iauto = $type !== 'workplan' && (b($in['inspection_auto'] ?? false) || $idate === '');
     $d = ['customer_id' => (int)$cust['id'], 'report_type' => $type, 'work_subtype' => $sub, 'template_id' => $tid, 'inspection_date' => $iauto ? '' : ($idate ?: today()), 'inspection_src' => $iauto ? '' : 'input',
         'service_codes' => je(array_values(array_intersect((array)($in['service_codes'] ?? []), SERVICE_CODES))), 'plan' => je((object)$plan), 'variant' => variant_for(count($eids)),
-        'title' => s($in['title'] ?? '', 300) ?: "{$cust['name']} $label", 'include_perf' => b($in['include_perf'] ?? true) ? 1 : 0, 'updated_at' => now()];
+        'title' => s($in['title'] ?? '', 300) ?: "{$cust['name']} $label", 'include_perf' => b($in['include_perf'] ?? true) ? 1 : 0, 'doc_mode' => $mode, 'updated_at' => now()];
     if (!empty($in['engineer_id']) && one("SELECT id FROM mrs_user WHERE id=? AND is_active=1", [(int)$in['engineer_id']])) $d['engineer_id'] = (int)$in['engineer_id'];
     if ($isNew && !empty($in['std_form_id'])) { $sf = std_form_get($cust['id'], (int)$in['std_form_id']); // 고객 표준 양식: 고른 때의 구성을 이 점검 건에 복사 (뒤에 양식을 고쳐도 이 점검 건은 그대로)
         $d['include_sel'] = je(std_form_sel($sf['spec'])); $d['std_form_id'] = $sf['id']; $d['std_form_name'] = $sf['name']; }
-    if ($isNew) { $sel = fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id'];
+    if ($isNew) { $sel = $mode === 'done' ? null : fb_current($cust['id'], $type); if ($sel) $d['form_id'] = (int)$sel['form_id']; // 완료 보고서에는 작업계획서용으로 지정한 고객 양식을 붙이지 않음
         // 같은 고객·같은 양식의 지난 보고서에 넣은 입력 칸·표 줄(점검 이력, IP, LUN 등)을 이어받음. 엔지니어가 이번 값으로 고칩니다
         if (!empty($d['form_id']) && ($pv = one("SELECT * FROM mrs_report WHERE customer_id=? AND form_id=? ORDER BY id DESC LIMIT 1", [$cust['id'], $d['form_id']]))) {
             $px = jd($pv['form_extra'] ?? '', []); unset($px['_from']); $psp = report_form_spec($pv);
@@ -141,14 +144,21 @@ function report_apply($rid, $in, $isNew) {
     return $rid;
 }
 route('POST', 'reports', function () use ($in) {
-    need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true); run_analysis(report_get($rid)); db()->commit();
+    $me = need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true);
+    // 점검 시작에서 점검 회사를 골랐거나 직접 적었으면 그 회사 이름으로 (안 보냈으면 고객 기본을 따름)
+    if (array_key_exists('vendor_id', $in) || trim((string)($in['vendor_name'] ?? '')) !== '') upd('mrs_report', ['vendor_id' => vendor_pick($in, $me)], $rid);
+    run_analysis(report_get($rid));
+    inc_link_new_report(report_get($rid), $in, $me); // 지원 건과 잇기 (v37): 건 화면에서 왔으면 그 건에, 정기·특별점검이면 건을 함께 만듦
+    // v39: 이미 있던 지원 건에서 만든 문서는 그 건의 기록에 붙여 넣은 로그를 자동으로 씀 (건과 이은 뒤에 한 번 더 분석)
+    if (!empty($in['incident_id']) && ($r1 = report_get($rid)) && (int)$r1['incident_id'] && val("SELECT COUNT(*) FROM mrs_log_file WHERE src='worklog' AND kind IS NULL AND incident_id=?", [(int)$r1['incident_id']])) run_analysis($r1, false);
+    db()->commit();
     $r = report_get($rid); audit('report.create', $r['report_no'], $r['title']); out(report_detail($rid));
 });
 route('GET', 'reports/(\d+)', function ($id) { need('report.view'); out(report_detail($id)); });
 route('PUT', 'reports/(\d+)', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
     if (isset($in['customer_id']) && (int)$in['customer_id'] !== (int)$r['customer_id']) fail('만든 보고서의 고객은 바꿀 수 없습니다. 새 보고서로 만들어 주세요.');
-    db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false);
+    db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false); inc_sync_report(report_get($id), $r);
     db()->commit(); audit('report.update', $r['report_no']); out(report_detail($id));
 });
 /* 현장에서 돌아와 로그를 넣은 뒤: 이 점검 건의 장비 로그를 다시 골라 분석합니다. 직접 고른 로그가 있으면 그 로그로, 없으면 장비마다 아직 다른 점검 건에 쓰지 않은 가장 최근 로그로.
@@ -201,7 +211,8 @@ route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     foreach ($ctx['report']['service'] as $sv) foreach ($sv['rows'] as [$k, $v]) if ($v !== '(미입력)') $svc[] = "{$sv['code']} {$k}: $v";
     if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) // 고객 계약상 외부 AI 사용 금지
         $res = ['text' => ai_rule_based($ctx['equipments'], $r['report_type']), 'model' => 'rule-based', 'fallback' => true, 'note' => '이 고객은 "AI 사용 안 함"으로 설정되어 있어 외부로 보내지 않고 규칙 기반 초안을 만들었습니다.'];
-    else $res = ai_generate($r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim("서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)), $t0);
+    else { $dn = report_is_done($r); // 완료 보고서는 작업 전 리스크가 아니라 조치 결과·재발 방지 중심으로 조언을 받음
+        $res = ai_generate($dn ? 'special' : $r['report_type'], $r['work_subtype'], $ctx['customer']['name'], $ctx['equipments'], trim(($dn ? "이 문서는 작업·장애 처리를 끝낸 뒤 고객에게 내는 완료 보고서입니다. 작업 전 리스크가 아니라 조치 결과의 타당성과 재발 방지 권고를 중심으로 적어 주세요.\n" : '') . "서비스 코드\n" . implode("\n", $svc) . "\n\n" . s($in['notes'] ?? '', 4000)), $t0); }
     $d = ['ai_advice' => $res['text'], 'ai_model' => mb_substr($res['model'], 0, 60), 'ai_generated_at' => now(), 'diagnosis_reviewed' => 0, 'updated_at' => now(), 'ai_chat' => '[]']; // 새 조언이면 대화도 새로
     if (b($in['replace_diagnosis'] ?? true) || !$r['diagnosis']) $d['diagnosis'] = $res['text'];
     $secs = round(microtime(true) - $t0, 1); $m = $res['meta'] ?? null; // 걸린 시간을 감사 로그에 남겨 실제 속도를 확인할 수 있게
@@ -258,7 +269,9 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
     $warn = generate_files(report_get($id), true);
-    upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id)); // 점검 이력에 이번 점검 한 줄 (자동)
+    upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id));
+    inc_close_by_report(report_get($id), me()); // 점검 분류 지원 건은 최종 확정으로 자동 완료 (v37)
+    // 점검 이력에 이번 점검 한 줄 (자동)
     // 서명 확인 보고서: 최종본이 바뀌었으므로 이전 서명 링크는 닫고 '서명 대기'로
     $rr = report_get($id); sign_revoke_open((int)$id, '최종본 다시 만듦'); upd('mrs_report', ['sign_status' => (int)$rr['sign_required'] ? 'wait' : null], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);

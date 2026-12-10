@@ -281,7 +281,7 @@ function transfer_main($from, $to, $only = [], $reports = false) {
         if ($only && !in_array((int)$a['customer_id'], $only, true)) continue;
         assign_set((int)$a['customer_id'], (int)$to['id']); $n++;
     }
-    if ($reports) q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status NOT IN ('completed','sent')", [$to['id'], $from['id']]);
+    if ($reports) { q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status NOT IN ('completed','sent')", [$to['id'], $from['id']]); inc_sync_owner_all(); }
     audit('assign.transfer', $from['username'] . ' → ' . $to['username'], "{$n}개 고객");
     return $n;
 }
@@ -294,7 +294,7 @@ function handover_main($u, $toId) {
     $to = $toId ? one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [(int)$toId]) : null;
     if (!$to || (int)$to['id'] === (int)$u['id']) fail('이 사용자는 ' . implode(', ', array_filter([$cnt ? "정 담당 고객 {$cnt}곳" : '', $open ? "진행 중인 보고서 {$open}건" : ''])) . '이 있습니다. 인수인계할 사용자를 고르세요.', 409);
     if ($cnt) return transfer_main($u, $to, [], true);
-    q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status NOT IN ('completed','sent')", [$to['id'], $u['id']]);
+    q("UPDATE mrs_report SET engineer_id=? WHERE engineer_id=? AND status NOT IN ('completed','sent')", [$to['id'], $u['id']]); inc_sync_owner_all();
     audit('assign.transfer', $u['username'] . ' → ' . $to['username'], "진행 중인 보고서 {$open}건");
     return 0;
 }

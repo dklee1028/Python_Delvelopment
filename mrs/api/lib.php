@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '36';
+const SCHEMA_V = '40';
 
 function cfg() {
     static $c = false;
@@ -167,6 +167,14 @@ function schema_sql($driver) {
     /* v36: 의견 읽음 (사람마다 건별로 마지막으로 본 의견 번호) */
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident_seen (id $pk, incident_id INT NOT NULL, user_id INT NOT NULL, last_note_id INT NOT NULL DEFAULT 0, seen_at VARCHAR(19))$end";
     $t[] = "CREATE INDEX idx_incseen_user ON mrs_incident_seen (user_id, incident_id)";
+    // v38: 작업 일지 기록·지원 건의 장비 여러 대 (사용자 지시 2026-12-10 "작업일지에도 장비 선택시 여러대를 선택가능하게"). 고른 장비를 모두 담고,
+    //   mrs_worklog.equipment_id·mrs_incident.equipment_id 에는 그중 첫 장비를 그대로 둠 (예전 화면·엑셀이 쓰는 대표 장비)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_worklog_equipment (id $pk, worklog_id INT NOT NULL, equipment_id INT NOT NULL)$end";
+    $t[] = "CREATE INDEX idx_wleq_w ON mrs_worklog_equipment (worklog_id)";
+    $t[] = "CREATE INDEX idx_wleq_e ON mrs_worklog_equipment (equipment_id)";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident_equipment (id $pk, incident_id INT NOT NULL, equipment_id INT NOT NULL)$end";
+    $t[] = "CREATE INDEX idx_inceq_i ON mrs_incident_equipment (incident_id)";
+    $t[] = "CREATE INDEX idx_inceq_e ON mrs_incident_equipment (equipment_id)";
     $t[] = "CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at)";
     $t[] = "CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id)";
     $t[] = "CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id)";
@@ -246,6 +254,17 @@ function install_schema($pdo, $driver) {
     $add['mrs_worklog']['client_key'] = 'VARCHAR(40)'; $add['mrs_vendor_case'] = ['stale_mailed_at' => 'VARCHAR(19)'];
     // v33 → v34: 지원 건의 분류 (mrs_incident.kind = fault 장애지원 / work 작업지원 / remote 원격지원 / part 부품교체 / mail 메일대응). 기타가 아닌 기록은 모두 건으로 처리 (사용자 지시 2026-12-10). 이미 있던 건은 모두 fault
     $add['mrs_incident'] = ['kind' => "VARCHAR(10) NOT NULL DEFAULT 'fault'"];
+    // v36 → v37: 작업 일지와 점검·보고서 잇기 (사용자 지시 2026-12-10). mrs_report.incident_id = 이 점검 건(문서)이 붙은 지원 건. 분류에 정기점검(regular)·특별점검(special) 추가 (표 변화 없음)
+    $add['mrs_report']['incident_id'] = 'INT';
+    // v37 → v38: 장비 여러 대 (mrs_worklog_equipment·mrs_incident_equipment 표), 벤더 케이스가 어느 장비의 것인지 (mrs_vendor_case.equipment_id, 비우면 건의 대표 장비)
+    $add['mrs_vendor_case']['equipment_id'] = 'INT';
+    // v38 → v39: 작업 일지에 붙인 파일을 장비별로 로그·데이터 보관함에 (사용자 지시 2026-12-10 "파일이나 자료를 올릴때도 해당 장비 별로").
+    //   mrs_worklog_file.equipment_id·log_id = 이 붙임이 들어간 장비와 보관함 파일. mrs_log_file.src('worklog' = 작업 일지에서 넣음)·worklog_id·incident_id = 어느 기록·지원 건에서 왔는지
+    $add['mrs_worklog_file'] = ['equipment_id' => 'INT', 'log_id' => 'INT'];
+    $add['mrs_log_file']['src'] = 'VARCHAR(10)'; $add['mrs_log_file']['worklog_id'] = 'INT'; $add['mrs_log_file']['incident_id'] = 'INT';
+    // v39 → v40: 완료 보고서 (장애처리 보고서·작업 완료 보고서). 작업계획서와 같은 작업 문서 틀을 쓰고 mrs_report.doc_mode = 'done' 으로 구분 (빈 값 = 작업계획서·점검 보고서 그대로)
+    $add['mrs_report']['doc_mode'] = 'VARCHAR(10)';
+    $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;
@@ -272,6 +291,11 @@ function install_schema($pdo, $driver) {
             // 이미 있는 인덱스는 건너뜀 (MariaDB 는 CREATE INDEX IF NOT EXISTS 를 10.1.4+ 에서만 지원)
             if (stripos($sql, 'CREATE TABLE') === 0) throw $e;
         }
+    }
+    // v37 → v38: 이미 있던 기록·지원 건의 장비 한 대를 장비 표에 한 번 옮겨 담음 (기존 칸은 그대로 둠, 줄은 하나도 지우지 않음)
+    if ($v38 && has_table('mrs_worklog_equipment') && has_table('mrs_worklog')) {
+        q("INSERT INTO mrs_worklog_equipment (worklog_id, equipment_id) SELECT w.id, w.equipment_id FROM mrs_worklog w WHERE w.equipment_id IS NOT NULL AND w.is_auto=0 AND NOT EXISTS (SELECT 1 FROM mrs_worklog_equipment x WHERE x.worklog_id=w.id)");
+        q("INSERT INTO mrs_incident_equipment (incident_id, equipment_id) SELECT i.id, i.equipment_id FROM mrs_incident i WHERE i.equipment_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mrs_incident_equipment x WHERE x.incident_id=i.id)");
     }
     $addCols(); // 새로 설치할 때: 방금 만든 표에 CREATE 문에 없는 열(site_id·installed_at 등)을 채움 (v30 새 설치가 'no such column: site_id' 로 멈추던 문제)
     if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록

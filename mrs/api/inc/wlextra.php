@@ -13,23 +13,36 @@ function wl_upload_max() { $v = array_filter([ini_bytes(ini_get('upload_max_file
 const CASE_REMAIL_DAYS = 7;     // 같은 케이스 알림은 이 날수가 지나야 다시 보냄
 
 /* ---------- 사진 ---------- */
+/* 붙임 한 줄. v39: 장비를 정해 붙인 것은 원본이 그 장비의 로그·데이터 보관함(mrs_log_file)에 있고 이 줄은 그 파일을 가리킴 (log_id).
+   equipment_id·equipment_name = 들어간 장비 (보관함에서 장비를 옮기면 옮긴 장비), in_store = 보관함에 있음, gone = 원본이 없음 (보관함에서 지웠거나 원본을 정리함) */
 function wl_file_out($f) {
-    $ext = strtolower(pathinfo((string)$f['stored_path'], PATHINFO_EXTENSION)); $photo = in_array($ext, ['jpg', 'png'], true); $mime = WL_FILE_EXT[$ext] ?? '';
+    $own = (string)$f['stored_path']; $lp = (string)($f['l_path'] ?? ''); $inStore = !empty($f['l_id']);
+    $ext = strtolower(pathinfo($own !== '' ? $own : ($lp !== '' ? $lp : (string)$f['original_name']), PATHINFO_EXTENSION)); if ($ext === 'jpeg') $ext = 'jpg';
+    $photo = in_array($ext, ['jpg', 'png'], true) && ($own !== '' || (int)$f['width'] > 0); $mime = WL_FILE_EXT[$ext] ?? '';
+    $eid = $inStore ? (int)$f['l_eq'] : (int)($f['equipment_id'] ?? 0);
     return ['id' => (int)$f['id'], 'worklog_id' => (int)$f['worklog_id'], 'name' => (string)$f['original_name'], 'size' => (int)$f['size_bytes'], 'w' => (int)$f['width'], 'h' => (int)$f['height'],
         'kind' => $photo ? 'photo' : (strpos($mime, 'text/') === 0 ? 'text' : ($ext === 'pdf' ? 'pdf' : 'file')), 'ext' => $ext, // photo=사진, text=글로 바로 보기, pdf=새 창에서 보기, file=내려받기만
-        'by' => (string)$f['uploaded_name'], 'at' => substr((string)$f['created_at'], 0, 16)];
+        'by' => (string)$f['uploaded_name'], 'at' => substr((string)$f['created_at'], 0, 16),
+        'equipment_id' => $eid ?: null, 'equipment_name' => $eid ? (string)($f['e_name'] ?? '') : '', 'log_id' => $inStore ? (int)$f['l_id'] : null, 'in_store' => $inStore, 'log_parsed' => $inStore && ($f['l_kind'] ?? '') !== 'etc',
+        'gone' => $own === '' && $lp === ''];
 }
+/* 붙임 줄을 보관함 파일·장비 이름과 함께 읽는 SQL (WHERE 앞까지) */
+function wl_file_sql() {
+    return "SELECT f.*, l.id l_id, l.stored_path l_path, l.equipment_id l_eq, l.kind l_kind, e.name e_name FROM mrs_worklog_file f LEFT JOIN mrs_log_file l ON l.id=f.log_id LEFT JOIN mrs_equipment e ON e.id=COALESCE(l.equipment_id, f.equipment_id)";
+}
+function wl_file_get($fid) { $f = one(wl_file_sql() . " WHERE f.id=?", [(int)$fid]); if (!$f) fail('파일을 찾을 수 없습니다.', 404); return $f; }
 /* 기록 여러 줄의 사진을 한 번에: [기록 id => [사진…]] */
 function wl_files_map($ids) {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids)))); $m = [];
     if (!$ids || !has_table('mrs_worklog_file')) return $m;
-    foreach (all("SELECT * FROM mrs_worklog_file WHERE worklog_id IN (" . implode(',', $ids) . ") ORDER BY id") as $f) $m[(int)$f['worklog_id']][] = wl_file_out($f);
+    foreach (all(wl_file_sql() . " WHERE f.worklog_id IN (" . implode(',', $ids) . ") ORDER BY f.id") as $f) $m[(int)$f['worklog_id']][] = wl_file_out($f);
     return $m;
 }
 /* 기록 줄을 화면용으로 바꾸고 사진 목록을 붙임 */
 function wl_outs($rows) {
     $fm = wl_files_map(array_column($rows, 'id'));
-    return array_map(function ($r) use ($fm) { return wl_out($r) + ['files' => $fm[(int)$r['id']] ?? []]; }, $rows);
+    $em = wl_eq_map('mrs_worklog_equipment', 'worklog_id', array_column($rows, 'id'));
+    return array_map(function ($r) use ($fm, $em) { $o = wl_out($r); return $o + wl_eq_fields($em[(int)$r['id']] ?? [], $o) + ['files' => $fm[(int)$r['id']] ?? []]; }, $rows);
 }
 function wl_out1($r) { return wl_outs([$r])[0]; }
 /* 줄였을 때의 크기: 긴 변이 $edge 를 넘으면 비율을 지켜 줄이고, 작으면 그대로 */
@@ -84,11 +97,34 @@ function wl_photo_store($f, $wid) {
     $ext = $ok[$sz[2]]; if (!move_uploaded_file($f['tmp_name'], "$dir/$name.$ext") && !rename($f['tmp_name'], "$dir/$name.$ext")) fail('사진을 저장할 수 없습니다.', 500);
     return ["$sub/$name.$ext", (int)$sz[0], (int)$sz[1], (int)filesize("$dir/$name.$ext")];
 }
-function wl_file_path($f) { return preg_match('#^worklog/\d{6}/[\w\-]+\.([a-z0-9]{2,4})$#', (string)$f['stored_path'], $m) && ($m[1] === 'jpg' || $m[1] === 'png' || isset(WL_FILE_EXT[$m[1]])) ? data_dir() . '/' . $f['stored_path'] : null; }
-/* 기록을 지울 때 붙은 사진도 함께 지움. 지운 수를 돌려줌 */
+/* 일지 폴더(data/worklog)에 있는 이 붙임의 원본. 보관함에 들어간 붙임은 null (그 파일은 보관함의 것이라 여기서 지우지 않음) */
+function wl_file_own_path($f) { return preg_match('#^worklog/\d{6}/[\w\-]+\.([a-z0-9]{2,4})$#', (string)$f['stored_path'], $m) && ($m[1] === 'jpg' || $m[1] === 'png' || isset(WL_FILE_EXT[$m[1]])) ? data_dir() . '/' . $f['stored_path'] : null; }
+/* 이 붙임을 열 때의 원본: 일지 폴더의 것, 아니면 보관함의 것 (wl_file_sql 로 읽은 줄) */
+function wl_file_path($f) {
+    if ((string)$f['stored_path'] !== '') return wl_file_own_path($f);
+    $lp = (string)($f['l_path'] ?? ''); return preg_match('#^logs/c\d+/e\d+/\d{8}_\d{6}/[^/]+$#', $lp) && strpos($lp, '..') === false ? data_dir() . '/' . $lp : null;
+}
+/* 읽은 결과에 장비 로그라고 볼 값이 하나라도 있는지 (모델·시리얼·OS 버전·애그리게이트·볼륨·수집 일자) */
+function log_looks_real($p) { return (bool)array_filter((array)($p['system'] ?? [])) || !empty($p['aggregates']) || !empty($p['volumes']) || !empty($p['log_time']); }
+/* 붙임의 장비로 고를 수 있는지 확인하고 장비 줄을 돌려줌: 그 고객의 장비, 파기되지 않음, 기록에 고른 장비가 있으면 그 가운데 하나 */
+function wl_file_eq($w, $eid) {
+    $e = one("SELECT * FROM mrs_equipment WHERE id=? AND customer_id=?", [(int)$eid, (int)$w['customer_id']]); if (!$e) fail('이 고객의 장비가 아닙니다.');
+    if ($e['disposed_at']) fail("파기된 장비 '{$e['name']}' 의 보관함에는 넣을 수 없습니다.");
+    $set = array_column(wl_eq_map('mrs_worklog_equipment', 'worklog_id', [(int)$w['id']])[(int)$w['id']] ?? [], 'id');
+    if (!$set && !empty($w['equipment_id'])) $set = [(int)$w['equipment_id']];
+    if ($set && !in_array((int)$eid, array_map('intval', $set), true)) fail("'{$e['name']}' 은(는) 이 기록에 고른 장비가 아닙니다. 기록에 고른 장비 가운데에서 골라 주세요.");
+    return $e;
+}
+/* 작업 일지에서 보관함으로 넣을 때의 선택값: 어느 기록·지원 건에서 왔는지, 점검 건이 아니면 '지난 자료'로 (다른 보고서가 자동으로 집지 않게) */
+function wl_file_log_opt($w, $bytes) {
+    $kind = !empty($w['incident_id']) ? (string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$w['incident_id']]) : '';
+    return ['src' => 'worklog', 'worklog_id' => (int)$w['id'], 'incident_id' => (int)($w['incident_id'] ?? 0), 'past' => !inc_is_inspect($kind), 'size_only' => $bytes > 200 * 1048576, 'etc_if_unknown' => true,
+        'note' => mb_substr('작업 일지 #' . (int)$w['id'] . ' ' . substr((string)$w['work_at'], 0, 10), 0, 500)];
+}
+/* 기록을 지울 때 붙은 사진도 함께 지움. 지운 수를 돌려줌. 보관함에 들어간 파일은 보관함에 그대로 남고 연결만 끊음 */
 function wl_files_purge($wid) {
     if (!has_table('mrs_worklog_file')) return 0; $n = 0;
-    foreach (all("SELECT * FROM mrs_worklog_file WHERE worklog_id=?", [(int)$wid]) as $f) { if (($p = wl_file_path($f)) && is_file($p)) @unlink($p); $n++; }
+    foreach (all("SELECT * FROM mrs_worklog_file WHERE worklog_id=?", [(int)$wid]) as $f) { if (($p = wl_file_own_path($f)) && is_file($p)) @unlink($p); $n++; }
     q("DELETE FROM mrs_worklog_file WHERE worklog_id=?", [(int)$wid]);
     return $n;
 }
@@ -123,7 +159,7 @@ function case_remind_run($force = false) {
     if (!$force && !case_remind_due()) return 0;
     set_setting('case_remind_day', date('Y-m-d'));
     if (!case_remind_on() || !mail_ready()) return 0;
-    $rows = all("SELECT k.*, i.title, i.owner_id, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id");
+    $rows = all("SELECT k.*, i.title, i.owner_id, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=COALESCE(k.equipment_id, i.equipment_id) WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id");
     $box = []; $days = stale_days();
     foreach (case_remind_pick($rows, today(), $days) as $k) {
         $line = case_remind_line($k); $to = case_remind_to($k);
@@ -193,26 +229,71 @@ function wlextra_routes($in) {
         $have = (int)val("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=?", [(int)$id]);
         if ($have + count($files) > WL_PHOTO_MAX) fail('기록 하나에 사진과 파일은 모두 ' . WL_PHOTO_MAX . '개까지 붙일 수 있습니다. (지금 ' . $have . '개)');
         $exts = array_map('wl_attach_ext', $files); // 모두 확인한 뒤에 저장
+        // v39 파일마다 넣을 장비 (equipment_ids[] 가 files[] 와 같은 순서, 0 = 기록에만 붙임). equipment_id 하나만 오면 모든 파일에
+        $eqIn = array_values((array)($_POST['equipment_ids'] ?? [])); $eqAll = (int)($_POST['equipment_id'] ?? 0); $eqRows = [];
+        foreach ($files as $i => $f) { $e = (int)($eqIn[$i] ?? $eqAll); if ($e > 0 && !isset($eqRows[$e])) {
+            if (!in_array('log.upload', $me['perms'], true)) fail('장비의 로그·데이터 보관함에 넣으려면 로그 업로드 권한이 필요합니다. 장비를 고르지 않으면 기록에만 붙습니다.', 403);
+            $eqRows[$e] = wl_file_eq($w, $e); } }
+        $notes = []; $checks = []; $nStore = 0;
         foreach ($files as $i => $f) {
-            [$rel, $pw, $ph, $bytes] = $exts[$i] === '' ? wl_photo_store($f, $id) : wl_file_store($f, $id, $exts[$i]);
+            $e = (int)($eqIn[$i] ?? $eqAll);
+            [$rel, $pw, $ph, $bytes] = $exts[$i] === '' ? wl_photo_store($f, $id) : ($e > 0 ? ['', 0, 0, (int)$f['size']] : wl_file_store($f, $id, $exts[$i]));
             $nm = s($f['name'], 190); if ($exts[$i] === '' && substr($rel, -4) === '.jpg' && !preg_match('/\.jpe?g$/i', $nm)) $nm = preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', $nm) . '.jpg'; // JPG 로 바꿔 보관한 사진은 이름도 .jpg
-            ins('mrs_worklog_file', ['worklog_id' => (int)$id, 'stored_path' => $rel, 'original_name' => $nm, 'size_bytes' => $bytes, 'width' => $pw, 'height' => $ph,
-                'uploaded_by' => $me['id'], 'uploaded_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now()]);
+            $row = ['worklog_id' => (int)$id, 'stored_path' => $rel, 'original_name' => $nm, 'size_bytes' => $bytes, 'width' => $pw, 'height' => $ph,
+                'uploaded_by' => $me['id'], 'uploaded_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now()];
+            if ($e > 0) { // 장비를 정한 파일은 그 장비의 보관함에 넣고 (같은 파일이 이미 있으면 그 파일에 이음) 이 줄은 그 파일을 가리킴
+                $tmp = $rel !== '' ? data_dir() . '/' . $rel : $f['tmp_name'];
+                $one = log_store_one((int)$w['customer_id'], $eqRows[$e], ['name' => $nm, 'tmp_name' => $tmp], wl_file_log_opt($w, $bytes));
+                if ($one['dup'] && $rel !== '' && is_file($tmp)) @unlink($tmp);
+                if ($one['dup']) $notes[] = "$nm: '{$eqRows[$e]['name']}' 보관함에 같은 파일이 이미 있어 새로 넣지 않고 그 파일에 이었습니다.";
+                foreach ($one['warn'] as $x) $notes[] = $x; if ($one['chk']) $checks[] = $one['chk'] + ['log_id' => $one['id']];
+                $row = ['stored_path' => '', 'equipment_id' => $e, 'log_id' => $one['id']] + $row; $nStore++;
+            }
+            ins('mrs_worklog_file', $row);
         }
-        audit('worklog.photo', $w['customer_name'], '#' . (int)$id . ' 사진·파일 ' . count($files) . '개'); out(wl_out1(wl_get($id)));
+        audit('worklog.photo', $w['customer_name'], '#' . (int)$id . ' 사진·파일 ' . count($files) . '개' . ($nStore ? " (장비 보관함으로 {$nStore}개)" : ''));
+        out(wl_out1(wl_get($id)) + ['file_notes' => $notes, 'serial_checks' => $checks, 'stored_n' => $nStore]);
+    });
+    /* 붙임의 장비 정하기·바꾸기 (v39). 기록에만 붙어 있던 파일은 그 장비의 보관함으로 옮겨 넣고, 이미 보관함에 있는 파일은 장비만 바꿈 */
+    route('PUT', 'worklog/files/(\d+)/equipment', function ($fid) use ($in) {
+        $me = need('worklog.write'); if (!in_array('log.upload', $me['perms'], true)) fail('장비의 로그·데이터 보관함에 넣으려면 로그 업로드 권한이 필요합니다.', 403);
+        $f = wl_file_get($fid); $w = wl_get($f['worklog_id']); $eid = (int)($in['equipment_id'] ?? 0);
+        if (!$eid) fail(!empty($f['l_id']) ? '보관함에 들어간 파일은 장비 지정을 없앨 수 없습니다. 다른 장비로 바꾸거나, 붙임을 떼어 낸 뒤 다시 붙여 주세요.' : '넣을 장비를 골라 주세요.');
+        $e = wl_file_eq($w, $eid); $notes = []; $checks = [];
+        if (!empty($f['l_id'])) {
+            if ((int)$f['l_eq'] === $eid) out(wl_out1($w) + ['file_notes' => [], 'serial_checks' => []]);
+            $lg = log_get((int)$f['l_id']);
+            if (($lg['src'] ?? '') !== 'worklog' || (int)$lg['worklog_id'] !== (int)$w['id']) fail('이 기록에서 넣은 파일이 아니라 이미 보관함에 있던 파일에 이어진 것입니다. 장비는 고객 화면의 로그·데이터 보관함에서 바꿔 주세요.', 409);
+            if ((int)val("SELECT COUNT(*) FROM mrs_report_log WHERE log_id=?", [(int)$lg['id']]) + (int)val("SELECT COUNT(*) FROM mrs_report_log_used WHERE log_id=?", [(int)$lg['id']]) > 0) fail('보고서에 쓴 파일은 장비를 바꿀 수 없습니다.', 409);
+            upd('mrs_log_file', ['equipment_id' => $eid, 'updated_at' => now()], (int)$lg['id']); q("UPDATE mrs_worklog_file SET equipment_id=? WHERE id=?", [$eid, (int)$fid]);
+            $p = jd($lg['parsed'], []); $ser = explode(' / ', (string)($p['system']['serial'] ?? ''))[0];
+            if (($lg['kind'] ?? '') !== 'etc' && ($sc = serial_check($ser, $e))) { $checks[] = $sc + ['file' => $f['original_name'], 'log_id' => (int)$lg['id']]; $notes[] = "{$f['original_name']}: 로그 시리얼($ser)이 고른 장비 '{$e['name']}'의 시리얼과 다릅니다."; }
+        } else {
+            $path = wl_file_own_path($f); if (!$path || !is_file($path)) fail('원본 파일이 없어 보관함에 넣을 수 없습니다.', 410);
+            $one = log_store_one((int)$w['customer_id'], $e, ['name' => (string)$f['original_name'], 'tmp_name' => $path], wl_file_log_opt($w, (int)$f['size_bytes']));
+            if ($one['dup'] && is_file($path)) @unlink($path);
+            if ($one['dup']) $notes[] = "{$f['original_name']}: '{$e['name']}' 보관함에 같은 파일이 이미 있어 새로 넣지 않고 그 파일에 이었습니다.";
+            foreach ($one['warn'] as $x) $notes[] = $x; if ($one['chk']) $checks[] = $one['chk'] + ['log_id' => $one['id']];
+            q("UPDATE mrs_worklog_file SET stored_path='', equipment_id=?, log_id=? WHERE id=?", [$eid, $one['id'], (int)$fid]);
+        }
+        audit('worklog.file_equipment', $w['customer_name'], '#' . (int)$w['id'] . ' ' . $f['original_name'] . ' → ' . $e['name']);
+        out(wl_out1(wl_get($w['id'])) + ['file_notes' => $notes, 'serial_checks' => $checks]);
     });
     route('GET', 'worklog/files/(\d+)', function ($fid) {
-        need('customer.view'); $f = one("SELECT * FROM mrs_worklog_file WHERE id=?", [(int)$fid]); $p = $f ? wl_file_path($f) : null;
-        if (!$p) fail('파일을 찾을 수 없습니다.', 404);
+        need('customer.view'); $f = one(wl_file_sql() . " WHERE f.id=?", [(int)$fid]); $p = $f ? wl_file_path($f) : null;
+        if ($f && !$p && (string)$f['stored_path'] === '') fail('원본 파일이 없습니다. 로그·데이터 보관함에서 지웠거나 원본을 정리한 파일입니다.', 410);
+        if (!$p || !is_file($p)) fail('파일을 찾을 수 없습니다.', 404);
         $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $mime = ['jpg' => 'image/jpeg', 'png' => 'image/png'][$ext] ?? (WL_FILE_EXT[$ext] ?? '');
         header('Cache-Control: private, max-age=86400'); header('X-Content-Type-Options: nosniff');
         send_file($p, $f['original_name'] ?: "file.$ext", $mime ?: 'application/octet-stream', $mime !== '' && !g('dl')); // 사진·글·PDF 는 바로 보기, 나머지와 dl=1 은 내려받기
     });
     route('DELETE', 'worklog/files/(\d+)', function ($fid) {
         need('worklog.write'); $f = one("SELECT * FROM mrs_worklog_file WHERE id=?", [(int)$fid]); if (!$f) fail('파일을 찾을 수 없습니다.', 404);
-        $w = wl_get($f['worklog_id']); if (($p = wl_file_path($f)) && is_file($p)) @unlink($p);
+        $w = wl_get($f['worklog_id']); if (($p = wl_file_own_path($f)) && is_file($p)) @unlink($p);
+        // 보관함에 들어간 파일은 기록에서만 떼고 보관함에는 그대로 둠 (보관함에서 지우는 것은 로그 삭제 권한이 있는 사람이 보관함에서)
+        $kept = !empty($f['log_id']) && (bool)one("SELECT id FROM mrs_log_file WHERE id=?", [(int)$f['log_id']]);
         q("DELETE FROM mrs_worklog_file WHERE id=?", [(int)$fid]);
-        audit('worklog.photo_delete', $w['customer_name'], '#' . (int)$f['worklog_id'] . ' ' . $f['original_name'] . ' · 올린 사람 ' . $f['uploaded_name']); out(wl_out1(wl_get($f['worklog_id'])));
+        audit('worklog.photo_delete', $w['customer_name'], '#' . (int)$f['worklog_id'] . ' ' . $f['original_name'] . ' · 올린 사람 ' . $f['uploaded_name'] . ($kept ? ' · 보관함에는 남김' : '')); out(wl_out1(wl_get($f['worklog_id'])) + ['log_kept' => $kept]);
     });
     /* 붙여 넣은 벤더 메일 글에서 케이스 번호·우선순위·RMA·운송장 찾기. 저장하지 않고 찾은 값만 돌려줌 */
     route('POST', 'worklog/paste', function () use ($in) { need('worklog.write'); $cid = (int)($in['customer_id'] ?? 0);

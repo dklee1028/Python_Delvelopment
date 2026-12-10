@@ -14,7 +14,7 @@ class PdfFlow {
             $p->rect(0, 0, $p->W, 96, C_LIGHT); $p->rect(0, 96, $p->W, 1.5, C_SKY); $p->rect($m, 22, 3.5, 44, C_BLUE);
             $title = $c['report']['type'] === 'workplan' ? $c['plan_title'] : $c['report']['type_label'];
             [$tt, $ts] = $p->fit($title, $this->W - 150, 19, true, 13); $p->text($m + 12, 22 + (19 - $ts) / 2, $tt, $ts, true, C_NAVY); // 긴 제목은 글자를 줄이고, 그래도 길면 … 로 자릅니다
-            $p->text($m + 12, 50, implode('  ·  ', array_filter([$c['report']['en'] ?? ($c['report']['type'] === 'workplan' ? 'Work Plan' : 'Inspection Report'), $c['customer']['name'], $c['report']['date']], 'strlen')), 9, false, C_GREY_T);
+            $p->text($m + 12, 50, implode('  ·  ', array_filter([$c['report']['en'] ?? (!empty($c['report']['done']) ? 'Completion Report' : ($c['report']['type'] === 'workplan' ? 'Work Plan' : 'Inspection Report')), $c['customer']['name'], $c['report']['date']], 'strlen')), 9, false, C_GREY_T);
             if (!$p->imageFit(logo_file(), $m + $this->W - 110, 26, 110, 17, 'r')) $p->text($m, 30, $c['company']['name'] ?: 'DATANEX', 11, true, C_BLUE, 'r', $this->W); // 회사 로고 (없으면 회사명)
             $p->text($m, 50, 'No. ' . $c['report']['no'], 8, false, C_GREY_T, 'r', $this->W);
             $this->y = 116;
@@ -413,7 +413,7 @@ function build_pdf_workplan($ctx, $path) {
     $F->need(150); $F->section('확인 및 서명'); $F->sign(); $F->footers();
     file_put_contents($path, $F->pdf->output());
 }
-function build_pdf($ctx, $path) { $ctx['report']['type'] === 'workplan' ? build_pdf_workplan($ctx, $path) : build_pdf_inspection($ctx, $path); }
+function build_pdf($ctx, $path) { !empty($ctx['report']['done']) ? build_pdf_done($ctx, $path) : ($ctx['report']['type'] === 'workplan' ? build_pdf_workplan($ctx, $path) : build_pdf_inspection($ctx, $path)); }
 
 /* 현장 점검표 (인쇄용): 고객에 등록된 장비 기준 점검표. 현장에서 체크·서명한 뒤 스캔해 보고서에 붙입니다.
    $d: company, customer{name,address,site}, equipments[{name,model,serial,os,location}], engineer, signer, qr, no, type_label,
