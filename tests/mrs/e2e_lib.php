@@ -1,0 +1,179 @@
+<?php
+date_default_timezone_set('Asia/Seoul'); // MRS(api/lib.php)와 같은 시간대로 맞춤
+/* MRS 전 과정 회귀 시험의 도구 — 시험 사이트를 임시 폴더에 새로 깔고(SQLite), 실제 API 를 불러 확인합니다.
+   운영 서버·운영 DB 는 건드리지 않습니다. 시험이 끝나면 임시 폴더를 지웁니다.
+   가짜 로그는 여기서 만들어 씁니다 (고객 실제 로그는 저장소에 넣지 않습니다). */
+
+$E2E = ['fail' => 0, 'n' => 0, 'jar' => [], 'base' => '', 'dir' => '', 'proc' => null, 'failed' => []];
+
+function e2e_start() {
+    global $E2E;
+    $src = dirname(__DIR__, 2) . '/mrs';
+    $dir = sys_get_temp_dir() . '/mrs_e2e_' . bin2hex(random_bytes(4));
+    mkdir("$dir/mrs", 0700, true);
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+    foreach ($it as $f) {
+        $rel = substr($f->getPathname(), strlen($src));
+        if (preg_match('#^/(data|config\.php)#', $rel)) continue; // 개발 중 생긴 설정·자료는 가져가지 않음
+        if ($f->isDir()) @mkdir("$dir/mrs$rel", 0700, true); else copy($f->getPathname(), "$dir/mrs$rel");
+    }
+    $sock = stream_socket_server('tcp://127.0.0.1:0'); $port = (int)substr(strrchr(stream_socket_get_name($sock, false), ':'), 1); fclose($sock);
+    $E2E['proc'] = proc_open([PHP_BINARY, '-d', 'upload_max_filesize=64M', '-d', 'post_max_size=80M', '-S', "127.0.0.1:$port", '-t', $dir], [['pipe', 'r'], ['file', "$dir/server.log", 'w'], ['file', "$dir/server.log", 'a']], $pipes, $dir, ['PHP_CLI_SERVER_WORKERS' => '1'] + getenv());
+    $E2E['dir'] = $dir; $E2E['base'] = "http://127.0.0.1:$port/mrs/";
+    for ($i = 0; $i < 50; $i++) { usleep(100000); if (@fsockopen('127.0.0.1', $port, $en, $es, 0.2)) break; }
+    register_shutdown_function('e2e_stop');
+    // 설치 (SQLite). 관리자 계정 admin
+    $ch = curl_init($E2E['base'] . 'install.php');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query(['driver' => 'sqlite', 'admin_id' => 'admin', 'admin_name' => '관리자', 'admin_pw' => E2E_PW, 'admin_email' => ''])]);
+    $html = (string)curl_exec($ch); curl_close($ch);
+    if (!is_file("$dir/mrs/config.php")) { echo "설치 실패\n" . strip_tags($html) . "\n"; exit(2); }
+}
+/* 가짜 메일 서버를 띄우고 MRS 가 그리로 보내게 설정합니다. 받은 메일은 mails() 로 읽습니다 */
+function mail_on() {
+    global $E2E;
+    if (empty($E2E['smtp'])) {
+        $sock = stream_socket_server('tcp://127.0.0.1:0'); $port = (int)substr(strrchr(stream_socket_get_name($sock, false), ':'), 1); fclose($sock);
+        $E2E['maildir'] = $E2E['dir'] . '/mail'; $E2E['smtp_port'] = $port;
+        $E2E['smtp'] = proc_open([PHP_BINARY, __DIR__ . '/e2e_smtp.php', (string)$port, $E2E['maildir']], [['pipe', 'r'], ['file', $E2E['dir'] . '/smtp.log', 'w'], ['file', $E2E['dir'] . '/smtp.log', 'a']], $pipes);
+        for ($i = 0; $i < 50; $i++) { usleep(100000); if ($f = @fsockopen('127.0.0.1', $port, $en, $es, 0.2)) { fwrite($f, "QUIT\r\n"); fclose($f); break; } }
+    }
+    return put('settings', ['values' => ['mail_method' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => $E2E['smtp_port'], 'smtp_security' => 'none', 'mail_from' => 'mrs@example.com', 'mail_from_name' => 'MRS 시험', 'company_name' => 'DATANEX']]);
+}
+function mail_off() { return put('settings', ['values' => ['smtp_host' => '']]); }
+/* 받은 메일 목록: 각 메일은 [to 줄들, 제목, 원문] */
+function mails() {
+    global $E2E; $o = [];
+    foreach (glob(($E2E['maildir'] ?? '/nonexistent') . '/*.eml') ?: [] as $f) {
+        $raw = (string)file_get_contents($f); $subj = '';
+        if (preg_match('/^Subject: (.*(?:\r?\n[ \t].*)*)/mi', $raw, $m)) $subj = function_exists('iconv_mime_decode') ? (string)@iconv_mime_decode(preg_replace('/\r?\n[ \t]/', ' ', $m[1]), ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') : $m[1];
+        preg_match_all('/^RCPT TO:<([^>]+)>/mi', $raw, $rc);
+        $o[] = ['to' => $rc[1], 'subject' => $subj, 'raw' => $raw, 'attach' => preg_match_all('/Content-Disposition: attachment/i', $raw)];
+    }
+    return $o;
+}
+function e2e_stop() {
+    global $E2E; if (!$E2E['proc']) return;
+    if (!empty($E2E['smtp'])) { @proc_terminate($E2E['smtp']); @proc_close($E2E['smtp']); $E2E['smtp'] = null; }
+    @proc_terminate($E2E['proc']); @proc_close($E2E['proc']); $E2E['proc'] = null;
+    if (getenv('E2E_KEEP')) { echo "임시 사이트를 남겼습니다: {$E2E['dir']}\n"; return; }
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($E2E['dir'], FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($it as $f) { $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname()); }
+    @rmdir($E2E['dir']);
+}
+const E2E_PW = 'Test!2345678';
+
+/* API 호출. $as = 누구로 부를지(로그인한 이름). 돌려주는 값: [HTTP 코드, 풀어 낸 JSON 또는 원문, 응답 머리] */
+function call($method, $path, $body = null, $as = 'admin', $files = null) {
+    global $E2E;
+    $q = ''; if (($i = strpos($path, '?')) !== false) { $q = '&' . substr($path, $i + 1); $path = substr($path, 0, $i); }
+    $ch = curl_init($E2E['base'] . 'api/index.php?p=' . $path . $q);
+    $jar = $E2E['dir'] . "/jar_$as.txt"; $h = ['Accept-Encoding: identity'];
+    $o = [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $jar, CURLOPT_COOKIEFILE => $jar, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 120];
+    if ($method !== 'GET') {
+        $h[] = 'X-MRS: 1'; $h[] = 'X-HTTP-Method-Override: ' . $method; $o[CURLOPT_POST] = true;
+        if ($files !== null) { $o[CURLOPT_POSTFIELDS] = $files + (array)$body; }
+        else { $o[CURLOPT_POSTFIELDS] = json_encode($body ?? new stdClass(), JSON_UNESCAPED_UNICODE); $h[] = 'Content-Type: application/json'; }
+    }
+    $o[CURLOPT_HTTPHEADER] = $h; curl_setopt_array($ch, $o);
+    $res = (string)curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $hs = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE); curl_close($ch);
+    $head = substr($res, 0, $hs); $raw = substr($res, $hs); $j = json_decode($raw, true);
+    return [$code, $j === null ? $raw : $j, $head];
+}
+function get($p, $as = 'admin') { return call('GET', $p, null, $as); }
+function post($p, $b = [], $as = 'admin') { return call('POST', $p, $b, $as); }
+function put($p, $b = [], $as = 'admin') { return call('PUT', $p, $b, $as); }
+function del($p, $b = [], $as = 'admin') { return call('DELETE', $p, $b, $as); }
+function upload($p, $fields, $name, $data, $as = 'admin', $field = 'files[]') {
+    global $E2E; $tmp = $E2E['dir'] . '/up_' . bin2hex(random_bytes(4)); file_put_contents($tmp, $data);
+    $r = call('POST', $p, $fields, $as, [$field => new CURLFile($tmp, 'application/octet-stream', $name)]); @unlink($tmp); return $r;
+}
+function page($rel) { global $E2E; $ch = curl_init($E2E['base'] . $rel); curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true]); $r = (string)curl_exec($ch); $c = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); return [$c, $r]; }
+function login($user, $pw = E2E_PW) { return call('POST', 'auth/login', ['username' => $user, 'password' => $pw], $user); }
+function detail($r) { return is_array($r[1]) ? (string)($r[1]['detail'] ?? '') : ''; }
+
+function section($t) { echo "\n[$t]\n"; }
+/* 확인 한 건. $why = 누가 언제 요청한 것인지(실패했을 때 무엇이 깨졌는지 알 수 있게) */
+function ok($name, $cond, $info = '') {
+    global $E2E; $E2E['n']++;
+    if ($cond) { echo "  ok   $name\n"; return true; }
+    $E2E['fail']++; $E2E['failed'][] = $name;
+    echo "  FAIL $name" . ($info !== '' ? "\n       " . (is_string($info) ? $info : json_encode($info, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR)) : '') . "\n"; return false;
+}
+function eq($name, $got, $want) { return ok($name, $got === $want, '기대: ' . json_encode($want, JSON_UNESCAPED_UNICODE) . ' / 실제: ' . mb_substr((string)json_encode($got, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR), 0, 600)); }
+function has($name, $text, $needle) { return ok($name, is_string($text) && mb_strpos($text, $needle) !== false, "찾는 글: $needle / 실제 앞부분: " . mb_substr(is_string($text) ? $text : json_encode($text, JSON_UNESCAPED_UNICODE), 0, 300)); }
+function hasnt($name, $text, $needle) { return ok($name, is_string($text) && mb_strpos($text, $needle) === false, "있으면 안 되는 글: $needle"); }
+function e2e_done() {
+    global $E2E; echo "\n{$E2E['n']} 개 중 " . ($E2E['n'] - $E2E['fail']) . " 개 통과" . ($E2E['fail'] ? ", {$E2E['fail']} 개 실패\n" : "\n");
+    foreach ($E2E['failed'] as $f) echo "  - $f\n";
+    exit($E2E['fail'] ? 1 : 0);
+}
+
+/* 만든 파일(PPT·엑셀·PDF) 안의 글자를 꺼냅니다 */
+function file_bytes($rid, $fid, $as = 'admin') { return call('GET', "reports/$rid/files/$fid", null, $as)[1]; }
+function zip_text($bytes) {
+    global $E2E; $tmp = $E2E['dir'] . '/z_' . bin2hex(random_bytes(4)); file_put_contents($tmp, is_string($bytes) ? $bytes : ''); $z = new ZipArchive(); $t = '';
+    if ($z->open($tmp) === true) { for ($i = 0; $i < $z->numFiles; $i++) { $n = $z->getNameIndex($i); if (preg_match('/\.(xml|rels)$/', $n)) $t .= ' ' . html_entity_decode(strip_tags(str_replace(['</a:p>', '</a:t>', '</t>', '</c>', '</row>', '</w:p>'], ' ', (string)$z->getFromIndex($i))), ENT_QUOTES | ENT_XML1, 'UTF-8'); } $z->close(); }
+    @unlink($tmp); return $t;
+}
+/* PDF 글자: pdftotext 가 있으면 그것으로, 없으면 null (그 확인은 건너뜀) */
+function pdf_text($bytes) {
+    global $E2E; if (!is_string($bytes) || strncmp($bytes, '%PDF', 4) !== 0) return '';
+    $bin = trim((string)@shell_exec('command -v pdftotext 2>/dev/null')); if ($bin === '') return null;
+    $tmp = $E2E['dir'] . '/p_' . bin2hex(random_bytes(4)) . '.pdf'; file_put_contents($tmp, $bytes);
+    $t = (string)shell_exec(escapeshellarg($bin) . ' -layout ' . escapeshellarg($tmp) . ' - 2>/dev/null'); @unlink($tmp); return $t;
+}
+function squash($s) { return preg_replace('/\s+/u', ' ', (string)$s); }
+
+/* ───────── 가짜 cDOT 로그 ─────────
+   o: name(클러스터), os(또는 [노드1, 노드2]), serials[2], used(aggr1 사용률 %), date('Wed Aug 14 15:07:55 2024' 꼴, '' 이면 날짜 없음),
+      putty('2025.08.12 20:39:53' 꼴 머리), down(Down 포트 수), spare(스페어 디스크 수), root(루트 애그리거트 이름 틀), alert(EMERGENCY 이벤트 넣기) */
+function fx_raid_hdr() { return "      RAID Disk\tDevice  \tHA  SHELF BAY CHAN Pool Type  RPM  Used (MB/blks)    Phys (MB/blks)\n      ---------\t------  \t------------- ---- ---- ---- ----- --------------    --------------"; }
+function fx_raid_row($role, $dev, $shelf, $bay) { return "      $role \t$dev \t0b    $shelf   $bay   SA:B   0  FSAS  7200 3807816/7798408704 3815447/7814037168 "; }
+function fx_log($o = []) {
+    $o += ['name' => 'TESTA', 'os' => '9.13.1P10', 'serials' => ['952200000111', '952200000222'], 'used' => 60, 'date' => 'Wed Aug 14 15:07:55 2024', 'putty' => '', 'down' => 0, 'spare' => 1, 'data' => 8, 'alert' => false, 'model' => 'FAS2720'];
+    $n = $o['name']; $n1 = "$n-01"; $n2 = "$n-02"; $os = (array)$o['os']; $os1 = $os[0]; $os2 = $os[1] ?? $os[0]; $P = "$n::*> ";
+    $size = 100; $avail = round($size * (100 - $o['used']) / 100, 2);
+    $t = $o['putty'] !== '' ? "=~=~=~=~=~=~=~=~=~=~=~= PuTTY log {$o['putty']} =~=~=~=~=~=~=~=~=~=~=~=\n" : '';
+    $t .= "{$P}rows 0\n\n{$P}cluster show\nNode                 Health  Eligibility   Epsilon\n-------------------- ------- ------------  ------------\n" . sprintf("%-20s true    true          false\n%-20s true    true          false\n", $n1, $n2) . "2 entries were displayed.\n\n";
+    $t .= "{$P}node show\nNode      Health Eligibility Uptime        Model       Owner    Location\n--------- ------ ----------- ------------- ----------- -------- ---------------\n$n1 true true        25 days 20:15 {$o['model']}\n$n2 true true        25 days 20:41 {$o['model']}\n2 entries were displayed.\n\n";
+    $t .= "{$P}storage failover show\n                              Takeover\nNode           Partner        Possible State Description\n-------------- -------------- -------- -------------------------------------\n" . sprintf("%-14s %-14s true     Connected to %s\n%-14s %-14s true     Connected to %s\n", $n1, $n2, $n2, $n2, $n1, $n1) . "2 entries were displayed.\n\n";
+    if ($o['alert']) $t .= "{$P}event log show\nTime                Node             Severity      Event\n------------------- ---------------- ------------- ---------------------------\n8/14/2024 10:00:00  $n1      EMERGENCY     callhome.battery.low: Call home for BATTERY LOW.\n1 entries were displayed.\n\n";
+    $t .= "{$P}aggr show\n\nAggregate     Size Available Used% State   #Vols  Nodes            RAID Status\n--------- -------- --------- ----- ------- ------ ---------------- ------------\n"
+        . sprintf("aggr1     %7.2fTB  %7.2fTB  %3d%% online       2 %-16s raid_dp,\n                                                                   normal\n", $size, $avail, $o['used'], $n1)
+        . "aggr0_{$n}_01 3.10TB 154.1GB 95% online     1 $n1      raid_dp,\n                                                                   normal\naggr0_{$n}_02 3.10TB 154.1GB 95% online     1 $n2      raid_dp,\n                                                                   normal\n3 entries were displayed.\n\n";
+    $t .= "{$P}vol show\nVserver   Volume       Aggregate    State      Type       Size  Available Used%\n--------- ------------ ------------ ---------- ---- ---------- ---------- -----\n$n1 vol0       aggr0_{$n}_01 online RW      2.94TB     2.74TB    1%\n$n2 vol0       aggr0_{$n}_02 online RW      2.94TB     2.74TB    1%\nsvm01     data01       aggr1        online     RW         30TB    10.33TB   63%\nsvm01     svm01_root   aggr1        online     RW          1GB    971.5MB    0%\n4 entries were displayed.\n\n";
+    $ports = ''; foreach (['e0a' => 'up', 'e0b' => 'up', 'e0c' => $o['down'] > 0 ? 'down' : 'up', 'e0d' => $o['down'] > 1 ? 'down' : 'up'] as $p => $st) $ports .= sprintf("%-9s Default      Default          %-4s 1500  auto/%-5s %-8s false\n", $p, $st, $st === 'up' ? '10000' : '-', $st === 'up' ? 'healthy' : '-');
+    $t .= "{$P}net port show\n  (network port show)\n\nNode: $n1\n                                                                       Ignore\n                                                  Speed(Mbps) Health   Health\nPort      IPspace      Broadcast Domain Link MTU  Admin/Oper  Status   Status\n--------- ------------ ---------------- ---- ---- ----------- -------- ------\n$ports\n";
+    $t .= "{$P}version\nNetApp Release $os1: Wed Jun 19 12:23:45 UTC 2024\n\n";
+    if ($o['date'] !== '') $t .= "{$P}date\nNode      Date                     Time zone\n--------- ------------------------ -------------------------\n$n1\n          {$o['date']} Asia/Seoul\n$n2\n          {$o['date']} Asia/Seoul\n2 entries were displayed.\n\n";
+    $t .= "{$P}run -node * sysconfig -a\n2 entries were acted on.\n\nNode: $n1\n\tNetApp Release $os1: Wed Jun 19 08:23:45 EDT 2024\n\tSystem ID: 0538262452 ($n1); partner ID: 0538262445 ($n2)\n\tSystem Serial Number: {$o['serials'][0]} ($n1)\n\tSystem Rev: E2\n\nNode: $n2\n\tNetApp Release $os2: Wed Jun 19 08:23:45 EDT 2024\n\tSystem ID: 0538262445 ($n2); partner ID: 0538262452 ($n1)\n\tSystem Serial Number: {$o['serials'][1]} ($n2)\n\tSystem Rev: E2\n\n";
+    $t .= "{$P}run -node * vol status -r\n2 entries were acted on.\n\n";
+    foreach ([[$n1, '01', '0a.00.'], [$n2, '02', '0a.01.']] as [$node, $sfx, $dev]) {
+        $t .= "Node: $node\nAggregate aggr0_{$n}_$sfx (online, raid_dp) (block checksums)\n  Plex /aggr0_{$n}_$sfx/plex0 (online, normal, active, pool0)\n    RAID group /aggr0_{$n}_$sfx/plex0/rg0 (normal, block checksums)\n\n" . fx_raid_hdr() . "\n";
+        $shelf = $sfx === '01' ? 0 : 1; $b = 0;
+        foreach (['dparity', 'parity ', 'data   '] as $role) { $t .= fx_raid_row($role, $dev . $b, $shelf, $b) . "\n"; $b++; }
+        if ($sfx === '01') { $t .= "\nAggregate aggr1 (online, raid_dp) (block checksums)\n  Plex /aggr1/plex0 (online, normal, active, pool0)\n    RAID group /aggr1/plex0/rg0 (normal, block checksums)\n\n" . fx_raid_hdr() . "\n"; for ($i = 0; $i < $o['data']; $i++) { $t .= fx_raid_row($i < 2 ? 'parity ' : 'data   ', $dev . $b, $shelf, $b) . "\n"; $b++; } }
+        $t .= "\nPool0 spare disks\n\n" . fx_raid_hdr() . "\nSpare disks for block checksum\n";
+        if ($sfx === '01') for ($i = 0; $i < $o['spare']; $i++) { $t .= fx_raid_row('spare  ', $dev . $b, $shelf, $b) . "\n"; $b++; }
+        $t .= "\n";
+    }
+    return str_replace("\n", "\r\n", $t);
+}
+/* 작은 PNG (사진·서명·스캔 올리기 시험용) */
+function fx_png($w = 40, $h = 20) { if (!function_exists('imagecreatetruecolor')) return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='); /* gd 없는 PC: 1x1 그림 */ $im = imagecreatetruecolor($w, $h); imagefill($im, 0, 0, imagecolorallocate($im, 255, 255, 255)); imageline($im, 2, 2, $w - 3, $h - 3, imagecolorallocate($im, 0, 0, 0)); ob_start(); imagepng($im); $d = ob_get_clean(); imagedestroy($im); return $d; }
+
+/* 고객 서명 페이지(sign.php): 로그인 없이 토큰으로만. $body 가 있으면 서명 제출(POST) */
+function sign_page_call($token, $body = null, $file = '') {
+    global $E2E; $ch = curl_init($E2E['base'] . 'sign.php?t=' . rawurlencode($token) . ($file !== '' ? '&f=1&kind=' . $file : ''));
+    $o = [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60];
+    if ($body !== null) { $o[CURLOPT_POST] = true; $o[CURLOPT_HTTPHEADER] = ['X-MRS: 1', 'Content-Type: text/plain']; $o[CURLOPT_POSTFIELDS] = 'b64:' . base64_encode(json_encode($body, JSON_UNESCAPED_UNICODE)); }
+    curl_setopt_array($ch, $o); $raw = (string)curl_exec($ch); $c = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); $j = json_decode($raw, true);
+    return [$c, $j === null ? $raw : $j];
+}
+
+/* 화면 글 확인용: 화면 스크립트(assets/js)를 index.php 의 $JS 순서대로 이어 붙인 것 */
+function ui_src() {
+    global $E2E; static $s = null; if ($s !== null) return $s; $root = $E2E['dir'] . '/mrs'; $s = '';
+    if (preg_match('/\$JS = \[([^\]]+)\];/', (string)file_get_contents("$root/index.php"), $m)) foreach (explode(',', $m[1]) as $j) $s .= (string)@file_get_contents("$root/assets/js/" . trim($j, " '\"\n") . '.js') . "\n";
+    return $s;
+}

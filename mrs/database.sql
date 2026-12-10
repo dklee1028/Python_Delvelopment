@@ -1,3 +1,6 @@
+-- v36 에서 올릴 때 자동으로 추가: mrs_incident_seen (지원 건 의견 읽음: 사람마다 건별로 마지막으로 본 의견 번호). 기존 자료는 바뀌지 않음
+-- v35 에서 올릴 때 자동으로 추가: mrs_incident_note (지원 건 의견: 누가 언제 썼는지 남는 의견). 기존 자료는 바뀌지 않음
+-- v34 에서 올릴 때 자동으로 추가: mrs_incident.kind (지원 건의 분류: fault 장애지원 / work 작업지원 / remote 원격지원 / part 부품교체 / mail 메일대응). 이미 있던 건은 모두 fault. 기존 자료는 바뀌지 않음
 -- v33 에서 올릴 때 자동으로 추가: mrs_worklog_file (작업 일지 사진), mrs_worklog.client_key (오프라인에서 적어 둔 기록을 두 번 올리지 않게 하는 표), mrs_vendor_case.stale_mailed_at (멈춘 케이스 알림 메일을 보낸 때). 기존 자료는 바뀌지 않음
 -- v32 에서 올릴 때 자동으로 추가: mrs_incident (장애 건: 진행 중 open → 완료 done), mrs_vendor_case (벤더 케이스: NetApp, 장애 건에 붙음), mrs_worklog.is_auto (케이스 열림·상태 바뀜처럼 시스템이 남긴 줄 = 1, 조회·통계에서 세지 않음). 기존 자료는 바뀌지 않음
 -- v31 에서 올릴 때 자동으로 추가: mrs_worklog 테이블 (작업 일지: 장애지원·작업지원·원격지원·부품교체·메일대응·기타), mrs_equipment.installed_at (장비 설치일). 기존 자료는 바뀌지 않음
@@ -100,7 +103,7 @@ CREATE INDEX idx_worklog_eq ON mrs_worklog (equipment_id, work_at);
 CREATE INDEX idx_worklog_at ON mrs_worklog (work_at);
 CREATE INDEX idx_worklog_inc ON mrs_worklog (incident_id);
 -- 장애 건 · 벤더 케이스 (v32). 벤더 케이스 status = open 열림 / vendor 벤더 대기 / customer 고객 대기 / part 부품 대기 / solved 해결 / closed 종료
-CREATE TABLE IF NOT EXISTS mrs_incident (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, site_id INT, equipment_id INT, title VARCHAR(200) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+CREATE TABLE IF NOT EXISTS mrs_incident (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, site_id INT, equipment_id INT, title VARCHAR(200) NOT NULL DEFAULT '', kind VARCHAR(10) NOT NULL DEFAULT 'fault', status VARCHAR(10) NOT NULL DEFAULT 'open',
     opened_at VARCHAR(19) NOT NULL DEFAULT '', closed_at VARCHAR(19), owner_id INT, owner_name VARCHAR(100) NOT NULL DEFAULT '', cause VARCHAR(1000), action VARCHAR(1000), created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS mrs_vendor_case (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, vendor VARCHAR(50) NOT NULL DEFAULT 'NetApp', case_no VARCHAR(50) NOT NULL DEFAULT '', priority VARCHAR(4) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
     opened_at VARCHAR(10) NOT NULL DEFAULT '', closed_at VARCHAR(19), status_at VARCHAR(19), next_check VARCHAR(10), rma_no VARCHAR(100), tracking_no VARCHAR(100), cause VARCHAR(1000), action VARCHAR(1000), parts VARCHAR(1000),
@@ -109,6 +112,11 @@ CREATE TABLE IF NOT EXISTS mrs_vendor_case (id INT AUTO_INCREMENT PRIMARY KEY, i
 CREATE TABLE IF NOT EXISTS mrs_worklog_file (id INT AUTO_INCREMENT PRIMARY KEY, worklog_id INT NOT NULL, stored_path VARCHAR(300) NOT NULL DEFAULT '', original_name VARCHAR(200) NOT NULL DEFAULT '', size_bytes INT NOT NULL DEFAULT 0,
     width INT NOT NULL DEFAULT 0, height INT NOT NULL DEFAULT 0, uploaded_by INT, uploaded_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id);
+-- 지원 건 의견 (v35)
+CREATE TABLE IF NOT EXISTS mrs_incident_note (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, body TEXT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_incnote_inc ON mrs_incident_note (incident_id);
+CREATE TABLE IF NOT EXISTS mrs_incident_seen (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, user_id INT NOT NULL, last_note_id INT NOT NULL DEFAULT 0, seen_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_incseen_user ON mrs_incident_seen (user_id, incident_id);
 CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at);
 CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id);
 CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id);

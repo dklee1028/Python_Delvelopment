@@ -107,7 +107,7 @@ function case_remind_pick($cases, $today, $days = CASE_STALE_DAYS, $again = CASE
     }
     return $out;
 }
-/* 받는 사람: 장애 건 담당자와 케이스를 연 사람. 둘 다 메일 주소가 없으면 관리자 */
+/* 받는 사람: 지원 건 담당자와 케이스를 연 사람. 둘 다 메일 주소가 없으면 관리자 */
 function case_remind_to($k) {
     $ids = array_values(array_unique(array_filter([(int)($k['owner_id'] ?? 0), (int)($k['created_by'] ?? 0)])));
     $us = $ids ? all("SELECT id, username, full_name, email FROM mrs_user WHERE is_active=1 AND id IN (" . implode(',', $ids) . ")") : [];
@@ -116,7 +116,7 @@ function case_remind_to($k) {
 }
 function case_remind_line($k) {
     return '- ' . $k['customer_name'] . (($k['equipment_name'] ?? '') !== '' ? ' · ' . $k['equipment_name'] : '') . ' · ' . trim($k['vendor'] . ' ' . $k['case_no']) . ' · ' . (CASE_STATUS[$k['status']] ?? $k['status'])
-        . ' · ' . $k['stale_why'] . "\n  장애 건: " . $k['title'] . (($u = rtrim((string)conf('site_url'), '/')) !== '' ? "\n  $u/#/incident/" . (int)$k['incident_id'] : '');
+        . ' · ' . $k['stale_why'] . "\n  지원 건: " . $k['title'] . (($u = rtrim((string)conf('site_url'), '/')) !== '' ? "\n  $u/#/incident/" . (int)$k['incident_id'] : '');
 }
 /* 하루 한 번 (그날 첫 요청 뒤). 돌려주는 값 = 보낸 메일 수. $force = 시험용: 오늘 이미 돌았어도 다시 */
 function case_remind_run($force = false) {
@@ -132,7 +132,7 @@ function case_remind_run($force = false) {
     $company = conf('company_name') ?: 'MRS'; $sent = 0; $done = [];
     foreach ($box as $to => [$name, $lines, $ids]) {
         $text = "{$name}님, 벤더 케이스 " . count($lines) . "건이 멈춰 있습니다. ({$days}일 넘게 상태가 그대로이거나 다음 확인일이 지난 케이스)\n\n" . implode("\n", $lines)
-            . "\n\nMRS [작업 일지] › [장애 건 · 벤더 케이스]에서 상태를 바꾸거나 다음 확인일을 고치면 알림이 멈춥니다. 그대로 두면 " . CASE_REMAIL_DAYS . "일 뒤에 다시 알립니다.\n이 메일은 내부 알림이며 고객에게는 가지 않습니다.";
+            . "\n\nMRS [작업 일지] › [지원 건 · 벤더 케이스]에서 상태를 바꾸거나 다음 확인일을 고치면 알림이 멈춥니다. 그대로 두면 " . CASE_REMAIL_DAYS . "일 뒤에 다시 알립니다.\n이 메일은 내부 알림이며 고객에게는 가지 않습니다.";
         try {
             mail_send([$to], [], "[$company] 멈춘 벤더 케이스 " . count($lines) . '건', $text, mail_html_frame('멈춘 벤더 케이스 ' . count($lines) . '건', nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')), htmlspecialchars($company, ENT_QUOTES, 'UTF-8') . ' MRS 내부 알림'), []);
             $sent++; foreach ($ids as $id) $done[$id] = true;

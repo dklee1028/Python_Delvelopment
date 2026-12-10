@@ -1,0 +1,866 @@
+<?php
+/* MRS 전 과정 회귀 시험 — 사용자가 요청해 반영된 동작을 하나씩, 실제 API 를 불러 확인합니다.
+   실행: php tests/mrs/e2e_tests.php            (임시 폴더에 SQLite 시험 사이트를 새로 깔고, 끝나면 지웁니다)
+         E2E_KEEP=1 php tests/mrs/e2e_tests.php (끝난 뒤 시험 사이트를 남겨 직접 열어 볼 때)
+   운영 서버·운영 DB 는 건드리지 않습니다. 메일·AI 는 설정하지 않은 상태(메일 안 나감, 규칙 기반 초안)로 봅니다.
+   새 기능을 넣거나 고칠 때: 여기에 그 요청을 한 줄 이상 더하고, 전체가 통과하는지 본 뒤 올립니다.
+   각 묶음 제목의 "요청 N" 은 프로젝트 요청 사항 번호, 날짜는 사용자가 지시한 날입니다. */
+require __DIR__ . '/e2e_lib.php';
+e2e_start();
+
+section('요청 12·14 · 설치, PC 에 설치(MRS 아이콘), 화면 파일');
+[$c, $html] = page('index.php');
+eq('첫 화면이 열림', $c, 200);
+has('앱 이름표(manifest) 연결', $html, 'manifest.webmanifest');
+$mf = json_decode(substr(page('manifest.webmanifest')[1], strpos(page('manifest.webmanifest')[1], '{')), true);
+has('설치 이름이 MRS', (string)($mf['short_name'] ?? ''), 'MRS');
+ok('설치 아이콘 192·512 가 있음', count(array_filter($mf['icons'] ?? [], function ($i) { return page($i['src'])[0] === 200; })) >= 2, $mf['icons'] ?? null);
+preg_match_all('#<script src="(assets/js/[a-z]+\.js)#', $html, $m);
+ok('화면 파일을 모두 부르고 모두 있음', count($m[1]) >= 17 && !array_filter($m[1], function ($s) { return page($s)[0] !== 200; }), $m[1]);
+$sw = page('sw.js')[1];
+ok('오프라인용 목록(sw.js)과 첫 화면이 부르는 파일이 같음', !array_filter($m[1], function ($s) use ($sw) { return strpos($sw, '"' . basename($s, '.js') . '"') === false; }));
+eq('로그인 전에는 API 를 못 씀', get('customers', 'nobody')[0], 401);
+eq('화면이 붙이는 머리 없이 보낸 저장 요청은 막음', (function () { global $E2E; $ch = curl_init($E2E['base'] . 'api/index.php?p=auth/login'); curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => '{}']); curl_exec($ch); $c = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); return $c; })(), 403);
+eq('data 폴더는 밖에서 못 엶(.htaccess 가 있음)', is_file($E2E['dir'] . '/mrs/data/.htaccess'), true);
+
+section('요청 15 · 로그인, 사용자 등록·수정·삭제, 권한');
+$r = login('admin'); eq('관리자 로그인', $r[0], 200);
+eq('틀린 비밀번호는 거절', call('POST', 'auth/login', ['username' => 'admin', 'password' => 'wrong-pass-1!'], 'x1')[0] >= 400, true);
+$perms = get('permissions')[1];
+ok('권한 목록과 역할(관리자·팀장·엔지니어·조회자)', isset($perms['permissions']['report.create'], $perms['roles']['engineer'], $perms['roles']['viewer']), array_keys($perms['roles'] ?? []));
+$dept = post('depts', ['name' => '기술1팀'])[1]; $deptId = (int)($dept['id'] ?? ($dept[0]['id'] ?? 0));
+if (!$deptId) { $ds = get('depts')[1]; $deptId = (int)($ds[0]['id'] ?? 0); }
+ok('부서 만들기', $deptId > 0, $dept);
+$mk = function ($u, $name, $role, $extra = []) use ($deptId) { return post('users', ['username' => $u, 'full_name' => $name, 'password' => E2E_PW, 'role' => $role, 'email' => '', 'dept_id' => $deptId, 'is_active' => true] + $extra); };
+$r = $mk('eng1', '김엔지', 'engineer'); eq('엔지니어 등록', $r[0], 200); $eng1 = (int)($r[1]['id'] ?? 0);
+$r = $mk('eng2', '박엔지', 'engineer'); $eng2 = (int)($r[1]['id'] ?? 0);
+$r = $mk('lead1', '이팀장', 'manager'); $lead1 = (int)($r[1]['id'] ?? 0);
+$r = $mk('view1', '최조회', 'viewer'); $view1 = (int)($r[1]['id'] ?? 0);
+ok('같은 아이디는 두 번 못 만듦', $mk('eng1', '중복', 'engineer')[0] >= 400);
+ok('약한 비밀번호는 거절', post('users', ['username' => 'weak1', 'full_name' => '약함', 'password' => '1234', 'role' => 'engineer'])[0] >= 400);
+foreach (['eng1', 'eng2', 'lead1', 'view1'] as $u) { $r = login($u); if ($r[0] !== 200) ok("$u 로그인", false, $r[1]); }
+eq('조회자는 고객을 못 만듦', post('customers', ['name' => '안됨'], 'view1')[0], 403);
+eq('엔지니어는 사용자를 못 만듦', post('users', ['username' => 'zz1', 'full_name' => 'zz', 'password' => E2E_PW, 'role' => 'engineer'], 'eng1')[0], 403);
+$r = put("users/$view1", ['username' => 'view1', 'full_name' => '최조회', 'role' => 'viewer', 'is_active' => true, 'overrides' => ['customer.edit' => true]]);
+ok('사용자별로 권한을 더 줄 수 있음', $r[0] === 200 && in_array('customer.edit', $r[1]['permissions'] ?? [], true), $r[1]);
+put("users/$view1", ['username' => 'view1', 'full_name' => '최조회', 'role' => 'viewer', 'is_active' => true, 'overrides' => []]);
+$r = $mk('tmp1', '임시', 'engineer'); $tmp1 = (int)($r[1]['id'] ?? 0);
+eq('사용자 삭제', del("users/$tmp1")[0], 200);
+ok('지운 사용자는 목록에 없음', !in_array('tmp1', array_column(get('users')[1], 'username'), true));
+ok('감사 기록에 남음', (function () { $a = get('audit')[1]; $rows = $a['items'] ?? $a; return (bool)array_filter((array)$rows, function ($x) { return strpos((string)($x['action'] ?? ''), 'user.') === 0; }); })());
+
+section('요청 1·2·13 · 고객 DB: 기존 PMS 고객 연결, 고객·전산담당자 등록·수정·삭제');
+// 기존 DB 에 테이블만 더하는 방식인지: mrs_ 로 시작하는 표만 만들고, PMS 표(pms_customers)는 읽기만 함
+$dbf = glob($E2E['dir'] . '/mrs/data/*.sqlite')[0]; $pdo = new PDO('sqlite:' . $dbf); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$tabs = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN);
+ok('MRS 가 만든 표는 모두 mrs_ 로 시작', !array_filter($tabs, function ($t) { return strpos($t, 'mrs_') !== 0; }), $tabs);
+$pdo->exec("CREATE TABLE pms_customers (id INTEGER PRIMARY KEY, name TEXT, address TEXT, code TEXT, phone TEXT, contact1 TEXT, contact1_phone TEXT, contact1_email TEXT, contact2 TEXT, contact2_phone TEXT, is_active INTEGER DEFAULT 1)");
+$pdo->exec("INSERT INTO pms_customers (id,name,address,code,contact1,contact1_phone,contact1_email) VALUES (501,'피엠에스은행','서울 중구 1','PB','홍길동','010-1111-2222','hong@example.com'),(502,'피엠에스병원','경기 평택 2','PH','','','')");
+$r = get('legacy/customers')[1];
+ok('PMS 고객 목록을 읽음(고객명·주소)', ($r['enabled'] ?? false) && count($r['items']) === 2 && $r['items'][0]['address'] !== '', $r);
+$r = post('legacy/customers/501/link', ['kind' => 'main']); $cPms = (int)($r[1]['id'] ?? 0);
+ok('PMS 고객을 MRS 고객으로 연결(이름·주소 그대로)', $r[0] === 200 && $r[1]['name'] === '피엠에스은행' && $r[1]['address'] === '서울 중구 1' && $r[1]['linked'] === true, $r[1]);
+$pc = get("customers/$cPms")[1]['contacts'] ?? [];
+ok('PMS 담당자를 전산담당자 첫 값으로 가져옴', ($pc[0]['name'] ?? '') === '홍길동' && ($pc[0]['email'] ?? '') === 'hong@example.com', $pc);
+$pdo->exec("UPDATE pms_customers SET address='서울 중구 99' WHERE id=501");
+post('legacy/sync'); eq('PMS 에서 주소가 바뀌면 [동기화]로 따라옴', get("customers/$cPms")[1]['address'], '서울 중구 99');
+eq('PMS 표는 그대로(줄 수 변함 없음)', (int)$pdo->query('SELECT COUNT(*) FROM pms_customers')->fetchColumn(), 2);
+// MRS 에서 따로 등록
+$r = post('customers', ['name' => '시험고객A', 'address' => '서울 시험로 1', 'site' => '본사', 'inspect_cycle' => 3]); $cA = (int)($r[1]['id'] ?? 0);
+ok('신규 고객 등록(MRS 단독)', $r[0] === 200 && $cA > 0 && $r[1]['linked'] === false, $r[1]);
+$r = put("customers/$cA", ['name' => '시험고객A', 'address' => '서울 시험로 2', 'site' => '본사', 'inspect_cycle' => 3, 'memo' => '메모']);
+eq('고객 수정', $r[1]['address'] ?? '', '서울 시험로 2');
+$r = post("customers/$cA/contacts", ['name' => '운영담당', 'email' => 'ops@example.com', 'phone' => '010', 'department' => '전산팀', 'is_primary' => true, 'receive_reports' => true, 'sign_role' => 'ops']); $ctOps = (int)($r[1]['id'] ?? 0);
+ok('전산담당자 등록', $r[0] === 200 && $ctOps > 0, $r[1]);
+$r = post("customers/$cA/contacts", ['name' => '유지보수담당', 'email' => 'maint@example.com', 'sign_role' => 'maint', 'receive_reports' => true]); $ctMt = (int)($r[1]['id'] ?? 0);
+$r = put("contacts/$ctOps", ['name' => '운영담당', 'email' => 'ops@example.com', 'phone' => '010-9', 'department' => '전산팀', 'is_primary' => true, 'receive_reports' => true, 'sign_role' => 'ops']);
+ok('전산담당자 수정', $r[0] === 200, $r[1]);
+$r = post("customers/$cA/contacts", ['name' => '지울사람', 'email' => 'del@example.com']); $ctDel = (int)($r[1]['id'] ?? 0);
+eq('전산담당자 삭제', del("contacts/$ctDel")[0], 200);
+ok('담당자 목록에 두 명', count(get("customers/$cA")[1]['contacts']) === 2);
+ok('이메일 없는 서명 담당자는 거절', post("customers/$cA/contacts", ['name' => '메일없음', 'sign_role' => 'ops'])[0] >= 400);
+$r = post('customers', ['name' => '지울고객']); $cDel = (int)$r[1]['id'];
+eq('고객 삭제', del("customers/$cDel")[0], 200);
+eq('지운 고객은 없음', get("customers/$cDel")[0], 404);
+// 정/부 담당
+$r = post("customers/$cA/assign", ['kind' => 'main'], 'eng1');
+ok('내가 정 담당하기', $r[0] === 200 && (get("customers/$cA", 'eng1')[1]['my_role'] ?? '') === 'main', $r[1]);
+eq('다른 사람에게는 부 사이트', get("customers/$cA", 'eng2')[1]['my_role'] ?? '', 'sub');
+
+section('장비 등록·구분(유지보수/퍼콜/임의)·유지보수 중단·파기 (2026-12-03)');
+$mkEq = function ($cid, $name, $x = []) { return post("customers/$cid/equipment", ['name' => $name, 'vendor' => 'NetApp', 'model' => 'FAS2720'] + $x); };
+$r = $mkEq($cA, 'TESTA'); $e1 = (int)($r[1]['id'] ?? 0);
+ok('장비 등록, 구분 기본값은 유지보수', $r[0] === 200 && $r[1]['equip_class'] === 'maint', $r[1]);
+$e2 = (int)$mkEq($cA, 'TESTB')[1]['id']; $e3 = (int)$mkEq($cA, 'TESTC')[1]['id']; $e4 = (int)$mkEq($cA, 'TESTD')[1]['id']; $e5 = (int)$mkEq($cA, 'TESTE', ['equip_class' => 'percall'])[1]['id'];
+eq('퍼콜 장비로 등록', get("customers/$cA")[1]['equipment'][4]['equip_class'] ?? '', 'percall');
+$r = put("equipment/$e5", ['name' => 'TESTE', 'vendor' => 'NetApp', 'model' => 'FAS2750', 'equip_class' => 'adhoc', 'installed_at' => '2019-03-01']);
+ok('장비 수정(구분·모델·설치일)', $r[0] === 200 && $r[1]['equip_class'] === 'adhoc' && $r[1]['model'] === 'FAS2750' && $r[1]['installed_at'] === '2019-03-01', $r[1]);
+ok('설치일은 오늘보다 뒤일 수 없음', put("equipment/$e5", ['name' => 'TESTE', 'installed_at' => '2099-01-01'])[0] >= 400);
+ok('유지보수 중단은 사유가 필수', post("equipment/$e4/maint", ['off' => true, 'reason' => ''])[0] >= 400);
+$r = post("equipment/$e4/maint", ['off' => true, 'reason' => '계약 변경']);
+ok('유지보수 중단(사유 기록)', $r[0] === 200 && (function () use ($cA, $e4) { foreach (get("customers/$cA")[1]['equipment'] as $e) if ($e['id'] === $e4) return $e['maint_off'] && $e['maint_off_reason'] === '계약 변경'; })(), $r[1]);
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e4]]);
+ok('유지보수 중단 장비로는 새 보고서를 못 만듦', $r[0] >= 400 && mb_strpos(detail($r), '유지보수가 중단') !== false, $r[1]);
+eq('유지보수 재개', post("equipment/$e4/maint", ['off' => false, 'reason' => '재계약'])[0], 200);
+$h = get("equipment/$e4/history")[1];
+ok('장비 이력에 중단·재개가 남음', count(array_filter($h['events'] ?? $h['audit'] ?? [], function ($x) { return in_array($x['action'] ?? '', ['유지보수 중단', '유지보수 재개'], true); })) === 2, $h['events'] ?? null);
+$eX = (int)$mkEq($cA, 'TESTX')[1]['id'];
+eq('장비 파기', post("equipment/$eX/dispose", ['note' => '반납'])[0], 200);
+ok('파기 장비에는 로그를 못 올림', upload("customers/$cA/logs", ['equipment_id' => $eX], 'x.txt', fx_log())[0] >= 400);
+eq('파기 되돌리기', post("equipment/$eX/restore")[0], 200);
+eq('장비 삭제', del("equipment/$eX")[0], 200);
+
+section('요청 4 · 로그 올리기: 장비별·시점별 보관과 조회, 사실만 기록 (2026-11-30, 2026-12-01)');
+$r = upload("customers/$cA/logs", ['equipment_id' => $e1], 'TESTA_20240814.txt', fx_log(['name' => 'TESTA'])); $l1 = (int)($r[1][0]['id'] ?? 0);
+ok('로그를 장비를 정해 올림', $r[0] === 200 && $l1 > 0 && $r[1][0]['equipment_id'] === $e1, $r[1]);
+eq('수집 일시는 파일 안 date 출력에서(올린 날 아님)', [$r[1][0]['collected_at'], $r[1][0]['collected_src']], ['2024-08-14 15:07', 'date']);
+eq('OS 버전은 NetApp Release 옆 값', $r[1][0]['summary']['os_version'], '9.13.1P10');
+ok('장비를 안 고르면 못 올림', upload("customers/$cA/logs", [], 'a.txt', fx_log())[0] >= 400);
+$eqs = array_column(get("customers/$cA")[1]['equipment'], null, 'id');
+eq('장비 시리얼이 비어 있으면 로그 값(두 컨트롤러)으로 채움', $eqs[$e1]['serial'], '952200000111 / 952200000222');
+$lg = get("logs/$l1")[1];
+eq('시리얼은 System Serial Number', $lg['parsed']['system']['serial'] ?? '', '952200000111 / 952200000222');
+$dl = $lg['parsed']['disk_layout'] ?? [];
+eq('디스크 구성: aggr0 은 OS, RAID 그룹은 데이터, spare 는 Hot Spare (노드 1)', [$dl['rows'][0]['total'] ?? 0, $dl['rows'][0]['os'] ?? 0, $dl['rows'][0]['data'] ?? 0, $dl['rows'][0]['spare'] ?? 0], [12, 3, 8, 1]);
+eq('파트너 노드의 OS 디스크도 셈', $dl['rows'][1]['os'] ?? 0, 3);
+// 같은 파일을 또 올리면 몰래 쌓지 않고 알려 줌
+$r = upload("customers/$cA/logs", ['equipment_id' => $e1], 'TESTA_20240814.txt', fx_log(['name' => 'TESTA']));
+ok('같은 로그를 또 올리면 새로 쌓지 않고 중복이라고 알림', ($r[1][0]['id'] ?? 0) === $l1 && isset($r[1][0]['duplicate']), $r[1]);
+$r = upload("customers/$cA/logs", ['equipment_id' => $e1, 'force_dup' => '1'], 'TESTA_20240814.txt', fx_log(['name' => 'TESTA'])); $l1dup = (int)($r[1][0]['id'] ?? 0);
+ok('[그래도 새로 보관]을 고르면 따로 보관', $l1dup > 0 && $l1dup !== $l1, $r[1]);
+eq('로그 한 건 삭제', del("logs/$l1dup")[0], 200);
+// 날짜가 없는 로그
+$r = upload("customers/$cA/logs", ['equipment_id' => $e2], 'TESTB_nodate.txt', fx_log(['name' => 'TESTB', 'date' => '', 'serials' => ['952200000333', '952200000444']])); $l2 = (int)($r[1][0]['id'] ?? 0);
+ok('파일에 날짜가 없으면 수집일자 미확인(올린 날로 채웠다고 하지 않음)', $r[1][0]['collected_known'] === false && $r[1][0]['collected_src'] === '' && mb_strpos(implode(' ', $r[1][0]['warnings'] ?? []), '수집 일자') !== false, $r[1]);
+eq('엔지니어가 수집 일시를 직접 넣음', post("logs/$l2/collected", ['collected_at' => '2026-11-20 14:00'])[0], 200);
+$x = array_column(get("customers/$cA/logs?period=all")[1], null, 'id');
+eq('직접 넣은 수집 일시가 기록됨(근거: 입력)', [$x[$l2]['collected_at'], $x[$l2]['collected_src']], ['2026-11-20 14:00', 'input']);
+// PuTTY 머리
+$r = upload("customers/$cA/logs", ['equipment_id' => $e3], 'TESTC_putty.txt', fx_log(['name' => 'TESTC', 'date' => '', 'putty' => '2026.11.21 09:30:00', 'serials' => ['952200000555', '952200000666'], 'used' => 96, 'down' => 2])); $l3 = (int)($r[1][0]['id'] ?? 0);
+eq('PuTTY 머리의 시각을 수집 일시로', [$r[1][0]['collected_at'], $r[1][0]['collected_src']], ['2026-11-21 09:30', 'putty']);
+// 기타 파일
+$r = upload("customers/$cA/logs", ['equipment_id' => $e3], '랙사진.jpg', fx_png()); $lEtc = (int)($r[1][0]['id'] ?? 0);
+ok('사진·문서는 기타 파일로 보관만(분석에서 빠짐)', ($r[1][0]['etc'] ?? false) === true, $r[1]);
+// 시리얼이 다른 로그
+$r = upload("customers/$cA/logs", ['equipment_id' => $e1], 'wrong_serial.txt', fx_log(['name' => 'TESTZ', 'serials' => ['952200000555', '952200000666'], 'date' => 'Fri Nov 20 10:00:00 2026'])); $lWrong = (int)($r[1][0]['id'] ?? 0);
+ok('로그 시리얼이 고른 장비와 다르면 알리고, 맞는 장비로 옮기기를 권함', isset($r[1][0]['serial_check']) && (int)($r[1][0]['serial_check']['match']['equipment_id'] ?? 0) === $e3, $r[1][0]['serial_check'] ?? $r[1]);
+$r = post("logs/$lWrong/move", ['equipment_id' => $e3]);
+eq('맞는 장비로 옮김', $r[1]['equipment_id'] ?? 0, $e3);
+del("logs/$lWrong");
+// 조회: 장비별, 기간
+$all = get("customers/$cA/logs?period=all")[1];
+eq('장비별로 조회', array_values(array_unique(array_column(get("customers/$cA/logs?period=all&equipment_id=$e1")[1], 'equipment_id'))), [$e1]);
+ok('오래전에 수집한 로그도 올린 직후 기본 목록(최근 3개월)에 보임 (2026-12-02 사라지던 문제)', in_array($l1, array_column(get("customers/$cA/logs")[1], 'id'), true));
+eq('원본 내려받기', call('GET', "logs/$l1/download")[1], fx_log(['name' => 'TESTA']));
+// 지난 점검으로 옮기기·되돌리기 (정 담당·그 팀장·관리자만)
+eq('정 담당이 아닌 엔지니어는 [빼기] 불가', post("customers/$cA/logs/archive", ['ids' => [$l1]], 'eng2')[0], 403);
+eq('정 담당은 이번 점검 로그를 지난 점검으로 뺌', post("customers/$cA/logs/archive", ['ids' => [$l1]], 'eng1')[1]['changed'] ?? 0, 1);
+$x = array_column(get("customers/$cA/logs?period=all")[1], null, 'id');
+ok('뺀 로그는 지우지 않고 지난 점검으로 남음', $x[$l1]['past'] === true && $x[$l1]['raw_gone'] === false, $x[$l1]);
+ok('지난 점검 로그에 원본 삭제 예정일(1년 뒤)이 보임', (string)$x[$l1]['raw_purge_at'] !== '', $x[$l1]);
+eq('되돌리기', post("customers/$cA/logs/archive", ['ids' => [$l1], 'undo' => true], 'eng1')[1]['changed'] ?? 0, 1);
+eq('조회자는 로그를 못 올림', upload("customers/$cA/logs", ['equipment_id' => $e1], 'v.txt', fx_log(), 'view1')[0], 403);
+
+
+section('요청 3·5·6·7·17 · 점검 건: 고객·종류·장비·로그로 만들고, AI 조언 → 엔지니어 검토 → 생성 → 육안 점검·최종 Comment');
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1, $e2, $e3], 'service_codes' => ['PM']], 'eng1'); $R1 = (int)($r[1]['id'] ?? 0); $d = $r[1];
+ok('고객·종류·장비를 고르면 점검 건과 보고서 번호가 바로 생김', $r[0] === 200 && $R1 > 0 && preg_match('/^MRS-\d{8}-\d{3}$/', $d['report_no']) === 1, $d);
+eq('장비 3대 → 2~3대용 구성', $d['variant'], 'multi');
+eq('점검일 = 실제로 쓴 로그 중 가장 늦은 수집일 (2026-12-01)', [$d['inspection_date'], $d['inspection_src']], ['2026-11-21', 'log']);
+ok('보고서 생성일은 따로 기록', $d['created_date'] === date('Y-m-d'));
+eq('종합 판정 = 가장 나쁜 장비', $d['overall_status'], 'critical');
+$E = array_column($d['equipments'], null, 'id');
+eq('장비 OS 는 로그 값으로', $E[$e1]['os_version'], '9.13.1P10');
+ok('사용률 96% 애그리거트 → 위험 진단', (bool)array_filter($E[$e3]['analysis']['findings'], function ($f) { return $f['severity'] === 'critical' && mb_strpos($f['title'], 'aggr1') !== false; }), $E[$e3]['analysis']['findings']);
+ok('Down 포트 진단', (bool)array_filter($E[$e3]['analysis']['findings'], function ($f) { return mb_strpos($f['title'], 'Down 포트') !== false; }));
+ok('헬스 9개 영역, 로그에 없는 영역은 판정에서 뺌 (2026-12-01)', count($E[$e1]['analysis']['health']['domains'] ?? []) === 9 && (bool)array_filter($E[$e1]['analysis']['health']['domains'], function ($x) { return $x['status'] === 'na'; }), $E[$e1]['analysis']['health'] ?? null);
+ok('진단마다 조치 방법이 붙음', (bool)array_filter($E[$e3]['analysis']['findings'], function ($f) { return !empty($f['guide']) || !empty($f['recommendation']); }));
+$r = post("reports/$R1/generate", [], 'eng1');
+ok('AI 진단 조언 없이는 보고서를 못 만듦(필수)', $r[0] >= 400 && mb_strpos(detail($r), 'AI 진단 조언') !== false, $r[1]);
+$r = post("reports/$R1/ai-advice", ['notes' => '현장 메모'], 'eng1');
+ok('AI 진단 조언 받기 (키가 없으면 규칙 기반 초안)', $r[0] === 200 && mb_strpos($r[1]['ai_advice'], '종합 판정') !== false && $r[1]['ai_model'] === 'rule-based', [$r[0], $r[1]['ai_model'] ?? detail($r)]);
+has('AI 조언에 [조치 방법]이 붙음', $r[1]['ai_advice'], '조치 방법');
+$r = post("reports/$R1/generate", [], 'eng1');
+ok('엔지니어가 검토·확정하지 않으면 못 만듦(필수)', $r[0] >= 400, $r[1]);
+$diag = "# 종합 의견\n1. TESTC aggr1 사용률 96%\n  - 증설 검토\n| 항목 | 값 |\n| 용량 | 96% |\n**엔지니어가 고친 문장**";
+$r = put("reports/$R1/diagnosis", ['diagnosis' => $diag, 'reviewed' => true], 'eng1');
+ok('엔지니어가 AI 조언을 고쳐서 진단 의견으로 확정', $r[0] === 200 && $r[1]['diagnosis'] === $diag && $r[1]['diagnosis_reviewed'] === true, $r[1]);
+$r = put("reports/$R1/finalize", ['visual_inspection' => [], 'final_comment' => 'x'], 'eng1');
+ok('검토본을 만들기 전에는 최종 확정 불가', $r[0] >= 400, $r[1]);
+$r = post("reports/$R1/generate", [], 'eng1'); $F = array_column($r[1]['files'] ?? [], null, 'format');
+ok('PPT · 엑셀 · PDF 세 가지가 항상 같이 만들어짐', $r[0] === 200 && isset($F['pptx'], $F['xlsx'], $F['pdf']), $r[1]['files'] ?? $r[1]);
+has('확정 전 파일 이름에 검토본', $F['pdf']['filename'] ?? '', '검토본');
+eq('상태: 검토 중', $r[1]['status'], 'review');
+$r = put("reports/$R1/finalize", ['visual_inspection' => [], 'final_comment' => '최종 의견'], 'eng1');
+ok('육안 점검을 다 고르지 않으면 최종 확정 불가(필수)', $r[0] >= 400 && mb_strpos(detail($r), '육안점검') !== false, $r[1]);
+$visAll = function ($eids, $over = []) { $keys = ['hdd', 'psu', 'controller', 'syslog', 'sfp', 'logical', 'battery', 'volume', 'cache', 'partner_fw', 'fan', 'cable']; $v = []; foreach ($eids as $e) foreach ($keys as $k) $v[$e][$k] = $over[$e][$k] ?? '정상'; return $v; };
+$r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3]), 'final_comment' => ''], 'eng1');
+ok('엔지니어 최종 Comment 가 없으면 최종 확정 불가(필수)', $r[0] >= 400 && mb_strpos(detail($r), '최종 Comment') !== false, $r[1]);
+$r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3], [$e3 => ['logical' => '비정상', 'cable' => 'N/A']]), 'final_comment' => "최종 의견입니다.\nTESTC 증설 필요."], 'eng1');
+ok('육안 점검 + 최종 Comment 로 최종 확정', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true, [$r[0], detail($r)]);
+$d = $r[1]; $F = array_column($d['files'], null, 'format');
+hasnt('최종본 파일 이름에는 검토본이 없음', $F['pdf']['filename'], '검토본');
+$pdf = pdf_text(file_bytes($R1, $F['pdf']['id'])); $ppt = zip_text(file_bytes($R1, $F['pptx']['id'])); $xls = zip_text(file_bytes($R1, $F['xlsx']['id']));
+ok('세 파일 모두 실제 파일(PDF·ZIP)로 내려받음', $pdf !== '' && strlen($ppt) > 500 && strlen($xls) > 500);
+foreach (['PDF' => $pdf, 'PPT' => $ppt, '엑셀' => $xls] as $nm => $t) {
+    if ($t === null) continue; $q = squash($t);
+    has("$nm: 고객명", $q, '시험고객A');
+    has("$nm: 보고서 번호", $q, $d['report_no']);
+    has("$nm: 점검일과 보고서 생성일을 따로 적음", $q, '보고서 생성일');
+    has("$nm: 엔지니어가 고친 진단 의견이 들어감", $q, '엔지니어가 고친 문장');
+    has("$nm: 엔지니어 최종 Comment", $q, 'TESTC 증설 필요');
+    has("$nm: 육안 점검 결과", $q, '비정상');
+    has("$nm: 디스크 구성 표기 3(OS)+8(D)+1(H)", $q, '3(OS)+8(D)+1(H)');
+    has("$nm: 컨트롤러별 시리얼 C#1", $q, 'C#1');
+    foreach (['1대용', '2~3대용', '4대 이상용', '평시', '로그에 있는 명령어'] as $ban) hasnt("$nm: '$ban' 문구는 넣지 않음 (2026-12-01)", $q, $ban);
+    hasnt("$nm: 진단 의견 기호(#, **)가 그대로 찍히지 않음", $q, '**엔지니어');
+}
+if ($pdf !== null) { $q = squash($pdf);
+    has('PDF: 표지에 담당 엔지니어 확인·고객 확인 (2026-12-09)', $q, '담당 엔지니어 확인');
+    has('PDF: 점검 이력 쪽', $q, '점검 이력');
+    has('PDF: 종합 판정과 판정 기준 표', $q, '판정 기준');
+    has('PDF: 서명 일시', $q, '서명 일시');
+    ok('PDF: 요약(종합 판정)이 장비별 내용보다 앞', mb_strpos($q, '종합 판정') < mb_strpos($q, 'Down 포트'));
+}
+$R1no = $d['report_no'];
+
+section('요청 5 · 장비 수에 따라 세 가지 구성 (1대 / 2~3대 / 4대 이상)');
+upload("customers/$cA/logs", ['equipment_id' => $e4], 'TESTD.txt', fx_log(['name' => 'TESTD', 'serials' => ['952200000777', '952200000888'], 'date' => 'Sun Nov 22 10:00:00 2026']));
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'special', 'equipment_ids' => [$e2]], 'eng1'); $R2 = (int)$r[1]['id'];
+eq('1대 → 1대용', $r[1]['variant'], 'single');
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1, $e2, $e3, $e4]], 'eng1'); $R3 = (int)$r[1]['id'];
+eq('4대 → 4대 이상용', $r[1]['variant'], 'fleet');
+ok('장비를 안 고르면 못 만듦', post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => []], 'eng1')[0] >= 400);
+ok('다른 고객의 장비는 못 넣음', post('reports', ['customer_id' => $cPms, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1')[0] >= 400);
+$mkDocs = function ($rid, $eids, $as = 'eng1') use ($visAll) { post("reports/$rid/ai-advice", [], $as); $x = get("reports/$rid", $as)[1]; put("reports/$rid/diagnosis", ['diagnosis' => $x['ai_advice'], 'reviewed' => true], $as); return post("reports/$rid/generate", [], $as); };
+$sizes = [];
+foreach ([[$R2, [$e2]], [$R3, [$e1, $e2, $e3, $e4]]] as [$rid, $eids]) { $r = $mkDocs($rid, $eids); $f = array_column($r[1]['files'] ?? [], null, 'format'); ok("점검 건 $rid: 세 파일 생성", isset($f['pptx'], $f['xlsx'], $f['pdf']), $r[1]); $sizes[$rid] = pdf_text(file_bytes($rid, $f['pdf']['id'] ?? 0)); }
+if ($sizes[$R2] !== null) ok('1대용과 4대 이상용 문서는 구성이 다름', squash($sizes[$R2]) !== squash($sizes[$R3]) && mb_strpos(squash($sizes[$R3]), 'TESTD') !== false && mb_strpos(squash($sizes[$R2]), 'TESTD') === false);
+has('특별점검 보고서 제목', get("reports/$R2", 'eng1')[1]['title'], '특별점검');
+
+
+section('완료된 보고서 잠금 · 정정본 (2026-11-29, 2026-12-09 "사인이 완료된 것은 더이상 수정이나 변경이 불가능하도록")');
+$lockTry = [
+    '기본 정보 수정' => put("reports/$R1", ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1'),
+    '진단 의견 수정' => put("reports/$R1/diagnosis", ['diagnosis' => '바꿈', 'reviewed' => true], 'eng1'),
+    'AI 조언 다시 받기' => post("reports/$R1/ai-advice", [], 'eng1'),
+    '보고서 다시 생성' => post("reports/$R1/generate", [], 'eng1'),
+    '다시 최종 확정' => put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3]), 'final_comment' => '바꿈'], 'eng1'),
+    '로그 다시 고르기' => post("reports/$R1/relog", [], 'eng1'),
+    '이전 단계로' => post("reports/$R1/step-back", [], 'eng1'),
+    '포함 항목 바꾸기' => put("reports/$R1/include", ['reset' => true], 'eng1'),
+    '제출 회사 바꾸기' => put("reports/$R1/vendor", ['vendor_id' => 0], 'eng1'),
+    '점검 이력 대장 바꾸기' => put("reports/$R1/site", ['site_id' => 999], 'eng1'),
+    '관리자도 내용 수정 불가' => put("reports/$R1/diagnosis", ['diagnosis' => '관리자가 바꿈', 'reviewed' => true]),
+];
+foreach ($lockTry as $nm => $r) ok("최종 확정 뒤 막힘: $nm", $r[0] >= 400, [$r[0], detail($r)]);
+$after = get("reports/$R1")[1];
+ok('잠긴 보고서의 내용은 그대로', $after['diagnosis'] === $diag && $after['final_comment'] === "최종 의견입니다.\nTESTC 증설 필요." && count($after['files']) === 3);
+ok('완료된 문서는 그대로 열 수 있음', strncmp((string)file_bytes($R1, $F['pdf']['id'], 'view1'), '%PDF', 4) === 0);
+ok('엔지니어 본인은 정정본을 못 만듦(관리자·팀장만)', post("reports/$R1/reopen", ['reason' => '오타 수정합니다'], 'eng1')[0] === 403);
+ok('정정 사유는 필수', post("reports/$R1/reopen", ['reason' => ''], 'lead1')[0] >= 400);
+$r = post("reports/$R1/reopen", ['reason' => '용량 수치 오타 정정'], 'lead1');
+ok('팀장이 사유를 적고 정정본을 엶', $r[0] === 200 && $r[1]['revision'] === 1 && $r[1]['status'] === 'review' && $r[1]['locked'] === false, [$r[0], detail($r)]);
+ok('이전 판 파일은 보관됨', count($r[1]['revisions'][0]['files'] ?? []) === 3 && strncmp((string)get("reports/$R1/revisions/{$r[1]['revisions'][0]['id']}/2")[1], '%PDF', 4) === 0 || (bool)array_filter($r[1]['revisions'][0]['files'] ?? [], function ($f) { return $f['format'] === 'pdf'; }), $r[1]['revisions'] ?? null);
+put("reports/$R1/diagnosis", ['diagnosis' => $diag . "\n정정: 97%", 'reviewed' => true], 'eng1'); post("reports/$R1/generate", [], 'eng1');
+$r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3]), 'final_comment' => '정정 최종 의견'], 'eng1');
+ok('정정본을 다시 최종 확정', $r[0] === 200 && $r[1]['status'] === 'completed', [$r[0], detail($r)]);
+has('정정본 번호에 -R1', $r[1]['report_no'] . ' ' . json_encode(array_column($r[1]['files'], 'filename'), JSON_UNESCAPED_UNICODE), 'R1');
+
+section('요청 11 · 최종 문서를 고객 담당자 메일로 첨부 발송, 위험 보고서는 팀장 승인 (2026-11-29)');
+mail_on();
+$d = get("reports/$R1", 'eng1')[1];
+ok('받는 사람 기본값 = 보고서를 받는 전산담당자', in_array('ops@example.com', array_column($d['recipients'], 'email'), true), $d['recipients']);
+ok('위험 판정 보고서는 승인 대기', $d['approval']['required'] === true && $d['approval']['pending'] === true, $d['approval']);
+$r = post("reports/$R1/send", ['to' => ['ops@example.com']], 'eng1');
+ok('엔지니어는 승인 전 위험 보고서를 못 보냄', $r[0] === 409, [$r[0], detail($r)]);
+eq('팀장이 아닌 엔지니어는 승인 못 함', post("reports/$R1/approve", [], 'eng2')[0], 403);
+eq('팀장 승인', post("reports/$R1/approve", [], 'lead1')[0], 200);
+ok('확정 안 된 보고서는 못 보냄', post("reports/$R2/send", ['to' => ['ops@example.com']], 'eng1')[0] >= 400);
+ok('받는 사람이 없으면 못 보냄', post("reports/$R1/send", ['to' => []], 'eng1')[0] >= 400);
+$n0 = count(mails());
+$r = post("reports/$R1/send", ['to' => ['ops@example.com'], 'cc' => ['maint@example.com']], 'eng1');
+ok('메일 발송', $r[0] === 200 && ($r[1]['status'] ?? '') === 'sent', [$r[0], detail($r)]);
+$ms = array_slice(mails(), $n0); $m = $ms[0] ?? ['to' => [], 'subject' => '', 'raw' => '', 'attach' => 0];
+ok('고객 담당자에게 실제로 나감(받는 사람·참조)', in_array('ops@example.com', $m['to'], true) && in_array('maint@example.com', $m['to'], true), $m['to']);
+ok('보고서 파일이 첨부됨(기본 PDF)', $m['attach'] >= 1 && stripos($m['raw'], '.pdf') !== false, $m['attach']);
+has('정정본은 제목에 [정정본 R1]', $m['subject'], '정정본 R1');
+$d = get("reports/$R1")[1];
+ok('발송 기록이 남음', count($d['mails']) === 1 && $d['mails'][0]['status'] === 'sent', $d['mails']);
+$r = post("reports/$R1/send", ['to' => ['ops@example.com'], 'file_ids' => array_column($d['files'], 'id')], 'eng1'); $m = array_slice(mails(), $n0 + 1)[0] ?? ['attach' => 0];
+eq('파일을 고르면 PPT·엑셀·PDF 를 모두 첨부', $m['attach'], 3);
+eq('조회자는 메일을 못 보냄', post("reports/$R1/send", ['to' => ['ops@example.com']], 'view1')[0], 403);
+mail_off();
+$r = post("reports/$R1/send", ['to' => ['ops@example.com']], 'eng1');
+ok('메일 설정이 없으면 보냈다고 하지 않고 이유를 알림', $r[0] >= 400 || ($r[1]['mails'][0]['status'] ?? '') === 'failed', [$r[0], detail($r)]);
+
+section('로그 초기화 · 지난 점검 로그 (2026-11-30, 2026-12-01)');
+ok('확정 전 보고서에서는 초기화 불가', post("reports/$R3/log-reset", [], 'eng1')[0] >= 400);
+ok('기타 파일은 분석·자동 선택에 안 쓰임', !in_array($lEtc, array_merge(...array_map(function ($e) { return (array)($e['analysis']['log_ids'] ?? []); }, get("reports/$R3")[1]['equipments'])), true));
+eq('보고서 삭제 권한이 없는 엔지니어는 못 지움', del("reports/$R3", [], 'eng1')[0], 403);
+$r = del("reports/$R3");
+ok('작성 중인 점검 건 삭제(권한 있는 사람)', $r[0] === 200 && get("reports/$R3")[0] === 404, [$r[0], detail($r)]);
+eq('담당이 아닌 엔지니어는 초기화 불가', post("reports/$R1/log-reset", [], 'eng2')[0], 403);
+$r = post("reports/$R1/log-reset", [], 'eng1');
+ok('최종 확정 보고서에서 [로그 초기화]', $r[0] === 200 && $r[1]['log_reset'] > 0, [$r[0], detail($r), $r[1]['log_reset'] ?? null]);
+$x = array_column(get("customers/$cA/logs?period=all")[1], null, 'id');
+ok('초기화한 로그는 지워지지 않고 지난 점검으로', $x[$l1]['past'] === true && $x[$l1]['raw_gone'] === false && ($x[$l1]['used_report'] ?? null) !== null, $x[$l1]);
+ok("'보고서 사용' 칸 = 그 로그를 실제로 분석에 쓴 보고서", in_array($R1, array_column($x[$l1]['used_in'], 'id'), true), $x[$l1]['used_in']);
+ok('다른 진행 중 점검 건이 쓰는 로그는 초기화에서 빼 둠', $x[$l2]['past'] === false, $x[$l2]);
+ok('두 번 초기화 불가', post("reports/$R1/log-reset", [], 'eng1')[0] >= 400);
+$r = post("reports/$R1/log-reset", ['undo' => true], 'eng1');
+ok('[되돌리기]', $r[0] === 200 && array_column(get("customers/$cA/logs?period=all")[1], null, 'id')[$l1]['past'] === false);
+
+
+section('포함 항목 고르기 · 순서 (2026-12-09)');
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1, $e3]], 'eng1'); $R4 = (int)$r[1]['id'];
+$items = array_column($r[1]['include']['items'], null, 'key');
+ok('기본 항목(점검 정보·진단 의견·최종 Comment·서명란)은 항상 포함(잠김)', $items['info']['locked'] && $items['info']['on'] && count(array_filter($items, function ($i) { return $i['locked']; })) >= 4, array_keys(array_filter($items, function ($i) { return $i['locked']; })));
+ok('로그에 없는 항목은 못 고름', (bool)array_filter($items, function ($i) { return !$i['avail']; }));
+ok('표지·점검 이력·종합 판정·판정 기준·점검 범위·육안 점검을 고를 수 있음', isset($items['cover'], $items['history'], $items['health'], $items['criteria'], $items['scope'], $items['visual']), array_slice(array_keys($items), 0, 14));
+$r = put("reports/$R4/include", ['on' => ['visual', 'scope', 'health', 'cover']], 'eng1'); $it = array_column($r[1]['include']['items'], null, 'key');
+ok('체크한 것만 포함, 나머지는 빠짐', $it['visual']['on'] && $it['scope']['on'] && $it['health']['on'] && !$it['history']['on'] && !$it['criteria']['on'], array_map(function ($k) use ($it) { return [$k, $it[$k]['on'], $it[$k]['no']]; }, ['visual', 'scope', 'health', 'history', 'criteria']));
+ok('체크한 순서대로 번호(육안 점검 1, 점검 범위 2)', $it['visual']['no'] === 1 && $it['scope']['no'] === 2, [$it['visual']['no'], $it['scope']['no']]);
+$r = $mkDocs($R4, [$e1, $e3]); $f = array_column($r[1]['files'], null, 'format'); $t = pdf_text(file_bytes($R4, $f['pdf']['id']));
+if ($t !== null) { $q = squash($t);
+    ok('PDF 에 육안 점검이 점검 범위보다 먼저 나옴(고른 순서대로)', mb_strpos($q, '육안 점검 (Visual') !== false && mb_strpos($q, '육안 점검 (Visual') < mb_strpos($q, '점검 범위 (Scope)'), mb_substr($q, 0, 400));
+    hasnt('뺀 항목(판정 기준)은 PDF 에 없음', $q, '판정 기준 (Health Criteria)');
+    hasnt('뺀 항목(점검 이력)은 PDF 에 없음', $q, '점검 이력 (Inspection History)');
+    $qp = squash(zip_text(file_bytes($R4, $f['pptx']['id']))); $qx = squash(zip_text(file_bytes($R4, $f['xlsx']['id'])));
+    ok('PPT·엑셀에도 같은 순서(육안 점검 → 점검 범위)', mb_strpos($qp, '육안 점검') < mb_strpos($qp, '점검 범위') && mb_strpos($qx, '육안 점검') < mb_strpos($qx, '점검 범위'), [mb_strpos($qp, '육안 점검'), mb_strpos($qp, '점검 범위'), mb_strpos($qx, '육안 점검'), mb_strpos($qx, '점검 범위')]);
+    hasnt('엑셀에도 뺀 항목(판정 기준)이 없음', $qx, '판정 기준');
+}
+$r = put("reports/$R4/include", ['on' => ['visual', 'scope', 'health', 'cover'], 'save_default' => true], 'eng1');
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1'); $R5 = (int)$r[1]['id']; $it = array_column($r[1]['include']['items'], null, 'key');
+ok('고객 기본 구성으로 저장하면 다음 보고서가 그대로 따름', $it['visual']['on'] && !$it['criteria']['on'] && $r[1]['include']['customer_default'] === true, $r[1]['include']['customer_default']);
+put("customers/$cA/include", ['type' => 'regular', 'reset' => true]);
+$r = put("reports/$R5/include", ['reset' => true], 'eng1'); $it = array_column($r[1]['include']['items'], null, 'key');
+ok('[기본 구성으로] 되돌리기', $it['criteria']['on'] && $it['history']['on']);
+$r = put("reports/$R5/include", ['on' => ['cover', 'health'], 'save_as' => '간단 양식'], 'eng1');
+ok('고친 구성을 이름 붙여 고객 표준 양식으로 저장(고객당 여러 개)', $r[0] === 200 && ($r[1]['std_form']['name'] ?? $r[1]['form_name'] ?? '') !== '' || mb_strpos(json_encode(get("customers/$cA/form-box")[1], JSON_UNESCAPED_UNICODE), '간단 양식') !== false);
+del("reports/$R5");
+
+section('점검 이력 · 사이트별 대장 (2026-12-09)');
+$sites = get("customers/$cA/sites")[1]; $siteList = $sites['sites'] ?? $sites;
+ok("사이트가 없던 고객은 '기본' 대장이 자동으로 생김", count($siteList) === 1 && $siteList[0]['name'] === '기본', $siteList);
+$s0 = (int)$siteList[0]['id'];
+$r = post("sites/$s0/history", ['date' => '2025-09-10', 'kind' => '정기점검', 'engineer' => '옛담당', 'result' => 'normal', 'note' => '과거 점검 직접 입력']);
+eq('과거 이력 한 줄 직접 입력', $r[0], 200);
+ok('오늘보다 뒤 날짜는 거절', post("sites/$s0/history", ['date' => '2099-01-01'])[0] >= 400);
+post("sites/$s0/history", ['date' => '2020-01-10', 'kind' => '정기점검', 'engineer' => '옛담당', 'note' => '3년 넘은 줄']);
+$h = get("sites/$s0/history")[1];
+ok('최종 확정한 점검은 대장에 자동으로 한 줄 쌓임', (bool)array_filter($h['rows'], function ($x) use ($R1) { return $x['auto'] === true && $x['report_id'] === $R1; }), $h['rows']);
+ok('목록은 최근 3년만(더 오래된 줄은 개수로)', !array_filter($h['rows'], function ($x) { return $x['date'] === '2020-01-10'; }) && $h['older'] === 1 && $h['years'] === 3, [$h['older'], $h['years']]);
+$man = array_values(array_filter($h['rows'], function ($x) { return $x['auto'] === false; }))[0];
+eq('직접 넣은 줄 수정', put("history/{$man['id']}", ['date' => '2025-09-11', 'kind' => '정기점검', 'engineer' => '옛담당', 'result' => 'warning', 'note' => '고친 내용'])[0], 200);
+$hv = get("reports/$R4/history", 'eng1')[1];
+ok('점검 건 화면의 이력 카드: 과거 줄 + 이번 점검 줄', mb_strpos(json_encode($hv, JSON_UNESCAPED_UNICODE), '고친 내용') !== false && mb_strpos(json_encode($hv, JSON_UNESCAPED_UNICODE), '2025-09-11') !== false, $hv);
+$r = put("reports/$R4/history-note", ['note' => '이번 점검 주요 내용 메모'], 'eng1');
+ok('이번 점검 줄의 주요 내용을 미리 적음', $r[0] === 200 && mb_strpos(json_encode($r[1], JSON_UNESCAPED_UNICODE), '이번 점검 주요 내용 메모') !== false, $r[1]);
+ok('일괄 올리기(여러 줄 붙여 넣기) 길은 없음 (사용자: "엑셀로 올리는 것은 의미 없다")', post("sites/$s0/history/bulk", ['rows' => []])[0] === 404 && post("customers/$cA/history/import", [])[0] === 404);
+$r = post("customers/$cA/sites", ['name' => '대전센터']); $s1 = (int)($r[1]['id'] ?? 0);
+ok('사이트(지역별 대장)를 더 만듦', $r[0] === 200 && $s1 > 0);
+ok('같은 이름 사이트는 거절', post("customers/$cA/sites", ['name' => '대전센터'])[0] >= 400);
+put("equipment/$e4", ['name' => 'TESTD', 'vendor' => 'NetApp', 'model' => 'FAS2720', 'site_id' => $s1]);
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e4]], 'eng1'); $R6 = (int)$r[1]['id'];
+$hv = get("reports/$R6/history", 'eng1')[1];
+ok('장비의 소속 사이트 대장이 자동으로 골라짐', (int)($hv['site']['id'] ?? $hv['site_id'] ?? 0) === $s1, $hv['site'] ?? array_keys($hv));
+ok('점검 건이 쓰는 대장은 지울 수 없음', del("sites/$s1")[0] >= 400);
+ok('이력 줄이 있는 대장은 지울 수 없음', del("sites/$s0")[0] >= 400);
+$r = put("reports/$R6/site", ['site_id' => $s0], 'eng1');
+ok('확정 전에는 대장을 바꿀 수 있음', $r[0] === 200);
+$t = pdf_text(file_bytes($R1, array_column(get("reports/$R1")[1]['files'], null, 'format')['pdf']['id']));
+if ($t !== null) has('확정한 문서의 점검 이력 표에 이번 점검 줄', squash($t), '굵은 줄이 이번 점검');
+del("reports/$R6");
+
+section('제출 회사: 다른 회사 이름으로 내는 문서 (2026-12-09)');
+$r = post('vendors', ['name' => '시험파트너㈜', 'address' => '부산 파트너로 9', 'tel' => '051-000-0000', 'email' => '']); $vid = (int)($r[1]['id'] ?? 0);
+ok('제출 회사 등록', $r[0] === 200 && $vid > 0, $r[1]);
+eq('엔지니어는 제출 회사를 못 만듦', post('vendors', ['name' => 'x'], 'eng1')[0], 403);
+$r = put("reports/$R4/vendor", ['vendor_id' => $vid], 'eng1');
+ok('이 보고서만 다른 회사 이름으로', $r[0] === 200 && $r[1]['vendor']['name'] === '시험파트너㈜' && $r[1]['vendor']['other'] === true, $r[1]['vendor'] ?? $r[1]);
+$r = post("reports/$R4/generate", [], 'eng1'); $f = array_column($r[1]['files'], null, 'format'); $t = pdf_text(file_bytes($R4, $f['pdf']['id']));
+if ($t !== null) { has('PDF 에 제출 회사 이름', squash($t), '시험파트너㈜'); hasnt('PDF 에 자사 이름(DATANEX)이 남지 않음', squash($t), 'DATANEX'); }
+has('PPT 에도 제출 회사 이름', squash(zip_text(file_bytes($R4, $f['pptx']['id']))), '시험파트너㈜');
+ok('쓰고 있는 제출 회사는 지울 수 없음', del("vendors/$vid")[0] >= 400);
+$r = put("reports/$R4/vendor", ['vendor_id' => 0], 'eng1'); eq('자사로 되돌림', $r[1]['vendor']['other'] ?? null, false);
+
+
+section('현장용 출력(현장 점검표) · 스캔 파일 (2026-12-09 워크플로 통합)');
+$r = call('GET', "reports/$R4/sheet", null, 'eng1'); $t = pdf_text($r[1]);
+ok('점검 건에서 현장용 출력(PDF)', strncmp((string)$r[1], '%PDF', 4) === 0);
+if ($t !== null) { $q = squash($t); has('점검표에 보고서 번호가 찍힘(초안·번호가 이미 있음)', $q, get("reports/$R4")[1]['report_no']); has('점검표에 장비 이름', $q, 'TESTA'); has('점검표에 육안 점검 체크 칸', $q, 'Power Supply'); has('로그 값이 들어감(OS)', $q, '9.13.1P10'); }
+$d = get("reports/$R4", 'eng1')[1];
+ok("현장용으로 뽑은 기록이 점검 건에 남음", !empty($d['field_out']) && (int)($d['field_out']['n'] ?? $d['field_out']['count'] ?? 1) >= 1, $d['field_out']);
+$r = call('GET', "reports/$R4/sheet?blank=1", null, 'eng1'); $t = pdf_text($r[1]);
+if ($t !== null) { $q = squash($t); has('빈 양식으로 뽑으면 현장 작성용 표가 나옴', $q, '현장 작성용 빈 양식'); ok('빈 양식에는 로그 수집일 대신 손으로 체크하는 칸', substr_count($q, '□ 완료') >= 2 && mb_strpos($q, '현장 작성') !== false); }
+eq('조회자도 점검표를 볼 수 있음(보고서 조회 권한)', call('GET', "reports/$R4/sheet", null, 'view1')[0], 200);
+$r = call('GET', "customers/$cA/sheet?eq=$e5&type=regular", null, 'eng1'); $t = pdf_text($r[1]);
+ok('보고서 없이 고객·장비 기준 빈 점검표', strncmp((string)$r[1], '%PDF', 4) === 0);
+if ($t !== null) has('로그가 없는 장비는 빈칸 표로 나옴(장비 이름은 있음)', squash($t), 'TESTE');
+$r = post("customers/$cA/sheet-presets", ['name' => '현장 기본', 'shared' => false, 'spec' => ['type' => 'regular', 'inc' => ['visual'], 'tables' => [], 'extra' => []]], 'eng1');
+ok('현장용 빈 양식 구성을 이름 붙여 저장·불러오기', $r[0] === 200 && mb_strpos(json_encode(get("customers/$cA/sheet-presets", 'eng1')[1], JSON_UNESCAPED_UNICODE), '현장 기본') !== false, $r[1]);
+// 스캔
+$r = upload("reports/$R4/sheet-scan", [], '점검표스캔.png', fx_png(200, 120), 'eng1', 'file');
+$scan = array_values(array_filter($r[1]['files'] ?? [], function ($f) { return $f['kind'] === 'sheet'; }))[0] ?? null;
+ok('현장 점검표 스캔을 점검 건에 올림', $r[0] === 200 && $scan, [$r[0], detail($r)]);
+$r = upload("customers/$cA/scans", ['note' => '보고서 없이 먼저'], '먼저올린스캔.png', fx_png(200, 120), 'eng1', 'file');
+$sc = get("customers/$cA/scans", 'eng1')[1]; $loose = array_values(array_filter($sc['scans'] ?? [], function ($x) { return ($x['src'] ?? '') === 'customer'; }))[0] ?? null;
+ok('보고서 없이 스캔을 고객에 먼저 올림', $r[0] === 200 && $loose, $sc);
+ok('고객 스캔 목록에 보고서에 붙은 것과 따로 올린 것이 함께 보임', count($sc['scans'] ?? []) >= 2);
+$r = post("customers/$cA/scans/{$loose['id']}/attach", ['report_id' => $R4], 'eng1');
+ok('따로 올린 스캔을 점검 건에 연결', $r[0] === 200 && count(array_filter(get("reports/$R4")[1]['files'], function ($f) { return $f['kind'] === 'sheet'; })) === 2, [$r[0], detail($r)]);
+$r = post("reports/$R4/files/{$scan['id']}/detach", [], 'eng1');
+ok('스캔을 점검 건에서 떼면 고객 쪽에 남음', $r[0] === 200 && count(array_filter(get("reports/$R4")[1]['files'], function ($f) { return $f['kind'] === 'sheet'; })) === 1, [$r[0], detail($r)]);
+$r = post("reports/$R4/files/{$scan['id']}/read", [], 'eng1');
+ok('AI 키가 없으면 스캔 자동 판독은 안내와 함께 거절(지어내지 않음)', $r[0] >= 400, [$r[0], detail($r)]);
+
+section('고객 서명 확인 흐름 (2026-12-08)');
+mail_on();
+$r = post('customers', ['name' => '서명고객B', 'address' => '대전 서명로 5', 'report_mode' => 'sign', 'sign_types' => []]); $cB = (int)$r[1]['id'];
+eq("고객 보고 방식을 '서명 확인 필요'로", $r[1]['report_mode'], 'sign');
+$bOps = (int)post("customers/$cB/contacts", ['name' => '비운영', 'email' => 'b-ops@example.com', 'sign_role' => 'ops', 'receive_reports' => true])[1]['id'];
+post("customers/$cB/contacts", ['name' => '비유지', 'email' => 'b-maint@example.com', 'sign_role' => 'maint', 'receive_reports' => true]);
+post("customers/$cB/assign", ['kind' => 'main'], 'eng1');
+$b1 = (int)post("customers/$cB/equipment", ['name' => 'SIGNA', 'vendor' => 'NetApp', 'model' => 'FAS2720'], 'eng1')[1]['id'];
+upload("customers/$cB/logs", ['equipment_id' => $b1], 'SIGNA.txt', fx_log(['name' => 'SIGNA', 'serials' => ['B0000000001', 'B0000000002'], 'date' => 'Mon Nov 23 10:00:00 2026']), 'eng1');
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'regular', 'equipment_ids' => [$b1]], 'eng1'); $RS = (int)$r[1]['id'];
+eq('서명 고객의 새 보고서는 서명 받기가 기본', $r[1]['sign_required'], true);
+$mkDocs($RS, [$b1]);
+$r = put("reports/$RS/finalize", ['visual_inspection' => $visAll([$b1]), 'final_comment' => '서명 받을 최종 의견'], 'eng1');
+ok('최종 확정하면 서명 대기', $r[0] === 200 && $r[1]['sign_status'] === 'wait', [$r[0], detail($r), $r[1]['sign_status'] ?? null]);
+$r = post("reports/$RS/send", ['to' => ['b-ops@example.com']], 'eng1');
+ok('서명 전에는 그냥 메일로 못 보냄(서명 없이 보내기를 골라야 함)', $r[0] === 409, [$r[0], detail($r)]);
+$n0 = count(mails());
+$r = post("reports/$RS/sign-request", ['method' => 'web', 'contact_id' => $bOps, 'message' => '확인 부탁드립니다'], 'eng1');
+ok('운영담당자에게 서명 요청', $r[0] === 200 && $r[1]['sign_status'] === 'requested' || ($r[1]['sign']['status'] ?? '') !== '', [$r[0], detail($r), $r[1]['sign_status'] ?? null]);
+$m = array_slice(mails(), $n0)[0] ?? ['to' => [], 'raw' => '', 'attach' => 0];
+ok('서명 요청 메일이 운영담당자에게 나감', in_array('b-ops@example.com', $m['to'], true), $m['to']);
+$body = quoted_printable_decode($m['raw']); if (preg_match_all('/base64\s+([A-Za-z0-9+\/=\s]{200,})/', $m['raw'], $bm)) foreach ($bm[1] as $b64) $body .= "\n" . base64_decode(preg_replace('/\s+/', '', $b64));
+ok('메일에 1회용 서명 링크(sign.php?t=…)', preg_match('/sign\.php\?t=([A-Za-z0-9_\-]+)/', $body, $tm) === 1, mb_substr($body, 0, 300));
+$tok = $tm[1] ?? '';
+[$c, $pg] = sign_page_call($tok);
+ok('고객이 로그인 없이 서명 페이지를 엶', $c === 200 && is_string($pg) && mb_strpos($pg, get("reports/$RS")[1]['report_no']) !== false, [$c, is_string($pg) ? mb_substr(strip_tags($pg), 0, 200) : $pg]);
+ok('서명 페이지에서 보고서 PDF 를 볼 수 있음', strncmp((string)sign_page_call($tok, null, 'doc')[1], '%PDF', 4) === 0);
+ok('틀린 링크는 열리지 않음', sign_page_call('wrongtoken1234567890')[0] !== 200 || mb_strpos((string)sign_page_call('wrongtoken1234567890')[1], get("reports/$RS")[1]['report_no']) === false);
+ok('서명 페이지로는 다른 API 를 못 씀', (function () { global $E2E; $ch = curl_init($E2E['base'] . 'sign.php?p=customers'); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); $x = (string)curl_exec($ch); curl_close($ch); return mb_strpos($x, '서명고객B') === false; })());
+$r = sign_page_call($tok, ['agree' => false, 'name' => '비운영', 'image' => 'data:image/png;base64,' . base64_encode(fx_png(300, 120))]);
+ok('확인 체크 없이는 서명 불가', $r[0] >= 400, $r);
+$n1 = count(mails());
+$r = sign_page_call($tok, ['agree' => true, 'name' => '비운영', 'title' => '과장', 'image' => 'data:image/png;base64,' . base64_encode(fx_png(300, 120))]);
+ok('고객 서명 완료', $r[0] === 200 && ($r[1]['ok'] ?? false) === true, $r);
+ok('같은 링크로 두 번 서명 불가(1회용)', sign_page_call($tok, ['agree' => true, 'name' => '비운영', 'image' => 'data:image/png;base64,' . base64_encode(fx_png(300, 120))])[0] >= 400);
+$d = get("reports/$RS", 'eng1')[1];
+ok('서명 완료 상태·서명자·서명 일시가 기록됨', $d['sign_status'] === 'done' && $d['sign']['signed_name'] === '비운영' && (string)$d['sign']['signed_at'] !== '', $d['sign']);
+$sf = array_values(array_filter($d['files'], function ($f) { return $f['kind'] === 'signed'; }))[0] ?? ($d['sign_files'][0] ?? null);
+ok('서명본 PDF 가 만들어짐', $sf !== null, array_map(function ($f) { return [$f['kind'], $f['filename']]; }, $d['files']));
+if ($sf) { $t = pdf_text(file_bytes($RS, $sf['id'])); if ($t !== null) { has('서명본에 서명자 이름', squash($t), '비운영'); ok('서명본에 서명 일시(날짜)가 찍힘', preg_match('/서명 일시\s*' . date('Y-m-d') . '/u', squash($t)) === 1, mb_substr(squash($t), 0, 500)); } }
+$m = array_slice(mails(), $n1)[0] ?? ['to' => [], 'attach' => 0];
+ok('서명본이 유지보수 담당자(받는 사람)·운영담당자(참조)에게 자동 발송', in_array('b-maint@example.com', $m['to'], true) && in_array('b-ops@example.com', $m['to'], true) && $m['attach'] >= 1, $m['to']);
+foreach (['진단 의견 수정' => put("reports/$RS/diagnosis", ['diagnosis' => 'x', 'reviewed' => true], 'eng1'), '서명 받기 끄기' => put("reports/$RS/sign-required", ['on' => false], 'eng1'), '종이 서명본 다시 올리기' => upload("reports/$RS/sign-paper", ['signed_name' => '또'], 's.png', fx_png(), 'eng1', 'file'), '다시 최종 확정' => put("reports/$RS/finalize", ['visual_inspection' => $visAll([$b1]), 'final_comment' => 'x'], 'eng1')] as $nm => $r) ok("서명 완료 뒤 막힘: $nm", $r[0] >= 400, [$r[0], detail($r)]);
+eq('서명 완료 보고서는 엔지니어가 못 지움(관리자만)', del("reports/$RS", [], 'lead1')[0], 403);
+// 종이 서명본
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'special', 'equipment_ids' => [$b1]], 'eng1'); $RP = (int)$r[1]['id']; $mkDocs($RP, [$b1]);
+put("reports/$RP/finalize", ['visual_inspection' => $visAll([$b1]), 'final_comment' => '종이 서명'], 'eng1');
+ok('서명자 이름 없이는 종이 서명본 등록 불가', upload("reports/$RP/sign-paper", [], 'paper.png', fx_png(300, 200), 'eng1', 'file')[0] >= 400);
+$r = upload("reports/$RP/sign-paper", ['signed_name' => '종이서명자', 'signed_date' => '2026-11-24'], 'paper.png', fx_png(300, 200), 'eng1', 'file');
+ok('종이 서명본(스캔) 올리면 서명 완료', $r[0] === 200 && $r[1]['sign_status'] === 'done' && $r[1]['sign']['method'] === 'paper', [$r[0], detail($r)]);
+// 현장 서명
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'regular', 'equipment_ids' => [$b1], 'sign_required' => true], 'eng1'); $RO = (int)$r[1]['id']; $mkDocs($RO, [$b1]);
+put("reports/$RO/finalize", ['visual_inspection' => $visAll([$b1]), 'final_comment' => '현장 서명'], 'eng1');
+$r = post("reports/$RO/sign-request", ['method' => 'onsite', 'name' => '현장서명자'], 'eng1');
+ok('현장에서 바로 서명: 메일 없이 링크를 돌려줌', $r[0] === 200 && preg_match('/sign\.php\?t=([A-Za-z0-9_\-]+)/', (string)($r[1]['sign_result']['link'] ?? ''), $om) === 1, [$r[0], detail($r)]);
+eq('서명 요청 취소', post("reports/$RO/sign-cancel", [], 'eng1')[0], 200);
+ok('취소한 링크로는 서명 불가', sign_page_call($om[1] ?? 'x', ['agree' => true, 'name' => '현장서명자', 'image' => 'data:image/png;base64,' . base64_encode(fx_png(300, 120))])[0] >= 400);
+$r = post("reports/$RO/send", ['to' => ['b-ops@example.com'], 'skip_sign' => true], 'eng1');
+ok('[서명 없이 보내기]를 고르면 메일 발송', $r[0] === 200, [$r[0], detail($r)]);
+// 일반 고객은 보고서마다 켤 수 있음
+$r = put("reports/$R4/sign-required", ['on' => true], 'eng1'); eq('일반 고객도 이번 보고서만 서명 받기 켬', $r[1]['sign_required'] ?? null, true);
+put("reports/$R4/sign-required", ['on' => false], 'eng1');
+mail_off();
+
+section('엔지니어 서명 등록 (2026-12-09)');
+$r = upload("users/$eng1/sign", [], 'sign.png', fx_png(300, 120), 'eng1', 'file');
+ok('본인 서명 이미지 등록', $r[0] === 200 && $r[1]['has_sign'] === true, [$r[0], detail($r)]);
+eq('다른 사람 서명은 못 바꿈', upload("users/$eng1/sign", [], 'sign.png', fx_png(300, 120), 'eng2', 'file')[0], 403);
+eq('관리자는 사용자 서명을 등록해 줄 수 있음', upload("users/$eng2/sign", [], 'sign.png', fx_png(300, 120), 'admin', 'file')[0], 200);
+$it = array_column(get("reports/$R4", 'eng1')[1]['include']['items'], null, 'key');
+eq('서명을 등록하면 포함 항목의 엔지니어 등록 서명을 고를 수 있음', $it['eng_sign']['avail'], true);
+eq('서명 지우기', del("users/$eng2/sign")[0], 200);
+
+
+section('작업 일지: 기록 추가·조회·통계 (2026-12-09 ~ 12-10)');
+$ago = function ($min) { return date('Y-m-d H:i', time() - $min * 60); };
+$r = post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => '기타 한 줄 기록 시험', 'work_at' => $ago(120)], 'eng1'); $wEtc = (int)($r[1]['id'] ?? 0);
+ok('기타 분류는 한 줄 기록으로 끝남(지원 건이 안 생김)', $r[0] === 200 && $wEtc && empty($r[1]['incident_id']), $r);
+eq('분류 여섯 가지', array_values(get('worklog/stats', 'eng1')[1]['kinds']), ['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '기타']);
+ok('고객·분류·내용이 없으면 저장 안 됨', post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => '', 'work_at' => $ago(10)], 'eng1')[0] === 400 && post('worklog', ['customer_id' => $cA, 'kind' => '', 'body' => 'x', 'work_at' => $ago(10)], 'eng1')[0] === 400);
+ok('미래 일시는 저장 안 됨', post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => 'x', 'work_at' => date('Y-m-d H:i', time() + 7200)], 'eng1')[0] === 400);
+ok('조회자는 기록을 못 씀', post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => 'x', 'work_at' => $ago(10)], 'view1')[0] === 403);
+ok('다른 고객의 장비는 못 고름', post('worklog', ['customer_id' => $cB, 'kind' => 'etc', 'body' => 'x', 'work_at' => $ago(10), 'equipment_id' => $e1], 'eng1')[0] === 400);
+$wInc = [];
+foreach (['fault' => '장애지원', 'work' => '작업지원', 'remote' => '원격지원', 'part' => '부품교체', 'mail' => '메일대응'] as $k => $lb) {
+    $r = post('worklog', ['customer_id' => $cA, 'kind' => $k, 'body' => "$lb 접수 시험", 'work_at' => $ago(100), 'equipment_id' => $e1], 'eng1'); $wInc[$k] = $r[1];
+    $i = !empty($r[1]['incident_id']) ? get('incidents/' . $r[1]['incident_id'], 'eng1')[1] : [];
+    ok("$lb 기록은 지원 건(진행 중)을 만듦 (2026-12-10 \"기타만 빼고\")", $r[0] === 200 && ($i['status'] ?? '') === 'open' && ($i['kind'] ?? '') === $k && ($i['kind_label'] ?? '') === $lb, [$r[0], detail($r), $i['kind'] ?? null]);
+}
+$IF = (int)$wInc['fault']['incident_id']; $IW = (int)$wInc['work']['incident_id'];
+$r = post('worklog', ['customer_id' => $cA, 'kind' => 'fault', 'body' => '이어 적기: 디스크 교체함', 'work_at' => $ago(50), 'incident_id' => $IF], 'eng2');
+$d = get("incidents/$IF", 'eng1')[1];
+ok('지원 건에 이어 적으면 새 건이 아니라 같은 건의 진행 기록에 붙음 (2026-12-10 "연속적인 작업")', $r[0] === 200 && (int)$r[1]['incident_id'] === $IF && count($d['logs']) === 2, [$r[0], count($d['logs'] ?? [])]);
+ok('진행 기록은 최근 것이 위', mb_strpos($d['logs'][0]['body'], '이어 적기') !== false);
+has('건 화면에 [이어 적기] 칸이 있고 기록 추가 화면으로 보내지 않음', ui_src(), 'in-addbox');
+$r = get('incidents?status=open&customer_id=' . $cA, 'eng1')[1]; $rows = $r['rows'] ?? $r['items'] ?? [];
+ok('지원 건 목록(진행 중)에 다섯 건', count($rows) === 5, array_keys($r));
+ok('고객에게 진행 중인 건이 [기록 추가]의 고를 목록에 나옴', count(get("worklog/options/$cA", 'eng1')[1]['incidents']) === 5);
+$r = put("incidents/$IF", ['title' => 'TESTA 디스크 장애', 'kind' => 'fault'], 'eng1'); eq('지원 건 제목 고침', $r[1]['title'] ?? null, 'TESTA 디스크 장애');
+ok('지원 건 분류를 기타로는 못 바꿈', put("incidents/$IF", ['title' => 'x', 'kind' => 'etc'], 'eng1')[0] === 400);
+
+section('벤더 케이스 (NetApp, 멈춘 케이스 7일)');
+$r = post("incidents/$IF/cases", ['case_no' => '2009123456', 'priority' => 'P2', 'opened_at' => date('Y-m-d')], 'eng1'); $K1 = (int)($r[1]['cases'][0]['id'] ?? $r[1]['id'] ?? 0);
+$d = get("incidents/$IF", 'eng1')[1]; $K1 = (int)($d['cases'][0]['id'] ?? 0);
+ok('지원 건에 벤더 케이스를 붙임(벤더는 NetApp)', $r[0] === 200 && $K1 && $d['cases'][0]['vendor'] === 'NetApp' && $d['cases'][0]['status'] === 'open', $r);
+ok('케이스를 열면 진행 기록에 자동 줄이 남음', (bool)array_filter($d['logs'], function ($l) { return $l['is_auto'] && mb_strpos($l['body'], '벤더 케이스 열림') !== false; }));
+$r = post("incidents/$IW/cases", ['case_no' => '2009777777'], 'eng1'); $dW = get("incidents/$IW", 'eng1')[1]; $K2 = (int)($dW['cases'][0]['id'] ?? 0);
+ok('장애가 아닌 건(작업지원)에도 벤더 케이스를 붙이고 자동 줄은 그 건의 분류를 따름', $r[0] === 200 && $K2 && (bool)array_filter($dW['logs'], function ($l) { return $l['is_auto'] && $l['kind'] === 'work'; }), $r);
+ok('같은 번호 케이스는 두 번 못 붙임', post("incidents/$IF/cases", ['case_no' => '2009123456'], 'eng1')[0] === 400);
+$r = put("cases/$K1", ['status' => 'part', 'rma_no' => 'RMA-77', 'tracking_no' => 'TRK-9', 'next_check' => date('Y-m-d', time() + 86400 * 2)], 'eng1');
+$c1 = get("incidents/$IF", 'eng1')[1]['cases'][0];
+ok('케이스 상태(부품 대기)·RMA·운송장·다음 확인일', $r[0] === 200 && $c1['status_label'] === '부품 대기' && $c1['rma_no'] === 'RMA-77' && $c1['tracking_no'] === 'TRK-9' && !$c1['stale'], $c1);
+eq('케이스 상태 여섯 가지', array_values(get("incidents/$IF", 'eng1')[1]['case_status']), ['열림', '벤더 대기', '고객 대기', '부품 대기', '해결', '종료']);
+ok('케이스가 열려 있으면 지원 건을 완료할 수 없음', post("incidents/$IF/close", ['cause' => 'a', 'action' => 'b'], 'eng1')[0] === 409);
+ok('케이스가 붙은 지원 건은 지울 수 없음', del("incidents/$IF", [], 'eng1')[0] === 400);
+$pdo->exec("UPDATE mrs_vendor_case SET status_at='" . date('Y-m-d H:i:s', time() - 86400 * 8) . "', next_check=NULL WHERE id=$K1");
+$c1 = get("incidents/$IF", 'eng1')[1]['cases'][0]; $dash = get('dashboard', 'eng1')[1];
+ok('7일 넘게 상태가 그대로면 멈춘 케이스', $c1['stale'] === true && (int)get("incidents/$IF", 'eng1')[1]['stale_days'] === 7, $c1);
+$wd = $dash['worklog'] ?? $dash['wl'] ?? null;
+ok('대시보드에 진행 중 지원 건·멈춘 케이스', $wd && (int)$wd['incidents']['open_n'] === 5 && (int)$wd['incidents']['stale_n'] === 1, array_keys($dash));
+$pdo->exec("UPDATE mrs_vendor_case SET status_at='" . date('Y-m-d H:i:s') . "', next_check='" . date('Y-m-d', time() - 86400) . "' WHERE id=$K2");
+ok('다음 확인일이 지나도 멈춘 케이스', get("incidents/$IW", 'eng1')[1]['cases'][0]['stale'] === true);
+mail_on(); $n0 = count(mails()); $pdo->exec("UPDATE mrs_user SET email='eng1@datanex.example' WHERE id=$eng1");
+$r = post('worklog/stale-mail', [], 'admin'); $ms = array_slice(mails(), $n0); $pdo->exec("UPDATE mrs_user SET email='' WHERE id=$eng1");
+ok('멈춘 케이스 알림 메일이 담당 엔지니어에게 나감', $r[0] === 200 && (int)$r[1]['sent'] === 1 && count($ms) === 1 && $ms[0]['to'] === ['eng1@datanex.example'], [$r[1], array_column($ms, 'to')]);
+ok('알림 메일은 고객에게 가지 않음', !array_filter($ms, function ($m) { return (bool)array_filter($m['to'], function ($t) { return preg_match('/^(a-|b-|ops|it)/', $t); }); }), array_column($ms, 'to'));
+ok('알림 메일은 관리자만 직접 보낼 수 있음', post('worklog/stale-mail', [], 'eng1')[0] === 403);
+ok('종료는 원인·조치를 적어야 함', post("cases/$K1/close", ['cause' => '', 'action' => ''], 'eng1')[0] === 400 && put("cases/$K1", ['status' => 'closed'], 'eng1')[0] === 400);
+$r = post("cases/$K1/close", ['cause' => '디스크 불량', 'action' => '디스크 교체', 'parts' => 'X336A 1개'], 'eng1');
+$d = get("incidents/$IF", 'eng1')[1];
+ok('케이스 종료(원인·조치·부품)를 적으면 부품교체 기록이 건에 남음', $r[0] === 200 && $d['cases'][0]['status'] === 'closed' && (bool)array_filter($d['logs'], function ($l) { return $l['kind'] === 'part' && mb_strpos($l['body'], '교체 부품: X336A 1개') !== false; }), $r[1]);
+$r = post("incidents/$IF/close", ['cause' => '디스크 불량', 'action' => '교체 완료'], 'eng1');
+ok('엔지니어가 지원 건을 완료로 닫음, 걸린 시간이 나옴', $r[0] === 200 && $r[1]['status'] === 'done' && $r[1]['span'] !== '', $r);
+ok('완료한 건에는 케이스를 못 붙임', post("incidents/$IF/cases", ['case_no' => '1'], 'eng1')[0] === 400);
+$r = post("incidents/$IF/reopen", [], 'eng1'); ok('지원 건 다시 열기', $r[0] === 200 && $r[1]['status'] === 'open'); post("incidents/$IF/close", ['cause' => '디스크 불량', 'action' => '교체 완료'], 'eng1');
+post("cases/$K2/close", ['cause' => 'c', 'action' => 'a'], 'eng1');
+$rm = (int)$wInc['mail']['incident_id']; $r = del('worklog/' . $wInc['mail']['id'], [], 'eng1');
+ok('잘못 적은 기록을 지우면 빈 지원 건도 함께 지워짐', $r[0] === 200 && get("incidents/$rm", 'eng1')[0] === 404, $r);
+
+section('작업 일지: 조회·통계·기간 보고·붙임 파일');
+$r = get('worklog?customer_id=' . $cA, 'eng1')[1];
+ok('기록 조회: 시스템이 남긴 자동 줄은 빠짐', $r['total'] === 8 && !array_filter($r['rows'], function ($x) { return $x['is_auto']; }), [$r['total'], $r['by_kind']]);
+ok('분류로 거르기', get("worklog?customer_id=$cA&kind=fault", 'eng1')[1]['total'] === 2 && get("worklog?customer_id=$cA&kind=etc", 'eng1')[1]['total'] === 1);
+ok('글로 찾기(내용)', get('worklog?q=' . rawurlencode('디스크 교체함'), 'eng1')[1]['total'] === 1);
+ok('엔지니어로 거르기', get("worklog?user_id=$eng2", 'eng1')[1]['total'] === 1);
+ok('기간으로 거르기(어제까지는 0건)', get('worklog?to=' . date('Y-m-d', time() - 86400 * 2), 'eng1')[1]['total'] === 0);
+sleep(1); $r = put("worklog/$wEtc", ['customer_id' => $cA, 'kind' => 'etc', 'body' => '기타 한 줄 기록 고침', 'work_at' => $ago(120)], 'eng2');
+ok('수정은 엔지니어 누구나, 고친 표시와 감사 기록', $r[0] === 200 && $r[1]['edited'] === true && $r[1]['body'] === '기타 한 줄 기록 고침', $r);
+ok('예전 한 줄 기록은 내용만 고쳐도 건이 안 생김', empty($r[1]['incident_id']));
+$st = get('worklog/stats?from=' . date('Y') . '-01-01', 'eng1')[1];
+ok('통계: 분류별 건수', $st['total'] === 8 && $st['by_kind']['fault'] === 2 && $st['by_kind']['etc'] === 1, $st['by_kind']);
+ok('통계: 고객별·장비별·달별', count($st['customers']) >= 1 && count($st['equipment']) >= 1 && count($st['months']) >= 1);
+$u = array_column($st['users'], null, 'id');
+ok('통계: 엔지니어별 비교', isset($u[$eng1], $u[$eng2]), array_keys($u));
+$s1u = get("worklog/stats?user_id=$eng2", 'eng1')[1];
+ok('통계: 엔지니어 한 사람만 조회', $s1u['total'] === 1 && $s1u['user_id'] === $eng2 && $s1u['user_name'] !== '', [$s1u['total'], $s1u['user_name']]);
+$ef = array_column($st['equip_faults'], null, 'id');
+ok('통계: 장비별 장애 현황(장애지원 건만 셈)', isset($ef[$e1]) && (int)$ef[$e1]['n'] === 1, $st['equip_faults']);
+$x = call('GET', 'worklog/report?from=' . date('Y') . '-01-01', null, 'eng1'); $xt = zip_text($x[1], '/xl\/workbook\.xml/');
+ok('기간 보고 엑셀(내부용)', $x[0] === 200 && strncmp((string)$x[1], 'PK', 2) === 0);
+foreach (['기록 수', '엔지니어별', '장비별 장애', '벤더 케이스'] as $sh) has("기간 보고 엑셀에 [$sh]", $xt, $sh);
+ok('기록 조회 엑셀 내려받기', strncmp((string)call('GET', "worklog/export?customer_id=$cA", null, 'eng1')[1], 'PK', 2) === 0);
+$r = upload("worklog/$wEtc/files", [], 'shot.png', fx_png(2400, 1200), 'eng1', 'files[]');
+$f0 = $r[1]['files'][0] ?? null;
+ok('기록에 사진 붙이기(큰 사진은 1920 으로 줄임)', $r[0] === 200 && $f0 && (int)($f0['w'] ?? $f0['width'] ?? 0) <= 1920, $r);
+$r = upload("worklog/$wEtc/files", [], '작업결과.txt', "작업 결과 로그\nok\n", 'eng1', 'files[]'); $f1 = $r[1]['files'][1] ?? null;
+ok('사진 말고 관련 파일도 붙임', $r[0] === 200 && $f1, $r);
+if ($f1) { $g = call('GET', 'worklog/files/' . $f1['id'], null, 'view1'); ok('붙인 파일을 바로 봄', $g[0] === 200 && strpos((string)$g[1], '작업 결과 로그') !== false); }
+ok('실행 파일 같은 것은 못 붙임', upload("worklog/$wEtc/files", [], 'x.php', '<?php echo 1;', 'eng1', 'files[]')[0] === 400);
+if ($f0) { $r = del('worklog/files/' . $f0['id'], [], 'eng1'); ok('붙인 사진 지우기', $r[0] === 200 && count($r[1]['files']) === 1); }
+$r = post('worklog/paste', ['customer_id' => $cA, 'text' => "Case Number: 2009555111\nPriority: P3\nRMA: 8001234567\nTracking Number: 1Z999AA10123456784\n안녕하세요"], 'eng1');
+ok('벤더 메일 붙여 넣기: 이름표가 붙은 값만 채움(AI 키 없음)', $r[0] === 200 && $r[1]['fields']['case_no'] === '2009555111' && $r[1]['fields']['priority'] === 'P3' && $r[1]['ai'] === 'off', $r[1]);
+$r = post('worklog/paste', ['customer_id' => $cA, 'text' => '케이스 이야기는 없는 글입니다.'], 'eng1');
+ok('글에 없는 값은 지어내지 않음(빈칸)', $r[1]['fields']['case_no'] === '' && $r[1]['fields']['rma_no'] === '', $r[1]['fields']);
+$ck = 'e2e-' . bin2hex(random_bytes(6)); $a = post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => '오프라인에서 적은 글', 'work_at' => $ago(5), 'client_key' => $ck], 'eng1'); $b = post('worklog', ['customer_id' => $cA, 'kind' => 'etc', 'body' => '오프라인에서 적은 글', 'work_at' => $ago(5), 'client_key' => $ck], 'eng1');
+ok('오프라인 임시 저장을 두 번 올려도 한 번만 들어감', $a[1]['id'] === $b[1]['id'] && !empty($b[1]['duplicate']));
+$oc = get('worklog/offcat', 'eng1')[1]; $ocs = $oc['customers'] ?? $oc;
+ok('오프라인용 고객·사이트·장비 목록', count($ocs) >= 3 && isset(array_values($ocs)[0]['equipment']), array_keys($oc));
+$r = get("equipment/$e1/history", 'eng1')[1];
+ok('장비 이력 화면에 그 장비의 작업 일지', (int)($r['worklog']['total'] ?? 0) >= 3, array_keys($r));
+ok('[오래된 장비] 메뉴는 지움(2026-12-10), 설치일 칸은 유지', mb_strpos(ui_src(), "'wlold'") === false && array_key_exists('installed_at', get("customers/$cA", 'eng1')[1]['equipment'][0]));
+$nav = ui_src(); $p1 = mb_strpos($nav, '기록 추가'); 
+ok('왼쪽 메뉴 [작업 일지] 대분류: 기록 추가, 지원 건 · 벤더 케이스, 기록 조회, 통계 · 기간 보고', preg_match('/기록 추가.{0,400}지원 건 · 벤더 케이스.{0,400}기록 조회.{0,400}통계 · 기간 보고/su', $nav) === 1);
+
+section('요청 8 · 작업계획서 (OS, 컨트롤러, 디스크 교체, 장애 처리 등)');
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'workplan', 'work_subtype' => 'os_upgrade', 'equipment_ids' => [$e1], 'inspection_date' => date('Y-m-d')], 'eng1'); $RW = (int)($r[1]['id'] ?? 0); $dW = $r[1];
+ok('작업계획서(OS 업그레이드)를 만듦', $r[0] === 200 && $RW && mb_strpos($dW['title'], 'OS 업그레이드 작업계획서') !== false, [$r[0], detail($r), $dW['title'] ?? null]);
+$steps = $dW['plan']['steps'] ?? [];
+ok('작업 종류에 맞는 기본 단계가 채워짐(사전 작업 ~ 최종 점검)', count($steps) >= 5 && mb_strpos(json_encode($steps, JSON_UNESCAPED_UNICODE), 'OS 업그레이드') !== false && mb_strpos(json_encode($steps, JSON_UNESCAPED_UNICODE), '최종 점검') !== false, array_keys($dW['plan'] ?? []));
+foreach (['controller' => '컨트롤러 교체', 'disk' => '디스크 교체', 'incident' => '장애 처리'] as $wt => $lb) {
+    $x = post('reports', ['customer_id' => $cA, 'report_type' => 'workplan', 'work_subtype' => $wt, 'equipment_ids' => [$e1], 'inspection_date' => date('Y-m-d')], 'eng1');
+    ok("작업계획서 종류: $lb", $x[0] === 200 && mb_strpos($x[1]['title'], "$lb 작업계획서") !== false, [$x[0], $x[1]['title'] ?? detail($x)]); del('reports/' . (int)$x[1]['id']);
+}
+$pl = $dW['plan']; $pl['steps'][0]['detail'] = '엔지니어가 고친 사전 회의 내용'; $pl['rollback'] = '원복 계획 시험 글';
+$r = put("reports/$RW/plan", ['plan' => $pl], 'eng1');
+ok('작업 단계를 엔지니어가 고침', $r[0] === 200 && mb_strpos(json_encode($r[1]['plan'], JSON_UNESCAPED_UNICODE), '엔지니어가 고친 사전 회의 내용') !== false, detail($r));
+$r = $mkDocs($RW, [$e1]); $f = array_column($r[1]['files'] ?? [], null, 'format');
+ok('작업계획서도 AI 조언·검토 뒤 PPT·엑셀·PDF 생성', isset($f['pptx'], $f['xlsx'], $f['pdf']), detail($r));
+$t = isset($f['pdf']) ? pdf_text(file_bytes($RW, $f['pdf']['id'])) : null;
+if ($t !== null) { $q = squash($t); has('작업계획서 문서에 고친 단계가 들어감', $q, squash('엔지니어가 고친 사전 회의 내용')); has('작업계획서 문서 제목', $q, squash('OS 업그레이드 작업계획서')); }
+ok('작업계획서도 현장용 출력 대상', strncmp((string)call('GET', "reports/$RW/sheet", null, 'eng1')[1], '%PDF', 4) === 0);
+$r = put("reports/$RW/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '작업 계획 확정'], 'eng1');
+ok('작업계획서 최종 확정', $r[0] === 200 && in_array($r[1]['status'], ['completed', 'sent'], true), detail($r));
+$h = get("reports/$RW/history", 'eng1'); $hr = json_encode($h[1], JSON_UNESCAPED_UNICODE);
+ok('작업계획서는 점검 이력에 안 쌓임', mb_strpos($hr, get("reports/$RW")[1]['report_no']) === false, mb_substr($hr, 0, 300));
+
+section('요청 9 · 보고서 관리: 목록·찾기·수정·삭제, 대시보드');
+$all = get('reports?period=all', 'eng1')[1]; $rows = $all['items'] ?? $all['rows'] ?? $all;
+ok('보고서 목록(전체 기간)에 만든 보고서가 모두 남음', count($rows) >= 6, is_array($all) ? array_keys($all) : $all);
+$one = $rows[0];
+ok('목록 줄에 번호·제목·고객·상태·장비', isset($one['report_no'], $one['title'], $one['customer_name'], $one['status']) && array_key_exists('equipments', $one), array_keys($one));
+$f1 = get('reports?period=all&report_type=workplan', 'eng1')[1]; $f1 = $f1['items'] ?? $f1['rows'] ?? $f1;
+ok('종류로 거르기(작업계획서)', count($f1) === 1 && (int)$f1[0]['id'] === $RW, count($f1));
+$f2 = get("reports?period=all&customer_id=$cB", 'eng1')[1]; $f2 = $f2['items'] ?? $f2['rows'] ?? $f2;
+ok('고객으로 거르기', count($f2) >= 1 && !array_filter($f2, function ($x) use ($cB) { return (int)$x['customer_id'] !== $cB; }));
+$no = get("reports/$R4")[1]['report_no']; $f3 = get('reports?period=all&q=' . rawurlencode($no), 'eng1')[1]; $f3 = $f3['items'] ?? $f3['rows'] ?? $f3;
+ok('보고서 번호로 찾기', count($f3) === 1 && (int)$f3[0]['id'] === $R4);
+$f4 = get('reports?period=all&status=draft', 'eng1')[1]; $f4 = $f4['items'] ?? $f4['rows'] ?? $f4;
+ok('상태로 거르기', !array_filter($f4, function ($x) { return $x['status'] !== 'draft'; }));
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1'); $RD = (int)$r[1]['id'];
+$r = put("reports/$RD", ['title' => '제목을 고친 보고서', 'report_type' => 'regular', 'customer_id' => $cA, 'equipment_ids' => [$e1]], 'eng1');
+ok('진행 중 보고서 수정(제목)', $r[0] === 200 && $r[1]['title'] === '제목을 고친 보고서', detail($r));
+eq('엔지니어는 보고서를 못 지움(삭제 권한 없음)', del("reports/$RD", [], 'eng1')[0], 403);
+eq('팀장·관리자는 진행 중 보고서를 지움', del("reports/$RD", [], 'admin')[0], 200);
+eq('지운 보고서는 목록·상세에서 없어짐', get("reports/$RD")[0], 404);
+$lockedId = $RW; ok('최종 확정한 보고서는 팀장도 못 지움(관리자만)', del("reports/$lockedId", [], 'lead1')[0] === 403);
+$db = get('dashboard', 'eng1')[1];
+ok('대시보드: 고객·장비·보고서 수, 상태별, 최근 보고서, 주의 보고서', $db['customers'] >= 2 && $db['equipment'] >= 4 && $db['reports'] >= 5 && count($db['recent']) >= 5 && isset($db['by_status'], $db['attention'], $db['inspect']), array_keys($db));
+ok('대시보드: 판정이 위험인 보고서가 [주의]에 모임', !array_filter($db['attention'], function ($x) { return $x['overall_status'] !== 'critical'; }));
+ok('대시보드: 점검 주기 현황(고객별 다음 점검)', is_array($db['inspect']) && $db['inspect'], $db['inspect']);
+eq('조회자도 대시보드를 봄', get('dashboard', 'view1')[0], 200);
+
+section('사용자 삭제·비활성 때 인수인계 (2026-12-10 리뷰 뒤 결정)');
+$r = $mk('eng3', '박인계', 'engineer'); $eng3 = (int)($r[1]['id'] ?? 0); login('eng3');
+$r = post('customers', ['name' => '인계고객']); $cH = (int)$r[1]['id']; $eH = (int)$mkEq($cH, 'HAND1')[1]['id'];
+post("customers/$cH/assign", ['kind' => 'main', 'user_id' => $eng3]);
+upload("customers/$cH/logs", ['equipment_id' => $eH], 'HAND1.txt', fx_log(['name' => 'HAND1', 'serials' => ['952200001111', '952200001112'], 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = post('reports', ['customer_id' => $cH, 'report_type' => 'regular', 'equipment_ids' => [$eH]], 'eng3'); $RH = (int)$r[1]['id'];
+$r = del("users/$eng3");
+ok('정 담당 고객·진행 중 보고서가 있는 사용자는 인수인계 없이 못 지움', $r[0] === 409 && mb_strpos(detail($r), '인수인계') !== false, detail($r));
+$r = put("users/$eng3", ['username' => 'eng3', 'full_name' => '박인계', 'role' => 'engineer', 'dept_id' => $deptId, 'is_active' => false]);
+ok('비활성으로 바꿀 때도 인수인계 담당이 필요', $r[0] === 409, [$r[0], detail($r)]);
+$r = call('DELETE', "users/$eng3", ['to_user_id' => $eng2]);
+ok('인수인계 담당을 고르면 삭제됨', $r[0] === 200, detail($r));
+$cu = get("customers/$cH")[1]; $as = json_encode($cu['assign'] ?? $cu['assigns'] ?? $cu, JSON_UNESCAPED_UNICODE);
+ok('정 담당 고객이 인수인계 받은 사람에게 넘어감', (int)$pdo->query("SELECT user_id FROM mrs_customer_assign WHERE customer_id=$cH AND kind='main'")->fetchColumn() === $eng2);
+eq('진행 중 보고서의 담당 엔지니어도 넘어감', (int)get("reports/$RH")[1]['engineer_id'], $eng2);
+ok('보고서·로그·장비는 고객에 그대로 남음', get("reports/$RH")[0] === 200 && count(get("customers/$cH/logs")[1]['items'] ?? get("customers/$cH/logs")[1]) >= 1);
+eq('본인 계정은 못 지움', del('users/' . (int)get('auth/me')[1]['id'])[0], 400);
+
+section('계약 종료 · 유지보수 제외 고객 (기록은 남김)');
+$r = post("customers/$cH/contract", ['ended' => true, 'date' => date('Y-m-d'), 'note' => '계약 만료']);
+ok('계약 종료로 표시', $r[0] === 200 && !empty($r[1]['ended']), array_keys($r[1]));
+ok('계약 종료 고객의 보고서·로그는 그대로 조회됨', get("reports/$RH")[0] === 200);
+$r = post('worklog', ['customer_id' => $cH, 'kind' => 'etc', 'body' => '계약 종료 뒤 문의 전화', 'work_at' => $ago(3)], 'eng1');
+ok('계약 종료 고객에도 작업 일지를 적을 수 있음', $r[0] === 200 && $r[1]['customer_ended'] === true, detail($r));
+ok('보고서·작업 일지가 있는 고객은 지울 수 없음', del("customers/$cH")[0] === 400);
+ok('종료 3년이 안 지나면 원본 정리 못 함', post("customers/$cH/purge-raw", [])[0] === 400);
+eq('원본 정리는 관리자만', post("customers/$cH/purge-raw", [], 'eng1')[0], 403);
+$r = post("customers/$cH/contract", ['ended' => false]); ok('계약 재개', $r[0] === 200 && empty($r[1]['ended']));
+
+section('버전·펌웨어 기준, 무시 규칙');
+$fw = get('fw-rules', 'eng1'); ok('버전·펌웨어 기준 목록을 봄', $fw[0] === 200 && count($fw[1]['rows']) >= 1, is_array($fw[1]) ? array_keys($fw[1]) : $fw[1]);
+eq('기준은 관리자만 바꿈', post('fw-rules', ['component' => 'os', 'kind' => 'issue', 'family' => 'cdot', 'ver_from' => '9.13.1', 'ver_to' => '9.13.1P10', 'severity' => 'warning', 'title' => 'x'], 'eng1')[0], 403);
+$r = post('fw-rules', ['component' => 'os', 'kind' => 'issue', 'family' => 'cdot', 'ver_from' => '9.13.1', 'ver_to' => '9.13.1P10', 'severity' => 'warning', 'title' => '시험용 OS 알려진 문제', 'detail' => '시험 기준', 'fix' => '9.13.1P11 이상'], 'admin'); $fwId = (int)($r[1]['id'] ?? 0);
+ok('관리자가 OS 버전 기준을 추가', $r[0] === 200 && $fwId, detail($r));
+post("reports/$RH/relog", [], 'eng2'); $d = get("reports/$RH", 'eng2')[1]; $fj = json_encode($d['equipments'] ?? $d, JSON_UNESCAPED_UNICODE);
+ok('추가한 기준이 그 버전을 쓰는 장비의 진단에 나타남', mb_strpos($fj, '시험용 OS 알려진 문제') !== false, mb_substr($fj, 0, 400));
+$fd = null; foreach (($d['equipments'] ?? []) as $e) foreach (($e['analysis']['findings'] ?? []) as $x) if (mb_strpos($x['title'], '시험용 OS 알려진 문제') !== false) $fd = $x;
+ok('진단 항목마다 무시할 수 있는 열쇠가 있음', (bool)$fd);
+if ($fd) {
+    $r = post('ignore-rules', ['equipment_id' => $eH, 'category' => $fd['category'], 'title' => $fd['title'], 'key' => $fd['key'] ?? '', 'reason' => '고객과 협의함', 'report_id' => $RH], 'eng2');
+    ok('진단 항목을 이 장비에서 무시하도록 등록', $r[0] === 200, detail($r));
+    $d = get("reports/$RH", 'eng2')[1]; $left = false; foreach ($d['equipments'] as $e) foreach (($e['analysis']['findings'] ?? []) as $x) if (mb_strpos($x['title'], '시험용 OS 알려진 문제') !== false && empty($x['ignored'])) $left = true;
+    $ign = false; foreach ($d['equipments'] as $e) foreach (($e['analysis']['ignored'] ?? []) as $x) if (mb_strpos($x['title'], '시험용 OS 알려진 문제') !== false && ($x['ignored']['reason'] ?? '') === '고객과 협의함') $ign = true;
+    ok('무시한 항목은 판정에서 빠지고 [무시한 항목]에 사유와 함께 남음', !$left && $ign);
+    ok('모든 장비에 적용하는 무시 규칙은 관리자만', post('ignore-rules', ['category' => $fd['category'], 'title' => $fd['title']], 'eng2')[0] === 403);
+    $ig = get('ignore-rules', 'eng2')[1]; $igr = $ig['items'] ?? $ig['rules'] ?? $ig; ok('무시 규칙 목록·삭제', count($igr) >= 1 && del('ignore-rules/' . (int)$igr[0]['id'], [], 'eng2')[0] === 200, $ig);
+}
+del("fw-rules/$fwId", [], 'admin');
+
+section('시스템 설정 · 백업 · 보안');
+eq('설정은 관리자만 봄', get('settings', 'eng1')[0], 403);
+$st = get('settings')[1]; $sj = json_encode($st, JSON_UNESCAPED_UNICODE);
+ok('설정 화면 값(메일·AI·회사)', mb_strpos($sj, 'smtp_host') !== false && mb_strpos($sj, 'company_name') !== false && (mb_strpos($sj, 'ai_api_key') !== false || mb_strpos($sj, 'anthropic') !== false), mb_substr($sj, 0, 300));
+put('settings', ['values' => ['smtp_pass' => 'S3cret!pw']]); $sj = json_encode(get('settings')[1], JSON_UNESCAPED_UNICODE);
+ok('저장한 비밀번호는 화면으로 다시 내보내지 않음', mb_strpos($sj, 'S3cret!pw') === false);
+$bk = call('GET', 'backup'); ok('백업 파일 내려받기(관리자)', $bk[0] === 200 && strncmp((string)$bk[1], 'PK', 2) === 0 && strlen($bk[1]) > 1000, [$bk[0], strlen((string)$bk[1])]);
+eq('백업은 관리자만', call('GET', 'backup', null, 'eng1')[0], 403);
+$raw = function ($method, $p, $hdr = []) { global $E2E; $ch = curl_init($E2E['base'] . 'api/index.php?p=' . $p); curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $hdr, CURLOPT_POSTFIELDS => $method === 'GET' ? null : '{}']); $b = curl_exec($ch); $c = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); return [$c, $b]; };
+eq('로그인 없이는 고객 목록을 못 봄', $raw('GET', 'customers')[0], 401);
+eq('로그인 없이는 보고서 파일을 못 받음', $raw('GET', "reports/$R1/files/1")[0], 401);
+ok('X-MRS 머리글 없는 변경 요청은 거절(다른 사이트에서 보낸 요청 막기)', in_array($raw('POST', 'auth/logout')[0], [400, 403], true), $raw('POST', 'auth/logout'));
+foreach (['data/mrs.sqlite', 'data/.htaccess', 'api/config.php', 'api/inc/analyzer.php'] as $pth) { $ch = curl_init($E2E['base'] . $pth); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); $b = (string)curl_exec($ch); $c = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); if ($pth === 'api/inc/analyzer.php' || $pth === 'api/config.php') ok("$pth 를 주소로 직접 불러도 내용이 안 나옴", strpos($b, 'function ') === false && strpos($b, 'db_pass') === false, [$c, substr($b, 0, 80)]); }
+ok('data 폴더는 웹에서 막는 설정 파일이 있음', is_file($E2E['dir'] . '/mrs/data/.htaccess') && stripos((string)file_get_contents($E2E['dir'] . '/mrs/data/.htaccess'), 'deny') !== false);
+$au = get('audit')[1]; $rows = $au['items'] ?? $au; $acts = array_unique(array_column((array)$rows, 'action'));
+ok('감사 기록: 보고서·고객·작업 일지 변경이 남음', count(array_intersect(['report.finalize', 'worklog.edit', 'user.delete'], $acts)) >= 2 || count($acts) >= 10, array_slice($acts, 0, 40));
+
+section('요청 8 · 고객이 원하는 별도 양식 등록 (치환자 양식 · 고객 양식 설계)');
+$mkX = function ($cells) { global $E2E; $tmp = $E2E['dir'] . '/tpl_' . bin2hex(random_bytes(4)) . '.xlsx'; $z = new ZipArchive(); $z->open($tmp, ZipArchive::CREATE);
+    $ss = ''; $row = ''; foreach ($cells as $i => $c) { $ss .= '<si><t>' . htmlspecialchars($c, ENT_XML1) . '</t></si>'; $row .= '<row r="' . ($i + 1) . '"><c r="A' . ($i + 1) . '" t="s"><v>' . $i . '</v></c></row>'; }
+    $z->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>');
+    $z->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+    $z->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="점검" sheetId="1" r:id="rId1"/></sheets></workbook>');
+    $z->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>');
+    $z->addFromString('xl/sharedStrings.xml', '<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' . $ss . '</sst>');
+    $z->addFromString('xl/worksheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' . $row . '</sheetData></worksheet>');
+    $z->close(); $b = file_get_contents($tmp); @unlink($tmp); return $b; };
+$ph = get('templates/placeholders', 'eng1'); ok('치환자 안내 목록', $ph[0] === 200 && mb_strpos(json_encode($ph[1], JSON_UNESCAPED_UNICODE), 'customer_name') !== false);
+$r = upload('templates', ['name' => '고객A 전용 엑셀 양식', 'report_type' => 'regular', 'customer_id' => $cA, 'description' => '시험'], 'custom.xlsx', $mkX(['고객 전용 점검서', '고객: {{customer_name}}', '번호: {{report_no}}', '의견: {{final_comment}}']), 'admin', 'file'); $tplId = (int)($r[1]['id'] ?? 0);
+ok('고객 전용 양식 파일(xlsx) 등록', $r[0] === 200 && $tplId, detail($r));
+ok('pptx·xlsx 가 아닌 파일은 양식으로 못 올림', upload('templates', ['name' => 'x'], 'x.txt', 'abc', 'admin', 'file')[0] === 400);
+eq('엔지니어는 양식을 못 등록(양식 관리 권한)', upload('templates', ['name' => 'x'], 'c.xlsx', $mkX(['a']), 'eng1', 'file')[0], 403);
+ok('양식 목록에 보임(그 고객 것 + 공용)', (bool)array_filter(get("templates?customer_id=$cA", 'eng1')[1], function ($t) use ($tplId) { return (int)$t['id'] === $tplId; }));
+$r = call('PUT', "templates/$tplId", ['name' => '고객A 전용 엑셀 양식 v2', 'report_type' => 'regular', 'customer_id' => $cA], 'admin', []);
+ok('양식 이름 수정', $r[0] === 200 && $r[1]['name'] === '고객A 전용 엑셀 양식 v2', detail($r));
+ok('양식 없이 고객 양식 보고서는 못 만듦', post('reports', ['customer_id' => $cA, 'report_type' => 'custom', 'equipment_ids' => [$e1]], 'eng1')[0] === 400);
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'custom', 'template_id' => $tplId, 'equipment_ids' => [$e1]], 'eng1'); $RC = (int)($r[1]['id'] ?? 0);
+ok('고객 양식으로 보고서를 만듦', $r[0] === 200 && $RC, detail($r));
+$r = $mkDocs($RC, [$e1]); $fs = $r[1]['files'] ?? []; $cf = null; foreach ($fs as $x) if (mb_strpos(json_encode($x, JSON_UNESCAPED_UNICODE), '양식') !== false || ($x['kind'] ?? '') === 'custom') $cf = $x;
+ok('고객 양식 보고서 파일 생성', $r[0] === 200 && count($fs) >= 1, detail($r) ?: $fs);
+$found = false; foreach ($fs as $x) { $zt = $x['format'] === 'xlsx' ? zip_text(file_bytes($RC, $x['id'])) : ''; if (mb_strpos($zt, '고객 전용 점검서') !== false) { $found = true; has('양식의 치환자가 실제 값으로 바뀜(고객명)', $zt, '고객: 시험고객A'); has('양식의 치환자가 실제 값으로 바뀜(보고서 번호)', $zt, '번호: ' . get("reports/$RC")[1]['report_no']); hasnt('남은 치환자가 없음', $zt, '{{customer_name}}'); } }
+ok('등록한 양식 파일 그대로를 바탕으로 문서가 나옴', $found, array_column($fs, 'format'));
+put("reports/$RC/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '고객 양식 확정'], 'eng1');
+ok('확정한 보고서가 쓴 양식은 못 지움', del("templates/$tplId")[0] === 400);
+
+$r = call('POST', 'forms', ['name' => '고객A 점검 양식(설계)', 'customer_id' => $cA, 'report_type' => 'regular'], 'admin', []); $fmId = (int)($r[1]['id'] ?? 0);
+ok('고객 양식 설계를 새로 만듦(샘플 없이 기본 설계)', $r[0] === 200 && $fmId && !empty($r[1]['spec']['sections'] ?? $r[1]['spec']), [$r[0], detail($r)]);
+$r = upload('forms', ['name' => '샘플에서 만든 양식', 'customer_id' => $cA, 'use_ai' => '0'], 'sample.xlsx', $mkX(['시험고객A 정기 점검서', '1. 점검 개요', '2. 디스크 상태', '3. 종합 의견']), 'admin', 'file'); $fm2 = (int)($r[1]['id'] ?? 0);
+ok('샘플 파일을 올려 양식을 만듦(AI 키 없으면 규칙으로, 경고 표시)', $r[0] === 200 && $fm2 && ($r[1]['warning'] ?? '') !== '', [$r[0], detail($r), $r[1]['warning'] ?? null]);
+ok('샘플 속 고객 이름은 치환자로 바뀌어 보관(AI 로 고객명을 보내지 않음)', mb_strpos((string)$pdo->query("SELECT source_text FROM mrs_form WHERE id=$fm2")->fetchColumn(), '{{customer_name}}') !== false && mb_strpos((string)$pdo->query("SELECT source_text FROM mrs_form WHERE id=$fm2")->fetchColumn(), '시험고객A') === false);
+ok('AI 키가 없으면 깊은 AI 분석은 안내와 함께 멈춤', post("forms/$fm2/ai-deep", ['step' => 'analyze'])[0] === 400);
+$pv = call('GET', "forms/$fmId/preview?fmt=pdf", null, 'admin'); ok('양식 미리 보기(PDF)', strncmp((string)$pv[1], '%PDF', 4) === 0, [$pv[0], is_array($pv[1]) ? $pv[1] : substr((string)$pv[1], 0, 60)]);
+$r = post("customers/$cA/forms", ['report_type' => 'regular', 'form_id' => $fmId, 'note' => '이번 분기부터']); ok('고객이 쓸 양식으로 고름', $r[0] === 200, detail($r));
+$bx = get("customers/$cA/form-box", 'eng1')[1]; $bj = json_encode($bx, JSON_UNESCAPED_UNICODE);
+ok('고객 화면 안 [양식] 상자에 양식과 적용 상태가 보임', mb_strpos($bj, '고객A 점검 양식(설계)') !== false && mb_strpos($bj, '정기점검 보고서') !== false, mb_substr($bj, 0, 300));
+$r = post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1'); $RF = (int)$r[1]['id'];
+ok('고른 뒤 새로 만드는 보고서부터 그 양식으로 작성', (int)($r[1]['form_id'] ?? $r[1]['form']['id'] ?? 0) === $fmId, array_keys($r[1]));
+ok('이미 만든 보고서는 그대로(예전 보고서에는 양식이 안 붙음)', (int)(get("reports/$R4", 'eng1')[1]['form_id'] ?? 0) === 0);
+$r = $mkDocs($RF, [$e1]); ok('고객 양식 설계로 PPT·엑셀·PDF 생성', count($r[1]['files'] ?? []) >= 3, detail($r));
+ok('고객 전용 양식으로 현장용 출력', strncmp((string)call('GET', "reports/$RF/form-sheet", null, 'eng1')[1], '%PDF', 4) === 0);
+$r = post("forms/$fmId/copy", []); ok('양식 복사', $r[0] === 200 && (int)$r[1]['id'] !== $fmId, detail($r)); 
+ok('양식 삭제(지운 양식은 목록에서 빠짐)', del('forms/' . (int)$r[1]['id'])[0] === 200 && !array_filter(get('forms')[1]['items'] ?? get('forms')[1], function ($f) use ($r) { return (int)$f['id'] === (int)$r[1]['id']; }));
+post("customers/$cA/forms", ['report_type' => 'regular', 'form_id' => 0]); del("reports/$RF");
+$r = post("reports/$RS/as-form", [], 'admin'); ok('서명받은 문서를 고객 양식으로 등록', $r[0] === 200 && !empty($r[1]['id'] ?? $r[1]['form']['id'] ?? null), [$r[0], detail($r)]);
+ok('서명받은 문서가 없는 보고서는 양식으로 못 만듦', post("reports/$R4/as-form", [], 'admin')[0] === 400);
+
+section('사실만 기록 원칙 (2026-12-01, 2026-12-10 "확인 못 함")');
+$r = post('customers', ['name' => '사실고객', 'ai_off' => true]); $cF = (int)$r[1]['id']; $eF1 = (int)$mkEq($cF, 'FACT1')[1]['id']; $eF2 = (int)$mkEq($cF, 'FACT2')[1]['id'];
+upload("customers/$cF/logs", ['equipment_id' => $eF1], 'FACT1.txt', fx_log(['name' => 'FACT1', 'os' => ['9.13.1P10', '9.12.1P4'], 'serials' => ['952200002221', '952200002222'], 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = post('reports', ['customer_id' => $cF, 'report_type' => 'regular', 'equipment_ids' => [$eF1, $eF2]], 'eng1'); $RX = (int)$r[1]['id']; $d = get("reports/$RX", 'eng1')[1];
+$E = array_column($d['equipments'], null, 'id'); $fj = json_encode($E[$eF1]['analysis']['findings'] ?? [], JSON_UNESCAPED_UNICODE);
+ok('HA 두 노드의 OS 버전이 다르면 위험으로 알림(두 버전 모두 표시)', mb_strpos($fj, 'HA 노드 OS 버전 불일치') !== false && mb_strpos($fj, '9.13.1P10') !== false && mb_strpos($fj, '9.12.1P4') !== false && ($E[$eF1]['analysis']['status'] ?? '') === 'critical', mb_substr($fj, 0, 300));
+$an = $E[$eF2]['analysis']; ok('로그가 없는 장비는 판정하지 않음: "확인 못 함", 점수 없음, 아홉 영역 모두 판정 안 함', mb_strpos($an['status_label'], '확인 못 함') !== false && $an['score'] === null && $an['health']['judged'] === false && !array_filter($an['health']['domains'], function ($x) { return $x['status'] !== 'na'; }), [$an['status_label'], $an['score']]);
+$r = post("reports/$RX/ai-advice", [], 'eng1'); $d = get("reports/$RX", 'eng1')[1];
+ok('"AI 사용 안 함" 고객은 외부 AI 로 보내지 않고 규칙 기반 조언', $r[0] === 200 && trim((string)$d['ai_advice']) !== '' && mb_strpos(json_encode([$r[1]['ai_source'] ?? '', $r[1]['ai_note'] ?? '', $d['ai_model'] ?? ''], JSON_UNESCAPED_UNICODE), 'claude') === false, [$r[0], detail($r)]);
+put("reports/$RX/diagnosis", ['diagnosis' => $d['ai_advice'], 'reviewed' => true], 'eng1'); $r = post("reports/$RX/generate", [], 'eng1'); $f = array_column($r[1]['files'] ?? [], null, 'format');
+$t = isset($f['pdf']) ? pdf_text(file_bytes($RX, $f['pdf']['id'])) : null;
+if ($t !== null) { $q = squash($t); has('문서: 로그가 없는 장비의 값은 "확인 못 함"', $q, squash('확인 못 함')); has('문서: OS 버전 불일치가 적힘', $q, squash('HA 노드 OS 버전 불일치')); hasnt('문서: "미확인"·"판정 불가" 같은 다른 표기를 섞어 쓰지 않음', $q, squash('판정 불가')); }
+$xt = isset($f['xlsx']) ? zip_text(file_bytes($RX, $f['xlsx']['id'])) : ''; has('엑셀에도 "확인 못 함"', $xt, '확인 못 함');
+$pt = isset($f['pptx']) ? zip_text(file_bytes($RX, $f['pptx']['id'])) : ''; has('PPT에도 "확인 못 함"', $pt, '확인 못 함');
+
+section('미해결 장애 및 작업 · 의견 (2026-12-10 "1개월이 지나도 해결되지 않은 문제들만 모아서", "의견을 달 수 있도록")');
+$cO = (int)post('customers', ['name' => '미해결고객', 'address' => '서울'])[1]['id'];
+$eO = (int)post("customers/$cO/equipment", ['name' => 'ODA', 'vendor' => 'NetApp', 'model' => 'FAS2720'])[1]['id'];
+$od0 = get('incidents/overdue', 'eng1')[1]; $base = (int)$od0['total'];
+$ago = function ($d) { return date('Y-m-d H:i', time() - $d * 86400); };
+$w1 = post('worklog', ['customer_id' => $cO, 'equipment_id' => $eO, 'kind' => 'fault', 'body' => "40일 전 장애\n아직 못 고침", 'work_at' => $ago(40)], 'eng1')[1]; $O1 = (int)$w1['incident_id'];
+$w2 = post('worklog', ['customer_id' => $cO, 'kind' => 'work', 'body' => '35일 전 작업 요청', 'work_at' => $ago(35)], 'eng2')[1]; $O2 = (int)$w2['incident_id'];
+$w3 = post('worklog', ['customer_id' => $cO, 'kind' => 'remote', 'body' => '10일 전 원격 요청', 'work_at' => $ago(10)], 'eng1')[1]; $O3 = (int)$w3['incident_id'];
+$w4 = post('worklog', ['customer_id' => $cO, 'kind' => 'etc', 'body' => '40일 전 기타 한 줄', 'work_at' => $ago(40)], 'eng1')[1];
+$w5 = post('worklog', ['customer_id' => $cO, 'kind' => 'mail', 'body' => '45일 전 메일 문의', 'work_at' => $ago(45)], 'eng1')[1]; $O5 = (int)$w5['incident_id'];
+post("incidents/$O5/close", ['cause' => 'x', 'action' => 'y'], 'eng1');
+post('worklog', ['customer_id' => $cO, 'kind' => 'work', 'body' => '어제 고객과 일정 조율', 'work_at' => $ago(1), 'incident_id' => $O2], 'eng2');
+$od = get('incidents/overdue', 'eng1'); $D = $od[1]; $rows = array_column($D['rows'], null, 'id');
+ok('접수 1개월이 지난 진행 중 건만 모임: 40일 전 장애·35일 전 작업은 들어가고, 10일 전 건·완료한 건·기타 기록은 안 들어감', $od[0] === 200 && (int)$D['total'] === $base + 2 && isset($rows[$O1], $rows[$O2]) && !isset($rows[$O3]) && !isset($rows[$O5]) && empty($w4['incident_id']), [$D['total'], $base, array_keys($rows)]);
+ok('오래된 순으로 나옴', array_search($O1, array_column($D['rows'], 'id')) < array_search($O2, array_column($D['rows'], 'id')));
+ok('건마다 지난 날 수·담당·진행 기록 수·마지막 진행 기록이 나옴', (int)$rows[$O1]['days'] === 40 && $rows[$O1]['owner_name'] === '김엔지' && (int)$rows[$O1]['log_n'] === 1 && $rows[$O2]['last_log']['body'] === '어제 고객과 일정 조율' && (int)$rows[$O2]['log_n'] === 2 && $rows[$O2]['last_log']['created_name'] === '박엔지', [$rows[$O1]['days'], $rows[$O1]['owner_name'], $rows[$O2]['last_log']]);
+ok('진행 없음: 진행 기록이 14일 넘게 없는 건만 표시(40일째 그대로인 건은 표시, 어제 적은 건은 아님)', $rows[$O1]['idle'] === true && (int)$rows[$O1]['idle_days'] === 40 && $rows[$O2]['idle'] === false && (int)$rows[$O2]['idle_days'] === 1 && (int)$D['idle_days'] === 14, [$rows[$O1]['idle_days'], $rows[$O2]['idle_days']]);
+post("incidents/$O1/cases", ['case_no' => '2009555555', 'priority' => 'P2'], 'eng1');
+$r1 = array_column(get('incidents/overdue', 'eng1')[1]['rows'], null, 'id')[$O1];
+ok('벤더 케이스 상태가 함께 보이고, 케이스가 열린 자동 줄은 진행 기록 수에 안 들어감', count($r1['cases']) === 1 && $r1['cases'][0]['status_label'] === '열림' && (int)$r1['case_open'] === 1 && (int)$r1['log_n'] === 1 && count($r1['recent']) === 2, [$r1['log_n'], count($r1['recent'])]);
+$f = get("incidents/overdue?kind=work&customer_id=$cO", 'eng1')[1]; ok('분류·고객으로 거르기', count($f['rows']) === 1 && (int)$f['rows'][0]['id'] === $O2 && (int)$f['total'] === $base + 2, array_column($f['rows'], 'id'));
+$f = get("incidents/overdue?owner_id=$eng2", 'eng1')[1]; ok('담당으로 거르기', in_array($O2, array_column($f['rows'], 'id'), true) && !in_array($O1, array_column($f['rows'], 'id'), true));
+$f = get("incidents/overdue?idle=1&customer_id=$cO", 'eng1')[1]; ok('진행 없는 건만 거르기', array_column($f['rows'], 'id') === [$O1], array_column($f['rows'], 'id'));
+ok('조회자도 미해결 목록을 볼 수 있음', get('incidents/overdue', 'view1')[0] === 200);
+$d1 = get("incidents/$O1", 'eng1')[1]; $d3 = get("incidents/$O3", 'eng1')[1];
+ok('건 화면·목록에도 미해결 표시와 지난 날 수', $d1['overdue'] === true && (int)$d1['days'] === 40 && $d3['overdue'] === false && (int)$d3['days'] === 10, [$d1['overdue'], $d1['days'], $d3['overdue']]);
+ok('대시보드에 미해결 건수', (int)get('dashboard', 'eng1')[1]['worklog']['incidents']['overdue_n'] === $base + 2);
+// 의견
+$n1 = post("incidents/$O1/notes", ['body' => '벤더에 에스컬레이션 요청하세요'], 'lead1'); $n2 = post("incidents/$O1/notes", ['body' => '다음 주 방문 때 교체 예정'], 'eng1');
+ok('팀장·엔지니어가 건에 의견을 달고, 쓴 사람과 때가 남음', $n1[0] === 200 && $n2[0] === 200 && $n1[1]['body'] === '벤더에 에스컬레이션 요청하세요' && $n1[1]['created_name'] !== '' && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $n1[1]['created_at']) === 1, $n1);
+eq('빈 의견은 못 닮', post("incidents/$O1/notes", ['body' => '  '], 'eng1')[0], 400);
+eq('조회자는 의견을 못 닮', post("incidents/$O1/notes", ['body' => '안됨'], 'view1')[0], 403);
+$r1 = array_column(get('incidents/overdue', 'eng1')[1]['rows'], null, 'id')[$O1];
+ok('미해결 목록에서 최근 의견이 위부터 보임', (int)$r1['note_n'] === 2 && $r1['notes'][0]['body'] === '다음 주 방문 때 교체 예정' && $r1['notes'][1]['body'] === '벤더에 에스컬레이션 요청하세요', $r1['notes']);
+$d1 = get("incidents/$O1", 'eng1')[1];
+ok('건 화면에도 의견이 보이고, 의견은 진행 기록·통계의 기록 수에 안 들어감', count($d1['notes']) === 2 && count(array_filter($d1['logs'], function ($l) { return !$l['is_auto']; })) === 1 && (int)$r1['log_n'] === 1);
+eq('남이 쓴 의견은 엔지니어가 못 지움', del('incident-notes/' . (int)$n1[1]['id'], [], 'eng1')[0], 403);
+ok('쓴 사람은 자기 의견을 지움', del('incident-notes/' . (int)$n2[1]['id'], [], 'eng1')[0] === 200 && count(get("incidents/$O1", 'eng1')[1]['notes']) === 1);
+ok('관리자는 남의 의견도 지움', del('incident-notes/' . (int)$n1[1]['id'])[0] === 200 && count(get("incidents/$O1", 'eng1')[1]['notes']) === 0);
+post("incidents/$O2/notes", ['body' => '완료 전 고객 확인 필요'], 'lead1');
+$x = call('GET', "incidents/overdue/export?customer_id=$cO", null, 'eng1')[1]; $xt = zip_text($x);
+ok('미해결 목록 엑셀: 건·마지막 진행·의견이 들어감', mb_strpos($xt, '미해결 장애 및 작업') !== false && mb_strpos($xt, '40일 전 장애') !== false && mb_strpos($xt, '어제 고객과 일정 조율') !== false && mb_strpos($xt, '완료 전 고객 확인 필요') !== false, mb_substr($xt, 0, 300));
+post("cases/" . (int)$r1['cases'][0]['id'] . "/close", ['cause' => '디스크', 'action' => '교체'], 'eng1'); $r = post("incidents/$O1/close", ['cause' => '디스크 불량', 'action' => '교체'], 'eng1');
+$D = get('incidents/overdue', 'eng1')[1];
+ok('완료 처리하면 미해결 목록에서 빠짐', $r[0] === 200 && (int)$D['total'] === $base + 1 && !in_array($O1, array_column($D['rows'], 'id'), true), [$r[0], $D['total']]);
+ok('의견이 달린 건은 기록을 다 지워도 건이 남음', del('worklog/' . (int)$w2['id'], [], 'eng2')[0] === 200 && get("incidents/$O2", 'eng1')[0] === 200);
+ok('건을 지우면 의견도 함께 지워짐', (function () use ($O3) { post("incidents/$O3/notes", ['body' => '지울 건의 의견'], 'eng1'); return del("incidents/$O3", [], 'eng1')[0] === 200 && get("incidents/$O3", 'eng1')[0] === 404; })());
+ok('왼쪽 메뉴 [작업 일지]에 [미해결 장애 및 작업]이 지원 건 다음에 있음', preg_match('/지원 건 · 벤더 케이스.{0,300}미해결 장애 및 작업.{0,400}기록 조회/su', ui_src()) === 1);
+
+section('의견 접어 두기 · 읽지 않은 의견 표시 (2026-12-10 "의견도 평상시에는 접어 있게 하고 읽지 않은 의견이 있음 표시")');
+$wU = post('worklog', ['customer_id' => $cO, 'equipment_id' => $eO, 'kind' => 'fault', 'body' => '50일 전 장애 새 의견 시험', 'work_at' => $ago(50)], 'eng1')[1]; $OU = (int)$wU['incident_id'];
+$odRow = function ($who) use ($cO, $OU) { return array_column(get("incidents/overdue?customer_id=$cO", $who)[1]['rows'], null, 'id')[$OU]; };
+$lsRow = function ($who) use ($cO, $OU) { return array_column(get("incidents?status=open&customer_id=$cO", $who)[1]['rows'], null, 'id')[$OU]; };
+$dashN = function ($who) { return (int)get('dashboard', $who)[1]['worklog']['incidents']['note_new_n']; };
+$b1 = $dashN('eng1'); $b2 = $dashN('eng2'); $bl = $dashN('lead1');
+$r = $odRow('eng1'); ok('의견이 없는 건은 의견 0개·새 의견 0', (int)$r['note_n'] === 0 && (int)$r['note_new'] === 0, [$r['note_n'], $r['note_new']]);
+$u1 = post("incidents/$OU/notes", ['body' => '팀장 의견 하나'], 'lead1'); $u2 = post("incidents/$OU/notes", ['body' => '팀장 의견 둘'], 'lead1');
+$r = $odRow('eng1'); ok('남이 단 의견은 읽기 전까지 새 의견으로 셈(미해결 목록)', (int)$r['note_n'] === 2 && (int)$r['note_new'] === 2 && $r['notes'][0]['is_new'] === true && $r['notes'][1]['is_new'] === true, $r['notes']);
+$r = $odRow('lead1'); ok('내가 쓴 의견은 새 의견으로 치지 않음', (int)$r['note_n'] === 2 && (int)$r['note_new'] === 0 && $r['notes'][0]['is_new'] === false, [$r['note_new']]);
+$d = get("incidents/$OU", 'eng1')[1]; $l = $lsRow('eng1');
+ok('건 화면·지원 건 목록에도 의견 수와 새 의견 수', (int)$d['note_n'] === 2 && (int)$d['note_new'] === 2 && $d['notes'][0]['is_new'] === true && (int)$l['note_n'] === 2 && (int)$l['note_new'] === 2, [$d['note_new'], $l['note_new']]);
+ok('대시보드에 내가 읽지 않은 의견 수(내가 쓴 사람이면 안 늘어남)', $dashN('eng1') === $b1 + 2 && $dashN('lead1') === $bl, [$dashN('eng1'), $b1, $dashN('lead1'), $bl]);
+ok('건을 열어 보기만 해서는 읽음이 되지 않음(의견 칸은 접혀 있으므로)', (int)get("incidents/$OU", 'eng1')[1]['note_new'] === 2);
+$s = post("incidents/$OU/notes/seen", [], 'eng1');
+$r = $odRow('eng1'); $d = get("incidents/$OU", 'eng1')[1];
+ok('의견 칸을 펼치면(읽음 표시) 새 의견이 0이 됨', $s[0] === 200 && (int)$s[1]['last_note_id'] === (int)$u2[1]['id'] && (int)$r['note_new'] === 0 && (int)$d['note_new'] === 0 && $d['notes'][0]['is_new'] === false && (int)$lsRow('eng1')['note_new'] === 0 && $dashN('eng1') === $b1, [$s, $r['note_new']]);
+ok('읽음은 사람마다 따로: 다른 엔지니어에게는 그대로 새 의견', (int)$odRow('eng2')['note_new'] === 2 && $dashN('eng2') === $b2 + 2);
+$u3 = post("incidents/$OU/notes", ['body' => '팀장 의견 셋'], 'lead1');
+$d = get("incidents/$OU", 'eng1')[1];
+ok('읽은 뒤에 달린 의견만 다시 새 의견', (int)$d['note_n'] === 3 && (int)$d['note_new'] === 1 && array_column($d['notes'], 'is_new', 'body') === ['팀장 의견 셋' => true, '팀장 의견 둘' => false, '팀장 의견 하나' => false], array_column($d['notes'], 'is_new', 'body'));
+$u4 = post("incidents/$OU/notes", ['body' => '엔지니어 답'], 'eng1');
+ok('의견을 달면 단 사람은 그때까지의 의견을 읽은 것으로 침', $u4[0] === 200 && (int)get("incidents/$OU", 'eng1')[1]['note_new'] === 0 && count(array_filter($u4[1]['notes'], function ($n) { return $n['is_new']; })) === 0);
+ok('상대에게는 내 답이 새 의견으로 보임', (int)$odRow('lead1')['note_new'] === 1 && $dashN('lead1') === $bl + 1);
+$rv = $odRow('view1'); $sv = post("incidents/$OU/notes/seen", [], 'view1');
+ok('조회자도 새 의견 표시를 보고 읽음 표시를 남길 수 있음(의견은 못 닮)', (int)$rv['note_new'] === 4 && $sv[0] === 200 && (int)$odRow('view1')['note_new'] === 0 && post("incidents/$OU/notes", ['body' => '안됨'], 'view1')[0] === 403, [$rv['note_new'], $sv[0]]);
+$fa = get("incidents?status=all&unread=1", 'eng2')[1]; $fb = get("incidents?status=all&unread=1", 'eng1')[1];
+ok('지원 건 목록: 읽지 않은 의견이 있는 건만 거르기', in_array($OU, array_column($fa['rows'], 'id'), true) && !in_array($OU, array_column($fb['rows'], 'id'), true) && count(array_filter($fa['rows'], function ($x) { return (int)$x['note_new'] === 0; })) === 0 && (int)$fa['note_new_n'] === $dashN('eng2'), [array_column($fa['rows'], 'id'), array_column($fb['rows'], 'id')]);
+$fa = get("incidents/overdue?unread=1&customer_id=$cO", 'eng2')[1]; $fb = get("incidents/overdue?unread=1&customer_id=$cO", 'view1')[1];
+ok('미해결 목록: 읽지 않은 의견이 있는 건만 거르기', in_array($OU, array_column($fa['rows'], 'id'), true) && !in_array($OU, array_column($fb['rows'], 'id'), true) && (int)$fa['note_new_n'] >= 4, [array_column($fa['rows'], 'id'), array_column($fb['rows'], 'id')]);
+ok('새 의견을 쓴 사람이 지우면 상대의 새 의견 수도 줄어듦', del('incident-notes/' . (int)$u4[1]['id'], [], 'eng1')[0] === 200 && (int)$odRow('lead1')['note_new'] === 0 && $dashN('lead1') === $bl);
+eq('없는 건에는 읽음 표시를 못 남김', post('incidents/99999999/notes/seen', [], 'eng1')[0], 404);
+ok('건을 지우면 그 건의 새 의견도 대시보드에서 빠짐', del("incidents/$OU", [], 'eng1')[0] === 200 && $dashN('eng2') === $b2 && get("incidents/$OU", 'eng1')[0] === 404, [$dashN('eng2'), $b2]);
+$us = ui_src();
+ok('화면: 의견 칸은 접어 두고 머리에 "의견 N개 · 새 의견 M", 펼치면 읽음 표시를 남김', strpos($us, 'function incNotesFold') !== false && strpos($us, '의견 ${n}개') !== false && strpos($us, '새 의견 ${nNew}') !== false && strpos($us, '/notes/seen') !== false);
+
+if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
+e2e_done();
