@@ -1,3 +1,4 @@
+-- v36 에서 올릴 때 자동으로 추가: mrs_incident_seen (지원 건 의견 읽음: 사람마다 건별로 마지막으로 본 의견 번호). 기존 자료는 바뀌지 않음
 -- v35 에서 올릴 때 자동으로 추가: mrs_incident_note (지원 건 의견: 누가 언제 썼는지 남는 의견). 기존 자료는 바뀌지 않음
 -- v34 에서 올릴 때 자동으로 추가: mrs_incident.kind (지원 건의 분류: fault 장애지원 / work 작업지원 / remote 원격지원 / part 부품교체 / mail 메일대응). 이미 있던 건은 모두 fault. 기존 자료는 바뀌지 않음
 -- v33 에서 올릴 때 자동으로 추가: mrs_worklog_file (작업 일지 사진), mrs_worklog.client_key (오프라인에서 적어 둔 기록을 두 번 올리지 않게 하는 표), mrs_vendor_case.stale_mailed_at (멈춘 케이스 알림 메일을 보낸 때). 기존 자료는 바뀌지 않음
@@ -114,6 +115,8 @@ CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id);
 -- 지원 건 의견 (v35)
 CREATE TABLE IF NOT EXISTS mrs_incident_note (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, body TEXT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX idx_incnote_inc ON mrs_incident_note (incident_id);
+CREATE TABLE IF NOT EXISTS mrs_incident_seen (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, user_id INT NOT NULL, last_note_id INT NOT NULL DEFAULT 0, seen_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_incseen_user ON mrs_incident_seen (user_id, incident_id);
 CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at);
 CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id);
 CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id);

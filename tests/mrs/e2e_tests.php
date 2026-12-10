@@ -826,5 +826,41 @@ ok('의견이 달린 건은 기록을 다 지워도 건이 남음', del('worklog
 ok('건을 지우면 의견도 함께 지워짐', (function () use ($O3) { post("incidents/$O3/notes", ['body' => '지울 건의 의견'], 'eng1'); return del("incidents/$O3", [], 'eng1')[0] === 200 && get("incidents/$O3", 'eng1')[0] === 404; })());
 ok('왼쪽 메뉴 [작업 일지]에 [미해결 장애 및 작업]이 지원 건 다음에 있음', preg_match('/지원 건 · 벤더 케이스.{0,300}미해결 장애 및 작업.{0,400}기록 조회/su', ui_src()) === 1);
 
+section('의견 접어 두기 · 읽지 않은 의견 표시 (2026-12-10 "의견도 평상시에는 접어 있게 하고 읽지 않은 의견이 있음 표시")');
+$wU = post('worklog', ['customer_id' => $cO, 'equipment_id' => $eO, 'kind' => 'fault', 'body' => '50일 전 장애 새 의견 시험', 'work_at' => $ago(50)], 'eng1')[1]; $OU = (int)$wU['incident_id'];
+$odRow = function ($who) use ($cO, $OU) { return array_column(get("incidents/overdue?customer_id=$cO", $who)[1]['rows'], null, 'id')[$OU]; };
+$lsRow = function ($who) use ($cO, $OU) { return array_column(get("incidents?status=open&customer_id=$cO", $who)[1]['rows'], null, 'id')[$OU]; };
+$dashN = function ($who) { return (int)get('dashboard', $who)[1]['worklog']['incidents']['note_new_n']; };
+$b1 = $dashN('eng1'); $b2 = $dashN('eng2'); $bl = $dashN('lead1');
+$r = $odRow('eng1'); ok('의견이 없는 건은 의견 0개·새 의견 0', (int)$r['note_n'] === 0 && (int)$r['note_new'] === 0, [$r['note_n'], $r['note_new']]);
+$u1 = post("incidents/$OU/notes", ['body' => '팀장 의견 하나'], 'lead1'); $u2 = post("incidents/$OU/notes", ['body' => '팀장 의견 둘'], 'lead1');
+$r = $odRow('eng1'); ok('남이 단 의견은 읽기 전까지 새 의견으로 셈(미해결 목록)', (int)$r['note_n'] === 2 && (int)$r['note_new'] === 2 && $r['notes'][0]['is_new'] === true && $r['notes'][1]['is_new'] === true, $r['notes']);
+$r = $odRow('lead1'); ok('내가 쓴 의견은 새 의견으로 치지 않음', (int)$r['note_n'] === 2 && (int)$r['note_new'] === 0 && $r['notes'][0]['is_new'] === false, [$r['note_new']]);
+$d = get("incidents/$OU", 'eng1')[1]; $l = $lsRow('eng1');
+ok('건 화면·지원 건 목록에도 의견 수와 새 의견 수', (int)$d['note_n'] === 2 && (int)$d['note_new'] === 2 && $d['notes'][0]['is_new'] === true && (int)$l['note_n'] === 2 && (int)$l['note_new'] === 2, [$d['note_new'], $l['note_new']]);
+ok('대시보드에 내가 읽지 않은 의견 수(내가 쓴 사람이면 안 늘어남)', $dashN('eng1') === $b1 + 2 && $dashN('lead1') === $bl, [$dashN('eng1'), $b1, $dashN('lead1'), $bl]);
+ok('건을 열어 보기만 해서는 읽음이 되지 않음(의견 칸은 접혀 있으므로)', (int)get("incidents/$OU", 'eng1')[1]['note_new'] === 2);
+$s = post("incidents/$OU/notes/seen", [], 'eng1');
+$r = $odRow('eng1'); $d = get("incidents/$OU", 'eng1')[1];
+ok('의견 칸을 펼치면(읽음 표시) 새 의견이 0이 됨', $s[0] === 200 && (int)$s[1]['last_note_id'] === (int)$u2[1]['id'] && (int)$r['note_new'] === 0 && (int)$d['note_new'] === 0 && $d['notes'][0]['is_new'] === false && (int)$lsRow('eng1')['note_new'] === 0 && $dashN('eng1') === $b1, [$s, $r['note_new']]);
+ok('읽음은 사람마다 따로: 다른 엔지니어에게는 그대로 새 의견', (int)$odRow('eng2')['note_new'] === 2 && $dashN('eng2') === $b2 + 2);
+$u3 = post("incidents/$OU/notes", ['body' => '팀장 의견 셋'], 'lead1');
+$d = get("incidents/$OU", 'eng1')[1];
+ok('읽은 뒤에 달린 의견만 다시 새 의견', (int)$d['note_n'] === 3 && (int)$d['note_new'] === 1 && array_column($d['notes'], 'is_new', 'body') === ['팀장 의견 셋' => true, '팀장 의견 둘' => false, '팀장 의견 하나' => false], array_column($d['notes'], 'is_new', 'body'));
+$u4 = post("incidents/$OU/notes", ['body' => '엔지니어 답'], 'eng1');
+ok('의견을 달면 단 사람은 그때까지의 의견을 읽은 것으로 침', $u4[0] === 200 && (int)get("incidents/$OU", 'eng1')[1]['note_new'] === 0 && count(array_filter($u4[1]['notes'], function ($n) { return $n['is_new']; })) === 0);
+ok('상대에게는 내 답이 새 의견으로 보임', (int)$odRow('lead1')['note_new'] === 1 && $dashN('lead1') === $bl + 1);
+$rv = $odRow('view1'); $sv = post("incidents/$OU/notes/seen", [], 'view1');
+ok('조회자도 새 의견 표시를 보고 읽음 표시를 남길 수 있음(의견은 못 닮)', (int)$rv['note_new'] === 4 && $sv[0] === 200 && (int)$odRow('view1')['note_new'] === 0 && post("incidents/$OU/notes", ['body' => '안됨'], 'view1')[0] === 403, [$rv['note_new'], $sv[0]]);
+$fa = get("incidents?status=all&unread=1", 'eng2')[1]; $fb = get("incidents?status=all&unread=1", 'eng1')[1];
+ok('지원 건 목록: 읽지 않은 의견이 있는 건만 거르기', in_array($OU, array_column($fa['rows'], 'id'), true) && !in_array($OU, array_column($fb['rows'], 'id'), true) && count(array_filter($fa['rows'], function ($x) { return (int)$x['note_new'] === 0; })) === 0 && (int)$fa['note_new_n'] === $dashN('eng2'), [array_column($fa['rows'], 'id'), array_column($fb['rows'], 'id')]);
+$fa = get("incidents/overdue?unread=1&customer_id=$cO", 'eng2')[1]; $fb = get("incidents/overdue?unread=1&customer_id=$cO", 'view1')[1];
+ok('미해결 목록: 읽지 않은 의견이 있는 건만 거르기', in_array($OU, array_column($fa['rows'], 'id'), true) && !in_array($OU, array_column($fb['rows'], 'id'), true) && (int)$fa['note_new_n'] >= 4, [array_column($fa['rows'], 'id'), array_column($fb['rows'], 'id')]);
+ok('새 의견을 쓴 사람이 지우면 상대의 새 의견 수도 줄어듦', del('incident-notes/' . (int)$u4[1]['id'], [], 'eng1')[0] === 200 && (int)$odRow('lead1')['note_new'] === 0 && $dashN('lead1') === $bl);
+eq('없는 건에는 읽음 표시를 못 남김', post('incidents/99999999/notes/seen', [], 'eng1')[0], 404);
+ok('건을 지우면 그 건의 새 의견도 대시보드에서 빠짐', del("incidents/$OU", [], 'eng1')[0] === 200 && $dashN('eng2') === $b2 && get("incidents/$OU", 'eng1')[0] === 404, [$dashN('eng2'), $b2]);
+$us = ui_src();
+ok('화면: 의견 칸은 접어 두고 머리에 "의견 N개 · 새 의견 M", 펼치면 읽음 표시를 남김', strpos($us, 'function incNotesFold') !== false && strpos($us, '의견 ${n}개') !== false && strpos($us, '새 의견 ${nNew}') !== false && strpos($us, '/notes/seen') !== false);
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

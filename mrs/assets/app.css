@@ -1241,3 +1241,15 @@ td .wl-phs, li .wl-phs { display: flex; }
 .inc-note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .inc-note-list li { background: var(--soft); border-radius: 6px; padding: 6px 10px; display: grid; gap: 2px; }
 .inc-note-h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .inc-notes .inc-note-list li { padding: 8px 12px; }
 @media (max-width: 720px) { .inc-note-add { flex-direction: column; align-items: stretch; } .inc-note-add textarea { font-size: 16px; min-height: 44px; } .inc-note-add .btn { min-height: 44px; justify-content: center; } .od-prog { grid-template-columns: 1fr; gap: 2px; } .od-prog dt { margin-top: 6px; } .od-idle { min-height: 44px; } }
+
+/* 의견 접어 두기 · 읽지 않은 의견 표시 (v36, 사용자 지시 2026-12-10) */
+.chip.note-new { background: var(--red-t); color: #fff; }
+a.chip.note-new { text-decoration: none; }
+.inc-nf { display: grid; gap: 8px; min-width: 0; }
+.inc-nf-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.inc-nf-h:hover { border-color: var(--brand); } .inc-nf-h:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.inc-nf.has-new > .inc-nf-h { border-color: var(--red); }
+.inc-nf-t { font-weight: 700; } .inc-nf-a { margin-left: auto; font-size: 12px; color: var(--muted); }
+.inc-notes .inc-nf-t { font-size: 16px; }
+.inc-note-list li.new { box-shadow: inset 3px 0 0 var(--red); }
+@media (max-width: 720px) { .inc-nf-h { min-height: 44px; } }

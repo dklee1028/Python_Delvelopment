@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '35';
+const SCHEMA_V = '36';
 
 function cfg() {
     static $c = false;
@@ -164,6 +164,9 @@ function schema_sql($driver) {
     // 지원 건 의견 (v35): 진행 기록과 따로 다는 의견. 누가 언제 썼는지 남음
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident_note (id $pk, incident_id INT NOT NULL, body TEXT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19))$end";
     $t[] = "CREATE INDEX idx_incnote_inc ON mrs_incident_note (incident_id)";
+    /* v36: 의견 읽음 (사람마다 건별로 마지막으로 본 의견 번호) */
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident_seen (id $pk, incident_id INT NOT NULL, user_id INT NOT NULL, last_note_id INT NOT NULL DEFAULT 0, seen_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX idx_incseen_user ON mrs_incident_seen (user_id, incident_id)";
     $t[] = "CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at)";
     $t[] = "CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id)";
     $t[] = "CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id)";

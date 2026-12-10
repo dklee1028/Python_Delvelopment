@@ -22,10 +22,45 @@ function inc_overdue_cut($now = null) { return date('Y-m-d H:i:s', strtotime(INC
 function inc_is_overdue($i, $now = null) { return ($i['status'] ?? '') === 'open' && (string)($i['opened_at'] ?? '') !== '' && (string)$i['opened_at'] <= inc_overdue_cut($now); }
 /* 의견 (v35, 사용자 지시 2026-12-10 "해당건에 대한 의견을 달 수 있도록"): 진행 기록(한 일)과 따로, 건을 어떻게 풀지에 대한 말. 누가 언제 썼는지 남음. 통계·기간 보고의 기록 수에는 들어가지 않음 */
 function inc_note_out($n) { return ['id' => (int)$n['id'], 'incident_id' => (int)$n['incident_id'], 'body' => (string)$n['body'], 'created_by' => (int)$n['created_by'], 'created_name' => (string)$n['created_name'], 'created_at' => substr((string)$n['created_at'], 0, 16)]; }
-function inc_notes($id) { return has_table('mrs_incident_note') ? array_map('inc_note_out', all("SELECT * FROM mrs_incident_note WHERE incident_id=? ORDER BY created_at DESC, id DESC LIMIT 200", [(int)$id])) : []; }
-function inc_notes_map($ids) {
-    $m = []; if (!$ids || !has_table('mrs_incident_note')) return $m;
-    foreach (all("SELECT * FROM mrs_incident_note WHERE incident_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY created_at DESC, id DESC") as $n) $m[(int)$n['incident_id']][] = inc_note_out($n);
+/* 읽지 않은 의견 (v36, 사용자 지시 2026-12-10 "읽지 않은 의견이 있음 표시"): 사람마다 건별로 어디까지 읽었는지(마지막으로 본 의견 번호)를 기억.
+   새 의견 = 그 번호보다 뒤에 달렸고 내가 쓰지 않은 의견. 의견 칸을 펼치거나 내가 의견을 달면 읽은 것으로 침 */
+function inc_seen_map($ids, $uid) {
+    $m = []; if (!$ids || !$uid || !has_table('mrs_incident_seen')) return $m;
+    foreach (all("SELECT incident_id, last_note_id FROM mrs_incident_seen WHERE user_id=? AND incident_id IN (" . implode(',', array_map('intval', $ids)) . ")", [(int)$uid]) as $r) $m[(int)$r['incident_id']] = max($m[(int)$r['incident_id']] ?? 0, (int)$r['last_note_id']);
+    return $m;
+}
+function inc_note_is_new($n, $uid, $last) { return $uid > 0 && (int)$n['created_by'] !== (int)$uid && (int)$n['id'] > (int)$last; }
+function inc_seen_set($id, $uid) {
+    if (!$uid || !has_table('mrs_incident_seen')) return 0;
+    $mx = (int)val("SELECT MAX(id) FROM mrs_incident_note WHERE incident_id=?", [(int)$id]);
+    $r = one("SELECT id FROM mrs_incident_seen WHERE incident_id=? AND user_id=?", [(int)$id, (int)$uid]);
+    if ($r) q("UPDATE mrs_incident_seen SET last_note_id=?, seen_at=? WHERE incident_id=? AND user_id=?", [$mx, now(), (int)$id, (int)$uid]);
+    else ins('mrs_incident_seen', ['incident_id' => (int)$id, 'user_id' => (int)$uid, 'last_note_id' => $mx, 'seen_at' => now()]);
+    return $mx;
+}
+function inc_notes($id, $uid = 0) {
+    if (!has_table('mrs_incident_note')) return [];
+    $last = inc_seen_map([(int)$id], $uid)[(int)$id] ?? 0;
+    return array_map(function ($n) use ($uid, $last) { return inc_note_out($n) + ['is_new' => inc_note_is_new($n, $uid, $last)]; }, all("SELECT * FROM mrs_incident_note WHERE incident_id=? ORDER BY created_at DESC, id DESC LIMIT 200", [(int)$id]));
+}
+function inc_notes_map($ids, $uid = 0) {
+    $m = []; if (!$ids || !has_table('mrs_incident_note')) return $m; $seen = inc_seen_map($ids, $uid);
+    foreach (all("SELECT * FROM mrs_incident_note WHERE incident_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY created_at DESC, id DESC") as $n) $m[(int)$n['incident_id']][] = inc_note_out($n) + ['is_new' => inc_note_is_new($n, $uid, $seen[(int)$n['incident_id']] ?? 0)];
+    return $m;
+}
+/* 건마다 의견 수와 새 의견 수: [건 번호 => ['n' => 전체, 'new' => 새 의견]] */
+function inc_note_counts($ids, $uid) {
+    $m = []; if (!$ids || !has_table('mrs_incident_note')) return $m; $seen = inc_seen_map($ids, $uid);
+    foreach (all("SELECT id, incident_id, created_by FROM mrs_incident_note WHERE incident_id IN (" . implode(',', array_map('intval', $ids)) . ")") as $n) {
+        $k = (int)$n['incident_id']; $m[$k] = $m[$k] ?? ['n' => 0, 'new' => 0]; $m[$k]['n']++; if (inc_note_is_new($n, $uid, $seen[$k] ?? 0)) $m[$k]['new']++;
+    }
+    return $m;
+}
+/* 내가 읽지 않은 의견이 있는 건 번호와 그 수 (진행 중·완료 모두): [건 번호 => 새 의견 수] */
+function inc_unread_map($uid) {
+    $m = []; if (!$uid || !has_table('mrs_incident_note')) return $m;
+    $j = has_table('mrs_incident_seen') ? " LEFT JOIN mrs_incident_seen s ON s.incident_id=n.incident_id AND s.user_id=" . (int)$uid : '';
+    foreach (all("SELECT n.incident_id, COUNT(*) c FROM mrs_incident_note n JOIN mrs_incident i ON i.id=n.incident_id$j WHERE n.created_by<>?" . ($j ? " AND (s.last_note_id IS NULL OR n.id>s.last_note_id)" : '') . " GROUP BY n.incident_id", [(int)$uid]) as $r) $m[(int)$r['incident_id']] = (int)$r['c'];
     return $m;
 }
 function inc_days($from, $now = null) { $a = strtotime((string)$from); $b = $now ? strtotime($now) : time(); return $a && $b >= $a ? intdiv($b - $a, 86400) : null; }
@@ -101,13 +136,14 @@ function inc_dash() {
     if (!has_table('mrs_incident')) return null;
     $rows = all("SELECT " . INC_COLS . INC_FROM . " WHERE i.status='open' ORDER BY i.opened_at, i.id LIMIT 20");
     $cm = inc_cases_map(array_column($rows, 'id'));
-    $open = array_map(function ($i) use ($cm) { return inc_out($i, $cm[(int)$i['id']] ?? []); }, $rows);
+    $me = me(); $um = inc_unread_map($me ? (int)$me['id'] : 0);
+    $open = array_map(function ($i) use ($cm, $um) { return inc_out($i, $cm[(int)$i['id']] ?? []) + ['note_new' => $um[(int)$i['id']] ?? 0]; }, $rows);
     $stale = [];
     foreach (all("SELECT k.*, i.title, i.kind inc_kind, c.name customer_name, e.name equipment_name FROM mrs_vendor_case k JOIN mrs_incident i ON i.id=k.incident_id JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id WHERE k.status IN ('open','vendor','customer','part') ORDER BY k.status_at, k.id") as $k) {
         $o = case_out($k); if (!$o['stale']) continue;
         $stale[] = $o + ['title' => $k['title'], 'kind' => inc_kindv($k['inc_kind'] ?? ''), 'customer_name' => $k['customer_name'], 'equipment_name' => (string)($k['equipment_name'] ?? '')];
     }
-    return ['overdue_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open' AND opened_at<=?", [inc_overdue_cut()]), 'open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
+    return ['note_new_n' => array_sum($um), 'note_new_inc' => count($um), 'overdue_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open' AND opened_at<=?", [inc_overdue_cut()]), 'open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
 }
 
 /* 기간 통계: 이 기간에 접수한 지원 건과 연 벤더 케이스. 걸린 시간 평균은 완료한 건만 */
@@ -132,10 +168,10 @@ function inc_stats($from, $to, $cid = 0, $uid = 0) {
    거르기 g: kind 분류, customer_id 고객, owner_id 담당, idle=1 진행 없는 건만. 요약(전체·분류별·진행 없음)은 거르기 전 전체 기준 */
 function inc_overdue_list($g = []) {
     $rows = all("SELECT " . INC_COLS . INC_FROM . " WHERE i.status='open' AND i.opened_at<=? ORDER BY i.opened_at, i.id LIMIT 500", [inc_overdue_cut()]);
-    $ids = array_map('intval', array_column($rows, 'id')); $cm = inc_cases_map($ids); $nm = inc_notes_map($ids); $lg = [];
+    $ids = array_map('intval', array_column($rows, 'id')); $me = me(); $uid = $me ? (int)$me['id'] : 0; $cm = inc_cases_map($ids); $nm = inc_notes_map($ids, $uid); $lg = [];
     if ($ids) foreach (all("SELECT id, incident_id, kind, body, work_at, created_name, is_auto, case_id FROM mrs_worklog WHERE incident_id IN (" . implode(',', $ids) . ") ORDER BY work_at DESC, id DESC") as $l) $lg[(int)$l['incident_id']][] = $l;
     $line = function ($l) { return ['id' => (int)$l['id'], 'kind' => (string)$l['kind'], 'body' => mb_substr((string)$l['body'], 0, 300), 'work_at' => substr((string)$l['work_at'], 0, 16), 'created_name' => (string)$l['created_name'], 'is_auto' => !empty($l['is_auto'])]; };
-    $out = []; $bk = array_fill_keys(INC_KINDS, 0); $idleN = 0; $owners = []; $custs = [];
+    $out = []; $bk = array_fill_keys(INC_KINDS, 0); $idleN = 0; $owners = []; $custs = []; $newN = 0;
     foreach ($rows as $i) {
         $o = inc_out($i, $cm[(int)$i['id']] ?? []); $ls = $lg[(int)$i['id']] ?? [];
         $man = array_values(array_filter($ls, function ($l) { return empty($l['is_auto']); })); // 사람이 적은 줄 (케이스 열림·상태 바꿈 자동 줄은 뺌)
@@ -144,16 +180,17 @@ function inc_overdue_list($g = []) {
             'case_open' => count(array_filter($o['cases'], function ($k) { return $k['status'] !== 'closed'; })), 'case_stale' => count(array_filter($o['cases'], function ($k) { return $k['stale']; }))];
         $o['idle'] = $o['idle_days'] !== null && $o['idle_days'] > INC_IDLE_DAYS;
         $ns = $nm[(int)$i['id']] ?? []; $o['note_n'] = count($ns); $o['notes'] = array_slice($ns, 0, 3); // 최근 의견 3개
+        $o['note_new'] = count(array_filter($ns, function ($n) { return $n['is_new']; })); $newN += $o['note_new'];
         $bk[$o['kind']]++; if ($o['idle']) $idleN++; $owners[$o['owner_id']] = $o['owner_name']; $custs[$o['customer_id']] = $o['customer_name'];
         if (inc_tracked($g['kind'] ?? '') && $o['kind'] !== $g['kind']) continue;
         if ((int)($g['customer_id'] ?? 0) > 0 && $o['customer_id'] !== (int)$g['customer_id']) continue;
         if ((int)($g['owner_id'] ?? 0) > 0 && $o['owner_id'] !== (int)$g['owner_id']) continue;
         if (!empty($g['idle']) && !$o['idle']) continue;
+        if (!empty($g['unread']) && !$o['note_new']) continue;
         $out[] = $o;
     }
     asort($owners); asort($custs); $pairs = function ($m) { $r = []; foreach ($m as $id => $n) $r[] = ['id' => (int)$id, 'name' => (string)$n]; return $r; };
-    $me = me();
-    return ['can_write' => $me && in_array('worklog.write', $me['perms'], true), 'me_id' => $me ? (int)$me['id'] : 0, 'can_manage' => $me && in_array('settings.manage', $me['perms'], true), 'total' => count($rows), 'by_kind' => $bk, 'idle_n' => $idleN, 'idle_days' => INC_IDLE_DAYS, 'oldest_days' => $rows ? inc_days($rows[0]['opened_at']) : null, 'cut' => substr(inc_overdue_cut(), 0, 10),
+    return ['note_new_n' => $newN, 'can_write' => $me && in_array('worklog.write', $me['perms'], true), 'me_id' => $me ? (int)$me['id'] : 0, 'can_manage' => $me && in_array('settings.manage', $me['perms'], true), 'total' => count($rows), 'by_kind' => $bk, 'idle_n' => $idleN, 'idle_days' => INC_IDLE_DAYS, 'oldest_days' => $rows ? inc_days($rows[0]['opened_at']) : null, 'cut' => substr(inc_overdue_cut(), 0, 10),
         'kinds' => array_intersect_key(WL_KINDS, array_flip(INC_KINDS)), 'owners' => $pairs($owners), 'customers' => $pairs($custs), 'stale_days' => stale_days(), 'rows' => $out];
 }
 
@@ -175,8 +212,10 @@ function incident_routes($in) {
     });
     /* 목록: status = open(기본) / done / all, 분류(kind)·고객·장비로 거르기. by_kind = 고른 상태 안에서 분류별 건수 */
     route('GET', 'incidents', function () {
-        need('customer.view'); $w = []; $p = []; $st = (string)g('status', 'open');
+        $me = need('customer.view'); $w = []; $p = []; $st = (string)g('status', 'open');
         if (isset(INC_STATUS[$st])) { $w[] = 'i.status=?'; $p[] = $st; }
+        $um = inc_unread_map((int)$me['id']); // 내가 읽지 않은 의견이 있는 건
+        if ((int)g('unread', 0)) $w[] = 'i.id IN (' . ($um ? implode(',', array_keys($um)) : '0') . ')';
         $fw = []; $fp = []; // 고객·장비로 거른 조건 (탭의 건수도 같은 조건으로 셈)
         foreach (['customer_id' => 'i.customer_id', 'equipment_id' => 'i.equipment_id'] as $k => $col) if ((int)g($k, 0) > 0) { $w[] = "$col=?"; $p[] = (int)g($k); $fw[] = "$col=?"; $fp[] = (int)g($k); }
         $cnt = function ($st) use ($fw, $fp) { return (int)val("SELECT COUNT(*) FROM mrs_incident i WHERE " . implode(' AND ', array_merge(['i.status=?'], $fw)), array_merge([$st], $fp)); };
@@ -184,14 +223,15 @@ function incident_routes($in) {
         $kd = (string)g('kind', ''); if (inc_tracked($kd)) { $w[] = 'i.kind=?'; $p[] = $kd; }
         $ws = $w ? ' WHERE ' . implode(' AND ', $w) : '';
         $rows = all("SELECT " . INC_COLS . INC_FROM . $ws . " ORDER BY " . ($st === 'open' ? 'i.opened_at, i.id' : 'i.opened_at DESC, i.id DESC') . " LIMIT 300", $p);
-        $cm = inc_cases_map(array_column($rows, 'id'));
-        out(['counts' => ['open' => $cnt('open'), 'done' => $cnt('done')], 'stale_days' => stale_days(), 'by_kind' => $bk, 'kinds' => array_intersect_key(WL_KINDS, array_flip(INC_KINDS)),
-            'rows' => array_map(function ($i) use ($cm) { return inc_out($i, $cm[(int)$i['id']] ?? []); }, $rows)]);
+        $cm = inc_cases_map(array_column($rows, 'id')); $nc = inc_note_counts(array_column($rows, 'id'), (int)$me['id']);
+        out(['counts' => ['open' => $cnt('open'), 'done' => $cnt('done')], 'stale_days' => stale_days(), 'by_kind' => $bk, 'kinds' => array_intersect_key(WL_KINDS, array_flip(INC_KINDS)), 'note_new_n' => array_sum($um), 'note_new_inc' => count($um),
+            'rows' => array_map(function ($i) use ($cm, $nc) { $c = $nc[(int)$i['id']] ?? ['n' => 0, 'new' => 0]; return inc_out($i, $cm[(int)$i['id']] ?? []) + ['note_n' => $c['n'], 'note_new' => $c['new']]; }, $rows)]);
     });
     route('GET', 'incidents/(\d+)', function ($id) {
         $me = need('customer.view'); $i = inc_get($id);
         $logs = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.incident_id=? ORDER BY w.work_at DESC, w.id DESC LIMIT 500", [(int)$id]);
-        out(inc_out($i, inc_cases($id)) + ['notes' => inc_notes($id), 'me_id' => (int)$me['id'], 'can_manage' => in_array('settings.manage', $me['perms'], true), 'logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
+        $ns = inc_notes($id, (int)$me['id']);
+        out(inc_out($i, inc_cases($id)) + ['notes' => $ns, 'note_n' => count($ns), 'note_new' => count(array_filter($ns, function ($n) { return $n['is_new']; })), 'me_id' => (int)$me['id'], 'can_manage' => in_array('settings.manage', $me['perms'], true), 'logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
     });
     route('PUT', 'incidents/(\d+)', function ($id) use ($in) {
         need('worklog.write'); $i = inc_get($id); $t = s($in['title'] ?? '', 200); if ($t === '') fail('제목을 적어 주세요.');
@@ -217,7 +257,7 @@ function incident_routes($in) {
     route('DELETE', 'incidents/(\d+)', function ($id) {
         need('worklog.write'); $i = inc_get($id);
         if ((int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$id])) fail('벤더 케이스가 붙어 있어 지울 수 없습니다. 케이스를 먼저 지워 주세요.');
-        q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident_note WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
+        q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident_note WHERE incident_id=?", [(int)$id]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
         audit('incident.delete', $i['customer_name'], '#' . (int)$id . ' ' . $i['title'] . ' · 접수 ' . substr((string)$i['opened_at'], 0, 16)); out(['ok' => true]);
     });
 
@@ -225,13 +265,18 @@ function incident_routes($in) {
     route('POST', 'incidents/(\d+)/notes', function ($id) use ($in) {
         $me = need('worklog.write'); $i = inc_get($id); $b = trim(s($in['body'] ?? '', 2000)); if ($b === '') fail('의견을 적어 주세요.');
         $nid = ins('mrs_incident_note', ['incident_id' => (int)$id, 'body' => $b, 'created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now()]);
-        audit('incident.note', $i['customer_name'], '#' . (int)$id . ' ' . mb_substr($b, 0, 80)); out(inc_note_out(one("SELECT * FROM mrs_incident_note WHERE id=?", [(int)$nid])) + ['notes' => inc_notes($id)]);
+        inc_seen_set($id, (int)$me['id']); // 의견을 단 사람은 그때까지의 의견을 읽은 것으로 침
+        audit('incident.note', $i['customer_name'], '#' . (int)$id . ' ' . mb_substr($b, 0, 80)); out(inc_note_out(one("SELECT * FROM mrs_incident_note WHERE id=?", [(int)$nid])) + ['notes' => inc_notes($id, (int)$me['id'])]);
+    });
+    /* 의견 읽음 표시: 의견 칸을 펼치면 부름. 조회만 하는 사람도 자기 읽음은 남길 수 있음 (건·의견은 바뀌지 않고 감사 기록도 남기지 않음) */
+    route('POST', 'incidents/(\d+)/notes/seen', function ($id) {
+        $me = need('customer.view'); inc_get($id); out(['ok' => true, 'last_note_id' => inc_seen_set($id, (int)$me['id'])]);
     });
     route('DELETE', 'incident-notes/(\d+)', function ($nid) {
         $me = need('worklog.write'); $n = one("SELECT * FROM mrs_incident_note WHERE id=?", [(int)$nid]); if (!$n) fail('의견을 찾을 수 없습니다.', 404);
         if ((int)$n['created_by'] !== (int)$me['id'] && !in_array('settings.manage', $me['perms'], true)) fail('의견은 쓴 사람과 관리자만 지울 수 있습니다.', 403);
         $i = inc_get($n['incident_id']); q("DELETE FROM mrs_incident_note WHERE id=?", [(int)$nid]);
-        audit('incident.note_delete', $i['customer_name'], '#' . (int)$n['incident_id'] . ' ' . $n['created_name'] . ' ' . substr((string)$n['created_at'], 0, 16) . ' · ' . mb_substr((string)$n['body'], 0, 200)); out(['ok' => true, 'notes' => inc_notes($n['incident_id'])]);
+        audit('incident.note_delete', $i['customer_name'], '#' . (int)$n['incident_id'] . ' ' . $n['created_name'] . ' ' . substr((string)$n['created_at'], 0, 16) . ' · ' . mb_substr((string)$n['body'], 0, 200)); out(['ok' => true, 'notes' => inc_notes($n['incident_id'], (int)$me['id'])]);
     });
 
     /* ── 벤더 케이스 ── */
