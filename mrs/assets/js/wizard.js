@@ -19,10 +19,10 @@ async function pageNew(v, arg) {
   } catch (_) {} }
   const C = S.catalog;
   const steps = ["고객 선택", "문서 종류 · 양식", "장비 · 로그", "세부 정보 · 시작"];
-  const wzKeep = () => { if (W.step === 4 && $("#dt")) { if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value; if ($("#ti")) W.title = $("#ti").value; } }; // 단계를 옮겨도 4단계에 적은 값 유지
+  const wzKeep = () => { if (W.step === 4 && $("#dt")) { if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value; if ($("#ti")) W.title = $("#ti").value; if ($("#wz-vd")) { W.vd = $("#wz-vd").value; W.vdName = $("#wz-vdn") ? $("#wz-vdn").value.trim() : ""; } } }; // 단계를 옮겨도 4단계에 적은 값 유지
   const wzBody = () => { wzKeep();
     return { customer_id: W.customer.id, report_type: W.type, doc_mode: W.type === "workplan" && W.done ? "done" : "", work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti") ? $("#ti").value.trim() : "",
-          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null, site_id: W.type !== "workplan" ? (W.site || null) : null, incident_id: W.incident ? W.incident.id : null }; };
+          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null, site_id: W.type !== "workplan" ? (W.site || null) : null, incident_id: W.incident ? W.incident.id : null, ...(W.vd === "new" ? (W.vdName ? { vendor_name: W.vdName } : {}) : W.vd != null && W.vd !== "" ? { vendor_id: +W.vd } : {}) }; };
   // 점검 이력 대장: 고른 장비의 소속 사이트가 하나면 그 대장, 아니면 첫 대장 (2개 이상이면 4단계에서 고름)
   const wzSites = async () => { W.sites = await api(`customers/${W.customer.id}/sites`).catch(() => []); const key = W.eq.join(",");
     if (W.siteKey === key && W.sites.find((x) => x.id === W.site)) return;
@@ -72,7 +72,7 @@ async function pageNew(v, arg) {
             <td><b>${esc(c.name)}</b></td><td class="small muted" data-l="주소">${esc(c.address || c.site || "-")}</td><td data-l="내 담당">${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
             <td class="small" data-l="정 담당자">${esc((c.main || {}).name || "-")}</td><td style="text-align:center" data-l="장비">${c.equipment_count}</td><td style="text-align:center" data-l="보고서">${c.report_count}</td><td data-l="최근 상태">${c.health ? healthCell(c.health) : '<span class="muted small">-</span>'}</td></tr>`).join("")}</tbody></table></div>`
           : '<div class="empty">등록된 고객이 없습니다. 고객 메뉴에서 등록하세요.</div>';
-        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.sign = undefined; W.eq = []; W.logs = []; W.eqInit = false; W.eqOnly = false; W.eqShow = []; W.eqAll = false; W.pastOpen = []; W.incident = null; W.preSkip = 0; list(); });
+        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.sign = undefined; W.eq = []; W.logs = []; W.eqInit = false; W.eqOnly = false; W.eqShow = []; W.eqAll = false; W.eqHid = false; W.pastOpen = []; W.incident = null; W.preSkip = 0; list(); });
       };
       $("#cq").oninput = list; list();
       $$("[data-cs]", z).forEach((b) => b.onclick = async () => { W.cs = b.dataset.cs; $$("[data-cs]", z).forEach((x) => x.classList.toggle("on", x === b)); S.customers = await api("customers?scope=" + W.cs); list(); });
@@ -159,7 +159,7 @@ async function pageNew(v, arg) {
           <button class="btn sm" id="wz-box-f">📂 .mrsbox 파일 열기</button><input type="file" id="wz-box-ff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${W.customer.id}">오프라인 수집 화면</a></div><div id="wz-box-st"></div></div>` : ""}
       <div class="grid g2" style="margin-top:14px">${shown.map((e) => `<div class="card${exIds.has(e.id) ? " eq-excl" : ""}" data-box="${e.id}" style="${W.eq.includes(e.id) ? "outline:2px solid var(--blue)" : ""}">
           ${exIds.has(e.id) ? `<div class="eq-excl-note">⛔ ${EQ_EXCL_MSG}${e.maint_off_reason ? `<div class="muted" style="font-weight:500">사유: ${esc(e.maint_off_reason)} · ${esc(e.maint_off_at || "")}</div>` : ""}</div>` : ""}
-          <div class="row" style="gap:8px"><label class="row grow" style="gap:8px;cursor:${exIds.has(e.id) ? "not-allowed" : "pointer"}"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""} ${exIds.has(e.id) ? "disabled" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b> ${eqClassChip(e)}${maintOffChip(e)}</label>${can("equipment.edit") ? `<button class="btn sm ghost" data-wrm="${e.id}" aria-label="${esc(e.name)} 장비 삭제">🗑 삭제</button>` : ""}</div>
+          <div class="row" style="gap:8px"><label class="row grow" style="gap:8px;cursor:${exIds.has(e.id) ? "not-allowed" : "pointer"}"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""} ${exIds.has(e.id) ? "disabled" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b> ${eqClassChip(e)}${maintOffChip(e)}</label><button type="button" class="btn sm ghost" data-wrm="${e.id}" aria-label="${esc(e.name)} 장비를 이번 점검에서 빼기" title="이 화면에서만 뺍니다. 장비 등록과 보관한 로그는 그대로 남습니다.">✕ 이번 점검에서 빼기</button></div>
           <div class="small muted">S/N ${esc(e.serial || "-")} · OS ${esc(e.os_version || "-")}${e.exclude_vols ? ` · 보고서 제외: ${esc(e.exclude_vols)}` : ""}</div>
           <div class="small" style="margin-top:6px">${perfLine(e.last_perf)}${W.type !== "special" && e.last_perf ? ' <span class="muted">(성능 아카이브는 특별점검 보고서에만 들어갑니다)</span>' : ""}</div>
           ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · AutoSupport · perf_archive.7z · 기타 파일</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 같은 파일이 이미 있으면 어떻게 할지 묻습니다</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
@@ -168,7 +168,7 @@ async function pageNew(v, arg) {
           <div style="max-height:190px;overflow:auto;margin-top:4px">${curOf(e.id).map(logRow).join("") || `<div class="small muted">이번 점검 로그가 없습니다. 위 칸에 넣거나 아래 지난 점검 로그에서 고르세요.</div>`}</div>
           ${(() => { const pl = past.filter((l) => l.equipment_id === e.id); if (!pl.length) return ""; const open = W.pastOpen.includes(e.id) || pl.some((l) => W.logs.includes(l.id));
             return `<details class="past-pick" data-pd="${e.id}" ${open ? "open" : ""}><summary class="small">🗂 보관함의 지난 점검 로그에서 고르기 <span class="muted">(${pl.length}건${pl.some((l) => W.logs.includes(l.id)) ? ` · ${pl.filter((l) => W.logs.includes(l.id)).length}건 고름` : ""})</span></summary><div style="max-height:170px;overflow:auto">${pl.map(logRow).join("")}</div></details>`; })()}</div>`).join("") || '<div class="card empty">장비가 없습니다. 장비를 추가하세요.</div>'}</div>
-      ${W.eqOnly && eqs.length > (W.eqAll ? 0 : shown.length) ? `<div class="row small wz-eqmore" style="margin-top:10px;gap:8px"><button type="button" class="btn sm" id="wz-eqall" aria-expanded="${W.eqAll ? "true" : "false"}">${W.eqAll ? "고른 장비만 보기" : `＋ 고르지 않은 장비 ${hidN}대도 보기`}</button><span class="muted">${W.eqAll ? "이 고객의 장비를 모두 보이고 있습니다." : `${W.preFrom === "incident" ? "지원 건" : "작업 일지"}에서 고른 장비만 보이고 있습니다. 다른 장비는 체크되어 있지 않습니다.`}</span></div>` : ""}
+      ${W.eqOnly && eqs.length > (W.eqAll ? 0 : shown.length) ? `<div class="row small wz-eqmore" style="margin-top:10px;gap:8px"><button type="button" class="btn sm" id="wz-eqall" aria-expanded="${W.eqAll ? "true" : "false"}">${W.eqAll ? "고른 장비만 보기" : `＋ 고르지 않은 장비 ${hidN}대도 보기`}</button><span class="muted">${W.eqAll ? "이 고객의 장비를 모두 보이고 있습니다." : W.eqHid ? "이번 점검에서 뺀 장비는 보이지 않을 뿐, 장비 등록은 그대로 남아 있습니다." : `${W.preFrom === "incident" ? "지원 건" : "작업 일지"}에서 고른 장비만 보이고 있습니다. 다른 장비는 체크되어 있지 않습니다.`}</span></div>` : ""}
       ${unassigned.length ? `<div class="card" style="margin-top:14px"><h3>장비가 지정되지 않은 로그 ${unassigned.length}건</h3><p class="small muted">예전에 장비 없이 올린 로그는 보고서에 쓰지 않습니다. [장비 · 로그 보관함]에서 장비를 지정하면 여기 장비 칸에 나타납니다.</p>
         ${unassigned.slice(0, 10).map((l) => `<div class="file-row"><b class="grow small">${esc(l.original_name)}</b><span class="small muted">${dt(l.collected_at)}</span></div>`).join("")}</div>` : ""}`;
       const vt = () => { $("#vt").innerHTML = W.eq.length ? `<span class="variant">📐 ${W.eq.length}대 선택</span>` : ''; };
@@ -195,9 +195,12 @@ async function pageNew(v, arg) {
       $("#ipf").onchange = () => { W.include_perf = $("#ipf").checked; };
       bindCmd(z);
       $("#add-eq") && ($("#add-eq").onclick = () => equipmentForm(W.customer.id, null, async () => { W.customer = await api("customers/" + W.customer.id); draw(); }));
-      $$("[data-wrm]", z).forEach((b) => b.onclick = () => { const id = +b.dataset.wrm; removeEquipment(eqs.find((x) => x.id === id), async () => {
+      // 이번 점검에서 빼기: 화면의 선택에서만 뺍니다. 장비 등록은 건드리지 않습니다(사용자 지시 2026-12-10 "화면에서의 선택만을 제거… 장비등록을 제거하면 안된다"). 파기·삭제는 장비 등록 현황에서만 합니다
+      $$("[data-wrm]", z).forEach((b) => b.onclick = () => { const id = +b.dataset.wrm, e = eqs.find((x) => x.id === id);
         const gone = new Set(logs.concat(past).filter((l) => l.equipment_id === id).map((l) => l.id));
-        W.eq = W.eq.filter((x) => x !== id); W.logs = W.logs.filter((x) => !gone.has(x)); W.customer = await api("customers/" + W.customer.id); draw(); }); });
+        W.eqShow = (W.eqOnly && !W.eqAll ? shown : eqs).map((x) => x.id).filter((x) => x !== id); W.eqOnly = true; W.eqAll = false; W.eqHid = true;
+        W.eq = W.eq.filter((x) => x !== id); W.logs = W.logs.filter((x) => !gone.has(x)); draw();
+        toast(`${e ? e.name : "장비"}을(를) 이번 점검에서 뺐습니다. 장비 등록은 그대로 남아 있습니다.`, "ok"); });
       $$("[data-drop]", z).forEach((d) => { const eid = +d.dataset.drop; setupDrop(d, $("input", d), async (files) => {
         W.ct = $("#ct").value;
         try {
@@ -230,6 +233,10 @@ async function pageNew(v, arg) {
         <div style="grid-column:span 2"><label class="f">보고서 제목 (비우면 자동)</label><input type="text" id="ti" value="${esc(W.title || "")}" placeholder="${esc(W.customer.name)} ${W.type === "workplan" ? (W.done ? esc(doneTitle(W.subtype, C)) : esc(C.work_subtypes[W.subtype]) + " 작업계획서") : esc(C.report_types[W.type])}"></div></div>
         ${W.type !== "workplan" ? `<label class="f">Service Code</label><div class="row">${C.service_codes.map((s) => `<label class="chip ${W.codes.includes(s) ? "" : "gray"}" style="cursor:pointer"><input type="checkbox" data-sc="${s}" ${W.codes.includes(s) ? "checked" : ""} hidden>${s}${C.service_profile?.[s] ? ` <span class="small" style="opacity:.75">${esc(C.service_profile[s].label)}</span>` : ""}</label>`).join("")}</div>
           <div class="small muted" style="margin-top:6px">${svcHint(W.codes)}</div>` : ""}
+        <div class="wz-vd" id="wz-vdbox"><label class="f" for="wz-vd">점검 회사 <span class="small muted">(보고서에 적히는 회사 이름)</span></label>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><select id="wz-vd" style="max-width:320px"><option value="">불러오는 중…</option></select>
+            <input type="text" id="wz-vdn" maxlength="100" placeholder="회사 이름을 적어 주세요" value="${esc(W.vdName || "")}" style="max-width:280px" ${W.vd === "new" ? "" : "hidden"} aria-label="점검 회사 이름 직접 적기"></div>
+          <div class="small muted" style="margin-top:4px">다른 회사 이름으로 보고서를 낼 때 고르거나 [＋ 직접 적기]로 적습니다. 표지·머리띠·꼬리말·서명란 소속·메일 인사말에 이 회사가 적힙니다. 직접 적은 회사는 제출 회사 목록에 올라가 다음부터 고를 수 있습니다.</div></div>
         <label class="sg-toggle row"><input type="checkbox" id="wz-sign" ${W.sign ?? signDefault(W.customer, W.type) ? "checked" : ""}> <span><b>고객 서명 받기</b> <span class="small muted">— 최종 확정 뒤 운영담당자에게 서명을 받고, 서명본을 유지보수 담당자에게 보냅니다. ${W.customer.report_mode === "sign" ? "이 고객은 '서명 확인 필요'로 설정되어 있습니다." : "이 고객은 '일반(바로 메일)'입니다."}</span></span></label>
         </div>${W.type === "workplan" ? `<div class="card" style="margin-top:16px" id="planbox"></div>` : wzSiteCard()}`;
       $("#wz-site-sel") && ($("#wz-site-sel").onchange = (e) => { wzKeep(); W.site = +e.target.value; W.siteWhy = "pick"; draw(); });
@@ -237,6 +244,14 @@ async function pageNew(v, arg) {
       $$("[data-sc]", z).forEach((c) => c.parentElement.onclick = (e) => { e.preventDefault(); c.checked = !c.checked; W.codes = c.checked ? [...W.codes, c.dataset.sc] : W.codes.filter((x) => x !== c.dataset.sc); c.parentElement.classList.toggle("gray", !c.checked); const h = c.closest(".row").nextElementSibling; if (h) h.innerHTML = svcHint(W.codes); });
       if (W.type === "workplan") planEditor($("#planbox"), W.plan, { incident: W.incident, subtype: W.subtype });
       $("#wz-sign").onchange = (e) => { W.sign = e.target.checked; };
+      { const sel = $("#wz-vd"), inp = $("#wz-vdn"); // 점검 회사: 고객 기본 / 자사 / 등록한 회사 / 직접 적기
+        api("vendors").then((V) => { if (!sel.isConnected) return;
+          const base = V.vendors.find((x) => x.id === W.customer.vendor_id);
+          sel.innerHTML = `<option value="">고객 기본을 따름 (${esc(base ? base.name : V.own)})</option><option value="0">자사 (${esc(V.own)})</option>` + V.vendors.filter((x) => x.active).map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("") + '<option value="new">＋ 직접 적기…</option>';
+          sel.value = W.vd ?? ""; if (sel.value !== String(W.vd ?? "")) { sel.value = ""; W.vd = ""; }
+        }).catch(() => { sel.innerHTML = '<option value="">고객 기본을 따름</option><option value="new">＋ 직접 적기…</option>'; sel.value = W.vd === "new" ? "new" : ""; });
+        sel.onchange = () => { W.vd = sel.value; inp.hidden = sel.value !== "new"; if (!inp.hidden) inp.focus(); };
+        inp.oninput = () => { W.vdName = inp.value.trim(); }; }
     }
     $("#wz-prev").onclick = () => { wzKeep(); W.step--; draw(); };
     $$(".steps .s[data-wzgo]", v).forEach((b) => b.onclick = () => { wzKeep(); W.step = +b.dataset.wzgo; draw(); }); // 끝난 단계를 누르면 그 단계로 (고른 값은 그대로)

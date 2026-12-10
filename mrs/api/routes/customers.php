@@ -316,6 +316,51 @@ route('POST', 'equipment/(\d+)/restore', function ($id) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
     upd('mrs_equipment', ['is_active' => 1, 'disposed_at' => null, 'dispose_note' => '', 'updated_at' => now()], $id); audit_eq('equipment.restore', $id, $e['name']); out(['ok' => true]);
 });
+/* 완전 삭제(2026-12-10, 사용자 지시 "파기 외에 완전 삭제도 할 수 있도록"): 장비 등록 현황에서만 씁니다.
+   - 보고서에 들어간 장비(또는 그 로그가 보고서에 쓰인 장비)는 완전 삭제하지 않습니다. 이미 만든 보고서가 깨지지 않게 파기로만 처리합니다.
+   - 그 밖에는 보관한 로그·성능 아카이브(파일 포함)와 장비 전용 무시 규칙을 함께 지웁니다. 로그가 있으면 로그 삭제 권한도 있어야 합니다.
+   - 작업 일지·지원 건 기록은 지우지 않고 이 장비 연결만 뗍니다(기록에 사이트가 비어 있으면 장비의 사이트를 먼저 적어 둠). */
+function eq_usage($id) {
+    $n = function ($sql) use ($id) { return (int)val($sql, [$id]); };
+    return ['logs' => $n("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=?"), 'perf' => $n("SELECT COUNT(*) FROM mrs_perf_archive WHERE equipment_id=?"),
+        'reports' => $n("SELECT COUNT(*) FROM mrs_report_equipment WHERE equipment_id=?"),
+        'report_logs' => $n("SELECT COUNT(DISTINCT rl.report_id) FROM mrs_report_log rl JOIN mrs_log_file l ON l.id=rl.log_id WHERE l.equipment_id=?"),
+        'worklogs' => (int)val("SELECT COUNT(*) FROM mrs_worklog w WHERE w.equipment_id=? OR EXISTS (SELECT 1 FROM mrs_worklog_equipment x WHERE x.worklog_id=w.id AND x.equipment_id=?)", [$id, $id]),
+        'incidents' => (int)val("SELECT COUNT(*) FROM mrs_incident i WHERE i.equipment_id=? OR EXISTS (SELECT 1 FROM mrs_incident_equipment x WHERE x.incident_id=i.id AND x.equipment_id=?)", [$id, $id])];
+}
+function eq_purge_block($u) { return $u['reports'] || $u['report_logs'] ? '보고서 ' . max($u['reports'], $u['report_logs']) . '건에 들어 있는 장비는 완전히 삭제할 수 없습니다. 보고서가 깨지지 않도록 "파기"로 처리해 주세요.' : ''; }
+route('GET', 'equipment/(\d+)/usage', function ($id) {
+    $me = need('equipment.edit'); $e = one("SELECT id, name FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    $u = eq_usage($id); $need_log = $u['logs'] || $u['perf'];
+    out($u + ['name' => $e['name'], 'blocked' => eq_purge_block($u), 'need_log_delete' => (bool)$need_log, 'can' => eq_purge_block($u) === '' && (!$need_log || in_array('log.delete', $me['perms'], true))]);
+});
+route('POST', 'equipment/(\d+)/purge', function ($id) use ($in) {
+    $me = need('equipment.edit'); $id = (int)$id; $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    $u = eq_usage($id); if ($m = eq_purge_block($u)) fail($m);
+    if (($u['logs'] || $u['perf']) && !in_array('log.delete', $me['perms'], true)) fail('보관한 로그가 있는 장비를 완전히 삭제하려면 로그 삭제 권한이 있어야 합니다.', 403);
+    if (trim((string)($in['confirm'] ?? '')) !== trim((string)$e['name'])) fail('확인을 위해 장비 이름을 똑같이 적어 주세요.');
+    $files = array_merge(all("SELECT stored_path FROM mrs_log_file WHERE equipment_id=?", [$id]), all("SELECT stored_path FROM mrs_perf_archive WHERE equipment_id=?", [$id]));
+    $pdo = db(); $pdo->beginTransaction();
+    try {
+        if ($e['site_id']) { // 기록의 사이트가 장비에서만 따라오던 것이면, 연결을 떼기 전에 사이트를 적어 둠
+            q("UPDATE mrs_worklog SET site_id=? WHERE site_id IS NULL AND (equipment_id=? OR id IN (SELECT worklog_id FROM mrs_worklog_equipment WHERE equipment_id=?))", [$e['site_id'], $id, $id]);
+            q("UPDATE mrs_incident SET site_id=? WHERE site_id IS NULL AND (equipment_id=? OR id IN (SELECT incident_id FROM mrs_incident_equipment WHERE equipment_id=?))", [$e['site_id'], $id, $id]);
+        }
+        q("DELETE FROM mrs_worklog_equipment WHERE equipment_id=?", [$id]); q("DELETE FROM mrs_incident_equipment WHERE equipment_id=?", [$id]);
+        q("UPDATE mrs_worklog SET equipment_id=(SELECT MIN(x.equipment_id) FROM mrs_worklog_equipment x WHERE x.worklog_id=mrs_worklog.id) WHERE equipment_id=?", [$id]);
+        q("UPDATE mrs_incident SET equipment_id=(SELECT MIN(x.equipment_id) FROM mrs_incident_equipment x WHERE x.incident_id=mrs_incident.id) WHERE equipment_id=?", [$id]);
+        q("UPDATE mrs_vendor_case SET equipment_id=NULL WHERE equipment_id=?", [$id]);
+        q("UPDATE mrs_worklog_file SET log_id=NULL WHERE log_id IN (SELECT id FROM mrs_log_file WHERE equipment_id=?)", [$id]);
+        q("UPDATE mrs_worklog_file SET equipment_id=NULL WHERE equipment_id=?", [$id]);
+        q("DELETE FROM mrs_report_log_used WHERE log_id IN (SELECT id FROM mrs_log_file WHERE equipment_id=?)", [$id]);
+        q("DELETE FROM mrs_log_file WHERE equipment_id=?", [$id]); q("DELETE FROM mrs_perf_archive WHERE equipment_id=?", [$id]);
+        q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); q("DELETE FROM mrs_equipment WHERE id=?", [$id]);
+        $pdo->commit();
+    } catch (Throwable $x) { $pdo->rollBack(); throw $x; }
+    foreach ($files as $f) if ($f['stored_path']) @unlink(data_dir() . '/' . $f['stored_path']);
+    audit_eq('equipment.purge', $id, $e['name'], "로그 {$u['logs']}건 · 성능 {$u['perf']}건 삭제, 작업 일지 {$u['worklogs']}건 · 지원 건 {$u['incidents']}건에서 연결 해제");
+    out(['ok' => true, 'deleted' => true] + $u);
+});
 // or_dispose: 로그·보고서 이력이 있으면 지우지 않고 파기로 처리 (보고서 생성·보관함의 [삭제] 버튼)
 route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
     need('equipment.edit'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);

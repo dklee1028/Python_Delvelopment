@@ -111,12 +111,28 @@ route('DELETE', 'vendors/(\d+)/logo', function ($id) {
 });
 route('GET', 'vendors/(\d+)/logo', function ($id) { need_login(); $p = vendor_logo_path(vendor_get($id)); if (!$p) fail('로고가 없습니다.', 404); send_file($p, basename($p), substr($p, -3) === 'jpg' ? 'image/jpeg' : 'image/png', true); });
 /* 이 보고서의 제출 회사: vendor_id = null(고객 기본을 따름) · 0(자사) · 회사 id. 문서가 바뀌므로 최종 확정본이면 검토 단계로 되돌립니다 */
-route('PUT', 'reports/(\d+)/vendor', function ($id) use ($in) {
-    need('report.edit'); $r = report_get($id); report_lock_check($r);
+/* 점검 회사(제출 회사) 고르기·직접 적기 (2026-12-10, 사용자 지시 "점검회사를 선택하거나 기입할 수 있게").
+   vendor_name 을 적으면 같은 이름의 회사를 찾아 쓰고, 없으면 제출 회사 목록에 새로 올립니다(주소·로고는 시스템 설정에서 나중에 채움). 자사 이름을 적으면 자사.
+   돌려주는 값: null = 고객 기본을 따름, 0 = 자사, 그 밖 = 회사 번호 */
+function vendor_pick($in, $me, $cur = 0) {
+    $name = s($in['vendor_name'] ?? '', 100);
+    if ($name !== '') {
+        if (mb_strtolower($name) === mb_strtolower((string)(conf('company_name') ?: 'DATANEX'))) return 0;
+        $v = one("SELECT * FROM mrs_vendor WHERE LOWER(name)=?", [mb_strtolower($name)]);
+        if ($v) { if (!(int)$v['is_active'] && (int)$v['id'] !== (int)$cur) fail('사용 중지된 제출 회사입니다.'); return (int)$v['id']; }
+        $id = ins('mrs_vendor', ['name' => $name, 'address' => '', 'tel' => '', 'email' => '', 'is_active' => 1, 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
+        audit('vendor.create', $name, '점검 화면에서 직접 적음'); return (int)$id;
+    }
     $raw = $in['vendor_id'] ?? null; $vid = $raw === null || $raw === '' ? null : max(0, (int)$raw);
-    if ($vid) { $v = vendor_get($vid); if (!(int)$v['is_active'] && (int)($r['vendor_id'] ?? 0) !== $vid) fail('사용 중지된 제출 회사입니다.'); }
+    if ($vid) { $v = vendor_get($vid); if (!(int)$v['is_active'] && (int)$cur !== $vid) fail('사용 중지된 제출 회사입니다.'); }
+    return $vid;
+}
+function vendor_label($vid) { return $vid === null ? '고객 기본을 따름' : ($vid === 0 ? '자사' : (string)val("SELECT name FROM mrs_vendor WHERE id=?", [$vid])); }
+route('PUT', 'reports/(\d+)/vendor', function ($id) use ($in) {
+    $me = need('report.edit'); $r = report_get($id); report_lock_check($r);
+    $vid = vendor_pick($in, $me, (int)($r['vendor_id'] ?? 0));
     upd('mrs_report', ['vendor_id' => $vid, 'updated_at' => now()], $id);
-    audit('report.vendor', $r['report_no'], $vid === null ? '고객 기본을 따름' : ($vid === 0 ? '자사' : $v['name'])); out(report_detail($id));
+    audit('report.vendor', $r['report_no'], vendor_label($vid)); out(report_detail($id));
 });
 route('PUT', 'reports/(\d+)/include', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);

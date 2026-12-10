@@ -34,7 +34,7 @@ async function pageIncidents(v, arg) {
   const CS = S.incCs, SS = S.incC ? ((CS.find((c) => c.id === +S.incC) || {}).sites || []) : []; if (S.incSite && !SS.some((s) => s.id === +S.incSite)) S.incSite = "";
   const D = await api("incidents?status=" + S.incTab + (S.incKind ? "&kind=" + S.incKind : "") + (S.incC ? "&customer_id=" + S.incC : "") + (S.incSite ? "&site_id=" + S.incSite : "") + (EQ ? "&equipment_id=" + EQ.id : "") + (S.incUnread ? "&unread=1" : "")), nAll = Object.values(D.by_kind).reduce((a, b) => a + b, 0);
   v.innerHTML = `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap"><div class="tabs" style="margin:0;border:0">${[["open", `진행 중 ${D.counts.open}`], ["done", `완료 ${D.counts.done}`], ["all", "전체"]].map(([k, l]) => `<button data-it="${k}" class="${S.incTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-      <span class="right"></span>${can("settings.manage") ? '<button class="btn sm" id="inc-mail" title="멈춘 벤더 케이스 알림 메일을 지금 한 번 보냅니다. 평소에는 하루 한 번 자동으로 나갑니다.">멈춘 케이스 알림 지금 보내기</button>' : ""}${can("worklog.write") ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
+      <span class="right"></span><button type="button" class="btn sm" id="inc-print" title="지금 보이는 지원 건 목록을 출력합니다">🖨 출력</button>${can("settings.manage") ? '<button class="btn sm" id="inc-mail" title="멈춘 벤더 케이스 알림 메일을 지금 한 번 보냅니다. 평소에는 하루 한 번 자동으로 나갑니다.">멈춘 케이스 알림 지금 보내기</button>' : ""}${can("worklog.write") ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
     <div class="wl-picks inc-kinds" role="group" aria-label="분류로 거르기"><button type="button" class="wl-pick ${!S.incKind ? "on" : ""}" data-ik="">모든 분류 ${nAll}</button>${Object.keys(D.kinds).map((k) => `<button type="button" class="wl-pick ${S.incKind === k ? "on" : ""}" data-ik="${k}">${esc(D.kinds[k])} ${D.by_kind[k] || 0}</button>`).join("")}</div>
     <div class="row inc-find" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:8px"><div><label class="f" for="inc-c">고객</label><select id="inc-c"><option value="">전체</option>${CS.map((c) => `<option value="${c.id}" ${c.id === +S.incC ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
       ${S.incC ? `<div><label class="f" for="inc-s">사이트</label>${SS.length ? `<select id="inc-s"><option value="">전체</option>${SS.map((s) => `<option value="${s.id}" ${s.id === +S.incSite ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : '<span class="small muted">이 고객은 사이트가 없습니다</span>'}</div>` : '<span class="small muted" style="padding-bottom:8px">고객을 고르면 사이트로도 찾을 수 있습니다</span>'}
@@ -51,6 +51,8 @@ async function pageIncidents(v, arg) {
   if ($("#inc-s", v)) $("#inc-s", v).onchange = (e) => { S.incSite = +e.target.value || ""; pageIncidents(v); };
   if ($("#inc-fx", v)) $("#inc-fx", v).onclick = () => { S.incC = ""; S.incSite = ""; pageIncidents(v); };
   $("#inc-unread", v).onchange = (e) => { S.incUnread = e.target.checked; pageIncidents(v); };
+  $("#inc-print", v).onclick = () => { const cn = (CS.find((c) => c.id === +S.incC) || {}).name, sn = (SS.find((s) => s.id === +S.incSite) || {}).name;
+    mrsPrintView("지원 건 목록", [{ open: "진행 중", done: "완료", all: "전체" }[S.incTab], S.incKind ? D.kinds[S.incKind] : "모든 분류", cn ? "고객 " + cn : "", sn ? "사이트 " + sn : "", EQ ? "장비 " + EQ.name : "", `${D.rows.length}건`].filter(Boolean).join(" · "), v, { drop: "p.small.muted, .inc-find, .inc-unread, .hint-box" }); };
   if ($("#inc-mail", v)) $("#inc-mail", v).onclick = (e) => busy(e.target, async () => { const r = await api("worklog/stale-mail", { method: "POST", body: {} }); toast(r.sent ? `알림 메일 ${r.sent}통을 보냈습니다.` : "보낼 알림이 없습니다. 멈춘 케이스가 없거나, 지난 7일 안에 이미 알린 케이스입니다.", "ok"); });
 }
 async function pageIncident(v, id) {
@@ -71,7 +73,7 @@ async function pageIncident(v, id) {
     const caseEq = (k) => D.equipments.find((e) => e.id === (k.equipment_id || D.equipment_id)) || null; // 케이스의 장비 (고르지 않았으면 건의 대표 장비)
     const caseNo = (cid) => { const k = D.cases.find((x) => x.id === cid); return k ? k.case_no : ""; };
     v.innerHTML = `<div class="card inc-head ${D.status}">
-      <div class="row" style="gap:8px;flex-wrap:wrap">${incChip(D)}${wlChip(D.kind)}${D.overdue ? `<a class="chip critical" href="#/overdue" title="접수한 지 1개월이 지나도 완료하지 않은 건입니다">미해결 ${D.days}일째</a>` : ""}<span class="small muted">${incSpan(D)}</span><a class="btn sm right" href="${D.overdue ? "#/overdue" : "#/incidents"}">목록</a></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${incChip(D)}${wlChip(D.kind)}${D.overdue ? `<a class="chip critical" href="#/overdue" title="접수한 지 1개월이 지나도 완료하지 않은 건입니다">미해결 ${D.days}일째</a>` : ""}<span class="small muted">${incSpan(D)}</span><span class="right"></span><button type="button" class="btn sm" id="in-print" title="이 지원 건의 내용과 진행 기록을 출력합니다">🖨 출력</button><a class="btn sm" href="${D.overdue ? "#/overdue" : "#/incidents"}">목록</a></div>
       <h2 class="inc-title">${esc(D.title || "(제목 없음)")}</h2>
       <dl class="inc-kv"><dt>고객 · 사이트</dt><dd>${esc(D.customer_name)}${(D.sites || []).length ? " · " + esc(D.sites.map((s) => s.name).join(", ")) : D.site_name ? " · " + esc(D.site_name) : ""}</dd>
         <dt>장비</dt><dd id="in-eqs">${D.equipments.length ? D.equipments.map((e) => `<span class="in-eq"><a href="#/logs/${D.customer_id}">${esc(e.name)}</a>${e.model ? ` <span class="muted">${esc(e.model)}</span>` : ""}${e.maint_off ? ' <span class="small muted">(유지보수 중단)</span>' : ""}</span>`).join("") + (D.equipments.length > 1 ? ` <span class="chip gray">${D.equipments.length}대</span>` : "") : '<span class="muted">고르지 않음</span>'}${W && !(D.is_inspect && D.docs.length) ? ' <button type="button" class="btn sm ghost" id="in-eqedit">장비 고치기</button>' : ""}</dd>
@@ -115,7 +117,9 @@ async function pageIncident(v, id) {
     if (!W) return;
     const run = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg, "ok"); await load(); } catch (e) { toast(e.message, "err"); } };
     const akeep = () => { const b = $("#ia-body", v), t = $("#ia-at", v); if (b) AF.body = b.value; if (t) AF.at = t.value; };
-    $("#in-add", v).onclick = () => { $("#in-addbox", v).scrollIntoView({ block: "center", behavior: "smooth" }); $("#ia-body", v).focus({ preventScroll: true }); };
+    $("#in-print", v).onclick = async () => { if (!S.incFold[id] && D.cases.length) { S.incFold[id] = true; await load(); } // 접어 둔 벤더 케이스도 펼쳐서 출력
+      mrsPrintView(`지원 건 · ${D.title || "(제목 없음)"}`, `${D.customer_name} · ${D.kind_label} · ${D.status_label} · 접수 ${D.opened_at}`, v, { wide: false, drop: ".inc-add, .inc-acts, .inc-notes-add" }); };
+    if ($("#in-add", v)) $("#in-add", v).onclick = () => { $("#in-addbox", v).scrollIntoView({ block: "center", behavior: "smooth" }); $("#ia-body", v).focus({ preventScroll: true }); };
     $("#ia-body", v).oninput = akeep; $("#ia-at", v).onchange = akeep;
     $$("[data-aeq]", v).forEach((b) => b.onclick = () => { akeep(); const q = +b.dataset.aeq; AF.eq = AF.eq.includes(q) ? AF.eq.filter((x) => x !== q) : D.equipment_ids.filter((x) => x === q || AF.eq.includes(x)); b.classList.toggle("on", AF.eq.includes(q)); b.setAttribute("aria-pressed", AF.eq.includes(q)); if (AF.files.length) load(); });
     $$("[data-afe]", v).forEach((x) => x.onchange = () => { AF.feq[+x.dataset.afe] = +x.value || null; });
@@ -247,7 +251,7 @@ async function pageOverdue(v) {
         ${sel("od-c", "고객", D.customers, F.customer_id, "전체")}${sel("od-o", "담당", D.owners, F.owner_id, "전체")}
         <label class="row small od-idle" style="gap:6px"><input type="checkbox" id="od-idle" ${F.idle ? "checked" : ""}> 진행 없는 건만 <span class="muted">(${D.idle_days}일 넘게 진행 기록 없음)</span></label>
         <label class="row small od-idle" style="gap:6px"><input type="checkbox" id="od-unread" ${F.unread ? "checked" : ""}> 읽지 않은 의견이 있는 건만 ${D.note_new_n ? `<span class="chip note-new">새 의견 ${D.note_new_n}</span>` : ""}</label>
-        <span class="right"></span><a class="btn sm" href="${apiUrl("incidents/overdue/export?" + QS)}" download>${I.down} 엑셀</a></div>
+        <span class="right"></span><button type="button" class="btn sm" id="od-print">🖨 출력</button><a class="btn sm" href="${apiUrl("incidents/overdue/export?" + QS)}" download>${I.down} 엑셀</a></div>
       <div class="wl-picks inc-kinds" role="group" aria-label="분류로 거르기"><button type="button" class="wl-pick ${!F.kind ? "on" : ""}" data-ok="">모든 분류 ${D.total}</button>${Object.keys(D.kinds).map((k) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-ok="${k}">${esc(D.kinds[k])} ${D.by_kind[k] || 0}</button>`).join("")}</div>
       <dl class="wl-one-kv od-kv"><div><dt>미해결</dt><dd class="${D.total ? "red" : ""}">${D.total}건</dd></div><div><dt>${D.idle_days}일 넘게 진행 없음</dt><dd class="${D.idle_n ? "red" : ""}">${D.idle_n}건</dd></div><div><dt>가장 오래된 건</dt><dd>${D.oldest_days != null ? D.oldest_days + "일째" : '<span class="muted">-</span>'}</dd></div></dl>
       <p class="small muted" style="margin:6px 0 0">접수한 지 1개월이 지나도 완료하지 않은 지원 건입니다(${esc(D.cut)} 이전 접수, 기타는 건이 아니라 들어가지 않습니다). 오래된 순으로 보입니다. 완료 처리하면 이 목록에서 빠집니다.</p></div>
@@ -262,6 +266,7 @@ async function pageOverdue(v) {
     : `<div class="card"><div class="empty"><div class="big">${I.ok}</div>${D.total ? "거른 조건에 맞는 미해결 건이 없습니다." : "1개월 넘게 풀리지 않은 건이 없습니다."}</div></div>`}`;
     $$("[data-nt]", v).forEach((t) => { if (keepNotes[t.dataset.nt]) t.value = keepNotes[t.dataset.nt]; });
     const re = async () => { try { await load(); } catch (e) { toast(e.message, "err"); } };
+    $("#od-print", v).onclick = () => mrsPrintView("미해결 장애 및 작업", [(D.customers.find((x) => x.id === +F.customer_id) || {}).name, (D.owners.find((x) => x.id === +F.owner_id) || {}).name, F.idle ? "진행 없는 건만" : "", F.unread ? "읽지 않은 의견이 있는 건만" : ""].filter(Boolean).join(" · "), v, { drop: ".od-notebox" });
     $("#od-c", v).onchange = (e) => { F.customer_id = +e.target.value || ""; re(); }; $("#od-o", v).onchange = (e) => { F.owner_id = +e.target.value || ""; re(); };
     $("#od-idle", v).onchange = (e) => { F.idle = e.target.checked ? 1 : ""; re(); };
     $("#od-unread", v).onchange = (e) => { F.unread = e.target.checked ? 1 : ""; re(); };

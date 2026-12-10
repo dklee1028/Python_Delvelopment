@@ -1233,5 +1233,59 @@ eq('완료한 건은 완료 탭에서 같은 사이트 조건으로 찾음', [$i
 $ijs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
 ok('화면: 지원 건 목록에 고객·사이트 고르는 칸과 조건 지우기', strpos($ijs, 'id="inc-c"') !== false && strpos($ijs, 'id="inc-s"') !== false && strpos($ijs, 'id="inc-fx"') !== false && strpos($ijs, '"&site_id=" + S.incSite') !== false);
 
+section('장비 완전 삭제 · 화면에서만 빼기 (2026-12-10 "장비등록을 제거하면 안된다", "파기는 장비등록현황에서만… 완전 삭제도")');
+$p1 = (int)$mkEq($cS, 'PURGE1', ['site_id' => $sA])[1]['id']; $p2 = (int)$mkEq($cS, 'PURGE2', ['site_id' => $sA])[1]['id']; $p3 = (int)$mkEq($cS, 'PURGE3')[1]['id'];
+$wp = post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'work', 'body' => '완전 삭제할 장비와 남는 장비 작업', 'equipment_ids' => [$p1, $qa2]], 'eng1')[1]; $WP = (int)$wp['id']; $IP = (int)$wp['incident_id'];
+$wq = post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'etc', 'body' => '완전 삭제할 장비만 고른 기록', 'equipment_ids' => [$p1]], 'eng1')[1]; $WQ = (int)$wq['id'];
+$up = upload("worklog/$WP/files", ['equipment_ids[]' => $p1], 'PURGE1_log.txt', fx_log(['name' => 'PURGE1', 'serials' => ['952200009911', '952200009912']]), 'eng1');
+$LP = (int)($up[1]['files'][0]['log_id'] ?? 0); $lpPath = (string)$pdo->query("SELECT stored_path FROM mrs_log_file WHERE id=$LP")->fetchColumn();
+$u1 = get("equipment/$p1/usage", 'admin')[1];
+ok('완전 삭제 전에 딸린 것을 알려 줌 (로그 1 · 작업 일지 2 · 지원 건 1, 보고서 없음)', $LP > 0 && $u1['logs'] === 1 && $u1['worklogs'] === 2 && $u1['incidents'] === 1 && $u1['reports'] === 0 && $u1['blocked'] === '' && $u1['can'] === true, $u1);
+$rp = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$p2]], 'eng1'); $RP = (int)$rp[1]['id'];
+$u2 = get("equipment/$p2/usage", 'admin')[1]; $x2 = post("equipment/$p2/purge", ['confirm' => 'PURGE2'], 'admin');
+ok('보고서에 들어간 장비는 완전 삭제하지 않음 (파기로 안내)', $RP > 0 && $u2['reports'] === 1 && $u2['can'] === false && mb_strpos($u2['blocked'], '파기') !== false && $x2[0] >= 400 && mb_strpos(detail($x2), '보고서 1건') !== false && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p2")->fetchColumn() === 1, [$u2, detail($x2)]);
+ok('장비 이름을 똑같이 적지 않으면 지우지 않음', post("equipment/$p1/purge", ['confirm' => 'purge'], 'admin')[0] >= 400 && post("equipment/$p1/purge", [], 'admin')[0] >= 400 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p1")->fetchColumn() === 1);
+eq('조회 권한만 있으면 완전 삭제도, 딸린 것 보기도 못 함', [post("equipment/$p1/purge", ['confirm' => 'PURGE1'], 'view1')[0], get("equipment/$p1/usage", 'view1')[0]], [403, 403]);
+$x1 = post("equipment/$p1/purge", ['confirm' => 'PURGE1'], 'admin');
+ok('완전 삭제: 장비 등록과 보관한 로그(파일까지)가 지워짐', $x1[0] === 200 && $x1[1]['deleted'] === true && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p1")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_log_file WHERE equipment_id=$p1")->fetchColumn() === 0 && $lpPath !== '' && !file_exists($E2E['dir'] . '/data/' . $lpPath) && get("equipment/$p1/usage", 'admin')[0] === 404, [$x1[0], detail($x1), $lpPath]);
+$a = get("worklog/$WP", 'eng1')[1]; $b2 = get("worklog/$WQ", 'eng1')[1]; $ip = get("incidents/$IP", 'eng1')[1];
+ok('작업 일지 기록과 지원 건은 남고 그 장비 연결만 떨어짐 (남은 장비가 대표 장비)', $a['body'] === '완전 삭제할 장비와 남는 장비 작업' && $a['equipment_ids'] === [$qa2] && $a['equipment_id'] === $qa2 && $ip['equipment_ids'] === [$qa2] && $b2['equipment_ids'] === [] && $b2['equipment_id'] === null, [$a['equipment_ids'] ?? null, $ip['equipment_ids'] ?? null, $b2['equipment_ids'] ?? null]);
+ok('장비만 고른 기록은 장비가 지워져도 그 사이트의 기록으로 남음', ($b2['site_id'] ?? null) === $sA && in_array($WQ, array_column(get("sites/$sA/worklog", 'eng1')[1]['rows'], 'id'), true), $b2['site_id'] ?? null);
+ok('붙임 파일은 기록에 남고 보관함 연결만 지워짐', (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=$WP")->fetchColumn() === 1 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=$WP AND (log_id IS NOT NULL OR equipment_id IS NOT NULL)")->fetchColumn() === 0);
+ok('딸린 것이 없는 장비는 바로 완전 삭제', post("equipment/$p3/purge", ['confirm' => 'PURGE3'], 'admin')[0] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE id=$p3")->fetchColumn() === 0);
+ok('보고서에 들어간 장비는 파기와 복원이 그대로 됨', post("equipment/$p2/dispose", ['note' => '철수'], 'admin')[0] === 200 && post("equipment/$p2/restore", [], 'admin')[0] === 200 && get("reports/$RP", 'eng1')[0] === 200);
+$wz = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/wizard.js'); $ljs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/logs.js'); $cjs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/customers.js');
+ok('화면: 점검 시작의 장비 칸은 [이번 점검에서 빼기]만 있고 서버에 장비를 지우라고 하지 않음', strpos($wz, '이번 점검에서 빼기') !== false && strpos($wz, 'removeEquipment') === false && !preg_match('/equipment\/[^;]{0,80}method: "DELETE"/', $wz) && strpos($wz, '/purge') === false && strpos($wz, '/dispose') === false && strpos($wz, '🗑 삭제') === false);
+ok('화면: 장비·로그 보관함에는 장비 삭제·파기 버튼이 없음 (복원과 수정만)', strpos($ljs, 'data-lrm') === false && strpos($ljs, 'removeEquipment') === false && strpos($ljs, '/dispose') === false && strpos($ljs, '/purge') === false && strpos($ljs, 'data-lrs') !== false);
+ok('화면: 파기와 완전 삭제는 장비 등록 현황에만 (이름을 적어야 지움)', strpos($cjs, 'data-dsp="${e.id}"') !== false && strpos($cjs, 'function purgeEquipment') !== false && strpos($cjs, 'id="pg-n"') !== false && strpos($cjs, 'function removeEquipment') === false && substr_count($cjs . $wz . $ljs, 'or_dispose') === 0);
+
+section('점검 시작에서 점검 회사 고르기 · 직접 적기 (2026-12-10 "점검회사를 선택하거나 기입할 수 있게")');
+$nv0 = (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn();
+$rv = post('reports', ['customer_id' => $cS, 'report_type' => 'regular', 'equipment_ids' => [$qa2], 'vendor_name' => '  한빛점검서비스 '], 'eng1'); $RV = (int)$rv[1]['id'];
+$vid = (int)$pdo->query("SELECT id FROM mrs_vendor WHERE name='한빛점검서비스'")->fetchColumn();
+ok('직접 적은 회사 이름으로 보고서가 만들어지고 제출 회사 목록에 올라감', $rv[0] === 200 && $rv[1]['vendor']['name'] === '한빛점검서비스' && $rv[1]['vendor']['other'] === true && $vid > 0 && (int)$rv[1]['vendor']['sel'] === $vid && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn() === $nv0 + 1, $rv[1]['vendor'] ?? detail($rv));
+$rv2 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_name' => '한빛점검서비스'], 'eng1');
+ok('같은 이름을 다시 적으면 있는 회사를 씀 (두 번 올리지 않음)', (int)$rv2[1]['vendor']['sel'] === $vid && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn() === $nv0 + 1);
+$rv3 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_id' => $vid], 'eng1'); $rv4 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_id' => 0], 'eng1'); $rv5 = post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2]], 'eng1');
+ok('목록에서 고르면 그 회사, 자사를 고르면 자사, 안 고르면 고객 기본을 따름', $rv3[1]['vendor']['name'] === '한빛점검서비스' && $rv4[1]['vendor']['sel'] === 0 && $rv4[1]['vendor']['other'] === false && $rv5[1]['vendor']['sel'] === null, [$rv3[1]['vendor'] ?? null, $rv4[1]['vendor'] ?? null, $rv5[1]['vendor'] ?? null]);
+ok('없는 회사 번호로는 만들지 않음', post('reports', ['customer_id' => $cS, 'report_type' => 'special', 'equipment_ids' => [$qa2], 'vendor_id' => 99999], 'eng1')[0] >= 400);
+$R5v = (int)$rv5[1]['id']; $pv = put("reports/$R5v/vendor", ['vendor_name' => '새로적은점검회사'], 'eng1');
+ok('만든 보고서에서도 회사 이름을 직접 적어 바꿀 수 있음', $pv[0] === 200 && $pv[1]['vendor']['name'] === '새로적은점검회사' && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor")->fetchColumn() === $nv0 + 2, detail($pv));
+ok('예전처럼 번호로 바꾸거나 고객 기본으로 되돌리는 것도 그대로', put("reports/$R5v/vendor", ['vendor_id' => $vid], 'eng1')[1]['vendor']['name'] === '한빛점검서비스' && put("reports/$R5v/vendor", ['vendor_id' => null], 'eng1')[1]['vendor']['sel'] === null);
+ok('조회 권한만 있으면 점검 회사를 바꾸지 못함', put("reports/$R5v/vendor", ['vendor_name' => '몰래'], 'view1')[0] === 403 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_vendor WHERE name='몰래'")->fetchColumn() === 0);
+ok('화면: 점검 시작 4단계에 점검 회사 고르기와 직접 적기 칸', strpos($wz, 'id="wz-vd"') !== false && strpos($wz, 'id="wz-vdn"') !== false && strpos($wz, '＋ 직접 적기…') !== false && strpos($wz, 'vendor_name: W.vdName') !== false && strpos($cjs, '<option value="new">＋ 직접 적기…</option>') !== false);
+
+section('깜빡임 · 버튼 크기와 색 · 보관함 고객 찾기 · 출력 (2026-12-10)');
+$nav = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/nav.js'); $css = (string)file_get_contents(__DIR__ . '/../../mrs/assets/app.css'); $core = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/core.js');
+$wjs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/worklog.js'); $ijs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
+ok('깜빡임: 떠오르는 움직임은 다른 화면으로 옮길 때(#view.enter)만, 화면 안에서 다시 그릴 때는 없음', strpos($css, '#view.enter > .card') !== false && !preg_match('/^\s*#view > \.card[^{]*\{ animation: rise-in/m', $css) && strpos($nav, 'view.classList.add("enter")') !== false && strpos($nav, 'if (!moved) return;') !== false);
+ok('깜빡임: 화면을 옮길 때 앞 화면을 그대로 두었다가 바꿈 (빈 틀은 처음에만)', strpos($nav, 'view.appendChild(n.cloneNode(true))') !== false && strpos($nav, 'view.classList.add("stale")') !== false && strpos($nav, 'view.style.animation = "none"') === false);
+ok('분류 버튼: 점검 줄도 같은 여섯 칸 격자, 분류마다 옅은 색', strpos($css, '.wl-kinds2 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));') !== false && substr_count($css, '.wl-pick.wlp-') >= 16 && substr_count($wjs, 'class="wl-pick wlp-${k} ') === 2);
+ok('보관함: 고객 찾기 칸과 고르는 목록이 나란히', strpos($ljs, 'id="lc-q"') !== false && strpos($ljs, 'id="lc"') !== false && strpos($ljs, 'data-lcp="${x.id}"') !== false);
+ok('보관함: 장비 줄마다 지원 기록 출력 (일·월·년·기간)', strpos($ljs, 'data-eqprt="${e.id}"') !== false && strpos($wjs, 'function eqWorklogPrint') !== false && strpos($wjs, '["day", "일"], ["month", "월"], ["year", "년"], ["range", "기간"]') !== false);
+ok('출력: 기록 조회·통계·지원 건 목록·지원 건 상세·미해결에 출력 버튼', strpos($wjs, 'id="wf-print"') !== false && strpos($wjs, 'id="ws-print"') !== false && strpos($ijs, 'id="inc-print"') !== false && strpos($ijs, 'id="in-print"') !== false && strpos($ijs, 'id="od-print"') !== false && strpos($core, 'function mrsPrint(') !== false && strpos($core, '내부용') !== false);
+$d1 = date('Y-m-d'); $pr = get("worklog?equipment_id=$qa2&from=$d1&to=$d1&per=200", 'eng1')[1]; $pr0 = get("worklog?equipment_id=$qa2&from=2001-01-01&to=2001-12-31&per=200", 'eng1')[1];
+ok('장비 지원 기록은 기간으로 좁혀 읽음 (오늘 것은 나오고 옛 기간은 0건)', $pr['total'] >= 1 && in_array($WP, array_column($pr['rows'], 'id'), true) && $pr0['total'] === 0, [$pr['total'], $pr0['total']]);
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

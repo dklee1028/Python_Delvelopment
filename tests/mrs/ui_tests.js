@@ -431,6 +431,116 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('#inc-fx'); await page.waitForTimeout(900);
     ok('[조건 지우기]를 누르면 전체 목록으로 돌아감', (await page.$$('a.inc-row')).length === n0 && (await page.$eval('#inc-c', (x) => x.value)) === '' && (await page.$('#inc-s')) === null);
 
+    section('깜빡임 없이 바뀜 (2026-12-10 "화면 선택시마다 화면이 깜빡인다", "깜빡임은 전체적인 현상같다")');
+    await go(page, '#/dashboard'); await page.waitForTimeout(600);
+    const flick = await page.evaluate(async () => {
+      const seen = { skeleton: false, empty: false }; const tick = () => { const v = document.querySelector('#view'); if (v.querySelector('.skeleton')) seen.skeleton = true; if (!v.children.length) seen.empty = true; };
+      const mo = new MutationObserver(tick); mo.observe(document.querySelector('.shell') || document.body, { childList: true, subtree: true });
+      for (const h of ['#/worklog', '#/incidents', '#/overdue', '#/wlstats', '#/logs', '#/reports', '#/customers', '#/wlnew']) { location.hash = h; for (let i = 0; i < 40; i++) { tick(); await new Promise((r) => setTimeout(r, 25)); } }
+      mo.disconnect(); return seen;
+    });
+    ok('화면을 옮길 때 빈 틀(회색 줄)이나 빈 화면이 끼어들지 않음 (여덟 화면)', flick.skeleton === false && flick.empty === false, flick);
+    await page.waitForTimeout(700);
+    ok('옮긴 뒤 화면은 눌리는 상태로 돌아오고 움직임 표시가 남지 않음', await page.evaluate(() => { const v = document.querySelector('#view'); return !v.classList.contains('stale') && !v.classList.contains('enter') && v.dataset.r === 'wlnew'; }));
+    await page.fill('#wl-cq', '묶음'); await page.waitForTimeout(400); await page.click('#wl-cres [data-pc]'); await page.waitForTimeout(800);
+    const anim = async () => page.evaluate(() => [...document.querySelectorAll('#view > .card, #view > .grid > *')].map((c) => getComputedStyle(c).animationName).filter((x) => x !== 'none'));
+    await page.click('[data-kind="work"]'); const a1 = await anim(); await page.waitForTimeout(300); await page.click('[data-kind="fault"]'); const a2 = await anim();
+    ok('기록 추가에서 분류를 골라도 카드가 다시 떠오르지 않음', a1.length === 0 && a2.length === 0, a1.concat(a2));
+    await go(page, '#/worklog'); await page.waitForTimeout(600);
+    await page.evaluate(() => { route(); }); await page.waitForTimeout(60); const a3 = await page.evaluate(() => ({ sk: !!document.querySelector('#view .skeleton'), n: document.querySelector('#view').children.length })); await page.waitForTimeout(700); const a4 = await anim();
+    ok('같은 화면을 다시 그릴 때(저장 뒤 새로 고침 등)도 빈 틀·떠오름 없음', a3.sk === false && a3.n > 0 && a4.length === 0 && !(await page.evaluate(() => document.querySelector('#view').classList.contains('enter'))), [a3, a4]);
+
+    section('분류 버튼 크기와 옅은 색 (2026-12-10 "크기가 다르다 똑같이 해주고 버튼에 옅은 색감을")');
+    await page.evaluate(() => localStorage.removeItem('mrs-wl-draft')); await go(page, '#/wlnew'); await page.waitForTimeout(500);
+    const kb = await page.$$eval('[data-kind], [data-kindi]', (b) => b.map((x) => { const r = x.getBoundingClientRect(), s = getComputedStyle(x); return { k: x.dataset.kind || x.dataset.kindi, w: Math.round(r.width), h: Math.round(r.height), bg: s.backgroundColor, on: x.classList.contains('on') }; }));
+    ok('장애지원~기타 여섯 개와 정기점검·특별점검 버튼의 가로·세로가 같음', kb.length === 8 && new Set(kb.map((x) => x.w)).size === 1 && new Set(kb.map((x) => x.h)).size === 1, kb.map((x) => `${x.k}:${x.w}x${x.h}`).join(' '));
+    const off = kb.filter((x) => !x.on);
+    ok('고르지 않은 버튼마다 서로 다른 옅은 색이 입혀져 있음', off.length >= 7 && new Set(off.map((x) => x.bg)).size === off.length && off.every((x) => /rgba\(/.test(x.bg)), off.map((x) => x.bg));
+    await shot3(page, '81_분류_버튼_크기와_색.png');
+
+    section('점검 시작: 이번 점검에서 빼기 (2026-12-10 "화면에서의 선택만을 제거… 장비등록을 제거하면 안된다")');
+    await page.evaluate((m) => { S.wzPre = { customer_id: m.c, type: 'regular', eq: [m.eq.SEL1, m.eq.SEL2], from: 'wlnew' }; }, mk); await go(page, '#/new'); await page.waitForTimeout(900);
+    await page.click('#wz-next'); await page.waitForTimeout(1500);
+    ok('장비 칸에 [이번 점검에서 빼기]가 있고 [삭제]는 없음', (await page.$(`[data-wrm="${mk.eq.SEL1}"]`)) !== null && /이번 점검에서 빼기/.test(await page.innerText(`[data-wrm="${mk.eq.SEL1}"]`)) && !/🗑 삭제/.test(await text(page)));
+    await page.click(`[data-wrm="${mk.eq.SEL1}"]`); await page.waitForTimeout(700);
+    const afterRm = await page.evaluate(async (m) => { const c = await api('customers/' + m.c + '?disposed=1'); const e = c.equipment.find((x) => x.id === m.eq.SEL1); return { there: !!e, disposed: !!(e && e.disposed), n: c.equipment.length }; }, mk);
+    ok('빼면 화면에서만 사라지고 다른 장비의 체크는 그대로', (await page.$(`[data-e="${mk.eq.SEL1}"]`)) === null && (await page.$eval(`[data-e="${mk.eq.SEL2}"]`, (x) => x.checked)) === true);
+    ok('장비 등록은 그대로 남아 있음 (파기도 삭제도 아님)', afterRm.there && !afterRm.disposed && afterRm.n === 5, afterRm);
+    ok('뺀 것을 알리고, 등록이 남아 있다고 안내함', /등록은 그대로/.test((await toasts(page)).join(' ')) && /장비 등록은 그대로 남아 있습니다/.test(await page.innerText('.wz-eqmore')), (await toasts(page)).join(' '));
+    await shot3(page, '82_이번_점검에서_빼기.png');
+    await page.click('#wz-eqall'); await page.waitForTimeout(500);
+    ok('[고르지 않은 장비도 보기]를 누르면 뺀 장비가 체크 없이 다시 보임', (await page.$eval(`[data-e="${mk.eq.SEL1}"]`, (x) => x.checked)) === false && (await page.$eval(`[data-e="${mk.eq.SEL2}"]`, (x) => x.checked)) === true);
+
+    section('점검 시작: 점검 회사 고르기 · 직접 적기 (2026-12-10 "점검회사를 선택하거나 기입할 수 있게")');
+    await page.click('#wz-next'); await page.waitForTimeout(1500);
+    const vo = await page.$$eval('#wz-vd option', (o) => o.map((x) => x.textContent.trim()));
+    ok('4단계에 [점검 회사] 칸: 고객 기본 · 자사 · 직접 적기', vo.length >= 3 && /^고객 기본을 따름/.test(vo[0]) && /^자사/.test(vo[1]) && vo[vo.length - 1] === '＋ 직접 적기…' && (await page.$eval('#wz-vdn', (x) => x.hidden)) === true, vo);
+    await page.selectOption('#wz-vd', 'new'); await page.waitForTimeout(200);
+    ok('[직접 적기]를 고르면 회사 이름 적는 칸이 나옴', (await page.$eval('#wz-vdn', (x) => x.hidden)) === false);
+    await page.fill('#wz-vdn', '화면점검회사'); await shot3(page, '83_점검_회사_직접_적기.png');
+    await page.click('#wz-prev'); await page.waitForTimeout(700); await page.click('#wz-next'); await page.waitForTimeout(1200);
+    ok('앞 단계에 다녀와도 적은 회사 이름이 그대로', (await page.$eval('#wz-vd', (x) => x.value)) === 'new' && (await page.$eval('#wz-vdn', (x) => x.value)) === '화면점검회사');
+    await page.click('#wz-next'); await page.waitForTimeout(600); if (await page.$('#ha-skip')) await page.click('#ha-skip');
+    await page.waitForFunction(() => /^#\/report\/\d+/.test(location.hash), null, { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(1500);
+    const rvd = await page.evaluate(async () => { const id = +location.hash.split('/')[2]; if (!id) return null; const r = await api('reports/' + id); const V = await api('vendors'); return { v: r.vendor, eqs: r.equipments.map((e) => e.name), listed: V.vendors.some((x) => x.name === '화면점검회사') }; });
+    ok('만든 점검 건에 적은 회사가 제출 회사로 들어가고 목록에도 올라감', rvd && rvd.v.name === '화면점검회사' && rvd.v.other === true && rvd.listed, rvd);
+    ok('뺀 장비는 점검 건에 들어가지 않음 (SEL2 만)', rvd && rvd.eqs.join(',') === 'SEL2', rvd && rvd.eqs);
+    ok('보고서 화면의 제출 회사 칸에도 그 회사가 보이고 [직접 적기]가 있음', /화면점검회사/.test(await text(page)) && (await page.$$eval('#vd-sel option', (o) => o.map((x) => x.value))).includes('new'));
+
+    section('장비 완전 삭제는 장비 등록 현황에서만 (2026-12-10 "파기는 장비등록현황에서만… 완전 삭제도")');
+    const delme = await page.evaluate(async (m) => (await api(`customers/${m.c}/equipment`, { method: 'POST', body: { name: 'DELME', vendor: 'NetApp', model: 'FAS2720' } })).id, mk);
+    await go(page, '#/customers/' + mk.c); await page.waitForTimeout(900);
+    ok('장비 등록 현황의 장비 줄에 [파기]와 [완전 삭제]가 함께 있음', (await page.$(`[data-dsp="${delme}"]`)) !== null && (await page.$(`[data-req="${delme}"]`)) !== null);
+    await page.click(`[data-req="${mk.eq.SEL2}"]`); await page.waitForTimeout(700);
+    ok('보고서에 들어간 장비는 완전 삭제를 막고 파기로 안내함', (await page.$('#pg-why')) !== null && /보고서 \d+건/.test(await page.innerText('#pg-why')) && /파기/.test(await page.innerText('#pg-why')) && (await page.$('#pg-go')) === null);
+    await shot3(page, '84_완전_삭제_막힘.png'); await page.click('.modal [data-close]'); await page.waitForTimeout(300);
+    await page.click(`[data-req="${delme}"]`); await page.waitForTimeout(700);
+    ok('완전 삭제 창: 되돌릴 수 없다고 알리고, 이름을 적기 전에는 버튼이 눌리지 않음', /되돌릴 수 없습니다/.test(await page.innerText('.modal')) && (await page.$eval('#pg-go', (x) => x.disabled)) === true);
+    await page.fill('#pg-n', 'DELME'); await page.waitForTimeout(150); await shot3(page, '85_완전_삭제_확인.png');
+    ok('장비 이름을 똑같이 적으면 버튼이 눌림', (await page.$eval('#pg-go', (x) => x.disabled)) === false);
+    await page.click('#pg-go'); await page.waitForTimeout(1200);
+    ok('완전 삭제하면 목록과 등록에서 사라짐', (await page.$(`[data-req="${delme}"]`)) === null && await page.evaluate(async (a) => !(await api('customers/' + a.c + '?disposed=1')).equipment.some((x) => x.id === a.id), { c: mk.c, id: delme }));
+
+    section('장비·로그 보관함: 고객 찾기 · 장비 지원 기록 출력 (2026-12-10)');
+    await page.evaluate(() => { window.MRS_NO_PRINT = true; }); await go(page, '#/logs/' + mk.c); await page.waitForTimeout(900);
+    ok('보관함의 장비 줄에는 [삭제]가 없음 (수정만)', (await page.$('[data-lrm]')) === null && (await page.$('[data-led]')) !== null && !/>삭제</.test(await page.innerHTML('.arch-eq')));
+    ok('고객 찾기 칸이 고르는 목록 옆에 있음', (await page.$('#lc-q')) !== null && (await page.$('#lc')) !== null && (await page.$eval('#lc-res', (x) => x.hidden)) === true);
+    await page.fill('#lc-q', '화면'); await page.waitForTimeout(300);
+    const hit = await page.$$eval('#lc-res [data-lcp]', (b) => b.map((x) => x.textContent.trim()));
+    ok('이름 일부를 적으면 맞는 고객이 아래에 나옴', hit.length >= 1 && hit.every((x) => /화면/.test(x)), hit); await shot3(page, '86_보관함_고객_찾기.png');
+    await page.click('#lc-res [data-lcp]'); await page.waitForTimeout(1200);
+    ok('누르면 그 고객의 보관함으로 바뀜', (await page.evaluate(() => location.hash)) === '#/logs/' + info.customer && (await page.$eval('#lc', (x) => x.value)) === String(info.customer));
+    await go(page, '#/logs/' + mk.c); await page.waitForTimeout(900);
+    await page.click(`[data-eqprt="${mk.eq.SEL2}"]`); await page.waitForTimeout(900);
+    const pm = await page.$$eval('.modal [data-pm]', (b) => b.map((x) => x.textContent.trim()));
+    ok('장비 줄의 [지원 기록]을 누르면 일·월·년·기간·전체를 고르는 창', pm.join(',') === '일,월,년,기간,전체' && (await page.$('#ep-m')) !== null && /지원 기록 \d+건/.test(await page.innerText('#ep-n')), pm);
+    await page.click('.modal [data-pm="day"]'); await page.waitForTimeout(500); const hasD = (await page.$('#ep-d')) !== null;
+    await page.click('.modal [data-pm="year"]'); await page.waitForTimeout(500); const hasY = (await page.$('#ep-y')) !== null;
+    await page.click('.modal [data-pm="range"]'); await page.waitForTimeout(500); const hasR = (await page.$('#ep-f')) !== null && (await page.$('#ep-t')) !== null;
+    ok('일은 날짜, 년은 연도, 기간은 시작·끝 날짜 칸이 나오고 엑셀 주소에도 그 장비와 기간이 들어감', hasD && hasY && hasR && new RegExp(`equipment_id=${mk.eq.SEL2}.*from=\\d{4}-01-01.*to=`).test(await page.getAttribute('#ep-xl', 'href')), await page.getAttribute('#ep-xl', 'href'));
+    await shot3(page, '87_장비_지원_기록_출력.png');
+    await page.click('.modal [data-pm="all"]'); await page.waitForTimeout(500); await page.click('#ep-go'); await page.waitForTimeout(1500);
+    const prDoc = async () => page.evaluate(() => { const f = document.querySelector('#mrs-print'); if (!f) return null; const d = f.contentDocument; return { h1: d.querySelector('h1').textContent, meta: d.querySelector('.pr-meta').textContent, sub: (d.querySelector('.pr-sub') || {}).textContent || '', rows: d.querySelectorAll('table.pr tbody tr').length, btn: d.querySelectorAll('button, input, select, textarea').length, text: d.body.innerText.length, body: d.body.innerText.slice(0, 600) }; });
+    const p1 = await prDoc();
+    ok('출력 문서: 제목에 장비 이름, 조건·출력 일시·출력한 사람·내부용, 그 장비의 기록 표', p1 && /장비 지원 기록 · SEL2/.test(p1.h1) && /묶음고객/.test(p1.sub) && /전체 기간/.test(p1.sub) && /출력 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(p1.meta) && /내부용/.test(p1.meta) && p1.rows >= 1, p1);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(300);
+
+    section('작업 일지 각 메뉴의 출력 (2026-12-10 "각메뉴별로 출력이 필요한 곳은 출력을 지원")');
+    await page.evaluate((m) => { S.wlF = { customer_id: m.c }; }, mk); await go(page, '#/worklog'); await page.waitForTimeout(900);
+    await page.click('#wf-print'); await page.waitForTimeout(1500); const p2 = await prDoc();
+    ok('기록 조회 출력: 지금 조건(고객)이 적히고 기록 표가 나옴', p2 && p2.h1 === '작업 일지 기록' && /고객 묶음고객/.test(p2.sub) && p2.rows >= 1 && /모두 \d+건/.test(p2.body), p2);
+    await page.evaluate(() => { S.wlF = null; }); await go(page, '#/wlstats'); await page.waitForTimeout(900);
+    await page.click('#ws-print'); await page.waitForTimeout(1800); const p3 = await prDoc();
+    ok('통계 출력: 기간이 적히고, 접힌 표까지 펼쳐서, 버튼·입력 칸 없이', p3 && p3.h1 === '작업 일지 통계' && /\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2}/.test(p3.sub) && p3.btn === 0 && /고객 › 사이트 › 장비/.test(p3.body + (await page.evaluate(() => document.querySelector('#mrs-print').contentDocument.body.innerText))) && await page.evaluate(() => [...document.querySelector('#mrs-print').contentDocument.querySelectorAll('details')].every((d) => d.open)), p3);
+    await page.evaluate(() => { S.incTab = 'open'; S.incKind = ''; S.incEq = null; S.incUnread = false; S.incC = ''; S.incSite = ''; }); await go(page, '#/incidents'); await page.waitForTimeout(900);
+    await page.click('#inc-print'); await page.waitForTimeout(1500); const p4 = await prDoc();
+    ok('지원 건 목록 출력: 진행 중 · 모든 분류 · 건수가 적히고 목록이 들어감', p4 && p4.h1 === '지원 건 목록' && /진행 중 · 모든 분류 · \d+건/.test(p4.sub) && p4.btn === 0 && p4.text > 100, p4);
+    await go(page, '#/overdue'); await page.waitForTimeout(900); await page.click('#od-print'); await page.waitForTimeout(1500); const p5 = await prDoc();
+    ok('미해결 출력: 제목과 미해결 건 내용', p5 && p5.h1 === '미해결 장애 및 작업' && p5.btn === 0 && p5.text > 60, p5);
+    await go(page, `#/incident/${info.incident}`); await page.waitForTimeout(900); await page.click('#in-print'); await page.waitForTimeout(1800); const p6 = await prDoc();
+    ok('지원 건 상세 출력: 건 제목·고객·접수 일시와 진행 기록', p6 && /^지원 건 · /.test(p6.h1) && /접수 \d{4}-\d{2}-\d{2}/.test(p6.sub) && p6.btn === 0 && p6.text > 100, p6);
+    ok('출력 버튼을 눌러도 화면은 그대로 (출력용 틀은 보이지 않음)', await page.evaluate(() => { const f = document.querySelector('#mrs-print'), r = f.getBoundingClientRect(); return r.width === 0 && r.height === 0 && getComputedStyle(f).visibility === 'hidden'; }) && (await page.$('#in-print')) !== null);
+
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
     for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports', 'worklog', 'wlstats', 'incidents']) {

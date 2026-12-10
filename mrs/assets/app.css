@@ -599,14 +599,12 @@ table.t th { color: var(--muted); }
 
 /* 화면 전환: 카드가 차례로 떠오르기 (움직임 줄이기 설정이면 끔) */
 @media (prefers-reduced-motion: no-preference) {
-  #view > .card, #view > .grid > .card, #view > .grid > *, #view > .steps .s { animation: rise-in .38s var(--ease) both; }
-  #view > :nth-child(2), #view > .grid > :nth-child(2) { animation-delay: .04s; }
-  #view > :nth-child(3), #view > .grid > :nth-child(3) { animation-delay: .08s; }
-  #view > :nth-child(4), #view > .grid > :nth-child(4) { animation-delay: .12s; }
-  #view > :nth-child(5), #view > .grid > :nth-child(5) { animation-delay: .16s; }
-  #view > :nth-child(n+6), #view > .grid > :nth-child(n+6) { animation-delay: .2s; }
+  /* 깜빡임 막기(2026-12-10): 다른 화면으로 옮긴 직후(#view.enter)에만 한 번 움직입니다. 화면 안에서 고르거나 다시 그릴 때는 움직이지 않습니다 */
+  #view.enter > .card, #view.enter > .grid > .card, #view.enter > .grid > *, #view.enter > .steps .s { animation: rise-in .22s var(--ease) both; }
 }
-@keyframes rise-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes rise-in { from { opacity: .55; transform: translateY(5px); } }
+#view:not(.enter) .tl, #view:not(.enter) .file-row { animation: none; }
+#view.stale { pointer-events: none; }
 
 /* 알림(토스트): 오른쪽에서 밀려 들어오기, 휴대폰은 화면 아래 전체 폭 */
 .toast { animation: toast-in .3s var(--ease) both; box-shadow: 0 8px 24px rgba(15,27,42,.18); }
@@ -1314,3 +1312,29 @@ button.wl-tgb:hover { background: var(--soft); color: var(--ink); } button.wl-tg
 details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 { margin: 0; display: inline; } details.wl-sec[open] > summary { margin-bottom: 10px; }
 @media (max-width: 720px) { .wl-tgb { width: 36px; height: 36px; } }
 .hx-tabs button .small { font-weight: 400; }
+
+/* 분류 버튼 크기 통일과 옅은 색 (2026-12-10, 사용자 지시 "크기가 다르다 똑같이 해주고 버튼에 옅은 색감을 입혀라") */
+.wl-kinds2 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; align-items: center; }
+.wl-kinds2 .wl-pick { min-height: 44px; padding: 0 4px; font-size: var(--fs-md); white-space: nowrap; }
+.wl-kinds2 > .small { grid-column: span 4; }
+.wl-pick.wlp-fault { background: rgba(214,69,69,.09); border-color: rgba(214,69,69,.35); }
+.wl-pick.wlp-work { background: rgba(25,105,165,.09); border-color: rgba(25,105,165,.35); }
+.wl-pick.wlp-remote { background: rgba(20,130,140,.10); border-color: rgba(20,130,140,.35); }
+.wl-pick.wlp-part { background: rgba(224,154,43,.12); border-color: rgba(224,154,43,.42); }
+.wl-pick.wlp-mail { background: rgba(46,158,106,.10); border-color: rgba(46,158,106,.35); }
+.wl-pick.wlp-etc { background: rgba(110,120,135,.10); border-color: rgba(110,120,135,.35); }
+.wl-pick.wlp-regular { background: rgba(92,84,190,.10); border-color: rgba(92,84,190,.35); }
+.wl-pick.wlp-special { background: rgba(150,70,170,.10); border-color: rgba(150,70,170,.35); }
+.wl-pick.wlp-fault.on { background: #c23b3b; border-color: #c23b3b; } .wl-pick.wlp-work.on { background: #1969a5; border-color: #1969a5; }
+.wl-pick.wlp-remote.on { background: #14828c; border-color: #14828c; } .wl-pick.wlp-part.on { background: #b67716; border-color: #b67716; }
+.wl-pick.wlp-mail.on { background: #25855a; border-color: #25855a; } .wl-pick.wlp-etc.on { background: #5b6675; border-color: #5b6675; }
+.wl-pick.wlp-regular.on { background: #5c54be; border-color: #5c54be; } .wl-pick.wlp-special.on { background: #9646aa; border-color: #9646aa; }
+.wl-pick[class*="wlp-"].on { color: #fff; }
+@media (max-width: 700px) { .wl-kinds2 { gap: 3px; grid-template-columns: repeat(3, minmax(0, 1fr)); } .wl-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wl-kinds2 > .small { grid-column: span 1; } .wl-kinds2 .wl-pick { font-size: 12px; padding: 0; letter-spacing: -.3px; } }
+.wz-vd { margin-top: 12px; } .eq-purge-list { margin: 6px 0 10px 18px; } .eq-purge-list li { margin: 2px 0; }
+
+/* 보관함 고객 찾기 칸, 장비 줄의 지원 기록 출력 버튼 (2026-12-10) */
+.lc-find { position: relative; } .lc-res { position: absolute; z-index: 30; top: 100%; left: 0; min-width: 240px; max-height: 300px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(15,27,42,.18); }
+.lc-res button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; color: var(--ink); cursor: pointer; font-size: var(--fs-base); } .lc-res button:hover, .lc-res button:focus { background: var(--soft); }
+.eq-prt { margin-left: 4px; padding: 0 6px; min-height: 24px; font-size: var(--fs-sm); } #mrs-print { pointer-events: none; }
+#ep-in { align-items: center; } #ep-in input { width: auto; flex: 0 1 auto; } #ep-in .f { margin: 0; }

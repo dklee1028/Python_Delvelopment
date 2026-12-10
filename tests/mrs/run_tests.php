@@ -462,5 +462,16 @@ t('기록의 사이트: 적힌 사이트와 고른 장비의 사이트를 겹침
 t('사이트로 찾기는 적힌 사이트·대표 장비·고른 장비를 모두 봄 (값 세 개)', [substr_count(substr($wk11, strpos($wk11, 'function wl_site_where'), 520), 'site_id=?'), strpos($wk11, '"($alias.site_id=? OR EXISTS') !== false, strpos($wk11, "\$w[] = wl_site_where('w'); array_push(\$p, \$sid, \$sid, \$sid);") !== false, strpos($wk11, "'site_id' => 'w.site_id'") === false], [3, true, true, true]);
 t('사이트의 지원 이력 길과 통계의 사이트별 줄', [strpos($wk11, "route('GET', 'sites/(\\d+)/worklog'") !== false, strpos($wk11, "'sites' => \$pack(\$byS") !== false, strpos($wk11, "'no_site' => \$pack(\$noS") !== false], [true, true, true]);
 
+// --- 2026-12-10 요청 8가지: 완전 삭제 규칙 · 점검 회사 직접 적기 · 스키마는 그대로
+$cu12 = file_get_contents("$api/routes/customers.php"); $rp12 = file_get_contents("$api/routes/report_parts.php");
+eval('?>' . '<?php ' . substr($cu12, $p12 = strpos($cu12, 'function eq_purge_block'), strpos($cu12, "\n", $p12) - $p12));
+t('보고서에 들어간 장비(또는 그 로그가 보고서에 쓰인 장비)는 완전 삭제를 막고, 그 밖에는 막지 않음',
+    [eq_purge_block(['reports' => 2, 'report_logs' => 0]) !== '', mb_strpos(eq_purge_block(['reports' => 2, 'report_logs' => 0]), '보고서 2건') !== false, eq_purge_block(['reports' => 0, 'report_logs' => 1]) !== '', eq_purge_block(['reports' => 0, 'report_logs' => 0])], [true, true, true, '']);
+t('완전 삭제는 이름 확인·로그 삭제 권한을 보고, 작업 일지·지원 건 기록은 지우지 않음 (연결만 뗌)',
+    [strpos($cu12, "route('POST', 'equipment/(\\d+)/purge'") !== false, strpos($cu12, "!== trim((string)\$e['name'])) fail(") !== false, strpos($cu12, "in_array('log.delete', \$me['perms'], true)") !== false,
+     strpos($cu12, 'DELETE FROM mrs_worklog WHERE') === false, strpos($cu12, 'DELETE FROM mrs_incident WHERE') === false, strpos($cu12, 'DELETE FROM mrs_worklog_equipment WHERE equipment_id=?') !== false], [true, true, true, true, true, true]);
+t('점검 회사 직접 적기: 같은 이름이 있으면 그 회사를 쓰고 없으면 새로 올림, 자사 이름이면 자사', [strpos($rp12, 'function vendor_pick') !== false, strpos($rp12, 'WHERE LOWER(name)=?') !== false, strpos($rp12, "'점검 화면에서 직접 적음'") !== false, strpos(file_get_contents("$api/routes/reports.php"), "vendor_pick(\$in, \$me)") !== false], [true, true, true, true]);
+t('이번 요청으로 저장 칸은 늘리지 않음 (스키마 v40 그대로)', (int)SCHEMA_V, 40);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

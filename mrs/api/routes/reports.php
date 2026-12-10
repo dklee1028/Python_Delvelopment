@@ -144,7 +144,10 @@ function report_apply($rid, $in, $isNew) {
     return $rid;
 }
 route('POST', 'reports', function () use ($in) {
-    $me = need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true); run_analysis(report_get($rid));
+    $me = need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true);
+    // 점검 시작에서 점검 회사를 골랐거나 직접 적었으면 그 회사 이름으로 (안 보냈으면 고객 기본을 따름)
+    if (array_key_exists('vendor_id', $in) || trim((string)($in['vendor_name'] ?? '')) !== '') upd('mrs_report', ['vendor_id' => vendor_pick($in, $me)], $rid);
+    run_analysis(report_get($rid));
     inc_link_new_report(report_get($rid), $in, $me); // 지원 건과 잇기 (v37): 건 화면에서 왔으면 그 건에, 정기·특별점검이면 건을 함께 만듦
     // v39: 이미 있던 지원 건에서 만든 문서는 그 건의 기록에 붙여 넣은 로그를 자동으로 씀 (건과 이은 뒤에 한 번 더 분석)
     if (!empty($in['incident_id']) && ($r1 = report_get($rid)) && (int)$r1['incident_id'] && val("SELECT COUNT(*) FROM mrs_log_file WHERE src='worklog' AND kind IS NULL AND incident_id=?", [(int)$r1['incident_id']])) run_analysis($r1, false);

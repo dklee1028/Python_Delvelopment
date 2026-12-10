@@ -176,3 +176,34 @@ const I = {
   box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>',
 };
+
+/* 출력(2026-12-10, 사용자 지시 "출력이 필요한 곳은 출력을 지원"): 보이지 않는 틀(#mrs-print)에 인쇄용 문서를 만들어 브라우저의 인쇄 창을 엽니다(PDF 로 저장도 여기서).
+   머리에는 제목·조건·출력 일시·출력한 사람·"내부용"이 적힙니다. mrsPrint = 만든 표를 출력, mrsPrintView = 지금 화면을 그대로(접힌 곳은 펼치고 버튼·입력 칸은 빼고) 출력 */
+function mrsPrint({ title, sub = "", html = "", wide = false }) {
+  const old = $("#mrs-print"); if (old) old.remove();
+  const f = document.createElement("iframe"); f.id = "mrs-print"; f.title = "출력"; f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
+  f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden"; document.body.appendChild(f);
+  const d = new Date(), p2 = (n) => String(n).padStart(2, "0"), when = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  const css = `@page { size: A4 ${wide ? "landscape" : "portrait"}; margin: 12mm; }
+    html, body.mrs-print { background: #fff !important; color: #111; height: auto; overflow: visible; display: block; margin: 0; padding: 0; font-size: 11px; }
+    .pr-head { border-bottom: 2px solid #1b3a5c; padding-bottom: 6px; margin-bottom: 10px; } .pr-head h1 { font-size: 17px; margin: 0 0 3px; color: #1b3a5c; }
+    .pr-sub { font-size: 11px; color: #333; } .pr-meta { font-size: 10px; color: #666; margin-top: 2px; }
+    .pr-sum { margin: 0 0 8px; font-size: 11px; } table.pr { width: 100%; border-collapse: collapse; } table.pr th, table.pr td { border: 1px solid #b9c2cc; padding: 4px 6px; vertical-align: top; text-align: left; font-size: 10.5px; }
+    table.pr th { background: #eef2f6; white-space: nowrap; } table.pr td.pre { white-space: pre-wrap; word-break: break-word; } table.pr td.nw { white-space: nowrap; } table.pr tr { break-inside: avoid; } thead { display: table-header-group; }
+    .pr-empty { padding: 20px; text-align: center; color: #666; border: 1px dashed #b9c2cc; }
+    .pr-view .card { box-shadow: none !important; border: 1px solid #c8d0d8; break-inside: auto; margin-top: 8px; animation: none !important; } .pr-view * { animation: none !important; transition: none !important; }
+    .pr-view a { color: inherit; text-decoration: none; } .pr-view [style*="overflow"] { overflow: visible !important; } .pr-view details > summary { list-style: none; font-weight: 700; }`;
+  const doc = f.contentDocument; doc.open();
+  doc.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(title)}</title><link rel="stylesheet" href="assets/app.css"><style>${css}</style></head><body class="mrs-print">
+    <header class="pr-head"><h1>${esc(title)}</h1>${sub ? `<div class="pr-sub">${esc(sub)}</div>` : ""}<div class="pr-meta">출력 ${when} · ${esc(S.me ? S.me.full_name || S.me.username || "" : "")} · 내부용</div></header>${html}</body></html>`);
+  doc.close();
+  let done = false; const go = () => { if (done) return; done = true; try { f.contentWindow.focus(); if (!window.MRS_NO_PRINT) f.contentWindow.print(); } catch (_) {} };
+  const css1 = doc.querySelector("link"); if (css1) { css1.onload = () => setTimeout(go, 50); css1.onerror = go; } setTimeout(go, 1500);
+  return f;
+}
+function mrsPrintView(title, sub, node, { wide = true, drop = "" } = {}) {
+  const c = node.cloneNode(true);
+  $$("details", c).forEach((x) => x.open = true);
+  $$("button, input, select, textarea, label, .btn, .tabs, .wl-picks, .no-print, .skeleton, [hidden]" + (drop ? ", " + drop : ""), c).forEach((x) => x.remove());
+  return mrsPrint({ title, sub, wide, html: `<div class="pr-view">${c.innerHTML}</div>` });
+}

@@ -238,12 +238,18 @@ function vendorBind(R, reload) {
   const s = $("#vd-sel"); if (!s || !R.vendor) return; const X = R.vendor;
   api("vendors").then((V) => {
     const cur = X.sel === null ? "" : String(X.sel);
-    s.innerHTML = `<option value="">고객 기본을 따름 (${esc(X.customer_default || V.own)})</option><option value="0">자사 (${esc(V.own)})</option>` + V.vendors.filter((x) => x.active || String(x.id) === cur).map((x) => `<option value="${x.id}">${esc(x.name)}${x.active ? "" : " (사용 중지)"}</option>`).join("");
+    s.innerHTML = `<option value="">고객 기본을 따름 (${esc(X.customer_default || V.own)})</option><option value="0">자사 (${esc(V.own)})</option>` + V.vendors.filter((x) => x.active || String(x.id) === cur).map((x) => `<option value="${x.id}">${esc(x.name)}${x.active ? "" : " (사용 중지)"}</option>`).join("") + '<option value="new">＋ 직접 적기…</option>';
     s.value = cur;
     s.onchange = async () => {
+      let nm = ""; // 직접 적기: 회사 이름을 받아 그 이름으로 (없던 회사면 제출 회사 목록에 올라감)
+      if (s.value === "new") { nm = await new Promise((res) => { const m = modal(`<h3>점검 회사 직접 적기</h3><label class="f" for="vd-nm">회사 이름</label><input type="text" id="vd-nm" maxlength="100" placeholder="보고서에 적힐 회사 이름">
+        <p class="small muted">적은 회사는 제출 회사 목록에 올라가 다음부터 고를 수 있습니다. 주소·로고는 시스템 설정의 제출 회사에서 채웁니다.</p><div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="vd-ok">이 이름으로</button></div>`);
+        let v = ""; $("#vd-ok", m).onclick = () => { v = $("#vd-nm", m).value.trim(); if (!v) return toast("회사 이름을 적어 주세요.", "err"); m.remove(); res(v); };
+        new MutationObserver((_, o) => { if (!m.isConnected) { o.disconnect(); res(v); } }).observe(document.body, { childList: true, subtree: true }); $("#vd-nm", m).focus(); });
+        if (!nm) { s.value = cur; return; } }
       const done = ["completed", "sent"].includes(R.status);
       if (done && !(await confirmBox("제출 회사를 바꾸면 문서가 달라지므로 보고서가 검토 단계로 돌아갑니다. 바꾼 뒤 [보고서 생성]과 최종 확정을 다시 해 주세요. 바꿀까요?", "바꾸기"))) { s.value = cur; return; }
-      try { await api(`reports/${R.id}/vendor`, { method: "PUT", body: { vendor_id: s.value === "" ? null : +s.value } }); await reload("제출 회사를 바꿨습니다. [보고서 생성]을 다시 누르면 파일에 반영됩니다."); } catch (e) { toast(e.message, "err"); s.value = cur; }
+      try { await api(`reports/${R.id}/vendor`, { method: "PUT", body: nm ? { vendor_name: nm } : { vendor_id: s.value === "" ? null : +s.value } }); await reload("제출 회사를 바꿨습니다. [보고서 생성]을 다시 누르면 파일에 반영됩니다."); } catch (e) { toast(e.message, "err"); s.value = cur; }
     };
   }).catch(() => { s.innerHTML = '<option value="">목록을 불러오지 못했습니다</option>'; });
 }
@@ -667,7 +673,7 @@ async function customerDetail(box, id) {
         <td data-l="서비스">${eqClassChip(e)}${maintOffChip(e)}</td><td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
         <td class="small" data-l="최신 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td>
         <td class="eqd-act">${eqEd ? (e.disposed ? `<button class="btn sm" data-rst="${e.id}">복원</button><button class="btn sm danger" data-req="${e.id}">완전 삭제</button>`
-          : `<button class="btn sm" data-eeq="${e.id}">수정</button><button class="btn sm${e.maint_off ? " primary" : ""}" data-mof="${e.id}">${e.maint_off ? "유지보수 재개" : "유지보수 중단"}</button><button class="btn sm danger" data-dsp="${e.id}">파기</button>`) : ""}</td></tr>`).join("")
+          : `<button class="btn sm" data-eeq="${e.id}">수정</button><button class="btn sm${e.maint_off ? " primary" : ""}" data-mof="${e.id}">${e.maint_off ? "유지보수 재개" : "유지보수 중단"}</button><button class="btn sm danger" data-dsp="${e.id}">파기</button><button class="btn sm ghost eq-purge" data-req="${e.id}">완전 삭제</button>`) : ""}</td></tr>`).join("")
       || `<tr><td colspan="7" class="muted">${c.equipment.length ? "이 서비스의 장비가 없습니다." : "등록된 장비가 없습니다. [＋ 장비 등록]으로 추가하세요."}</td></tr>`;
     const go = (tr) => { const eid = +tr.dataset.go; S.luOpen = S.luOpen || {}; S.luOpen[id] = eid; S.luFocus = eid; location.hash = "#/logs/" + id; };
     $$("[data-go]", box).forEach((tr) => { tr.onclick = (ev) => { if (ev.target.closest("button, a, input, select")) return; go(tr); };
@@ -719,7 +725,7 @@ async function customerDetail(box, id) {
     $("#dgo", m).onclick = (ev) => busy(ev.target, async () => { await api(`equipment/${e.id}/dispose`, { method: "POST", body: { note: $("#dn", m).value } }); m.remove(); toast("파기 처리했습니다.", "ok"); refresh(); });
   });
   $$("[data-rst]", box).forEach((b) => b.onclick = async () => { await api(`equipment/${b.dataset.rst}/restore`, { method: "POST" }); toast("복원했습니다.", "ok"); refresh(); });
-  $$("[data-req]", box).forEach((b) => b.onclick = async () => { if (await confirmBox("장비를 완전히 삭제할까요? (로그·보고서 이력이 있으면 삭제되지 않습니다)")) { try { await api("equipment/" + b.dataset.req, { method: "DELETE" }); toast("삭제되었습니다.", "ok"); refresh(); } catch (e) { toast(e.message, "err"); } } });
+  $$("[data-req]", box).forEach((b) => b.onclick = () => purgeEquipment(c.equipment.find((x) => x.id === +b.dataset.req), refresh));
   }
   drawEq();
 }
@@ -797,16 +803,22 @@ const equipmentForm = async (cid, e, done) => { const sites = await api(`custome
     await api(e ? "equipment/" + e.id : `customers/${cid}/equipment`, { method: e ? "PUT" : "POST", body: { ...body, is_active: true } });
     if (e && (!!off !== !!e.maint_off || (off && why !== (e.maint_off_reason || "")))) await api(`equipment/${e.id}/maint`, { method: "POST", body: { off: !!off, reason: why } });
     done(); }, { cls: "wide eq-form", cols: 3 }); };
-// 장비 삭제: 이력(로그·보고서·성능 아카이브)이 없으면 완전히 지우고, 있으면 기록을 지키려고 '파기'로 처리 (서버가 판단)
-function removeEquipment(e, done) {
-  const used = e.n_logs > 0 || e.last_perf;
-  const m = modal(`<h3>장비 삭제</h3><p><b>${esc(e.name)}</b>${e.model ? ` (${esc(e.model)})` : ""} 장비를 목록에서 뺍니다.</p>
-    <p class="small muted">${used ? `이 장비에는 보관된 로그 ${e.n_logs}건${e.last_perf ? "·성능 아카이브" : ""}가 있어 기록을 지우지 않고 <b>파기</b>로 처리합니다.` : "로그나 보고서 이력이 없으면 완전히 지웁니다. 보고서에 쓴 적이 있으면 <b>파기</b>로 처리합니다."}
-      파기한 장비는 현황과 새 점검 건에서 빠지고, [파기장비 포함]을 켜면 로그와 함께 다시 보고 복원할 수 있습니다.</p>
-    <label class="f" for="rq-n">사유 / 메모 <span class="muted">(파기로 처리될 때 남김)</span></label><input type="text" id="rq-n" placeholder="예) 2026-11 장비 교체로 철수">
-    <div class="actions"><button class="btn" data-close>취소</button><button class="btn danger" id="rq-go">삭제</button></div>`);
-  $("#rq-go", m).onclick = (ev) => busy(ev.target, async () => {
-    try { const r = await api("equipment/" + e.id, { method: "DELETE", body: { or_dispose: true, note: $("#rq-n", m).value } }); m.remove(); toast(r.disposed ? "이력이 있어 파기 처리했습니다." : "삭제했습니다.", "ok"); await done(r); }
+// 장비 완전 삭제(2026-12-10): 장비 등록 현황에서만 씁니다. 먼저 무엇이 딸려 있는지 보여 주고, 장비 이름을 똑같이 적어야 지웁니다.
+// 보고서에 들어간 장비는 서버가 막습니다(파기만 가능). 로그·성능 아카이브는 함께 지우고, 작업 일지·지원 건 기록은 남기고 연결만 뗍니다
+async function purgeEquipment(e, done) {
+  let u; try { u = await api(`equipment/${e.id}/usage`); } catch (err) { return toast(err.message, "err"); }
+  const li = [[u.logs, `보관한 로그 ${u.logs}건`, "파일까지 함께 지웁니다"], [u.perf, `성능 아카이브 ${u.perf}건`, "파일까지 함께 지웁니다"], [u.worklogs, `작업 일지 기록 ${u.worklogs}건`, "기록은 남기고 이 장비 연결만 뗍니다"], [u.incidents, `지원 건 ${u.incidents}건`, "건은 남기고 이 장비 연결만 뗍니다"]].filter((x) => x[0]);
+  const why = u.blocked || (!u.can ? "보관한 로그가 있는 장비를 완전히 삭제하려면 로그 삭제 권한이 있어야 합니다." : "");
+  const m = modal(`<h3>장비 완전 삭제</h3><p><b>${esc(e.name)}</b>${e.model ? ` (${esc(e.model)})` : ""} 장비 등록을 완전히 지웁니다. <b>되돌릴 수 없습니다.</b></p>
+    ${li.length ? `<ul class="small eq-purge-list">${li.map((x) => `<li><b>${x[1]}</b> <span class="muted">${x[2]}</span></li>`).join("")}</ul>` : '<p class="small muted">이 장비에 딸린 로그·보고서·작업 일지 기록이 없습니다.</p>'}
+    ${why ? `<div class="missing" id="pg-why">${esc(why)}</div><div class="actions"><button class="btn" data-close>닫기</button></div>`
+      : `<p class="small muted">기록을 남겨 두려면 완전 삭제 대신 [파기]를 쓰세요. 파기한 장비는 복원할 수 있습니다.</p>
+    <label class="f" for="pg-n">확인을 위해 장비 이름 <b>${esc(e.name)}</b> 을(를) 그대로 적어 주세요</label><input type="text" id="pg-n" autocomplete="off">
+    <div class="actions"><button class="btn" data-close>취소</button><button class="btn danger" id="pg-go" disabled>완전 삭제</button></div>`}`);
+  if (why) return;
+  $("#pg-n", m).oninput = () => { $("#pg-go", m).disabled = $("#pg-n", m).value.trim() !== String(e.name).trim(); };
+  $("#pg-go", m).onclick = (ev) => busy(ev.target, async () => {
+    try { await api(`equipment/${e.id}/purge`, { method: "POST", body: { confirm: $("#pg-n", m).value } }); m.remove(); toast("장비를 완전히 삭제했습니다.", "ok"); await done(); }
     catch (err) { toast(err.message, "err"); }
   });
 }

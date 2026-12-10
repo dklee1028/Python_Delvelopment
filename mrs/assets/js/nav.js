@@ -107,8 +107,13 @@ async function route() {
   $("#side")?.classList.remove("open");
   // 화면을 옮길 때마다 본문 틀을 새것으로 바꿉니다. 앞 화면이 늦게 받은 자료로 지금 화면을 덮어쓰거나 오류를 띄우지 못하게 합니다
   const my = ++routeSeq, old = $("#view"), view = old.cloneNode(false); old.replaceWith(view);
-  view.innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:70%"></div>';
-  view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
+  // 깜빡임 막기(2026-12-10): 새 화면이 그려질 때까지 앞 화면을 그대로 보여 줍니다(눌리지는 않음). 빈 틀은 처음 열 때만 보입니다.
+  // 떠오르는 움직임(.enter)은 다른 화면으로 옮길 때 한 번만 주고, 같은 화면을 다시 그릴 때는 주지 않습니다
+  const moved = old.dataset.r !== r; view.dataset.r = r; view.classList.remove("enter");
+  if (old.childNodes.length && !old.querySelector(":scope > .skeleton")) { for (const n of old.childNodes) view.appendChild(n.cloneNode(true)); view.classList.add("stale"); }
+  else view.innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:70%"></div>';
+  const mo = new MutationObserver(() => { mo.disconnect(); view.classList.remove("stale"); if (!moved) return; view.classList.add("enter"); window.scrollTo(0, 0); setTimeout(() => view.classList.remove("enter"), 450); });
+  mo.observe(view, { childList: true });
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
   if (my !== routeSeq) return;
   const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident };
