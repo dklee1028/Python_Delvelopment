@@ -41,8 +41,12 @@ async function pageIncidents(v) {
   if ($("#inc-mail", v)) $("#inc-mail", v).onclick = (e) => busy(e.target, async () => { const r = await api("worklog/stale-mail", { method: "POST", body: {} }); toast(r.sent ? `알림 메일 ${r.sent}통을 보냈습니다.` : "보낼 알림이 없습니다. 멈춘 케이스가 없거나, 지난 7일 안에 이미 알린 케이스입니다.", "ok"); });
 }
 async function pageIncident(v, id) {
+  // 이어 적기: 건 화면 안에서 바로 덧붙임 (사용자 지시 2026-12-10: 덧붙일 때 [기록 추가] 화면으로 빠지지 않게). 분류는 건의 분류가 기본
+  const AF = { kind: "", body: "", at: "", files: [], key: null };
   const load = async () => {
     const D = await api("incidents/" + id), W = D.can_write;
+    if (!AF.kind) AF.kind = D.kind; if (!AF.at) AF.at = wlLocal();
+    if (W && !S.wlMax) { try { S.wlMax = (await api("worklog/options")).upload_max || 0; } catch (_) {} }
     S.incFold = S.incFold || {}; const KO = !!S.incFold[id]; // 벤더 케이스 칸은 접어 두고 필요할 때만 펼침 (사용자 지시 2026-12-10). 저장해 다시 그려도 펼친 상태는 그대로
     const days = {}; D.logs.forEach((l) => (days[l.work_at.slice(0, 10)] = days[l.work_at.slice(0, 10)] || []).push(l));
     const caseNo = (cid) => { const k = D.cases.find((x) => x.id === cid); return k ? k.case_no : ""; };
@@ -70,11 +74,29 @@ async function pageIncident(v, id) {
           : `<div class="small muted" style="margin-top:6px">다음 확인일 ${esc(k.next_check) || "-"} · RMA ${esc(k.rma_no) || "-"} · 운송장 ${esc(k.tracking_no) || "-"}</div>`}`}
       </div>`).join("") : '<div class="small muted" style="margin-top:8px">붙은 벤더 케이스가 없습니다. 벤더 지원이 필요하면 케이스 번호를 붙여 두세요.</div>'}</div></div>
     <div class="card" style="margin-top:var(--sp-4)"><h3>진행 기록 <span class="muted" style="font-weight:400">${D.logs.length}줄 · 최근 것이 위</span></h3>
+      ${W ? `<div class="inc-add" id="in-addbox"><label class="f" for="ia-body">이어 적기 <span class="small muted" style="font-weight:400">이 건에 바로 덧붙입니다. 저장해도 이 화면에 그대로 있습니다${D.status === "done" ? " · 완료한 건입니다" : ""}</span></label>
+        <div class="wl-kinds">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-pick ${AF.kind === k ? "on" : ""}" data-ak="${k}">${l}</button>`).join("")}</div>
+        <textarea id="ia-body" rows="3" placeholder="작업내용을 자세히 기록해 주세요">${esc(AF.body)}</textarea>
+        ${AF.files.length ? `<div class="wl-phs">${AF.files.map((f, i) => `<span class="wl-fl new">${I.doc}<span>${esc(f.name)}</span><button type="button" data-afx="${i}" aria-label="이 파일 빼기">×</button></span>`).join("")}</div>` : ""}
+        <div class="inc-add-bar"><input type="datetime-local" id="ia-at" aria-label="일시" value="${esc(AF.at)}" max="${wlLocal(new Date(Date.now() + 600000))}"><label class="btn sm wl-phbtn"><input type="file" id="ia-ph" multiple hidden>${I.plus} 사진 · 파일 붙이기</label><span class="right"></span><button class="btn primary" id="ia-save">${I.plus} 덧붙이기 저장</button></div></div>` : ""}
       ${Object.keys(days).length ? Object.entries(days).map(([d, ls]) => `<div class="inc-day">${esc(d)}</div><ul class="eq-hist-ev inc-logs">${ls.map((l) => `<li class="${l.is_auto ? "inc-auto" : ""}"><span class="muted nowrap">${esc(l.work_at.slice(11))}</span> ${l.is_auto ? "" : wlChip(l.kind)}${l.case_id ? ` <span class="chip gray">케이스 ${esc(caseNo(l.case_id))}</span>` : ""} <span class="pre">${esc(l.body)}</span> <span class="small muted">· ${esc(l.created_name)}</span>${W && !l.is_auto ? ` <a class="small" href="#/wlnew/${l.id}">수정</a> <a class="small" href="#" data-phadd="${l.id}">사진·파일 붙이기</a>` : ""}${wlThumbs(l)}</li>`).join("")}</ul>`).join("") : '<div class="small muted">기록이 없습니다.</div>'}</div>`;
     $("#in-fold", v).onclick = () => { S.incFold[id] = !KO; load(); };
     if (!W) return;
     const run = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg, "ok"); await load(); } catch (e) { toast(e.message, "err"); } };
-    $("#in-add", v).onclick = () => { S.wlPre = { customer_id: D.customer_id, site_id: D.site_id || "", equipment_id: D.equipment_id || "", incident_id: D.id, incident_title: D.title, incident_kind: D.kind }; location.hash = "#/wlnew"; };
+    const akeep = () => { const b = $("#ia-body", v), t = $("#ia-at", v); if (b) AF.body = b.value; if (t) AF.at = t.value; };
+    $("#in-add", v).onclick = () => { $("#in-addbox", v).scrollIntoView({ block: "center", behavior: "smooth" }); $("#ia-body", v).focus({ preventScroll: true }); };
+    $("#ia-body", v).oninput = akeep; $("#ia-at", v).onchange = akeep;
+    $$("[data-ak]", v).forEach((b) => b.onclick = () => { akeep(); AF.kind = b.dataset.ak; $$("[data-ak]", v).forEach((x) => x.classList.toggle("on", x === b)); $("#ia-body", v).focus(); });
+    $("#ia-ph", v).onchange = async (e) => { akeep(); const room = 10 - AF.files.length, fl = [...e.target.files]; if (fl.length > room) toast(`사진과 파일은 기록 하나에 10개까지입니다. ${Math.max(0, room)}개만 붙입니다.`, "err");
+      for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; AF.files.push(x); } await load(); $("#ia-body", v).focus(); };
+    $$("[data-afx]", v).forEach((b) => b.onclick = async () => { akeep(); AF.files = AF.files.filter((_, i) => i !== +b.dataset.afx); await load(); });
+    $("#ia-save", v).onclick = (e) => busy(e.target, async () => {
+      akeep(); if (!AF.body.trim()) throw new Error("내용을 적어 주세요.");
+      const r = await api("worklog", { method: "POST", body: { customer_id: D.customer_id, site_id: D.site_id || null, equipment_id: D.equipment_id || null, kind: AF.kind, body: AF.body, work_at: AF.at, incident_id: D.id, client_key: AF.key || (AF.key = wlKey()) } });
+      if (AF.files.length) { try { await wlUpload(r.id, AF.files); } catch (err) { toast("기록은 저장했지만 사진·파일을 올리지 못했습니다: " + err.message + " 그 줄의 [사진·파일 붙이기]로 다시 붙일 수 있습니다.", "err"); } }
+      Object.assign(AF, { kind: D.kind, body: "", at: "", files: [], key: null }); toast("덧붙였습니다.", "ok"); await load(); $("#ia-body", v).focus({ preventScroll: true });
+    });
+    $("#ia-body", v).onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#ia-save", v).click(); } };
     if ($("#in-close", v)) $("#in-close", v).onclick = () => {
       const m = modal(`<h3>${esc(D.kind_label)} 건 완료 처리</h3><p class="small muted" style="margin:0 0 8px">${esc(D.title)}</p>
         <label class="f" for="ic-at">완료 일시</label><input type="datetime-local" id="ic-at" value="${wlLocal()}">

@@ -1223,3 +1223,9 @@ td .wl-phs, li .wl-phs { display: flex; }
   .wl-ut td a { display: inline-block; min-width: 44px; text-align: right; }
   .wl-ut td, .wl-ut td.nowrap { white-space: normal; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 }
+
+/* 건 화면 안에서 이어 적기 */
+.inc-add { border: 1px solid var(--line); border-radius: 6px; padding: var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); background: var(--soft); display: grid; gap: 8px; }
+.inc-add .wl-kinds .wl-pick { min-height: 36px; font-size: var(--fs-sm); } .inc-add textarea { width: 100%; background: #fff; }
+.inc-add-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .inc-add-bar input { width: auto; }
+@media (max-width: 720px) { .inc-add textarea, .inc-add-bar input { font-size: 16px; } .inc-add-bar input { flex: 1 1 100%; } .inc-add-bar .btn { min-height: 44px; } .inc-add-bar .btn.primary { flex: 1 1 100%; justify-content: center; } .inc-add .wl-kinds .wl-pick { min-height: 44px; } }

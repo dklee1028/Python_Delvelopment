@@ -377,6 +377,7 @@ t('시스템이 남기는 케이스 줄은 건의 분류를 따름 (장애지원
 t('건 목록은 분류로 거르고, 통계는 엔지니어 한 사람·장비별 장애 현황을 냄', [strpos($isrc2, "g('kind', '')") !== false, strpos($wsrc2, "'equip_faults' => \$ef") !== false, strpos($wsrc2, "\$x->sheet('엔지니어별')") !== false, strpos($wsrc2, "\$x->sheet('장비별 장애')") !== false, strpos($isrc2, 'i.owner_id=?') !== false], [true, true, true, true, true]);
 t('화면: 분류 표시·분류 거르기·기타 안내·엔지니어 고르기·장비별 장애 현황', [strpos($js2, 'data-ik=') !== false, strpos($js2, '기타는 저장하면 끝나는 한 줄 기록입니다') !== false, strpos($js2, 'id="ws-u"') !== false, strpos($js2, '장비별 장애 현황') !== false, strpos($js2, '${incChip(i)}${wlChip(i.kind)}') !== false, strpos($js2, '["incidents", "지원 건 · 벤더 케이스"') !== false], [true, true, true, true, true, true]);
 
+t('건 화면 안에서 이어 적기: [기록 추가] 화면으로 넘어가지 않고, 분류는 건의 분류가 기본', [strpos($js2, 'id="in-addbox"') !== false, strpos($js2, 'if (!AF.kind) AF.kind = D.kind;') !== false, strpos($js2, 'incident_id: D.id, client_key:') !== false, (bool)preg_match('/#in-add", v\\)\\.onclick = \\(\\) => \\{[^\n]*location\\.hash/', $js2)], [true, true, true, false]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
