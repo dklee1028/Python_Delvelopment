@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '36';
+const SCHEMA_V = '37';
 
 function cfg() {
     static $c = false;
@@ -246,6 +246,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_worklog']['client_key'] = 'VARCHAR(40)'; $add['mrs_vendor_case'] = ['stale_mailed_at' => 'VARCHAR(19)'];
     // v33 → v34: 지원 건의 분류 (mrs_incident.kind = fault 장애지원 / work 작업지원 / remote 원격지원 / part 부품교체 / mail 메일대응). 기타가 아닌 기록은 모두 건으로 처리 (사용자 지시 2026-12-10). 이미 있던 건은 모두 fault
     $add['mrs_incident'] = ['kind' => "VARCHAR(10) NOT NULL DEFAULT 'fault'"];
+    // v36 → v37: 작업 일지와 점검·보고서 잇기 (사용자 지시 2026-12-10). mrs_report.incident_id = 이 점검 건(문서)이 붙은 지원 건. 분류에 정기점검(regular)·특별점검(special) 추가 (표 변화 없음)
+    $add['mrs_report']['incident_id'] = 'INT';
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
     $v25 = (int)get_setting('schema_v', '0') < 25;

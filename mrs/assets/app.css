@@ -1055,7 +1055,9 @@ table.hx td { vertical-align: top; }
 .chip.wlk-mail { background: rgba(46,158,106,.13); color: var(--green-t); } .chip.wlk-etc { background: var(--soft); color: var(--muted); }
 .chip.wlk-work { background: rgba(25,105,165,.12); color: #14578a; } .chip.wlk-remote { background: rgba(20,130,140,.13); color: #0e6570; }
 :root[data-theme="dark"] .chip.wlk-work { color: #8fc3ee; } :root[data-theme="dark"] .chip.wlk-remote { color: #7fd0d8; }
-.wlb-fault { background: var(--red); } .wlb-work { background: var(--blue); } .wlb-remote { background: #1a8a96; } .wlb-part { background: var(--amber); } .wlb-mail { background: var(--green); } .wlb-etc { background: #9aa7b8; }
+.chip.wlk-regular { background: rgba(92,84,190,.13); color: #4a43a8; } .chip.wlk-special { background: rgba(150,70,170,.13); color: #7d3a90; } /* v37 점검 분류 */
+:root[data-theme="dark"] .chip.wlk-regular { color: #b3aef2; } :root[data-theme="dark"] .chip.wlk-special { color: #dba6ea; }
+.wlb-fault { background: var(--red); } .wlb-work { background: var(--blue); } .wlb-remote { background: #1a8a96; } .wlb-part { background: var(--amber); } .wlb-mail { background: var(--green); } .wlb-etc { background: #9aa7b8; } .wlb-regular { background: #6a62c9; } .wlb-special { background: #a257b8; }
 .wl-form { max-width: 720px; display: grid; gap: var(--sp-4); }
 .wl-form .f { display: block; font-size: var(--fs-sm); font-weight: 600; color: var(--ink); margin: 0 0 var(--sp-1); }
 .wl-form select, .wl-form textarea, .wl-form input[type=datetime-local] { width: 100%; box-sizing: border-box; min-height: 44px; font-size: var(--fs-md); }
@@ -1101,6 +1103,13 @@ table.t th.num, table.t td.num { text-align: right; white-space: nowrap; }
 /* ── 장애 건 · 벤더 케이스 (v32) ── */
 .inc-row { display: flex; flex-direction: column; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; margin-top: 8px; }
 .inc-row + .inc-row { margin-top: 0; } .inc-row:hover b { color: var(--blue); }
+/* v37 지원 건 ↔ 문서 */
+.inc-docs .inc-doc .mono { font-size: var(--fs-xs); } div.inc-row.inc-doc:hover b { color: inherit; }
+button.inc-row.inc-pickrow { width: 100%; background: none; border: 0; border-top: 1px solid var(--line); text-align: left; font: inherit; cursor: pointer; }
+.rep-inc { align-items: center; gap: 8px; flex-wrap: wrap; } .rep-inclogs { max-height: 50vh; overflow: auto; display: grid; gap: 8px; }
+.rep-inclog { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; } .rep-inclog .pre { white-space: pre-wrap; margin-top: 4px; }
+.wl-insp .btn.primary { min-height: 44px; }
+.wl-kinds2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; } .wl-kinds2 .wl-pick { min-height: 44px; padding: 0 14px; white-space: nowrap; } .wz-inc { margin: 0 0 12px; }
 .inc-r1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .inc-r1 b { color: var(--ink); font-size: var(--fs-base); }
 .inc-r3 { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; } .inc-case { display: inline-flex; gap: 6px; align-items: center; }
 .inc-dash { margin-top: var(--sp-3); } .inc-card-open { border-top: 3px solid var(--red); } .inc-card-stale { border-top: 3px solid var(--amber); }

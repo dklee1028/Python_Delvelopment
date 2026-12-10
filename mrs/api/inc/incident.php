@@ -6,7 +6,12 @@
    건의 분류(mrs_incident.kind)는 건을 시작한 기록의 분류입니다. v33 까지 만든 건은 모두 장애지원(fault)입니다.
    보고서(mrs_report)·점검 이력 대장은 건드리지 않습니다. */
 const INC_STATUS = ['open' => '진행 중', 'done' => '완료'];
-const INC_KINDS = ['fault', 'work', 'remote', 'part', 'mail']; // 건으로 처리하는 분류. 기타(etc)는 저장하면 끝나는 한 줄 기록
+const INC_KINDS = ['fault', 'work', 'remote', 'part', 'mail', 'regular', 'special']; // 건으로 처리하는 분류. 기타(etc)는 저장하면 끝나는 한 줄 기록
+/* 점검 분류 (v37, 사용자 지시 2026-12-10 "작업일지와 점검·보고서를 물 흐르듯 연계"): 정기점검·특별점검 건은 [점검 시작]에서 점검 건(보고서)과 함께 생기고,
+   보고서를 최종 확정하면 자동으로 완료됩니다. '미해결 장애 및 작업'에는 넣지 않습니다(점검이 밀린 것은 대시보드의 점검 예정에서 봄). */
+const INC_INSPECT = ['regular', 'special'];
+function inc_is_inspect($kind) { return in_array((string)$kind, INC_INSPECT, true); }
+const INC_NOT_INSPECT = "i.kind NOT IN ('regular','special')";
 function inc_tracked($kind) { return in_array((string)$kind, INC_KINDS, true); }
 function inc_kindv($v) { return inc_tracked($v) ? (string)$v : 'fault'; }
 const CASE_STATUS = ['open' => '열림', 'vendor' => '벤더 대기', 'customer' => '고객 대기', 'part' => '부품 대기', 'solved' => '해결', 'closed' => '종료'];
@@ -19,7 +24,7 @@ const CASE_STALE_DAYS = 7;
 const INC_OVERDUE = '-1 month';
 const INC_IDLE_DAYS = 14;
 function inc_overdue_cut($now = null) { return date('Y-m-d H:i:s', strtotime(INC_OVERDUE, $now ? strtotime($now) : time())); }
-function inc_is_overdue($i, $now = null) { return ($i['status'] ?? '') === 'open' && (string)($i['opened_at'] ?? '') !== '' && (string)$i['opened_at'] <= inc_overdue_cut($now); }
+function inc_is_overdue($i, $now = null) { return ($i['status'] ?? '') === 'open' && !inc_is_inspect($i['kind'] ?? '') && (string)($i['opened_at'] ?? '') !== '' && (string)$i['opened_at'] <= inc_overdue_cut($now); }
 /* 의견 (v35, 사용자 지시 2026-12-10 "해당건에 대한 의견을 달 수 있도록"): 진행 기록(한 일)과 따로, 건을 어떻게 풀지에 대한 말. 누가 언제 썼는지 남음. 통계·기간 보고의 기록 수에는 들어가지 않음 */
 function inc_note_out($n) { return ['id' => (int)$n['id'], 'incident_id' => (int)$n['incident_id'], 'body' => (string)$n['body'], 'created_by' => (int)$n['created_by'], 'created_name' => (string)$n['created_name'], 'created_at' => substr((string)$n['created_at'], 0, 16)]; }
 /* 읽지 않은 의견 (v36, 사용자 지시 2026-12-10 "읽지 않은 의견이 있음 표시"): 사람마다 건별로 어디까지 읽었는지(마지막으로 본 의견 번호)를 기억.
@@ -131,6 +136,112 @@ function inc_link_input($in, $cid) {
     if ($iid && !one("SELECT id FROM mrs_incident WHERE id=? AND customer_id=?", [$iid, (int)$cid])) fail('이 고객의 지원 건이 아닙니다.');
     return [$iid, $kid];
 }
+/* ---------- 지원 건과 문서(점검 건·보고서) 잇기 (v37, 사용자 지시 2026-12-10) ----------
+   mrs_report.incident_id = 이 문서가 붙은 지원 건. 건 하나에 문서 여러 개(작업계획서, 점검 보고서 …)가 붙을 수 있습니다.
+   건에서 문서의 내용을 바꾸는 길은 없습니다. 잠긴(최종 확정·발송·서명) 보고서는 여기서 읽기만 합니다. */
+const INC_DOC_SUBTYPE = ['part' => 'disk', 'fault' => 'incident']; // 건 분류 → [작업계획서 만들기]의 작업 종류 기본값 (그 밖은 엔지니어가 고름)
+function inc_doc_out($r) {
+    $wp = $r['report_type'] === 'workplan';
+    return ['id' => (int)$r['id'], 'report_no' => report_no_disp($r), 'title' => (string)$r['title'], 'report_type' => (string)$r['report_type'],
+        'type_label' => $wp ? trim((WORK_SUBTYPES[$r['work_subtype']] ?? '') . ' 작업계획서') : (REPORT_TYPES[$r['report_type']] ?? (string)$r['report_type']),
+        'status' => (string)$r['status'], 'status_label' => STATUS_KO[$r['status']] ?? (string)$r['status'], 'locked' => in_array($r['status'], ['completed', 'sent'], true) || ($r['sign_status'] ?? '') === 'done',
+        'created_at' => substr((string)$r['created_at'], 0, 16), 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_report_equipment WHERE report_id=?", [(int)$r['id']])];
+}
+function inc_has_doc_col() { static $h = null; return $h ??= has_table('mrs_report') && in_array('incident_id', table_columns('mrs_report'), true); }
+function inc_docs($iid) { return inc_has_doc_col() ? array_map('inc_doc_out', all("SELECT * FROM mrs_report WHERE incident_id=? ORDER BY id", [(int)$iid])) : []; }
+function inc_doc_count($iid) { return inc_has_doc_col() ? (int)val("SELECT COUNT(*) FROM mrs_report WHERE incident_id=?", [(int)$iid]) : 0; }
+/* 보고서 화면에 보일 '연결된 지원 건' (없으면 null) */
+function inc_for_report($r) {
+    $iid = (int)($r['incident_id'] ?? 0); if (!$iid || !has_table('mrs_incident')) return null;
+    $i = one("SELECT " . INC_COLS . INC_FROM . " WHERE i.id=?", [$iid]); if (!$i) return null;
+    $o = inc_out($i);
+    return ['id' => $o['id'], 'title' => $o['title'], 'kind' => $o['kind'], 'kind_label' => $o['kind_label'], 'status' => $o['status'], 'status_label' => $o['status_label'], 'opened_at' => $o['opened_at'], 'owner_name' => $o['owner_name'],
+        'log_n' => (int)val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=? AND is_auto=0", [$iid])];
+}
+/* 건에 시스템 줄 남기기 (조회·통계 건수에는 안 들어감). 일시는 분 단위로 맞춤: 화면에서 적는 기록이 분 단위라, 같은 분에 이어 적은 줄이 이 줄 위로 오게 */
+function inc_auto_line($i, $kind, $body, $me) {
+    ins('mrs_worklog', ['customer_id' => (int)$i['customer_id'], 'site_id' => $i['site_id'] ?: null, 'equipment_id' => $i['equipment_id'] ?: null, 'kind' => inc_kindv($kind), 'body' => s($body, 5000), 'work_at' => date('Y-m-d H:i:00'), 'incident_id' => (int)$i['id'], 'is_auto' => 1,
+        'created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now(), 'updated_at' => now()]);
+}
+/* 점검 건(문서)을 새로 만들었을 때: 건 화면에서 왔으면 그 건에 붙이고, [점검 시작]에서 바로 만든 정기·특별점검이면 지원 건을 함께 만듭니다.
+   작업계획서를 건 없이 만들면 지금처럼 건 없이 남습니다. 돌려주는 값 = 붙은 지원 건 번호 (없으면 null) */
+function inc_link_new_report($r, $in, $me) {
+    if (!has_table('mrs_incident') || !inc_has_doc_col()) return null;
+    $eq = report_eq_links($r['id']); $names = implode(', ', array_column($eq, 'name')); $no = report_no_disp($r);
+    $label = $r['report_type'] === 'workplan' ? trim((WORK_SUBTYPES[$r['work_subtype']] ?? '') . ' 작업계획서') : (REPORT_TYPES[$r['report_type']] ?? '문서');
+    $iid = (int)($in['incident_id'] ?? 0);
+    if ($iid) {
+        $i = one("SELECT * FROM mrs_incident WHERE id=? AND customer_id=?", [$iid, (int)$r['customer_id']]); if (!$i) fail('이 고객의 지원 건이 아닙니다.');
+        upd('mrs_report', ['incident_id' => $iid], $r['id']);
+        inc_auto_line($i, $i['kind'], "문서를 만들었습니다: $label $no" . ($names !== '' ? " · $names" : ''), $me);
+        return $iid;
+    }
+    if (!in_array($r['report_type'], ['regular', 'special', 'custom'], true)) return null;
+    $kind = $r['report_type'] === 'special' ? 'special' : 'regular';
+    if ($r['report_type'] === 'custom' && $r['template_id'] && (string)val("SELECT report_type FROM mrs_report_template WHERE id=?", [(int)$r['template_id']]) === 'special') $kind = 'special';
+    $e0 = $eq[0] ?? null; $site = $e0 ? (int)val("SELECT site_id FROM mrs_equipment WHERE id=?", [(int)$e0['id']]) : 0;
+    $own = !empty($r['engineer_id']) ? one("SELECT id, username, full_name FROM mrs_user WHERE id=?", [(int)$r['engineer_id']]) : null; $own = $own ?: $me;
+    $d = ['customer_id' => (int)$r['customer_id'], 'site_id' => $site ?: null, 'equipment_id' => $e0 ? (int)$e0['id'] : null];
+    $iid = (int)ins('mrs_incident', $d + ['title' => mb_substr((string)$r['title'], 0, 200), 'kind' => $kind, 'status' => 'open', 'opened_at' => now(),
+        'owner_id' => $own['id'], 'owner_name' => s($own['full_name'] ?: $own['username'], 100), 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
+    upd('mrs_report', ['incident_id' => $iid], $r['id']);
+    // 점검을 시작한 사실은 사람이 한 일이므로 작업 일지 기록 한 줄로 남깁니다 (조회·통계에 정기점검·특별점검으로 잡힘)
+    ins('mrs_worklog', $d + ['kind' => $kind, 'body' => WL_KINDS[$kind] . " 시작 · 점검 건 $no" . ($names !== '' ? "\n대상 장비: $names" : ''), 'work_at' => date('Y-m-d H:i:00'), 'incident_id' => $iid, 'is_auto' => 0,
+        'created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now(), 'updated_at' => now()]);
+    return $iid;
+}
+/* 보고서를 최종 확정했을 때: 점검 분류 건이면 자동으로 완료. 열린 벤더 케이스가 있거나 이 건에 아직 끝나지 않은 다른 점검 문서가 있으면 그대로 둡니다 */
+function inc_close_by_report($r, $me) {
+    $iid = (int)($r['incident_id'] ?? 0); if (!$iid || !has_table('mrs_incident')) return false;
+    $i = one("SELECT * FROM mrs_incident WHERE id=?", [$iid]); if (!$i || $i['status'] !== 'open' || !inc_is_inspect($i['kind'])) return false;
+    if ((int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=? AND status<>'closed'", [$iid])) return false;
+    if ((int)val("SELECT COUNT(*) FROM mrs_report WHERE incident_id=? AND id<>? AND report_type<>'workplan' AND status IN ('draft','review')", [$iid, (int)$r['id']])) return false;
+    $no = report_no_disp($r);
+    upd('mrs_incident', ['status' => 'done', 'closed_at' => now(), 'action' => s(trim((string)($i['action'] ?? '') . "\n점검 건 $no 최종 확정"), 1000), 'updated_at' => now()], $iid);
+    inc_auto_line($i, $i['kind'], "점검 건 $no 을 최종 확정해 이 건을 완료했습니다.", $me);
+    audit('incident.close', (string)val("SELECT name FROM mrs_customer WHERE id=?", [(int)$i['customer_id']]), '#' . $iid . ' ' . $i['title'] . " · 점검 건 $no 최종 확정");
+    return true;
+}
+/* 점검 건(문서)을 지웠을 때: 그 문서와 함께 생긴 점검 분류 건이 주인 없이 '진행 중'으로 남지 않게 정리합니다.
+   사람이 더 적은 것이 없으면(시작 줄 하나뿐, 붙임·의견·케이스·다른 문서 없음) 건도 함께 지우고, 있으면 기록은 남기고 건만 닫습니다. 다른 분류의 건은 건드리지 않습니다 */
+function inc_on_report_delete($r, $me) {
+    $iid = (int)($r['incident_id'] ?? 0); if (!$iid || !has_table('mrs_incident')) return;
+    $i = one("SELECT * FROM mrs_incident WHERE id=?", [$iid]); if (!$i) return;
+    $no = report_no_disp($r);
+    if (!inc_is_inspect($i['kind']) || $i['status'] !== 'open' || inc_doc_count($iid)) { inc_auto_line($i, $i['kind'], "문서를 지웠습니다: $no", $me); return; }
+    $man = all("SELECT id FROM mrs_worklog WHERE incident_id=? AND is_auto=0", [$iid]); $ids = array_map('intval', array_column($man, 'id'));
+    $files = $ids && has_table('mrs_worklog_file') ? (int)val("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id IN (" . implode(',', $ids) . ")") : 0;
+    $pristine = count($man) <= 1 && !$files && !(int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [$iid]) && !(has_table('mrs_incident_note') && (int)val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [$iid]));
+    if ($pristine) { q("DELETE FROM mrs_worklog WHERE incident_id=?", [$iid]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [$iid]); q("DELETE FROM mrs_incident WHERE id=?", [$iid]); audit('incident.delete', '', '#' . $iid . " 점검 건 $no 을 지워 함께 지움"); return; }
+    upd('mrs_incident', ['status' => 'done', 'closed_at' => now(), 'action' => s(trim((string)($i['action'] ?? '') . "\n점검 건 $no 을 지워 닫음"), 1000), 'updated_at' => now()], $iid);
+    inc_auto_line($i, $i['kind'], "점검 건 $no 을 지워 이 건을 닫았습니다. 적어 둔 기록은 그대로 남습니다.", $me);
+}
+/* 점검 분류 건의 담당 = 그 점검 건(보고서)의 담당 엔지니어. 보고서 담당을 바꾸면 따라 바꿉니다 (다른 분류의 건은 접수한 사람이 담당이라 그대로 둠) */
+function inc_sync_owner($r) {
+    $iid = (int)($r['incident_id'] ?? 0); if (!$iid || empty($r['engineer_id']) || !has_table('mrs_incident')) return;
+    $i = one("SELECT id, kind, owner_id FROM mrs_incident WHERE id=?", [$iid]); if (!$i || !inc_is_inspect($i['kind']) || (int)$i['owner_id'] === (int)$r['engineer_id']) return;
+    $u = one("SELECT id, username, full_name FROM mrs_user WHERE id=?", [(int)$r['engineer_id']]); if (!$u) return;
+    upd('mrs_incident', ['owner_id' => (int)$u['id'], 'owner_name' => s($u['full_name'] ?: $u['username'], 100), 'updated_at' => now()], $iid);
+}
+/* [정보 수정]으로 점검 건(문서)의 종류·장비·제목·담당을 바꿨을 때: 함께 만들어진 점검 분류 건도 같이 맞춥니다.
+   정기 ↔ 특별로 바꾸면 건의 분류도 바뀌고, 장비를 바꾸면 건의 장비(첫 장비)도 바뀝니다. 건 제목은 엔지니어가 따로 고치지 않았을 때(문서의 예전 제목과 같을 때)만 따라갑니다.
+   다른 분류의 건(장애·작업 등)은 문서를 고쳐도 건드리지 않습니다 */
+function inc_sync_report($r, $old = null) {
+    inc_sync_owner($r);
+    $iid = (int)($r['incident_id'] ?? 0); if (!$iid || !has_table('mrs_incident')) return;
+    $i = one("SELECT * FROM mrs_incident WHERE id=?", [$iid]); if (!$i || !inc_is_inspect($i['kind']) || $i['status'] !== 'open') return;
+    $d = [];
+    if (in_array($r['report_type'], INC_INSPECT, true) && $r['report_type'] !== $i['kind']) $d['kind'] = $r['report_type'];
+    $eq = report_eq_links($r['id']); $ids = array_map('intval', array_column($eq, 'id'));
+    if ($ids && !in_array((int)$i['equipment_id'], $ids, true)) { $d['equipment_id'] = $ids[0]; $d['site_id'] = ((int)val("SELECT site_id FROM mrs_equipment WHERE id=?", [$ids[0]])) ?: null; }
+    if ($old && (string)$old['title'] !== (string)$r['title'] && (string)$i['title'] === mb_substr((string)$old['title'], 0, 200)) $d['title'] = mb_substr((string)$r['title'], 0, 200);
+    if ($d) upd('mrs_incident', $d + ['updated_at' => now()], $iid);
+}
+/* 인수인계로 보고서 담당이 한꺼번에 바뀐 뒤: 확정 전 점검 문서에 딸린 점검 건의 담당도 같이 맞춥니다 */
+function inc_sync_owner_all() {
+    if (!has_table('mrs_incident') || !inc_has_doc_col()) return;
+    foreach (all("SELECT r.* FROM mrs_report r JOIN mrs_incident i ON i.id=r.incident_id WHERE r.status NOT IN ('completed','sent') AND r.engineer_id IS NOT NULL AND i.status='open' AND i.kind IN ('regular','special') AND (i.owner_id IS NULL OR i.owner_id<>r.engineer_id)") as $r) inc_sync_owner($r);
+}
 /* 대시보드: 진행 중 장애(오래된 순)와 멈춘 벤더 케이스 */
 function inc_dash() {
     if (!has_table('mrs_incident')) return null;
@@ -143,7 +254,7 @@ function inc_dash() {
         $o = case_out($k); if (!$o['stale']) continue;
         $stale[] = $o + ['title' => $k['title'], 'kind' => inc_kindv($k['inc_kind'] ?? ''), 'customer_name' => $k['customer_name'], 'equipment_name' => (string)($k['equipment_name'] ?? '')];
     }
-    return ['note_new_n' => array_sum($um), 'note_new_inc' => count($um), 'overdue_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open' AND opened_at<=?", [inc_overdue_cut()]), 'open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
+    return ['note_new_n' => array_sum($um), 'note_new_inc' => count($um), 'overdue_n' => (int)val("SELECT COUNT(*) FROM mrs_incident i WHERE i.status='open' AND " . INC_NOT_INSPECT . " AND i.opened_at<=?", [inc_overdue_cut()]), 'open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
 }
 
 /* 기간 통계: 이 기간에 접수한 지원 건과 연 벤더 케이스. 걸린 시간 평균은 완료한 건만 */
@@ -167,11 +278,11 @@ function inc_stats($from, $to, $cid = 0, $uid = 0) {
 /* 미해결 장애 및 작업 목록: 접수 1개월이 지난 진행 중 건을 오래된 순으로. 건마다 마지막 진행 기록·진행 기록 수·진행 없는 날 수·최근 3줄·벤더 케이스를 붙임
    거르기 g: kind 분류, customer_id 고객, owner_id 담당, idle=1 진행 없는 건만. 요약(전체·분류별·진행 없음)은 거르기 전 전체 기준 */
 function inc_overdue_list($g = []) {
-    $rows = all("SELECT " . INC_COLS . INC_FROM . " WHERE i.status='open' AND i.opened_at<=? ORDER BY i.opened_at, i.id LIMIT 500", [inc_overdue_cut()]);
+    $rows = all("SELECT " . INC_COLS . INC_FROM . " WHERE i.status='open' AND " . INC_NOT_INSPECT . " AND i.opened_at<=? ORDER BY i.opened_at, i.id LIMIT 500", [inc_overdue_cut()]);
     $ids = array_map('intval', array_column($rows, 'id')); $me = me(); $uid = $me ? (int)$me['id'] : 0; $cm = inc_cases_map($ids); $nm = inc_notes_map($ids, $uid); $lg = [];
     if ($ids) foreach (all("SELECT id, incident_id, kind, body, work_at, created_name, is_auto, case_id FROM mrs_worklog WHERE incident_id IN (" . implode(',', $ids) . ") ORDER BY work_at DESC, id DESC") as $l) $lg[(int)$l['incident_id']][] = $l;
     $line = function ($l) { return ['id' => (int)$l['id'], 'kind' => (string)$l['kind'], 'body' => mb_substr((string)$l['body'], 0, 300), 'work_at' => substr((string)$l['work_at'], 0, 16), 'created_name' => (string)$l['created_name'], 'is_auto' => !empty($l['is_auto'])]; };
-    $out = []; $bk = array_fill_keys(INC_KINDS, 0); $idleN = 0; $owners = []; $custs = []; $newN = 0;
+    $out = []; $bk = array_fill_keys(array_values(array_diff(INC_KINDS, INC_INSPECT)), 0); $idleN = 0; $owners = []; $custs = []; $newN = 0;
     foreach ($rows as $i) {
         $o = inc_out($i, $cm[(int)$i['id']] ?? []); $ls = $lg[(int)$i['id']] ?? [];
         $man = array_values(array_filter($ls, function ($l) { return empty($l['is_auto']); })); // 사람이 적은 줄 (케이스 열림·상태 바꿈 자동 줄은 뺌)
@@ -191,7 +302,7 @@ function inc_overdue_list($g = []) {
     }
     asort($owners); asort($custs); $pairs = function ($m) { $r = []; foreach ($m as $id => $n) $r[] = ['id' => (int)$id, 'name' => (string)$n]; return $r; };
     return ['note_new_n' => $newN, 'can_write' => $me && in_array('worklog.write', $me['perms'], true), 'me_id' => $me ? (int)$me['id'] : 0, 'can_manage' => $me && in_array('settings.manage', $me['perms'], true), 'total' => count($rows), 'by_kind' => $bk, 'idle_n' => $idleN, 'idle_days' => INC_IDLE_DAYS, 'oldest_days' => $rows ? inc_days($rows[0]['opened_at']) : null, 'cut' => substr(inc_overdue_cut(), 0, 10),
-        'kinds' => array_intersect_key(WL_KINDS, array_flip(INC_KINDS)), 'owners' => $pairs($owners), 'customers' => $pairs($custs), 'stale_days' => stale_days(), 'rows' => $out];
+        'kinds' => array_intersect_key(WL_KINDS, array_flip(array_diff(INC_KINDS, INC_INSPECT))), 'owners' => $pairs($owners), 'customers' => $pairs($custs), 'stale_days' => stale_days(), 'rows' => $out];
 }
 
 function incident_routes($in) {
@@ -231,12 +342,16 @@ function incident_routes($in) {
         $me = need('customer.view'); $i = inc_get($id);
         $logs = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.incident_id=? ORDER BY w.work_at DESC, w.id DESC LIMIT 500", [(int)$id]);
         $ns = inc_notes($id, (int)$me['id']);
-        out(inc_out($i, inc_cases($id)) + ['notes' => $ns, 'note_n' => count($ns), 'note_new' => count(array_filter($ns, function ($n) { return $n['is_new']; })), 'me_id' => (int)$me['id'], 'can_manage' => in_array('settings.manage', $me['perms'], true), 'logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
+        out(inc_out($i, inc_cases($id)) + ['notes' => $ns, 'note_n' => count($ns), 'note_new' => count(array_filter($ns, function ($n) { return $n['is_new']; })), 'me_id' => (int)$me['id'], 'can_manage' => in_array('settings.manage', $me['perms'], true), 'logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days(),
+            'docs' => inc_docs($id), 'can_doc' => in_array('report.create', $me['perms'], true), 'doc_subtype' => INC_DOC_SUBTYPE[$i['kind']] ?? '', 'is_inspect' => inc_is_inspect($i['kind']),
+            'equipment_off' => $i['equipment_id'] ? !empty(val("SELECT maint_off_at FROM mrs_equipment WHERE id=?", [(int)$i['equipment_id']])) : false]);
     });
     route('PUT', 'incidents/(\d+)', function ($id) use ($in) {
         need('worklog.write'); $i = inc_get($id); $t = s($in['title'] ?? '', 200); if ($t === '') fail('제목을 적어 주세요.');
         $d = ['title' => $t, 'updated_at' => now()];
-        if (array_key_exists('kind', $in)) { if (!inc_tracked($in['kind'])) fail('분류는 장애지원, 작업지원, 원격지원, 부품교체, 메일대응 중에서 골라 주세요.'); $d['kind'] = (string)$in['kind']; }
+        if (array_key_exists('kind', $in)) { if (!inc_tracked($in['kind'])) fail('분류는 장애지원, 작업지원, 원격지원, 부품교체, 메일대응 중에서 골라 주세요.');
+            if (inc_is_inspect($in['kind']) !== inc_is_inspect($i['kind'])) fail(inc_is_inspect($i['kind']) ? '점검 건의 분류는 정기점검과 특별점검 사이에서만 바꿀 수 있습니다.' : '정기점검·특별점검 건은 [점검 시작]에서 만듭니다. 여기서는 바꿀 수 없습니다.');
+            $d['kind'] = (string)$in['kind']; }
         if (array_key_exists('cause', $in)) $d['cause'] = s($in['cause'], 1000); if (array_key_exists('action', $in)) $d['action'] = s($in['action'], 1000);
         upd('mrs_incident', $d, $id); audit('incident.edit', $i['customer_name'], '#' . (int)$id . ' ' . $t); out(inc_out(inc_get($id), inc_cases($id)));
     });
@@ -245,6 +360,8 @@ function incident_routes($in) {
         need('worklog.write'); $i = inc_get($id); if ($i['status'] !== 'open') fail('이미 완료한 지원 건입니다.');
         $n = (int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=? AND status<>'closed'", [(int)$id]);
         if ($n) fail("종료하지 않은 벤더 케이스가 {$n}건 있습니다. 케이스를 먼저 종료해 주세요.", 409);
+        // 점검 분류 건: 보고서 없이 현장 점검만으로 마감하지 않습니다 (사용자 결정 2026-12-09). 끝나지 않은 점검 문서가 있으면 최종 확정으로 자동 완료될 때까지 기다림
+        if (inc_is_inspect($i['kind']) && inc_has_doc_col() && ($wd = one("SELECT * FROM mrs_report WHERE incident_id=? AND report_type<>'workplan' AND status IN ('draft','review') ORDER BY id LIMIT 1", [(int)$id]))) fail('점검 건 ' . report_no_disp($wd) . ' 이 아직 최종 확정 전입니다. 보고서를 최종 확정하면 이 건은 자동으로 완료됩니다.', 409);
         $at = wl_datetime($in['closed_at'] ?? '') ?: now(); if ($at < $i['opened_at']) fail('완료 일시가 접수 일시보다 앞입니다.'); if ($at > date('Y-m-d H:i:s', time() + 600)) fail('완료 일시는 지금보다 뒤일 수 없습니다.');
         upd('mrs_incident', ['status' => 'done', 'closed_at' => $at, 'cause' => s($in['cause'] ?? '', 1000), 'action' => s($in['action'] ?? '', 1000), 'updated_at' => now()], $id);
         audit('incident.close', $i['customer_name'], '#' . (int)$id . ' ' . $i['title'] . ' · ' . inc_span_text(inc_span($i['opened_at'], $at))); out(inc_out(inc_get($id), inc_cases($id)));
@@ -257,10 +374,27 @@ function incident_routes($in) {
     route('DELETE', 'incidents/(\d+)', function ($id) {
         need('worklog.write'); $i = inc_get($id);
         if ((int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$id])) fail('벤더 케이스가 붙어 있어 지울 수 없습니다. 케이스를 먼저 지워 주세요.');
+        if (($nd = inc_doc_count($id))) fail("이 건에 문서(점검 건·보고서)가 {$nd}개 붙어 있어 지울 수 없습니다. 문서를 먼저 지우거나, 건은 완료 처리로 닫아 주세요.", 409);
         q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident_note WHERE incident_id=?", [(int)$id]); if (has_table('mrs_incident_seen')) q("DELETE FROM mrs_incident_seen WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
         audit('incident.delete', $i['customer_name'], '#' . (int)$id . ' ' . $i['title'] . ' · 접수 ' . substr((string)$i['opened_at'], 0, 16)); out(['ok' => true]);
     });
 
+    /* 이미 만든 문서를 이 건에 붙이기 / 떼기 (문서 내용은 바꾸지 않고 연결만). 잠긴 문서는 연결도 바꾸지 않습니다 */
+    route('PUT', 'reports/(\d+)/incident', function ($rid) use ($in) {
+        $me = need('report.edit'); $r = report_get($rid); report_lock_check($r); if (!inc_has_doc_col()) fail('DB 를 최신으로 올린 뒤 쓸 수 있습니다.', 500);
+        $iid = (int)($in['incident_id'] ?? 0); $old = (int)($r['incident_id'] ?? 0); if ($iid === $old) out(report_detail($rid));
+        if ($old && ($oi = one("SELECT * FROM mrs_incident WHERE id=?", [$old]))) { if (inc_is_inspect($oi['kind'])) fail('점검 건과 함께 만들어진 점검 분류 지원 건은 뗄 수 없습니다.'); inc_auto_line($oi, $oi['kind'], '문서를 이 건에서 뗐습니다: ' . report_no_disp($r), $me); }
+        if ($iid) { $i = one("SELECT * FROM mrs_incident WHERE id=? AND customer_id=?", [$iid, (int)$r['customer_id']]); if (!$i) fail('이 고객의 지원 건이 아닙니다.'); if (inc_is_inspect($i['kind'])) fail('점검 분류 지원 건에는 다른 문서를 붙일 수 없습니다.');
+            inc_auto_line($i, $i['kind'], '문서를 이 건에 붙였습니다: ' . report_no_disp($r), $me); }
+        upd('mrs_report', ['incident_id' => $iid ?: null], $rid); audit('report.incident', $r['report_no'], $iid ? '#' . $iid . ' 에 붙임' : '#' . $old . ' 에서 뗌'); out(report_detail($rid));
+    });
+    /* 문서를 붙일 수 있는 이 고객의 지원 건 (진행 중 + 최근 완료 10건, 점검 분류 제외) */
+    route('GET', 'customers/(\d+)/incidents-pick', function ($cid) {
+        need('report.view');
+        $rows = array_merge(all("SELECT " . INC_COLS . INC_FROM . " WHERE i.customer_id=? AND i.status='open' AND " . INC_NOT_INSPECT . " ORDER BY i.opened_at DESC, i.id DESC LIMIT 50", [(int)$cid]),
+            all("SELECT " . INC_COLS . INC_FROM . " WHERE i.customer_id=? AND i.status='done' AND " . INC_NOT_INSPECT . " ORDER BY i.closed_at DESC, i.id DESC LIMIT 10", [(int)$cid]));
+        out(array_map('inc_out', $rows));
+    });
     /* 의견 달기: 작업 일지 권한이 있으면 누구나 (엔지니어·팀장·관리자). 완료한 건에도 달 수 있음. 지우기는 쓴 사람과 관리자만 */
     route('POST', 'incidents/(\d+)/notes', function ($id) use ($in) {
         $me = need('worklog.write'); $i = inc_get($id); $b = trim(s($in['body'] ?? '', 2000)); if ($b === '') fail('의견을 적어 주세요.');

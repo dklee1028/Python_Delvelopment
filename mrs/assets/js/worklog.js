@@ -4,7 +4,8 @@
 
 // ───────────────────────── 작업 일지 (v31) ─────────────────────────
 // 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록. 내부용 (고객 보고서에는 들어가지 않음)
-const WL_KIND = { fault: "장애지원", work: "작업지원", remote: "원격지원", part: "부품교체", mail: "메일대응", etc: "기타" };
+const WL_KIND = { fault: "장애지원", work: "작업지원", remote: "원격지원", part: "부품교체", mail: "메일대응", regular: "정기점검", special: "특별점검", etc: "기타" };
+const wlInspect = (k) => k === "regular" || k === "special"; // 점검 분류 (v37): [점검 시작]에서 점검 건과 함께 지원 건이 생기고, 보고서를 최종 확정하면 자동 완료
 const wlTracked = (k) => !!k && k !== "etc" && k in WL_KIND; // 지원 건으로 처리하는 분류 (기타만 저장하면 끝나는 한 줄 기록)
 const wlChip = (k) => `<span class="chip wlk wlk-${esc(k)}">${esc(WL_KIND[k] || k)}</span>`;
 const wlLocal = (d = new Date()) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); }; // 이 기기의 지금 시각 YYYY-MM-DDTHH:mm
@@ -205,12 +206,15 @@ async function pageWlNew(v, id) {
   await loadP();
   if (cur) $("#page-title").textContent = "기록 수정";
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+  const insp0 = () => !!$("#wl-insp", v);
   const keep = () => { const b = $("#wl-body", v), t = $("#wl-at", v); if (b) F.body = b.value; if (t) F.work_at = t.value; if (useDraft) wlDraft.set(F); };
   const draw = () => {
     const eqs = P.equipment.filter((e) => !F.site_id || !e.site_id || e.site_id === +F.site_id);
     const cust = O.customers.find((c) => c.id === +F.customer_id) || {}, cname = cust.name || "";
     const nMain = O.customers.filter((c) => c.main).length; if (!CP.tab) CP.tab = nMain ? "main" : "all";
-    const incs = P.incidents || [];
+    const allIncs = P.incidents || [], incs = allIncs.filter((i) => !wlInspect(i.kind)), inspIncs = allIncs.filter((i) => wlInspect(i.kind)); // 점검 분류 건은 따로 보임
+    const inInsp = !!(fixed && wlInspect(fixed.incident_kind)) || !!(cur && cur.incident_id && wlInspect(cur.incident_kind)); // 점검 분류 건에 덧붙이는 중
+    const insp = wlInspect(F.kind) && !inInsp; // 기록 추가에서 정기점검·특별점검을 고른 경우: [점검 시작]으로 안내
     const keepOne = !!cur && !cur.incident_id && cur.kind === F.kind && F.kind !== "fault"; // v33 까지 한 줄로 끝난 기록을 고칠 때: 기본은 건을 만들지 않음
     if (!keepOne && F.incident_id === "new") F.incident_id = "";
     const curFiles = cur ? cur.files || [] : []; if (cur) WLF.set(cur.id, curFiles);
@@ -232,8 +236,13 @@ async function pageWlNew(v, id) {
         ${eqs.length >= 4 ? `<div class="wl-eqlist" role="listbox" aria-label="장비"><button type="button" role="option" aria-selected="${!F.equipment_id}" class="${!F.equipment_id ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" role="option" aria-selected="${e.id === +F.equipment_id}" class="${e.id === +F.equipment_id ? "on" : ""}" data-eq="${e.id}"><b>${esc(e.name)}</b>${e.model ? ` <span class="small">${esc(e.model)}</span>` : ""}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`
         : `<div class="wl-picks"><button type="button" class="wl-pick ${!F.equipment_id ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" class="wl-pick ${e.id === +F.equipment_id ? "on" : ""}" data-eq="${e.id}">${esc(e.name)}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`}
         ${!P.equipment.length ? `<div class="small muted" style="margin-top:4px">${esc(cname)}에 등록된 장비가 없습니다. 장비 없이 적을 수 있습니다.</div>` : ""}</div>` : ""}
-      <div class="wl-f"><span class="f">분류 <span class="req">*</span></span><div class="wl-kinds">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div></div>
-      ${!fixed && wlTracked(F.kind) && F.customer_id && !(cur && cur.incident_id) ? `<div class="wl-f"><span class="f">지원 건</span><div class="wl-picks">${keepOne ? `<button type="button" class="wl-pick ${!F.incident_id ? "on" : ""}" data-inc="">건 없이 그대로 두기</button>` : ""}<button type="button" class="wl-pick ${keepOne ? (F.incident_id === "new" ? "on" : "") : !F.incident_id ? "on" : ""}" data-inc="${keepOne ? "new" : ""}">새 지원 건으로 시작</button>${incs.map((i) => `<button type="button" class="wl-pick ${i.id === +F.incident_id ? "on" : ""}" data-inc="${i.id}">${esc(i.kind_label || "")} · ${esc(i.title)}${i.equipment_name ? " · " + esc(i.equipment_name) : ""} <span class="small">(${esc(i.span)}째)</span></button>`).join("")}</div>
+      <div class="wl-f"><span class="f">분류 <span class="req">*</span></span><div class="wl-kinds">${Object.entries(WL_KIND).filter(([k]) => !wlInspect(k)).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div>
+        ${!OFFL && (inInsp || (!fixed && !(cur && cur.incident_id))) ? `<div class="wl-kinds2"><span class="small muted">점검</span>${Object.entries(WL_KIND).filter(([k]) => wlInspect(k)).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kindi="${k}">${l}</button>`).join("")}${inInsp ? "" : '<span class="small muted">점검 건(보고서)과 함께 시작합니다</span>'}</div>` : ""}</div>
+      ${insp ? `<div class="wl-f wl-insp" id="wl-insp"><span class="f">${WL_KIND[F.kind]}</span>
+        <div class="hint-box" style="margin:0 0 8px">${I.info}<span><b>${WL_KIND[F.kind]}은 [점검 시작]에서 시작합니다.</b> 점검 건(보고서)과 ${WL_KIND[F.kind]} 지원 건이 함께 만들어지고, 보고서를 최종 확정하면 지원 건도 자동으로 완료됩니다. 여기서 고른 고객과 장비는 그대로 가져갑니다.</span></div>
+        ${can("report.create") ? `<button type="button" class="btn primary" id="wl-goinsp" ${F.customer_id ? "" : "disabled"}>${WL_KIND[F.kind]} 시작하러 가기 →</button>${F.customer_id ? "" : ' <span class="small muted">고객을 먼저 골라 주세요.</span>'}` : '<div class="small muted">점검을 시작하려면 보고서 작성 권한이 필요합니다.</div>'}
+        ${inspIncs.length ? `<div class="small muted" style="margin:10px 0 4px">이미 시작한 점검에 한 일을 덧붙이려면 고르세요</div><div class="wl-picks">${inspIncs.map((i) => `<button type="button" class="wl-pick ${i.id === +F.incident_id ? "on" : ""}" data-inc="${i.id}">${esc(i.kind_label || "")} · ${esc(i.title)} <span class="small">(${esc(i.span)}째)</span></button>`).join("")}</div>` : ""}</div>` : ""}
+      ${!insp && !fixed && wlTracked(F.kind) && F.customer_id && !(cur && cur.incident_id) ? `<div class="wl-f"><span class="f">지원 건</span><div class="wl-picks">${keepOne ? `<button type="button" class="wl-pick ${!F.incident_id ? "on" : ""}" data-inc="">건 없이 그대로 두기</button>` : ""}<button type="button" class="wl-pick ${keepOne ? (F.incident_id === "new" ? "on" : "") : !F.incident_id ? "on" : ""}" data-inc="${keepOne ? "new" : ""}">새 지원 건으로 시작</button>${incs.map((i) => `<button type="button" class="wl-pick ${i.id === +F.incident_id ? "on" : ""}" data-inc="${i.id}">${esc(i.kind_label || "")} · ${esc(i.title)}${i.equipment_name ? " · " + esc(i.equipment_name) : ""} <span class="small">(${esc(i.span)}째)</span></button>`).join("")}</div>
         <div class="small muted">${F.incident_id && F.incident_id !== "new" ? "고른 지원 건에 덧붙입니다." : keepOne && !F.incident_id ? "예전에 한 줄로 끝낸 기록입니다. 그대로 두면 지원 건이 생기지 않습니다." : OFFL ? "인터넷이 안 되는 동안에는 진행 중인 지원 건에 덧붙일 수 없습니다. 올리면 새 지원 건으로 시작합니다." : `저장하면 ${WL_KIND[F.kind]} 건이 진행 중으로 남아 대시보드에 보입니다. 조치와 벤더 케이스를 이어서 붙이고 끝나면 완료 처리합니다.`}</div></div>` : ""}
       ${!fixed && F.kind === "etc" && !(cur && cur.incident_id) ? '<div class="small muted wl-etc">기타는 저장하면 끝나는 한 줄 기록입니다. 지원 건이 생기지 않습니다.</div>' : ""}
       </div><div class="wl-col"><div class="wl-f"><label class="f" for="wl-body">내용 <span class="req">*</span></label>
@@ -269,7 +278,9 @@ async function pageWlNew(v, id) {
     }
     $$("[data-site]", v).forEach((b) => b.onclick = () => { keep(); F.site_id = +b.dataset.site || ""; const e = P.equipment.find((x) => x.id === +F.equipment_id); if (e && F.site_id && e.site_id && e.site_id !== F.site_id) F.equipment_id = ""; draw(); });
     $$("[data-eq]", v).forEach((b) => b.onclick = () => { keep(); F.equipment_id = +b.dataset.eq || ""; const e = P.equipment.find((x) => x.id === F.equipment_id); if (e && e.site_id) F.site_id = e.site_id; draw(); });
-    $$("[data-kind]", v).forEach((b) => b.onclick = () => { keep(); F.kind = b.dataset.kind; if (!wlTracked(F.kind) && !fixed && !(cur && cur.incident_id)) F.incident_id = ""; draw(); $("#wl-body", v).focus(); });
+    $$("[data-kind], [data-kindi]", v).forEach((b) => b.onclick = () => { keep(); const was = F.kind; F.kind = b.dataset.kind || b.dataset.kindi; if (!fixed && !(cur && cur.incident_id) && (!wlTracked(F.kind) || wlInspect(F.kind) !== wlInspect(was))) F.incident_id = ""; draw(); if (!insp0()) $("#wl-body", v).focus(); });
+    if ($("#wl-goinsp", v)) $("#wl-goinsp", v).onclick = () => { keep(); // 고른 고객·장비·분류를 들고 [점검 시작]으로. 쓰던 글은 이 기기에 남아 돌아오면 다시 보임
+      S.wzPre = { customer_id: +F.customer_id, type: F.kind, eq: F.equipment_id ? [+F.equipment_id] : [], from: "wlnew" }; location.hash = "#/new"; };
     $$("[data-inc]", v).forEach((b) => b.onclick = () => { keep(); F.incident_id = b.dataset.inc === "new" ? "new" : +b.dataset.inc || ""; draw(); });
     $("#wl-body", v).oninput = keep;
     if ($("#wl-drx", v)) $("#wl-drx", v).onclick = () => { wlDraft.clear(); restored = false; Object.assign(F, { customer_id: "", site_id: "", equipment_id: "", kind: "", body: "" }); P = { sites: [], equipment: [], incidents: [] }; draw(); };
@@ -282,7 +293,9 @@ async function pageWlNew(v, id) {
     $$("[data-phx]", v).forEach((b) => b.onclick = () => { keep(); const [x] = PH.splice(+b.dataset.phx, 1); if (x) URL.revokeObjectURL(x.url); draw(); });
     const save = (more) => (e) => busy(e.target, async () => {
       keep();
-      if (!F.customer_id) throw new Error("고객을 골라 주세요."); if (!F.kind) throw new Error("분류를 골라 주세요."); if (!F.body.trim()) throw new Error("내용을 적어 주세요.");
+      if (!F.customer_id) throw new Error("고객을 골라 주세요."); if (!F.kind) throw new Error("분류를 골라 주세요.");
+      if (wlInspect(F.kind) && !F.incident_id) throw new Error(`${WL_KIND[F.kind]}은 [${WL_KIND[F.kind]} 시작하러 가기]로 시작합니다. 이미 시작한 점검에 덧붙이려면 그 점검을 골라 주세요.`);
+      if (!F.body.trim()) throw new Error("내용을 적어 주세요.");
       const body = { customer_id: F.customer_id, site_id: F.site_id || null, equipment_id: F.equipment_id || null, kind: F.kind, body: F.body, work_at: F.work_at, incident_id: F.incident_id === "new" ? null : F.incident_id || null, case_id: F.case_id || null };
       if (F.incident_id === "new") body.new_incident = true;
       if (!cur) body.client_key = F.key || (F.key = wlKey()); // 올리다 끊겨 다시 눌러도 한 번만 들어가게 하는 표

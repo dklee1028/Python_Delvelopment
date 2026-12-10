@@ -242,7 +242,8 @@ t('화면: 점검 시작 4단계 대장 칸과 과거 이력 먼저 넣기 물�
 
 require_once "$api/inc/worklog.php"; require_once "$api/inc/incident.php";
 echo "[작업 일지 v31] 분류 여섯 가지, 날짜 확인, 설치일 나이, 달별 표 (사용자 결정 2026-12-09)\n";
-t('분류는 장애지원·작업지원·원격지원·부품교체·메일대응·기타 여섯 가지', array_values(WL_KINDS), ['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '기타']);
+// v37 (사용자 지시 2026-12-10 "정기점검,특별점검을 별도 분류로"): 여섯 가지에 정기점검·특별점검을 더해 여덟 가지. 처음 여섯 가지와 순서는 그대로
+t('분류는 장애지원·작업지원·원격지원·부품교체·메일대응·기타 여섯 가지에 정기점검·특별점검을 더함 (v37)', [array_values(array_diff_key(WL_KINDS, ['regular' => 1, 'special' => 1])), array_values(WL_KINDS)], [['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '기타'], ['장애지원', '작업지원', '원격지원', '부품교체', '메일대응', '정기점검', '특별점검', '기타']]);
 t('모르는 분류는 빈칸', [wl_kind('fault'), wl_kind('전화'), wl_kind('')], ['fault', '', '']);
 t('날짜: YYYY-MM-DD 만', [wl_date('2026-12-09'), wl_date('2026-13-01'), wl_date('2026-02-30'), wl_date('12/09/2026'), wl_date('')], ['2026-12-09', '', '', '', '']);
 t('일시: 화면의 T 형식과 초 없는 값', [wl_datetime('2026-12-09T14:30'), wl_datetime('2026-12-09 14:30:05'), wl_datetime('2026-12-09 24:00'), wl_datetime('어제')], ['2026-12-09 14:30:00', '2026-12-09 14:30:05', '', '']);
@@ -271,8 +272,10 @@ t('해결·종료한 케이스는 멈춘 케이스로 세지 않음', [case_stal
 t('멈춘 기준 일수를 바꾸면 그 일수로 판단', [case_stale(['status' => 'open', 'status_at' => '2026-12-05 09:00:00'], '2026-12-09', 3), case_stale(['status' => 'open', 'status_at' => '2026-12-05 09:00:00'], '2026-12-09', 7)], ['4일째 그대로', '']);
 t('장애 건 제목은 내용의 첫 줄, 100자까지', [inc_title_from("디스크 2개 장애\r\n고객 전화로 접수"), mb_strlen(inc_title_from(str_repeat('가', 150))), inc_title_from('')], ['디스크 2개 장애', 100, '']);
 $isrc = file_get_contents("$api/inc/incident.php"); $db = file_get_contents(dirname($api) . '/database.sql');
-t('장애 건·케이스를 만들고 고치고 닫고 지우는 길은 모두 작업 일지 권한', [substr_count($isrc, "route('P") + substr_count($isrc, "route('DELETE'"), substr_count($isrc, "need('worklog.write')")], [11, 10]); // v35: 의견 달기·지우기 두 길이 늘어 10. v36: 의견 읽음 표시 길 하나는 조회 권한(자기 읽음만 남기고 건·의견은 안 바뀜)이라 길은 11, 작업 일지 권한은 10
-t('장애 건·케이스는 보고서 표를 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $isrc), false);
+t('장애 건·케이스를 만들고 고치고 닫고 지우는 길은 모두 작업 일지 권한', [substr_count($isrc, "route('P") + substr_count($isrc, "route('DELETE'"), substr_count($isrc, "need('worklog.write')")], [12, 10]); // v37: 문서를 건에 붙이고 떼는 길 하나(보고서 수정 권한 + 잠금 확인)가 늘어 길은 12 // v35: 의견 달기·지우기 두 길이 늘어 10. v36: 의견 읽음 표시 길 하나는 조회 권한(자기 읽음만 남기고 건·의견은 안 바뀜)이라 길은 11, 작업 일지 권한은 10
+// v37: 지원 건이 보고서 표에 쓰는 것은 '어느 건에 붙었는지'(incident_id) 한 칸뿐. 내용·상태는 건드리지 않고, 이미 만든 문서의 연결을 바꾸는 길은 잠금 확인을 거침
+preg_match_all('/(?:UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report\b|upd\(\'mrs_report\'[^;]*;|ins\(\'mrs_report\'[^;]*;/', $isrc, $mw);
+t('장애 건·케이스는 보고서 표에서 연결 칸(incident_id)만 쓰고 내용은 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', [count($mw[0]) > 0, array_values(array_filter($mw[0], function ($x) { return !preg_match('/^upd\(\'mrs_report\', \[\'incident_id\' => [^,\]]+\], \$(rid|r\[\'id\'\])\);$/', $x); })), (bool)preg_match('/route\(\'PUT\', \'reports\/\(\\\\d\+\)\/incident\'.{0,120}report_lock_check\(\$r\)/s', $isrc)], [true, [], true]);
 t('열린 케이스가 있으면 장애 건을 완료하지 못하고, 케이스 종료에는 원인·조치가 필요', [strpos($isrc, '409') !== false, (bool)preg_match('/cause.{0,200}action/s', $isrc)], [true, true]);
 t('자동으로 남는 줄(케이스 열림·상태 바뀜)은 조회·통계에서 세지 않음', [strpos($wsrc, 'w.is_auto=0') !== false, strpos($isrc, "'is_auto' => 1") !== false], [true, true]);
 t('스키마 v32: 장애 건·벤더 케이스 표와 자동 줄 표시', [SCHEMA_V >= 32, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_incident') !== false, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_vendor_case') !== false, strpos($db, 'mrs_incident') !== false, strpos($db, 'mrs_vendor_case') !== false, strpos($db, 'is_auto') !== false], [true, true, true, true, true, true]);
@@ -394,6 +397,15 @@ t('의견 읽음 표시는 조회 권한으로 남기고, 의견을 달면 단 �
 t('스키마 v36: 의견 읽음 표', [SCHEMA_V >= 36, strpos($lib3, 'CREATE TABLE IF NOT EXISTS mrs_incident_seen') !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'CREATE TABLE IF NOT EXISTS mrs_incident_seen') !== false], [true, true, true]);
 t('화면: 의견 칸은 접어 두고(미해결 목록·건 화면), 접힌 머리에 새 의견 수, 목록·대시보드에 새 의견 표시', [substr_count($js3, 'incNotesFold(') >= 3, strpos($js3, '새 의견 ${nNew}') !== false, strpos($js3, 'op ? `<div class="inc-nf-b">${inner}</div>` : ""') !== false, strpos($js3, '/notes/seen') !== false, strpos($js3, '읽지 않은 의견 ${d.note_new_n}') !== false, strpos($js3, 'i.note_new ? `<span class="chip note-new">새 의견') !== false], [true, true, true, true, true, true]);
 t('화면: [미해결 장애 및 작업] 메뉴가 지원 건 다음, 대시보드에 미해결 건수, 건 화면에 의견 칸', [strpos($js3, '["overdue", "미해결 장애 및 작업"') > strpos($js3, '["incidents", "지원 건') && strpos($js3, '["overdue", "미해결 장애 및 작업"') < strpos($js3, '["worklog", "기록 조회"'), strpos($js3, 'async function pageOverdue') !== false, strpos($js3, 'href="#/overdue">1개월 넘은 미해결') !== false, strpos($js3, 'id="in-notes"') !== false], [true, true, true, true]);
+
+echo "[작업 일지 ↔ 점검·보고서 잇기 v37] 정기점검·특별점검 분류, 문서를 지원 건에 붙임 (사용자 지시 2026-12-10)\n";
+t('점검 분류는 정기점검·특별점검 둘, 건으로 처리하고 미해결 장애 및 작업에서는 뺌', [INC_INSPECT, inc_is_inspect('regular'), inc_is_inspect('special'), inc_is_inspect('fault'), inc_tracked('regular'), inc_is_overdue(['status' => 'open', 'kind' => 'regular', 'opened_at' => '2026-01-01 09:00:00'], '2026-12-10 09:00:00'), inc_is_overdue(['status' => 'open', 'kind' => 'fault', 'opened_at' => '2026-01-01 09:00:00'], '2026-12-10 09:00:00')], [['regular', 'special'], true, true, false, true, false, true]);
+t('건에서 문서를 만들 때 작업 종류 기본값: 부품교체 → 디스크 교체, 장애지원 → 장애 처리', INC_DOC_SUBTYPE, ['part' => 'disk', 'fault' => 'incident']);
+$isrc7 = file_get_contents("$api/inc/incident.php"); $wsrc7 = file_get_contents("$api/inc/worklog.php"); $lib7 = file_get_contents("$api/lib.php");
+t('스키마 v37: 보고서 표에 지원 건 번호 칸', [SCHEMA_V >= 37, strpos($lib7, "\$add['mrs_report']['incident_id'] = 'INT';") !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'mrs_report.incident_id') !== false], [true, true, true]);
+t('정기점검·특별점검 기록은 건 없이 못 만들고 점검으로 시작한 건에만 적음 (만들 때·고칠 때 모두)', [substr_count($wsrc7, "inc_is_inspect(\$d['kind']) && !\$d['incident_id']"), substr_count($wsrc7, '점검으로 시작한 지원 건에만')], [2, 2]);
+t('문서가 붙은 건은 지우지 못하고, 기록을 다 지워도 남음', [strpos($isrc7, '붙어 있어 지울 수 없습니다. 문서를 먼저') !== false, strpos($wsrc7, '!inc_doc_count($r[\'incident_id\'])') !== false], [true, true]);
+t('보고서를 만들 때·최종 확정할 때·지울 때·고칠 때·인수인계할 때 지원 건을 함께 맞춤', [strpos(file_get_contents("$api/routes/reports.php"), 'inc_link_new_report(') !== false, strpos(file_get_contents("$api/routes/reports.php"), 'inc_close_by_report(') !== false, strpos(file_get_contents("$api/routes/reports.php"), 'inc_sync_report(') !== false, strpos(file_get_contents("$api/routes/sign_sheet.php"), 'inc_on_report_delete(') !== false, substr_count(file_get_contents("$api/routes/auth_users.php"), 'inc_sync_owner_all()')], [true, true, true, true, 2]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

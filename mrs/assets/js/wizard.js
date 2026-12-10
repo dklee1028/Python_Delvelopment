@@ -8,12 +8,20 @@ async function pageNew(v, arg) {
   W.cs = "main"; S.customers = await api("customers?scope=main");
   if (!S.customers.length) { W.cs = "sub"; S.customers = await api("customers?scope=sub"); }
   if (+arg) { try { W.customer = await api("customers/" + +arg); W.step = 2; } catch (_) {} } // 보관함·고객 화면에서 이 고객으로 바로
+  // 작업 일지·지원 건에서 넘어온 경우 (v37): 고객·장비·문서 종류를 그대로 가져오고, 지원 건에서 왔으면 만든 문서를 그 건에 붙임
+  const pre = S.wzPre; S.wzPre = null;
+  if (pre && pre.customer_id) { try { W.customer = await api("customers/" + +pre.customer_id); W.step = 2;
+    if (pre.type) W.type = pre.type; if (pre.subtype) W.subtype = pre.subtype;
+    const ok = new Set(W.customer.equipment.filter((e) => e.is_active && !e.disposed && !e.maint_off).map((e) => e.id));
+    W.eq = (pre.eq || []).filter((x) => ok.has(x)); W.preSkip = (pre.eq || []).length - W.eq.length; if ((pre.eq || []).length) W.eqInit = true; // 넘어온 장비만 미리 체크 (유지보수 중단·파기 장비는 문서에 넣지 않음)
+    if (pre.incident_id) W.incident = { id: +pre.incident_id, title: pre.incident_title || "", kind_label: pre.incident_kind_label || "" }; W.preFrom = pre.from || "";
+  } catch (_) {} }
   const C = S.catalog;
   const steps = ["고객 선택", "문서 종류 · 양식", "장비 · 로그", "세부 정보 · 시작"];
   const wzKeep = () => { if (W.step === 4 && $("#dt")) { if (W.type === "workplan") W.date = $("#dt").value; else W.idate = $("#dt").value; if ($("#ti")) W.title = $("#ti").value; } }; // 단계를 옮겨도 4단계에 적은 값 유지
   const wzBody = () => { wzKeep();
     return { customer_id: W.customer.id, report_type: W.type, work_subtype: W.type === "workplan" ? W.subtype : "", template_id: W.template_id, title: $("#ti") ? $("#ti").value.trim() : "",
-          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null, site_id: W.type !== "workplan" ? (W.site || null) : null }; };
+          inspection_date: W.type === "workplan" ? W.date : (W.idate || ""), inspection_auto: W.type !== "workplan" && !W.idate, equipment_ids: W.eq, log_ids: W.logs, service_codes: W.codes, plan: W.type === "workplan" ? W.plan : {}, include_perf: W.include_perf, sign_required: !!(W.sign ?? signDefault(W.customer, W.type)), std_form_id: W.type !== "custom" && W.std ? W.std : null, site_id: W.type !== "workplan" ? (W.site || null) : null, incident_id: W.incident ? W.incident.id : null }; };
   // 점검 이력 대장: 고른 장비의 소속 사이트가 하나면 그 대장, 아니면 첫 대장 (2개 이상이면 4단계에서 고름)
   const wzSites = async () => { W.sites = await api(`customers/${W.customer.id}/sites`).catch(() => []); const key = W.eq.join(",");
     if (W.siteKey === key && W.sites.find((x) => x.id === W.site)) return;
@@ -37,7 +45,8 @@ async function pageNew(v, arg) {
     $("#ha-go", m).onclick = () => { m.remove(); res(false); wzSiteOpen(); }; });
   const wzLogEq = () => W.eq.filter((id) => (W.curEq || []).includes(id) || W.logs.some((l) => (W.logMap || {})[l] === id)); // 고른 장비 중 로그가 있는 장비
   const draw = async () => {
-    v.innerHTML = `<div class="steps">${steps.map((s, i) => i + 1 < W.step ? `<button type="button" class="s done back" data-wzgo="${i + 1}" title="이 단계로 돌아갑니다. 고른 값은 그대로입니다"><i>✓</i>${s}<span class="small muted"> ↩ 돌아가기</span></button>` : `<div class="s ${i + 1 === W.step ? "on" : ""}"><i>${i + 1}</i>${s}</div>`).join("")}</div>${W.step > 1 ? '<div class="small muted" style="margin:-12px 0 12px">끝난 단계(✓)를 누르거나 아래 [← 이전]으로 돌아갈 수 있습니다. 고르고 적은 값은 그대로 남습니다.</div>' : ""}<div id="wz"></div>
+    v.innerHTML = `<div class="steps">${steps.map((s, i) => i + 1 < W.step ? `<button type="button" class="s done back" data-wzgo="${i + 1}" title="이 단계로 돌아갑니다. 고른 값은 그대로입니다"><i>✓</i>${s}<span class="small muted"> ↩ 돌아가기</span></button>` : `<div class="s ${i + 1 === W.step ? "on" : ""}"><i>${i + 1}</i>${s}</div>`).join("")}</div>${W.step > 1 ? '<div class="small muted" style="margin:-12px 0 12px">끝난 단계(✓)를 누르거나 아래 [← 이전]으로 돌아갈 수 있습니다. 고르고 적은 값은 그대로 남습니다.</div>' : ""}${W.incident && W.step > 1 ? `<div class="hint-box wz-inc" id="wz-inc">${I.link}<span><b>${esc(W.customer.name)}</b> · 지원 건 <a href="#/incident/${W.incident.id}"><b>${esc(W.incident.kind_label ? W.incident.kind_label + " · " : "")}${esc(W.incident.title || "#" + W.incident.id)}</b></a>에 붙는 문서를 만듭니다. 만든 뒤 지원 건 화면의 [문서]에서 바로 열 수 있습니다.${W.preSkip ? ` 유지보수 중단·파기 장비 ${W.preSkip}대는 문서에 넣을 수 없어 뺐습니다.` : ""} <button type="button" class="btn sm" id="wz-incx">연결하지 않기</button></span></div>`
+        : !W.incident && W.preFrom === "wlnew" && W.step > 1 && (W.type === "regular" || W.type === "special") ? `<div class="hint-box wz-inc" id="wz-inc">${I.info}<span>작업 일지에서 넘어왔습니다. 고객은 <b>${esc(W.customer.name)}</b>입니다. 점검 건을 만들면 <b>${W.type === "special" ? "특별점검" : "정기점검"} 지원 건</b>이 함께 생겨 작업 일지에서도 보이고, 보고서를 최종 확정하면 자동으로 완료됩니다.${W.preSkip ? ` 유지보수 중단·파기 장비 ${W.preSkip}대는 문서에 넣을 수 없어 뺐습니다.` : ""}</span></div>` : ""}<div id="wz"></div>
       ${W.step === 4 && W.type !== "custom" ? `<div class="hint-box" style="margin-top:14px">${I.info}<span>${wzLogEq().length
         ? `<b>현장용 출력은 분석 뒤에 합니다.</b> 고른 장비 ${W.eq.length}대 중 ${wzLogEq().length}대에 로그가 있습니다. [분석 시작]으로 점검 건을 만든 뒤, 점검 건 화면 맨 위 <b>[생성된 문서]</b> 칸의 [현장용 출력]에서 뽑으세요. ③ 진단 의견을 검토·확정하면 <b>진단 의견까지 담아</b> 출력할 수 있습니다.${W.eq.length > wzLogEq().length ? ` 로그가 없는 장비 ${W.eq.length - wzLogEq().length}대는 점검표에 손으로 적는 빈칸 표로 나옵니다.` : ""}`
         : `<b>고른 장비에 로그가 없습니다.</b> 현장에 먼저 가신다면 [빈 양식 현장 출력]으로 점검 건(번호)을 만들고 손으로 적을 양식을 뽑으세요. 분석 전이라 진단·의견 칸은 빈칸으로 나옵니다. 현장에서 돌아와 로그를 넣으면 같은 점검 건에서 분석과 진단이 이어집니다.`}</span></div>` : ""}
@@ -48,6 +57,7 @@ async function pageNew(v, arg) {
       const btn = e.currentTarget; if (!(await wzHistAsk())) return;
       busy(btn, async () => { const r = await api("reports", { method: "POST", body: wzBody() }); S.openSheet = r.id; S.openSheetBlank = true; toast(`점검 건 ${r.report_no} 을 만들었습니다. 빈 양식을 출력하세요.`, "ok"); location.hash = "#/report/" + r.id; });
     });
+    if ($("#wz-incx")) $("#wz-incx").onclick = () => { wzKeep(); W.incident = null; draw(); };
     const z = $("#wz");
     if (W.step === 1) {
       z.innerHTML = `<div class="card"><div class="row"><input type="search" id="cq" placeholder="고객명/주소 검색" style="max-width:360px"><div class="tabs" style="margin:0;border:0">${[["main", "정 (내가 정 담당)"], ["sub", "부 (그 외 모든 사이트)"]].map(([k, l]) => `<button data-cs="${k}" class="${W.cs === k ? "on" : ""}">${l}</button>`).join("")}</div>
@@ -61,7 +71,7 @@ async function pageNew(v, arg) {
             <td><b>${esc(c.name)}</b></td><td class="small muted" data-l="주소">${esc(c.address || c.site || "-")}</td><td data-l="내 담당">${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
             <td class="small" data-l="정 담당자">${esc((c.main || {}).name || "-")}</td><td style="text-align:center" data-l="장비">${c.equipment_count}</td><td style="text-align:center" data-l="보고서">${c.report_count}</td><td data-l="최근 상태">${c.health ? healthCell(c.health) : '<span class="muted small">-</span>'}</td></tr>`).join("")}</tbody></table></div>`
           : '<div class="empty">등록된 고객이 없습니다. 고객 메뉴에서 등록하세요.</div>';
-        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.sign = undefined; W.eq = []; W.logs = []; W.eqInit = false; W.pastOpen = []; list(); });
+        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.sign = undefined; W.eq = []; W.logs = []; W.eqInit = false; W.pastOpen = []; W.incident = null; W.preSkip = 0; list(); });
       };
       $("#cq").oninput = list; list();
       $$("[data-cs]", z).forEach((b) => b.onclick = async () => { W.cs = b.dataset.cs; $$("[data-cs]", z).forEach((x) => x.classList.toggle("on", x === b)); S.customers = await api("customers?scope=" + W.cs); list(); });

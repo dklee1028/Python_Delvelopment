@@ -3,7 +3,7 @@
    사용자 결정(이동구 2026-12-09): 분류 여섯 가지 / 엔지니어 누구나 쓰고 고치고 지움 / 내부용(고객 보고서에는 넣지 않음)
    / 유지보수 제외·중단 장비와 계약이 끝난 고객도 기록 가능 / 오래된 장비는 장비 설치일(mrs_equipment.installed_at) 기준
    보고서(mrs_report)·점검 이력 대장(mrs_inspect_history)은 건드리지 않습니다. 잠긴 보고서를 바꾸는 길이 없습니다. */
-const WL_KINDS = ['fault' => '장애지원', 'work' => '작업지원', 'remote' => '원격지원', 'part' => '부품교체', 'mail' => '메일대응', 'etc' => '기타'];
+const WL_KINDS = ['fault' => '장애지원', 'work' => '작업지원', 'remote' => '원격지원', 'part' => '부품교체', 'mail' => '메일대응', 'regular' => '정기점검', 'special' => '특별점검', 'etc' => '기타'];
 const WL_PAGE = 50;
 
 function wl_kind($v) { $v = (string)$v; return isset(WL_KINDS[$v]) ? $v : ''; }
@@ -67,7 +67,7 @@ function wl_get($id) { $r = one("SELECT " . WL_COLS . WL_FROM . " WHERE w.id=?",
 /* 입력 확인. 고객은 필수, 사이트·장비는 그 고객의 것이어야 함. 장비만 골랐으면 장비의 소속 사이트를 따라감 */
 function wl_input($in) {
     $cid = (int)($in['customer_id'] ?? 0); $c = $cid ? one("SELECT id, name FROM mrs_customer WHERE id=?", [$cid]) : null; if (!$c) fail('고객을 골라 주세요.');
-    $kind = wl_kind($in['kind'] ?? ''); if ($kind === '') fail('분류를 골라 주세요. (장애지원, 작업지원, 원격지원, 부품교체, 메일대응, 기타)');
+    $kind = wl_kind($in['kind'] ?? ''); if ($kind === '') fail('분류를 골라 주세요. (장애지원, 작업지원, 원격지원, 부품교체, 메일대응, 기타 · 정기점검과 특별점검은 [점검 시작]에서)');
     $body = s($in['body'] ?? '', 5000); if ($body === '') fail('내용을 적어 주세요.');
     $at = wl_datetime($in['work_at'] ?? ''); if ($at === '') fail('일시를 확인해 주세요. (예: 2026-12-09 14:30)');
     if ($at > date('Y-m-d H:i:s', time() + 600)) fail('일시는 지금보다 뒤일 수 없습니다.');
@@ -186,13 +186,16 @@ function worklog_routes($in) {
         $bk = array_fill_keys(array_keys(WL_KINDS), 0); foreach (all("SELECT w.kind, COUNT(*) n" . WL_FROM . $w . " GROUP BY w.kind", $p) as $r) if (isset($bk[$r['kind']])) $bk[$r['kind']] = (int)$r['n'];
         out(['total' => $total, 'page' => $page, 'pages' => max(1, (int)ceil($total / WL_PAGE)), 'by_kind' => $bk, 'rows' => wl_outs($rows)]);
     });
-    route('GET', 'worklog/(\d+)', function ($id) { need('customer.view'); out(wl_out1(wl_get($id))); });
+    route('GET', 'worklog/(\d+)', function ($id) { need('customer.view'); $r = wl_get($id);
+        out(wl_out1($r) + ['incident_kind' => !empty($r['incident_id']) ? (string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]) : '']); });
     route('POST', 'worklog', function () use ($in) {
         $me = need('worklog.write'); [$d, $c] = wl_input($in);
         // 오프라인에서 적어 둔 기록: 올리다 끊겨 다시 올려도 한 번만 들어가게 함
         $ck = preg_match('/^[A-Za-z0-9\-]{8,40}$/', (string)($in['client_key'] ?? '')) ? (string)$in['client_key'] : null;
         if ($ck && ($dup = one("SELECT id FROM mrs_worklog WHERE client_key=?", [$ck]))) out(wl_out1(wl_get($dup['id'])) + ['duplicate' => true]);
         $d['client_key'] = $ck;
+        if (inc_is_inspect($d['kind']) && !$d['incident_id']) fail('정기점검·특별점검은 [점검 시작]에서 시작합니다. 점검 건과 지원 건이 함께 만들어집니다. (이미 시작한 점검에 덧붙이려면 그 지원 건을 골라 주세요)');
+        if (inc_is_inspect($d['kind']) && !inc_is_inspect((string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$d['incident_id']]))) fail('정기점검·특별점검 분류는 점검으로 시작한 지원 건에만 적을 수 있습니다.');
         if (inc_tracked($d['kind']) && !$d['incident_id']) $d['incident_id'] = inc_create_from($d, $me); // 기타가 아닌 기록 = 지원 건 '진행 중' 시작 (v34: 장애지원에서 다섯 분류로 넓힘)
         $id = ins('mrs_worklog', $d + ['created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now(), 'updated_at' => now()]);
         audit('worklog.add', $c['name'], WL_KINDS[$d['kind']] . ' · ' . mb_substr($d['body'], 0, 80)); out(wl_out1(wl_get($id)));
@@ -201,6 +204,8 @@ function worklog_routes($in) {
         $me = need('worklog.write'); $old = wl_get($id); [$d, $c] = wl_input($in);
         if (!array_key_exists('incident_id', $in) && !array_key_exists('case_id', $in) && (int)$old['customer_id'] === $d['customer_id']) { $d['incident_id'] = $old['incident_id'] ?: null; $d['case_id'] = $old['case_id'] ?: null; } // 화면이 연결을 안 보내면 그대로 둠
         // 고칠 때는 분류를 바꾼 경우에만 새 건을 만듦. v33 까지 한 줄로 끝난 작업지원·원격지원·부품교체·메일대응 기록은 내용만 고쳐도 건이 생기지 않게 그대로 둠 (장애지원은 예전 그대로)
+        if (inc_is_inspect($d['kind']) && !$d['incident_id']) fail('정기점검·특별점검은 [점검 시작]에서 시작합니다. 이 기록의 분류로는 고를 수 없습니다.');
+        if (inc_is_inspect($d['kind']) && !inc_is_inspect((string)val("SELECT kind FROM mrs_incident WHERE id=?", [(int)$d['incident_id']]))) fail('정기점검·특별점검 분류는 점검으로 시작한 지원 건에만 적을 수 있습니다.');
         if (inc_tracked($d['kind']) && !$d['incident_id'] && ($d['kind'] === 'fault' || $d['kind'] !== $old['kind'] || !empty($in['new_incident']))) $d['incident_id'] = inc_create_from($d, $me);
         upd('mrs_worklog', $d + ['updated_by' => $me['id'], 'updated_at' => now()], $id);
         audit('worklog.edit', $c['name'], '#' . (int)$id . ' ' . WL_KINDS[$d['kind']] . ($old['body'] !== $d['body'] ? ' · 예전 내용: ' . mb_substr((string)$old['body'], 0, 200) : '')); out(wl_out1(wl_get($id)));
@@ -209,7 +214,7 @@ function worklog_routes($in) {
     route('DELETE', 'worklog/(\d+)', function ($id) {
         need('worklog.write'); $r = wl_get($id); $np = wl_files_purge($id); q("DELETE FROM mrs_worklog WHERE id=?", [(int)$id]);
         // 지원 건을 시작한 기록을 잘못 적어 지운 경우: 남은 기록도 벤더 케이스도 없으면 빈 지원 건도 함께 지움
-        if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [(int)$r['incident_id']])) {
+        if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [(int)$r['incident_id']]) && !inc_doc_count($r['incident_id'])) { // 문서가 붙은 건은 기록을 다 지워도 남김 (v37)
             q("DELETE FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]); audit('incident.delete', $r['customer_name'], '#' . (int)$r['incident_id'] . ' 기록이 모두 지워져 함께 지움');
         }
         audit('worklog.delete', $r['customer_name'], '#' . (int)$id . ' ' . (WL_KINDS[$r['kind']] ?? $r['kind']) . ' ' . substr((string)$r['work_at'], 0, 16) . ' · ' . mb_substr((string)$r['body'], 0, 300) . ' · 작성 ' . $r['created_name'] . ($np ? " · 사진 {$np}장도 지움" : ''));

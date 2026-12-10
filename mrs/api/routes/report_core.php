@@ -56,7 +56,7 @@ function report_detail($rid) {
             all("SELECT * FROM mrs_report_file WHERE report_id=? ORDER BY id", [$rid])),
         'mails' => array_map(function ($m) { return ['at' => substr($m['created_at'], 0, 16), 'to' => jd($m['recipients'], []), 'cc' => jd($m['cc'], []), 'status' => $m['status'], 'error' => $m['error'] ?: '', 'subject' => $m['subject']]; },
             all("SELECT * FROM mrs_mail_log WHERE report_id=? ORDER BY id DESC", [$rid])),
-        'missing' => missing_for_completion($r),
+        'missing' => missing_for_completion($r), 'incident' => function_exists('inc_for_report') ? inc_for_report($r) : null,
         'recipients' => array_map(function ($c) { return ['name' => $c['name'], 'email' => $c['email'], 'default' => (bool)(int)$c['receive_reports']]; },
             all("SELECT * FROM mrs_customer_contact WHERE customer_id=? AND email<>'' ORDER BY is_primary DESC, id", [$r['customer_id']]))];
     $fm = !empty($r['form_id']) ? one("SELECT id, name, status FROM mrs_form WHERE id=?", [$r['form_id']]) : null;

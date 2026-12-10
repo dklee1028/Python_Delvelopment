@@ -282,5 +282,6 @@ route('DELETE', 'reports/(\d+)', function ($id) {
     foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) q("UPDATE $t SET used_report_id=0 WHERE used_report_id=?", [$id]); // 이 보고서로 초기화한 로그는 지난 점검으로 남김
     q("DELETE FROM mrs_inspect_history WHERE report_id=? AND src='wait'", [$id]); // 확정 전에 적어 둔 '이번 점검' 메모는 보고서와 함께 지움
     q("UPDATE mrs_inspect_history SET report_id=NULL, src='manual' WHERE report_id=?", [$id]); // 점검 이력은 남김 (직접 입력 줄로 바뀌어 고치거나 지울 수 있음)
-    q("DELETE FROM mrs_report WHERE id=?", [$id]); audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
+    q("DELETE FROM mrs_report WHERE id=?", [$id]); if (function_exists('inc_on_report_delete')) inc_on_report_delete($r, $me); // 함께 생긴 점검 분류 지원 건 정리 (v37)
+    audit('report.delete', $r['report_no'], $r['title']); out(['ok' => true]);
 });

@@ -1,3 +1,4 @@
+-- v37 에서 올릴 때 자동으로 추가: mrs_report.incident_id (이 점검 건·문서가 붙은 지원 건 번호). 작업 일지 분류에 regular 정기점검 / special 특별점검 추가. 기존 자료는 바뀌지 않음
 -- v36 에서 올릴 때 자동으로 추가: mrs_incident_seen (지원 건 의견 읽음: 사람마다 건별로 마지막으로 본 의견 번호). 기존 자료는 바뀌지 않음
 -- v35 에서 올릴 때 자동으로 추가: mrs_incident_note (지원 건 의견: 누가 언제 썼는지 남는 의견). 기존 자료는 바뀌지 않음
 -- v34 에서 올릴 때 자동으로 추가: mrs_incident.kind (지원 건의 분류: fault 장애지원 / work 작업지원 / remote 원격지원 / part 부품교체 / mail 메일대응). 이미 있던 건은 모두 fault. 기존 자료는 바뀌지 않음

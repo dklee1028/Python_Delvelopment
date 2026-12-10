@@ -141,14 +141,16 @@ function report_apply($rid, $in, $isNew) {
     return $rid;
 }
 route('POST', 'reports', function () use ($in) {
-    need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true); run_analysis(report_get($rid)); db()->commit();
+    $me = need('report.create'); db()->beginTransaction(); $rid = report_apply(null, $in, true); run_analysis(report_get($rid));
+    inc_link_new_report(report_get($rid), $in, $me); // 지원 건과 잇기 (v37): 건 화면에서 왔으면 그 건에, 정기·특별점검이면 건을 함께 만듦
+    db()->commit();
     $r = report_get($rid); audit('report.create', $r['report_no'], $r['title']); out(report_detail($rid));
 });
 route('GET', 'reports/(\d+)', function ($id) { need('report.view'); out(report_detail($id)); });
 route('PUT', 'reports/(\d+)', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
     if (isset($in['customer_id']) && (int)$in['customer_id'] !== (int)$r['customer_id']) fail('만든 보고서의 고객은 바꿀 수 없습니다. 새 보고서로 만들어 주세요.');
-    db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false);
+    db()->beginTransaction(); report_apply((int)$id, $in, false); run_analysis(report_get($id), false); inc_sync_report(report_get($id), $r);
     db()->commit(); audit('report.update', $r['report_no']); out(report_detail($id));
 });
 /* 현장에서 돌아와 로그를 넣은 뒤: 이 점검 건의 장비 로그를 다시 골라 분석합니다. 직접 고른 로그가 있으면 그 로그로, 없으면 장비마다 아직 다른 점검 건에 쓰지 않은 가장 최근 로그로.
@@ -258,7 +260,9 @@ route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
     $warn = generate_files(report_get($id), true);
-    upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id)); // 점검 이력에 이번 점검 한 줄 (자동)
+    upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id));
+    inc_close_by_report(report_get($id), me()); // 점검 분류 지원 건은 최종 확정으로 자동 완료 (v37)
+    // 점검 이력에 이번 점검 한 줄 (자동)
     // 서명 확인 보고서: 최종본이 바뀌었으므로 이전 서명 링크는 닫고 '서명 대기'로
     $rr = report_get($id); sign_revoke_open((int)$id, '최종본 다시 만듦'); upd('mrs_report', ['sign_status' => (int)$rr['sign_required'] ? 'wait' : null], $id);
     audit('report.complete', $r['report_no']); out(report_detail($id) + ['warnings' => $warn]);

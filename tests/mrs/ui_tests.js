@@ -127,6 +127,63 @@ const section = (t) => console.log('\n[' + t + ']');
       ok('점검 건 화면에 장비 분석(용량 91%)과 AI 진단 조언 단계가 보임', /UIA/.test(tr) && /91/.test(tr) && /AI/.test(tr), tr.slice(0, 300));
     }
 
+    section('작업 일지 ↔ 점검·보고서 잇기 1단계 (2026-12-10 "작업일지와 점검.보고서를 물 흐르듯 연계")');
+    if (/^#\/report\/\d+/.test(hash2)) {
+      const ri = (await page.$('#rep-inc')) ? (await page.innerText('#rep-inc')).replace(/\s+/g, ' ') : '';
+      ok('점검 건 화면에 함께 생긴 정기점검 지원 건이 보이고 "최종 확정하면 자동 완료" 안내', /정기점검/.test(ri) && /진행 중/.test(ri) && /자동으로 완료/.test(ri), ri);
+      await page.click('#rep-inc a[href^="#/incident/"]'); await page.waitForTimeout(1200);
+      const hi = await page.evaluate(() => location.hash), di = (await page.$('#in-docs')) ? (await page.innerText('#in-docs')).replace(/\s+/g, ' ') : '';
+      ok('지원 건으로 넘어가면 [문서] 칸에 그 점검 건이 보임', /^#\/incident\/\d+/.test(hi) && /문서 1개/.test(di) && /정기점검 보고서/.test(di) && (await page.$(`#in-docs a[href="${hash2}"]`)) !== null, hi + ' · ' + di);
+      ok('점검 분류 건은 손으로 완료하는 대신 [보고서 열기 · 최종 확정하면 자동 완료]', (await page.$('#in-close')) === null && (await page.$(`#in-pend[href="${hash2}"]`)) !== null);
+      const ak = await page.$$eval('[data-ak]', (b) => b.map((x) => x.innerText.trim()));
+      ok('점검 분류 건의 [이어 적기]에서는 정기점검·특별점검 분류도 고를 수 있고 기본은 정기점검', ak.includes('정기점검') && ak.includes('특별점검') && (await page.innerText('[data-ak].on')).trim() === '정기점검', ak);
+      await page.fill('#ia-body', '점검 중 이어 적은 줄'); await page.click('#ia-save'); await page.waitForTimeout(1200);
+      ok('점검 분류 건에도 이어 적기가 되고 화면을 떠나지 않음', (await page.evaluate(() => location.hash)) === hi && (await page.innerText('.inc-logs li')).includes('점검 중 이어 적은 줄'));
+      await page.click(`#in-docs a[href="${hash2}"]`); await page.waitForTimeout(1500);
+      ok('[문서]의 줄을 누르면 그 점검 건으로 돌아감', (await page.evaluate(() => location.hash)) === hash2);
+      await page.click('#rep-inc-logs'); await page.waitForTimeout(900);
+      const lg = (await page.$('.rep-inclogs')) ? (await page.innerText('.modal, .rep-inclogs')).replace(/\s+/g, ' ') : '';
+      ok('점검 건 화면의 [건 기록 보기]로 작업 일지 기록을 보고 골라 복사할 수 있음 (자동으로 넣지 않음)', /점검 중 이어 적은 줄/.test(lg) && (await page.$$('[data-cp]')).length >= 2 && (await page.$('#cp-all')) !== null, lg.slice(0, 200));
+      await page.keyboard.press('Escape'); await page.waitForTimeout(300); const mc = await page.$('.rep-inclogs'); if (mc) { await page.click('[data-close]'); await page.waitForTimeout(300); }
+    }
+    await go(page, `#/incident/${info.incident}`);
+    const ak2 = await page.$$eval('[data-ak]', (b) => b.map((x) => x.innerText.trim()));
+    ok('장애 건의 [이어 적기] 분류는 전처럼 여섯 가지 (점검 분류 없음)', ak2.join(',') === '장애지원,작업지원,원격지원,부품교체,메일대응,기타', ak2);
+    ok('장애 건 화면에 [문서] 칸과 [작업계획서 만들기]·[특별점검 보고서 만들기], 완료 처리는 전처럼 손으로', (await page.$('#in-docs [data-mkdoc="workplan"]')) !== null && (await page.$('#in-docs [data-mkdoc="special"]')) !== null && (await page.$('#in-close')) !== null && /붙은 문서가 없습니다/.test(await page.innerText('#in-docs')));
+    await page.click('#in-docs [data-mkdoc="workplan"]'); await page.waitForTimeout(1500);
+    const wzi = (await page.$('#wz-inc')) ? (await page.innerText('#wz-inc')).replace(/\s+/g, ' ') : '';
+    ok('[작업계획서 만들기]를 누르면 고객을 다시 고르지 않고 2단계에서 시작, 어느 건에 붙는지 보임', (await page.evaluate(() => location.hash)) === '#/new' && /디스크 장애 접수/.test(wzi) && /장애지원/.test(wzi) && /문서 종류/.test(await text(page)), wzi);
+    ok('문서 종류는 작업계획서, 작업 유형은 장애 건이라 장애 처리가 미리 골라져 있음', (await page.$('.opt.on[data-t="workplan"]')) !== null && (await page.$('.opt.on[data-s="incident"]')) !== null);
+    await page.click('#wz-next'); await page.waitForTimeout(1200);
+    const eqChecked = await page.$$eval('#wz input[type="checkbox"]:checked', (c) => c.length);
+    ok('3단계에서 건의 장비가 미리 체크되어 있음', eqChecked >= 1 && /UIA/.test(await text(page)), eqChecked);
+    await page.click('#wz-next'); await page.waitForTimeout(1200);
+    await page.click('#wz-next'); await page.waitForFunction(() => /^#\/report\/\d+/.test(location.hash), null, { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(1500);
+    const hash3 = await page.evaluate(() => location.hash);
+    const ri3 = (await page.$('#rep-inc')) ? (await page.innerText('#rep-inc')).replace(/\s+/g, ' ') : '';
+    ok('만든 작업계획서가 그 장애 건에 붙어 있음 (연결 풀기 가능)', /^#\/report\/\d+/.test(hash3) && hash3 !== hash2 && /장애지원/.test(ri3) && /디스크 장애 접수/.test(ri3) && (await page.$('#rep-inc-x')) !== null, hash3 + ' · ' + ri3 + ' · ' + (await toasts(page)).join(' / '));
+    await go(page, `#/incident/${info.incident}`);
+    const di3 = (await page.innerText('#in-docs')).replace(/\s+/g, ' ');
+    ok('장애 건의 [문서] 칸에 방금 만든 작업계획서가 보이고, 만든 사실이 진행 기록에 남음', /문서 1개/.test(di3) && /장애 처리 작업계획서/.test(di3) && /문서를 만들었습니다/.test(await text(page)), di3);
+    await go(page, '#/wlnew');
+    const k6 = await page.$$eval('[data-kind]', (b) => b.map((x) => ({ t: x.innerText.trim(), y: Math.round(x.getBoundingClientRect().top) })));
+    const ki = await page.$$eval('[data-kindi]', (b) => b.map((x) => ({ t: x.innerText.trim(), y: Math.round(x.getBoundingClientRect().top) })));
+    ok('기록 추가: 여섯 분류는 전처럼 한 줄, 그 아래 [점검] 줄에 정기점검·특별점검', k6.length === 6 && new Set(k6.map((k) => k.y)).size === 1 && ki.map((k) => k.t).join(',') === '정기점검,특별점검' && ki[0].y > k6[0].y, [k6, ki]);
+    await page.fill('#wl-cq', '화면'); await page.waitForTimeout(400); const pk2 = await page.$('#wl-cres [data-pc]'); if (pk2) { await pk2.click(); await page.waitForTimeout(700); }
+    await page.click('[data-kindi="regular"]'); await page.waitForTimeout(600);
+    const ins = (await page.$('#wl-insp')) ? (await page.innerText('#wl-insp')).replace(/\s+/g, ' ') : '';
+    ok('정기점검을 고르면 [점검 시작]으로 안내하고, 이미 시작한 점검은 골라 덧붙일 수 있음', /점검 시작/.test(ins) && (await page.$('#wl-goinsp:not([disabled])')) !== null && (await page.$$('#wl-insp [data-inc]')).length >= 1, ins);
+    await page.fill('#wl-body', '건 없이 저장 시도'); await page.click('#wl-save'); await page.waitForTimeout(900);
+    ok('점검을 고르지 않고 저장하면 막고 이유를 알려 줌', (await toasts(page)).join(' ').includes('시작하러 가기') && (await page.evaluate(() => location.hash)) === '#/wlnew', (await toasts(page)).join(' / '));
+    await page.click('#wl-goinsp'); await page.waitForTimeout(1500);
+    const wz2 = (await page.$('#wz-inc')) ? (await page.innerText('#wz-inc')).replace(/\s+/g, ' ') : '';
+    ok('[정기점검 시작하러 가기]는 고른 고객을 들고 점검 시작 2단계로, 정기점검이 골라져 있음', (await page.evaluate(() => location.hash)) === '#/new' && /작업 일지에서 넘어왔습니다/.test(wz2) && (await page.$('.opt.on[data-t="regular"]')) !== null && /화면고객/.test(await text(page, 'body')), wz2);
+    await go(page, '#/wlnew'); const dx = await page.$('#wl-drx'); if (dx) { await dx.click(); await page.waitForTimeout(300); }
+    await go(page, '#/incidents');
+    ok('지원 건 목록의 분류 거르기에 정기점검·특별점검', /정기점검 \d/.test(await text(page)) && /특별점검 \d/.test(await text(page)));
+    await go(page, '#/overdue');
+    ok('미해결 장애 및 작업의 분류에는 점검 분류가 없음', !/정기점검/.test(await text(page)) && !/특별점검/.test(await text(page)));
+
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
     for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports']) {
