@@ -1204,3 +1204,22 @@ td .wl-phs, li .wl-phs { display: flex; }
 /* 장애 건: 접어 둔 벤더 케이스 한 줄 요약 */
 .case-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
 .case-sum-i { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ── 지원 건 분류 넓히기 · 엔지니어별·장비별 통계 (v34) ── */
+.inc-kinds { margin-top: var(--sp-2); gap: 6px; } .inc-kinds .wl-pick { min-height: 36px; padding: 0 10px; font-size: var(--fs-sm); }
+.inc-r1 .chip { flex: none; }
+.wl-etc { margin-top: -4px; }
+.wl-inc-bk { margin: 2px 0 8px; }
+.wl-one { border-top: 3px solid var(--blue); margin-bottom: var(--sp-3); }
+.wl-one-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--sp-3); margin: var(--sp-3) 0 0; }
+.wl-one-kv dt { color: var(--muted); font-size: var(--fs-sm); } .wl-one-kv dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 700; color: var(--ink); } .wl-one-kv dd.red, .wl-ut td.red { color: var(--red-t); font-weight: 700; }
+@media (max-width: 720px) { .inc-kinds .wl-pick { min-height: 44px; flex: 1 1 30%; } .wl-one-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { /* 엔지니어별·장비별 장애 표: 휴대폰에서는 줄마다 카드로, 칸 이름을 앞에 붙여 모든 값을 보여 줌 */
+  .wl-ut thead { display: none; } .wl-ut, .wl-ut tbody { display: block; }
+  .wl-ut tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .wl-ut td, .wl-st.wl-ut td.num:not(:last-child) { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border: 0; white-space: normal; text-align: right; font-size: var(--fs-sm); }
+  .wl-ut td::before { content: attr(data-l); color: var(--muted); text-align: left; flex: none; }
+  .wl-ut td:first-child { grid-column: 1 / -1; font-weight: 700; font-size: var(--fs-base); justify-content: flex-start; text-align: left; } .wl-ut td:first-child::before { content: none; }
+  .wl-ut td a { display: inline-block; min-width: 44px; text-align: right; }
+  .wl-ut td, .wl-ut td.nowrap { white-space: normal; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+}

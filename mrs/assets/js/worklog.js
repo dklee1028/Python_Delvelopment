@@ -5,6 +5,7 @@
 // ───────────────────────── 작업 일지 (v31) ─────────────────────────
 // 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록. 내부용 (고객 보고서에는 들어가지 않음)
 const WL_KIND = { fault: "장애지원", work: "작업지원", remote: "원격지원", part: "부품교체", mail: "메일대응", etc: "기타" };
+const wlTracked = (k) => !!k && k !== "etc" && k in WL_KIND; // 지원 건으로 처리하는 분류 (기타만 저장하면 끝나는 한 줄 기록)
 const wlChip = (k) => `<span class="chip wlk wlk-${esc(k)}">${esc(WL_KIND[k] || k)}</span>`;
 const wlLocal = (d = new Date()) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); }; // 이 기기의 지금 시각 YYYY-MM-DDTHH:mm
 const wlQs = (o) => Object.entries(o).filter(([, v]) => v !== "" && v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
@@ -188,9 +189,9 @@ async function pageWlNew(v, id) {
   const cur = id ? await api("worklog/" + id) : null;
   const pre = S.wlPre || {}; S.wlPre = null;
   const F = { customer_id: cur ? cur.customer_id : pre.customer_id || "", site_id: cur ? cur.site_id || "" : pre.site_id || "", equipment_id: cur ? cur.equipment_id || "" : pre.equipment_id || "",
-    kind: cur ? cur.kind : pre.incident_id ? "fault" : "", body: cur ? cur.body : "", work_at: cur ? cur.work_at.replace(" ", "T") : wlLocal(),
+    kind: cur ? cur.kind : pre.incident_id ? pre.incident_kind || "fault" : "", body: cur ? cur.body : "", work_at: cur ? cur.work_at.replace(" ", "T") : wlLocal(),
     incident_id: cur ? cur.incident_id || "" : pre.incident_id || "", case_id: cur ? cur.case_id || "" : "" };
-  const fixed = !cur && pre.incident_id ? pre : null; // 장애 건 화면의 [덧붙이기]에서 온 경우: 그 건에 붙임
+  const fixed = !cur && pre.incident_id ? pre : null; // 지원 건 화면의 [덧붙이기]에서 온 경우: 그 건에 붙임
   const useDraft = !cur && !fixed && !pre.customer_id; let restored = false; // 쓰던 글 되살리기 (다른 화면에서 고객·장비를 정해 온 경우는 빼고)
   if (useDraft) { const d = wlDraft.get(); if (d && O.customers.some((c) => c.id === +d.F.customer_id || !d.F.customer_id)) { Object.assign(F, d.F); restored = true; } }
   let PH = []; // 이번에 붙일 사진 [{ file, url }]
@@ -210,11 +211,13 @@ async function pageWlNew(v, id) {
     const cust = O.customers.find((c) => c.id === +F.customer_id) || {}, cname = cust.name || "";
     const nMain = O.customers.filter((c) => c.main).length; if (!CP.tab) CP.tab = nMain ? "main" : "all";
     const incs = P.incidents || [];
+    const keepOne = !!cur && !cur.incident_id && cur.kind === F.kind && F.kind !== "fault"; // v33 까지 한 줄로 끝난 기록을 고칠 때: 기본은 건을 만들지 않음
+    if (!keepOne && F.incident_id === "new") F.incident_id = "";
     const curFiles = cur ? cur.files || [] : []; if (cur) WLF.set(cur.id, curFiles);
     v.innerHTML = `<div class="card wl-form">
       ${OFFL ? `<div class="hint-box">인터넷이 안 됩니다. 적은 기록은 이 기기에 임시 저장하고, 연결되면 올립니다. 고객·장비 목록은 ${esc((CAT.at || "").slice(0, 16))}에 받아 둔 것입니다.</div>` : ""}
       ${restored ? `<div class="hint-box">쓰던 글을 불러왔습니다. <button type="button" class="btn sm" id="wl-drx">지우고 새로 쓰기</button></div>` : ""}
-      ${fixed ? `<div class="hint-box">장애 건 <b>${esc(fixed.incident_title || "#" + fixed.incident_id)}</b>에 덧붙입니다.</div>` : ""}
+      ${fixed ? `<div class="hint-box">지원 건 <b>${esc(fixed.incident_title || "#" + fixed.incident_id)}</b>에 덧붙입니다.</div>` : ""}
       <div class="wl-col"><div class="wl-f"><label class="f" for="wl-cq">고객 · 사이트 <span class="req">*</span></label>
         ${F.customer_id && !CP.open ? `<div class="wl-csel"><b>${esc(cname)}</b>${(P.sites.find((x) => x.id === +F.site_id) || {}).name ? ` <span class="muted">· ${esc(P.sites.find((x) => x.id === +F.site_id).name)}</span>` : ""}${cust.ended ? ' <span class="chip gray">계약 종료</span>' : ""}<button type="button" class="btn sm" id="wl-cchg">고객 바꾸기</button></div>`
         : `<input type="search" id="wl-cq" placeholder="고객이나 사이트 이름으로 찾기" autocomplete="off" value="${esc(CP.q)}">
@@ -230,8 +233,9 @@ async function pageWlNew(v, id) {
         : `<div class="wl-picks"><button type="button" class="wl-pick ${!F.equipment_id ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" class="wl-pick ${e.id === +F.equipment_id ? "on" : ""}" data-eq="${e.id}">${esc(e.name)}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`}
         ${!P.equipment.length ? `<div class="small muted" style="margin-top:4px">${esc(cname)}에 등록된 장비가 없습니다. 장비 없이 적을 수 있습니다.</div>` : ""}</div>` : ""}
       <div class="wl-f"><span class="f">분류 <span class="req">*</span></span><div class="wl-kinds">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div></div>
-      ${!fixed && F.kind === "fault" && F.customer_id && !(cur && cur.incident_id) ? `<div class="wl-f"><span class="f">장애 건</span><div class="wl-picks"><button type="button" class="wl-pick ${!F.incident_id ? "on" : ""}" data-inc="">새 장애 건으로 시작</button>${incs.map((i) => `<button type="button" class="wl-pick ${i.id === +F.incident_id ? "on" : ""}" data-inc="${i.id}">${esc(i.title)}${i.equipment_name ? " · " + esc(i.equipment_name) : ""} <span class="small">(${esc(i.span)}째)</span></button>`).join("")}</div>
-        <div class="small muted">${F.incident_id ? "고른 장애 건에 덧붙입니다." : OFFL ? "인터넷이 안 되는 동안에는 진행 중인 장애 건에 덧붙일 수 없습니다. 올리면 새 장애 건으로 시작합니다." : "저장하면 장애 건이 진행 중으로 남아 대시보드에 보입니다. 조치와 벤더 케이스를 이어서 붙이고 끝나면 완료 처리합니다."}</div></div>` : ""}
+      ${!fixed && wlTracked(F.kind) && F.customer_id && !(cur && cur.incident_id) ? `<div class="wl-f"><span class="f">지원 건</span><div class="wl-picks">${keepOne ? `<button type="button" class="wl-pick ${!F.incident_id ? "on" : ""}" data-inc="">건 없이 그대로 두기</button>` : ""}<button type="button" class="wl-pick ${keepOne ? (F.incident_id === "new" ? "on" : "") : !F.incident_id ? "on" : ""}" data-inc="${keepOne ? "new" : ""}">새 지원 건으로 시작</button>${incs.map((i) => `<button type="button" class="wl-pick ${i.id === +F.incident_id ? "on" : ""}" data-inc="${i.id}">${esc(i.kind_label || "")} · ${esc(i.title)}${i.equipment_name ? " · " + esc(i.equipment_name) : ""} <span class="small">(${esc(i.span)}째)</span></button>`).join("")}</div>
+        <div class="small muted">${F.incident_id && F.incident_id !== "new" ? "고른 지원 건에 덧붙입니다." : keepOne && !F.incident_id ? "예전에 한 줄로 끝낸 기록입니다. 그대로 두면 지원 건이 생기지 않습니다." : OFFL ? "인터넷이 안 되는 동안에는 진행 중인 지원 건에 덧붙일 수 없습니다. 올리면 새 지원 건으로 시작합니다." : `저장하면 ${WL_KIND[F.kind]} 건이 진행 중으로 남아 대시보드에 보입니다. 조치와 벤더 케이스를 이어서 붙이고 끝나면 완료 처리합니다.`}</div></div>` : ""}
+      ${!fixed && F.kind === "etc" && !(cur && cur.incident_id) ? '<div class="small muted wl-etc">기타는 저장하면 끝나는 한 줄 기록입니다. 지원 건이 생기지 않습니다.</div>' : ""}
       </div><div class="wl-col"><div class="wl-f"><label class="f" for="wl-body">내용 <span class="req">*</span></label>
         <textarea id="wl-body" rows="7" placeholder="작업내용을 자세히 기록해 주세요">${esc(F.body)}</textarea>
         ${SR ? `<button type="button" class="btn sm" id="wl-mic" style="margin-top:6px">${I.info} 말로 입력</button> <span class="small muted" id="wl-mic-s"></span>` : ""}</div>
@@ -265,8 +269,8 @@ async function pageWlNew(v, id) {
     }
     $$("[data-site]", v).forEach((b) => b.onclick = () => { keep(); F.site_id = +b.dataset.site || ""; const e = P.equipment.find((x) => x.id === +F.equipment_id); if (e && F.site_id && e.site_id && e.site_id !== F.site_id) F.equipment_id = ""; draw(); });
     $$("[data-eq]", v).forEach((b) => b.onclick = () => { keep(); F.equipment_id = +b.dataset.eq || ""; const e = P.equipment.find((x) => x.id === F.equipment_id); if (e && e.site_id) F.site_id = e.site_id; draw(); });
-    $$("[data-kind]", v).forEach((b) => b.onclick = () => { keep(); F.kind = b.dataset.kind; draw(); $("#wl-body", v).focus(); });
-    $$("[data-inc]", v).forEach((b) => b.onclick = () => { keep(); F.incident_id = +b.dataset.inc || ""; draw(); });
+    $$("[data-kind]", v).forEach((b) => b.onclick = () => { keep(); F.kind = b.dataset.kind; if (!wlTracked(F.kind) && !fixed && !(cur && cur.incident_id)) F.incident_id = ""; draw(); $("#wl-body", v).focus(); });
+    $$("[data-inc]", v).forEach((b) => b.onclick = () => { keep(); F.incident_id = b.dataset.inc === "new" ? "new" : +b.dataset.inc || ""; draw(); });
     $("#wl-body", v).oninput = keep;
     if ($("#wl-drx", v)) $("#wl-drx", v).onclick = () => { wlDraft.clear(); restored = false; Object.assign(F, { customer_id: "", site_id: "", equipment_id: "", kind: "", body: "" }); P = { sites: [], equipment: [], incidents: [] }; draw(); };
     $("#wl-ph", v).onchange = async (e) => {
@@ -279,7 +283,8 @@ async function pageWlNew(v, id) {
     const save = (more) => (e) => busy(e.target, async () => {
       keep();
       if (!F.customer_id) throw new Error("고객을 골라 주세요."); if (!F.kind) throw new Error("분류를 골라 주세요."); if (!F.body.trim()) throw new Error("내용을 적어 주세요.");
-      const body = { customer_id: F.customer_id, site_id: F.site_id || null, equipment_id: F.equipment_id || null, kind: F.kind, body: F.body, work_at: F.work_at, incident_id: F.incident_id || null, case_id: F.case_id || null };
+      const body = { customer_id: F.customer_id, site_id: F.site_id || null, equipment_id: F.equipment_id || null, kind: F.kind, body: F.body, work_at: F.work_at, incident_id: F.incident_id === "new" ? null : F.incident_id || null, case_id: F.case_id || null };
+      if (F.incident_id === "new") body.new_incident = true;
       if (!cur) body.client_key = F.key || (F.key = wlKey()); // 올리다 끊겨 다시 눌러도 한 번만 들어가게 하는 표
       let r = null;
       if (!OFFL) { try { r = await api(cur ? "worklog/" + cur.id : "worklog", { method: cur ? "PUT" : "POST", body }); } catch (err) { if (!(err instanceof TypeError) || cur) throw err; } }
@@ -295,8 +300,8 @@ async function pageWlNew(v, id) {
         PH.forEach((x) => URL.revokeObjectURL(x.url)); PH = [];
       }
       wlDraft.clear(); restored = false; F.key = null;
-      const newInc = !cur && !F.incident_id && r.incident_id;
-      toast(cur ? "고친 내용을 저장했습니다." : newInc ? "기록했습니다. 장애 건이 진행 중으로 남았습니다." : "기록했습니다.", "ok");
+      const newInc = (!cur && !F.incident_id && r.incident_id) || (F.incident_id === "new" && r.incident_id);
+      toast(newInc ? "기록했습니다. 지원 건이 진행 중으로 남았습니다." : cur ? "고친 내용을 저장했습니다." : newInc ? "기록했습니다. 지원 건이 진행 중으로 남았습니다." : "기록했습니다.", "ok");
       if (more) { F.body = ""; if (!fixed) { F.kind = ""; F.incident_id = ""; } F.work_at = wlLocal(); await loadP(); draw(); scrollTo(0, 0); } else location.hash = r.incident_id ? "#/incident/" + r.incident_id : "#/worklog";
     });
     $("#wl-save", v).onclick = save(false); if ($("#wl-more", v)) $("#wl-more", v).onclick = save(true);
@@ -340,7 +345,7 @@ async function pageWorklog(v) {
         <span class="right"></span>${D.total ? `<a class="btn sm" href="${apiUrl("worklog/export?" + qs(""))}" download>${I.down} 엑셀</a>` : ""}${O.can_write ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
       ${D.rows.length ? `<table class="t mlist wl-t" style="margin-top:10px"><thead><tr><th>일시</th><th>분류</th><th>고객 · 사이트</th><th>장비</th><th>내용</th><th>작성자</th>${O.can_write ? "<th></th>" : ""}</tr></thead><tbody>
         ${D.rows.map((r) => `<tr><td data-l="일시" class="nowrap">${dt(r.work_at)}</td><td data-l="분류">${wlChip(r.kind)}</td><td data-l="고객">${wlPlace(r)}</td><td data-l="장비" class="${r.equipment_name ? "" : "wl-none"}">${r.equipment_name ? esc(r.equipment_name) : '<span class="muted">-</span>'}</td>
-          <td data-l="내용" class="wl-body">${esc(r.body)}${r.edited ? ` <span class="small muted">(고침 ${dt(r.updated_at)})</span>` : ""}${r.incident_id ? ` <a class="small nowrap" href="#/incident/${r.incident_id}">장애 건 보기</a>` : ""}${wlThumbs(r)}</td><td data-l="작성자" class="nowrap">${esc(r.created_name)}</td><td class="wl-brk" aria-hidden="true"></td>
+          <td data-l="내용" class="wl-body">${esc(r.body)}${r.edited ? ` <span class="small muted">(고침 ${dt(r.updated_at)})</span>` : ""}${r.incident_id ? ` <a class="small nowrap" href="#/incident/${r.incident_id}">지원 건 보기</a>` : ""}${wlThumbs(r)}</td><td data-l="작성자" class="nowrap">${esc(r.created_name)}</td><td class="wl-brk" aria-hidden="true"></td>
           ${O.can_write ? `<td class="nowrap wl-act"><a class="btn sm" href="#/wlnew/${r.id}">수정</a> <button class="btn sm" data-phadd="${r.id}" title="사진이나 관련 파일(로그·문서)을 붙입니다">파일</button> <button class="btn sm danger" data-del="${r.id}">삭제</button></td>` : ""}</tr>`).join("")}</tbody></table>
         ${D.pages > 1 ? `<div class="row" style="justify-content:center;gap:8px;margin-top:12px"><button class="btn sm" id="wf-prev" ${D.page <= 1 ? "disabled" : ""}>이전</button><span class="small muted">${D.page} / ${D.pages}</span><button class="btn sm" id="wf-next" ${D.page >= D.pages ? "disabled" : ""}>다음</button></div>` : ""}`
         : `<div class="empty"><div class="big">${I.folder}</div>${any ? "조건에 맞는 기록이 없습니다." : "아직 기록이 없습니다."}${O.can_write && !any ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/wlnew">${I.plus} 첫 기록 남기기</a></div>` : ""}</div>`}
@@ -367,11 +372,15 @@ async function pageWlStats(v) {
   const O = await api("worklog/options"); S.wlMax = O.upload_max || 0;
   const now = new Date(), y = now.getFullYear(), ymd = (d) => wlLocal(d).slice(0, 10);
   const PRE = { year: ["올해", `${y}-01-01`, ymd(now)], m12: ["최근 12개월", ymd(new Date(y, now.getMonth() - 11, 1)), ymd(now)], last: ["작년", `${y - 1}-01-01`, `${y - 1}-12-31`], month: ["이번 달", ymd(new Date(y, now.getMonth(), 1)), ymd(now)] };
-  const F = S.wlSF = Object.assign({ pre: "year", from: PRE.year[1], to: PRE.year[2], customer_id: "" }, S.wlSF || {});
-  const toList = (extra) => { S.wlF = Object.assign({ from: F.from, to: F.to, customer_id: F.customer_id }, extra); location.hash = "#/worklog"; };
+  const F = S.wlSF = Object.assign({ pre: "year", from: PRE.year[1], to: PRE.year[2], customer_id: "", user_id: "" }, S.wlSF || {});
+  const toList = (extra) => { S.wlF = Object.assign({ from: F.from, to: F.to, customer_id: F.customer_id }, F.user_id ? { user_id: F.user_id } : {}, extra); location.hash = "#/worklog"; };
+  const K0 = Object.keys(WL_KIND);
   const load = async () => {
-    const D = await api("worklog/stats?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }));
-    const K = Object.keys(WL_KIND), mx = Math.max(1, ...D.months.map((m) => m.total));
+    const QS = wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, user_id: F.user_id });
+    const D = await api("worklog/stats?" + QS);
+    const US = [...O.users]; D.users.forEach((u) => { if (!US.some((x) => x.id === u.id)) US.push({ id: u.id, name: u.name }); }); if (F.user_id && !US.some((x) => x.id === +F.user_id)) US.push({ id: +F.user_id, name: D.user_name || "#" + F.user_id });
+    const one = F.user_id ? D.users.find((u) => u.id === +F.user_id) || null : null, IK = K0.filter(wlTracked);
+    const K = K0, mx = Math.max(1, ...D.months.map((m) => m.total));
     const kcells = (r) => K.map((k) => `<td data-l="${WL_KIND[k]}" class="num">${r[k] || '<span class="muted">0</span>'}</td>`).join("");
     const khead = K.map((k) => `<th class="num">${WL_KIND[k]}</th>`).join("");
     const m0 = D.months.findIndex((m) => m.total > 0), mShown = m0 > 0 ? D.months.slice(m0) : D.months; // 기록이 처음 생긴 달부터
@@ -379,26 +388,34 @@ async function pageWlStats(v) {
         <div><span class="f">기간</span><div class="tabs" style="margin:0;border:0" id="ws-pre">${Object.entries(PRE).map(([k, p]) => `<button data-pre="${k}" class="${F.pre === k ? "on" : ""}">${p[0]}</button>`).join("")}</div></div>
         <div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="ws-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="ws-to" value="${esc(F.to)}" aria-label="끝일"></div>
         <div><label class="f" for="ws-c">고객</label><select id="ws-c"><option value="">전체</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
-        <span class="right"></span><a class="btn sm" href="${apiUrl("worklog/export?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }))}" download>${I.down} 기록 엑셀</a><a class="btn sm primary" href="${apiUrl("worklog/report?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }))}" download>${I.down} 기간 보고 엑셀</a></div>
+        <div><label class="f" for="ws-u">엔지니어</label><select id="ws-u"><option value="">전체 (모두 비교)</option>${US.map((u) => `<option value="${u.id}" ${u.id === +F.user_id ? "selected" : ""}>${esc(u.name)}${u.id === S.me.id ? " (나)" : ""}</option>`).join("")}</select></div>
+        ${+F.user_id !== S.me.id ? '<button type="button" class="btn sm" id="ws-me">내 현황</button>' : ""}
+        <span class="right"></span><a class="btn sm" href="${apiUrl("worklog/export?" + QS)}" download>${I.down} 기록 엑셀</a><a class="btn sm primary" href="${apiUrl("worklog/report?" + QS)}" download>${I.down} 기간 보고 엑셀</a></div>
       <div class="small muted" style="margin-top:6px">${esc(D.from)} ~ ${esc(D.to)} · 내부용입니다. 기록된 것만 셉니다. 숫자를 누르면 그 기록을 조회합니다.</div></div>
+    ${F.user_id ? `<div class="card wl-one"><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">${esc(D.user_name || (one || {}).name || "")} 엔지니어의 지원 현황</h3><span class="small muted">개인 조회 · 기록은 이 사람이 적은 것, 지원 건은 이 사람이 담당인 것</span><button type="button" class="btn sm right" id="ws-all">전체 엔지니어 보기</button></div>
+      ${one ? `<dl class="wl-one-kv"><div><dt>기록</dt><dd>${one.total}</dd></div><div><dt>지원한 고객</dt><dd>${one.customers}</dd></div><div><dt>맡은 지원 건</dt><dd>${one.inc_opened}</dd></div><div><dt>완료</dt><dd>${one.inc_done}</dd></div><div><dt>진행 중</dt><dd class="${one.inc_open ? "red" : ""}">${one.inc_open}</dd></div><div><dt>완료 건 평균 걸린 시간</dt><dd>${esc(one.inc_avg) || '<span class="muted">완료한 건 없음</span>'}</dd></div><div><dt>마지막 기록일</dt><dd>${esc(one.last_at) || '<span class="muted">-</span>'}</dd></div></dl>` : '<div class="small muted" style="margin-top:8px">이 기간에 이 엔지니어의 기록과 지원 건이 없습니다.</div>'}</div>` : ""}
     <div class="wl-kpis">
       <button type="button" class="card kpi click" data-kk=""><div class="l">전체 기록</div><div class="v">${D.total.toLocaleString()}</div></button>
       ${K.map((k) => `<button type="button" class="card kpi click" data-kk="${k}"><div class="l">${wlChip(k)}</div><div class="v">${(D.by_kind[k] || 0).toLocaleString()}</div></button>`).join("")}</div>
-    <div class="card wl-inc"><h3>장애 건 · 벤더 케이스 <span class="small muted" style="font-weight:400">이 기간에 접수한 건</span></h3>
-      <dl><div><dt>접수한 장애 건</dt><dd>${D.incidents.opened}</dd></div><div><dt>완료</dt><dd>${D.incidents.done}</dd></div><div><dt>진행 중</dt><dd class="${D.incidents.open ? "red" : ""}">${D.incidents.open}</dd></div>
+    <div class="card wl-inc"><h3>지원 건 · 벤더 케이스 <span class="small muted" style="font-weight:400">이 기간에 접수한 건</span></h3>
+      <div class="small muted wl-inc-bk">접수한 지원 건의 분류: ${IK.map((k) => `${WL_KIND[k]} ${D.incidents.by_kind[k] || 0}`).join(" · ")}</div>
+      <dl><div><dt>접수한 지원 건</dt><dd>${D.incidents.opened}</dd></div><div><dt>완료</dt><dd>${D.incidents.done}</dd></div><div><dt>진행 중</dt><dd class="${D.incidents.open ? "red" : ""}">${D.incidents.open}</dd></div>
       <div><dt>완료 건 평균 걸린 시간</dt><dd>${esc(D.incidents.avg_span) || '<span class="muted">완료한 건 없음</span>'}</dd></div><div><dt>연 벤더 케이스</dt><dd>${D.incidents.cases}</dd></div><div><dt>그중 종료</dt><dd>${D.incidents.cases_closed}</dd></div></dl></div>
     <div class="card" style="margin-top:var(--sp-4)"><h3>달별 기록 수</h3>
       <div class="legend" style="margin-bottom:8px">${K.map((k) => `<span><i class="wlb-${k}"></i>${WL_KIND[k]}</span>`).join("")}</div>
       <div style="overflow:auto"><table class="t wl-mt"><thead><tr><th>달</th><th style="min-width:160px">추이</th>${khead}<th class="num">합계</th></tr></thead><tbody>
         ${mShown.map((m) => `<tr><td class="nowrap">${esc(m.month)}</td><td><div class="wl-stack" style="width:${Math.round(m.total / mx * 100)}%" role="img" aria-label="${esc(m.month)} ${m.total}건">${K.map((k) => m[k] ? `<span class="wlb-${k}" style="flex:${m[k]}" title="${WL_KIND[k]} ${m[k]}"></span>` : "").join("")}</div></td>${K.map((k) => `<td class="num">${m[k] || '<span class="muted">0</span>'}</td>`).join("")}<td class="num"><b>${m.total}</b></td></tr>`).join("")}
         </tbody></table></div>${m0 > 0 ? `<div class="small muted" style="margin-top:6px">${esc(D.months[0].month)} ~ ${esc(D.months[m0 - 1].month)} (${m0}개월)은 기록이 없어 줄였습니다.</div>` : ""}</div>
-    <div class="grid g2" style="margin-top:var(--sp-4)">
+    <div style="margin-top:var(--sp-4)">
       <div class="card"><h3>고객별</h3>${D.customers.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>고객</th>${khead}<th class="num">합계</th></tr></thead><tbody>
         ${D.customers.map((r) => `<tr><td><a href="#" data-sc="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
-      <div class="card"><h3>작성자별</h3>${D.users.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>작성자</th>${khead}<th class="num">합계</th></tr></thead><tbody>
-        ${D.users.map((r) => `<tr><td><a href="#" data-su="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
     </div>
-    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 <span class="small muted" style="font-weight:400">장애지원이 많은 순 · 설치일은 장비 등록 값</span></h3>${D.equipment.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>장비</th><th>고객</th><th>설치일</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+    ${F.user_id ? "" : `<div class="card" style="margin-top:var(--sp-4)"><h3>엔지니어별 지원 현황 <span class="small muted" style="font-weight:400">전체 비교 · 기록은 작성자, 지원 건은 담당자 기준 · 이름을 누르면 그 사람만 봅니다</span></h3>${D.users.length ? `<div style="overflow:auto"><table class="t wl-st wl-ut"><thead><tr><th>엔지니어</th>${khead}<th class="num">기록 합계</th><th class="num">고객 수</th><th class="num">맡은 지원 건</th><th class="num">완료</th><th class="num">진행 중</th><th>평균 걸린 시간</th><th>마지막 기록일</th></tr></thead><tbody>
+        ${D.users.map((r) => `<tr><td><a href="#" data-su="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td data-l="기록 합계" class="num"><b>${r.total}</b></td><td data-l="고객 수" class="num">${r.customers}</td><td data-l="맡은 지원 건" class="num">${r.inc_opened}</td><td data-l="완료" class="num">${r.inc_done}</td><td data-l="진행 중" class="num ${r.inc_open ? "red" : ""}">${r.inc_open}</td><td data-l="평균 걸린 시간" class="nowrap">${esc(r.inc_avg) || '<span class="muted">-</span>'}</td><td data-l="마지막 기록일" class="nowrap">${esc(r.last_at) || '<span class="muted">-</span>'}</td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>`}
+    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 장애 현황 <span class="small muted" style="font-weight:400">이 기간에 접수한 장애지원 건 · 많은 순 · 건수를 누르면 그 장비의 장애 건으로 갑니다</span></h3>${D.equip_faults.length ? `<div style="overflow:auto"><table class="t wl-st wl-ut"><thead><tr><th>장비</th><th>고객</th><th>설치일</th><th class="num">장애 건</th><th class="num">진행 중</th><th class="num">완료</th><th>평균 걸린 시간</th><th class="num">벤더 케이스</th><th class="num">부품교체 기록</th><th>마지막 장애 접수</th></tr></thead><tbody>
+        ${D.equip_faults.map((r) => `<tr><td>${esc(r.name)}${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}</td><td data-l="고객">${esc(r.customer_name)}</td><td data-l="설치일" class="nowrap">${r.installed_at ? `${esc(r.installed_at)} <span class="small muted">(${esc(r.age)})</span>` : '<span class="muted">-</span>'}</td><td data-l="장애 건" class="num"><a href="#" data-ef="${r.id}" data-name="${esc(r.name)}"><b>${r.n}</b></a></td><td data-l="진행 중" class="num ${r.open ? "red" : ""}">${r.open}</td><td data-l="완료" class="num">${r.done}</td><td data-l="평균 걸린 시간" class="nowrap">${esc(r.avg_span) || '<span class="muted">-</span>'}</td><td data-l="벤더 케이스" class="num">${r.cases}</td><td data-l="부품교체 기록" class="num">${r.parts ? `<a href="#" data-ep="${r.id}" data-name="${esc(r.name)}">${r.parts}</a>` : '<span class="muted">0</span>'}</td><td data-l="마지막 장애 접수" class="nowrap">${esc(r.last_at)}</td></tr>`).join("")}</tbody></table></div>
+        ${D.fault_no_eq ? `<div class="small muted" style="margin-top:6px">장비를 고르지 않은 장애지원 건 ${D.fault_no_eq}건은 이 표에 없습니다.</div>` : ""}` : `<div class="small muted">이 기간에 장비를 고른 장애지원 건이 없습니다.${D.fault_no_eq ? ` 장비를 고르지 않은 장애지원 건은 ${D.fault_no_eq}건 있습니다.` : ""}</div>`}</div>
+    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 기록 수 <span class="small muted" style="font-weight:400">장애지원 기록이 많은 순 · 설치일은 장비 등록 값</span></h3>${D.equipment.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>장비</th><th>고객</th><th>설치일</th>${khead}<th class="num">합계</th></tr></thead><tbody>
         ${D.equipment.map((r) => `<tr><td><a href="#" data-se="${r.id}" data-name="${esc(r.name)}">${esc(r.name)}</a>${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}</td><td>${esc(r.customer_name)}</td><td class="nowrap">${r.installed_at ? `${esc(r.installed_at)} <span class="small muted">(${esc(r.age)})</span>` : '<span class="muted">-</span>'}</td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">장비를 고른 기록이 없습니다.</div>'}</div>`;
     const re = async () => { try { await load(); } catch (e) { toast(e.message, "err"); } };
     $$("[data-pre]", v).forEach((b) => b.onclick = () => { F.pre = b.dataset.pre; F.from = PRE[F.pre][1]; F.to = PRE[F.pre][2]; re(); });
@@ -406,7 +423,12 @@ async function pageWlStats(v) {
     $("#ws-c", v).onchange = (e) => { F.customer_id = +e.target.value || ""; re(); };
     $$("[data-kk]", v).forEach((b) => b.onclick = () => toList({ kind: b.dataset.kk }));
     $$("[data-sc]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ customer_id: +a.dataset.sc }); });
-    $$("[data-su]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ user_id: +a.dataset.su }); });
+    $$("[data-su]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); F.user_id = +a.dataset.su; re().then(() => scrollTo(0, 0)); });
+    $("#ws-u", v).onchange = (e) => { F.user_id = +e.target.value || ""; re(); };
+    if ($("#ws-me", v)) $("#ws-me", v).onclick = () => { F.user_id = S.me.id; re(); };
+    if ($("#ws-all", v)) $("#ws-all", v).onclick = () => { F.user_id = ""; re(); };
+    $$("[data-ef]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); S.incTab = "all"; S.incKind = "fault"; S.incEq = { id: +a.dataset.ef, name: a.dataset.name }; location.hash = "#/incidents"; });
+    $$("[data-ep]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ equipment_id: +a.dataset.ep, equipment_name: a.dataset.name, kind: "part" }); });
     $$("[data-se]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ equipment_id: +a.dataset.se, equipment_name: a.dataset.name }); });
     animate(v);
   };

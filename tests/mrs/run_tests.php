@@ -313,7 +313,7 @@ t('화면: 사진 붙이기, 임시 저장함, 붙여 넣기, 오프라인에서
 
 echo "[작업 일지 화면 고침] 고객 찾기, 분류 한 줄, 장비 목록, 메뉴 순서 (사용자 지시 2026-12-10)\n";
 $css = file_get_contents(dirname($api) . '/assets/app.css'); $xsrc = file_get_contents("$api/inc/wlextra.php");
-t('메뉴: 기록 추가 · 장애 건 · 기록 조회 · 통계 순서이고 오래된 장비 메뉴는 없음', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "worklog", "wlstats"]]') !== false, strpos($js, 'wlold') === false, strpos($js, 'async function pageWlOld') === false, strpos($js, '["wlnew", "기록 추가"') < strpos($js, '["incidents", "장애 건') && strpos($js, '["incidents", "장애 건') < strpos($js, '["worklog", "기록 조회"') && strpos($js, '["worklog", "기록 조회"') < strpos($js, '["wlstats", "통계 · 기간 보고"')], [true, true, true, true]);
+t('메뉴: 기록 추가 · 지원 건 · 기록 조회 · 통계 순서이고 오래된 장비 메뉴는 없음', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "worklog", "wlstats"]]') !== false, strpos($js, 'wlold') === false, strpos($js, 'async function pageWlOld') === false, strpos($js, '["wlnew", "기록 추가"') < strpos($js, '["incidents", "지원 건') && strpos($js, '["incidents", "지원 건') < strpos($js, '["worklog", "기록 조회"') && strpos($js, '["worklog", "기록 조회"') < strpos($js, '["wlstats", "통계 · 기간 보고"')], [true, true, true, true]);
 t('오래된 장비: 메뉴만 없애고 설치일 칸과 조회 길은 남김', [strpos($wsrc, "route('GET', 'worklog/old'") !== false, strpos($js, '["installed_at", "설치일') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false], [true, true, true]);
 t('고객 고르기: 검색 칸이 먼저, 아래에 정 담당·부 담당·전체', [strpos($js, 'id="wl-cq"') !== false, strpos($js, 'id="wl-cq"') < strpos($js, 'data-ct="${k}"'), strpos($js, '["main", `정 담당 ${nMain}`], ["sub", `부 담당 ${O.customers.length - nMain}`], ["all", `전체 ${O.customers.length}`]') !== false, strpos($js, 'id="wl-c"') === false], [true, true, true, true]);
 t('정 담당은 담당 배정 표의 내 줄(kind=main)로만 가림, 나머지는 부', [strpos($wsrc, "SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?") !== false, strpos($wsrc, "'main' => isset(\$main[(int)\$c['id']])") !== false, strpos($xsrc, "'main'") !== false], [true, true, true]);
@@ -366,6 +366,16 @@ $as = api_src($api); $all = js_src($api); $xs = file_get_contents("$api/inc/wlex
 t('사용자 삭제·비활성: 진행 중인 보고서가 있어도 인수인계할 사람을 꼭 고름', [strpos($as, 'if (!$cnt && !$open) return 0;') !== false, strpos($as, "'open_reports' => open_reports_of(\$u['id'])") !== false, strpos($all, '!u.assigned.main && !u.assigned.open_reports') !== false], [true, true, true]);
 t('작업 일지 파일: 프로그램의 크기 한도 없음, 서버 한도는 알려 줌', [strpos($xs, 'WL_FILE_BYTES') === false, strpos($xs, 'WL_PHOTO_BYTES') === false, strpos($xs, 'function wl_upload_max()') !== false, strpos($all, 'wlTooBig') !== false], [true, true, true, true]);
 t('벤더 케이스 칸은 접어 두고 [펼쳐 보기]로 엶', [strpos($all, 'id="in-fold"') !== false, strpos($all, '<div id="in-cases" ${KO ? "" : "hidden"}>') !== false, strpos($all, 'const KO = !!S.incFold[id]') !== false], [true, true, true]);
+
+echo "[지원 건 분류 넓히기 v34] 기타만 빼고 모두 건으로 처리, 엔지니어별·장비별 통계 (사용자 지시 2026-12-10)\n";
+t('건으로 처리하는 분류는 기타를 뺀 다섯 가지', [inc_tracked('fault'), inc_tracked('work'), inc_tracked('remote'), inc_tracked('part'), inc_tracked('mail'), inc_tracked('etc'), inc_tracked('')], [true, true, true, true, true, false, false]);
+t('건의 분류를 모르면 장애지원 (v33 까지 만든 건)', [inc_kindv('work'), inc_kindv(''), inc_kindv('etc'), inc_kindv(null)], ['work', 'fault', 'fault', 'fault']);
+$wsrc2 = file_get_contents("$api/inc/worklog.php"); $isrc2 = file_get_contents("$api/inc/incident.php"); $lib2 = file_get_contents("$api/lib.php"); $js2 = js_src($api);
+t('새 기록은 기타가 아니면 건을 만들고, 고칠 때는 분류를 바꿨거나 새 건을 고른 경우에만 만듦', [strpos($wsrc2, "if (inc_tracked(\$d['kind']) && !\$d['incident_id']) \$d['incident_id'] = inc_create_from(\$d, \$me);") !== false, strpos($wsrc2, "(\$d['kind'] === 'fault' || \$d['kind'] !== \$old['kind'] || !empty(\$in['new_incident']))") !== false], [true, true]);
+t('스키마 v34: 지원 건 분류 칸, 이미 있던 건은 장애지원', [SCHEMA_V >= 34, strpos($lib2, "\$add['mrs_incident'] = ['kind' => \"VARCHAR(10) NOT NULL DEFAULT 'fault'\"]") !== false, substr_count(file_get_contents(dirname($api) . '/database.sql'), "kind VARCHAR(10) NOT NULL DEFAULT 'fault', status") === 1], [true, true, true]);
+t('시스템이 남기는 케이스 줄은 건의 분류를 따름 (장애지원으로 고정하지 않음)', strpos($isrc2, "'kind' => 'fault'"), false);
+t('건 목록은 분류로 거르고, 통계는 엔지니어 한 사람·장비별 장애 현황을 냄', [strpos($isrc2, "g('kind', '')") !== false, strpos($wsrc2, "'equip_faults' => \$ef") !== false, strpos($wsrc2, "\$x->sheet('엔지니어별')") !== false, strpos($wsrc2, "\$x->sheet('장비별 장애')") !== false, strpos($isrc2, 'i.owner_id=?') !== false], [true, true, true, true, true]);
+t('화면: 분류 표시·분류 거르기·기타 안내·엔지니어 고르기·장비별 장애 현황', [strpos($js2, 'data-ik=') !== false, strpos($js2, '기타는 저장하면 끝나는 한 줄 기록입니다') !== false, strpos($js2, 'id="ws-u"') !== false, strpos($js2, '장비별 장애 현황') !== false, strpos($js2, '${incChip(i)}${wlChip(i.kind)}') !== false, strpos($js2, '["incidents", "지원 건 · 벤더 케이스"') !== false], [true, true, true, true, true, true]);
 
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
