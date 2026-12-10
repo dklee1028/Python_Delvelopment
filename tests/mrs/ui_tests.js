@@ -305,6 +305,30 @@ const section = (t) => console.log('\n[' + t + ']');
     ok('보고서 목록에도 완료 보고서로 구분되어 보임', /완료 보고서|장애처리 보고서/.test(await text(page)));
     await shot3(page, '45_보고서_목록.png');
 
+    section('점검 시작에 넘겨받은 장비만 (2026-12-10 "선택하지도 않은 장비가 장비.로그 단계에 가보면 예전 선택한것이 보인다")');
+    const toInsp = async (eqIds) => {
+      await page.evaluate(() => localStorage.removeItem('mrs-wl-draft')); await go(page, '#/wlnew');
+      await page.fill('#wl-cq', '화면'); await page.waitForTimeout(400); const pk = await page.$('#wl-cres [data-pc]'); if (pk) { await pk.click(); await page.waitForTimeout(700); }
+      for (const id of eqIds) { await page.click(`[data-eq="${id}"]`); await page.waitForTimeout(250); }
+      await page.click('[data-kindi="regular"]'); await page.waitForTimeout(500); await page.click('#wl-goinsp'); await page.waitForTimeout(1500); await page.click('#wz-next'); await page.waitForTimeout(1500);
+      return { boxes: await page.$$eval('[data-box]', (b) => b.map((x) => +x.dataset.box)), on: await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e)), logs: (await page.$$('[data-l]')).length };
+    };
+    const curLog = await page.evaluate(async (a) => { const fd = new FormData(); fd.append('files[]', new File(['UIB::> version\nNetApp Release 9.13.1P10: Wed Jun 19 12:23:45 UTC 2024\n'], 'UIB_이번점검.txt', { type: 'text/plain' })); fd.append('equipment_id', a.eq2); try { await api(`customers/${a.c}/logs`, { method: 'POST', form: fd }); return 'ok'; } catch (e) { return e.message; } }, { c: info.customer, eq2: info.equipment2 });
+    const g1 = await toInsp([info.equipment]);
+    ok('장비 한 대만 골라 넘어가면 장비·로그 단계에 그 장비 칸만 보이고 그 장비만 체크됨 (최근 로그가 있는 다른 장비가 끼지 않음)', g1.boxes.join(',') === String(info.equipment) && g1.on.join(',') === String(info.equipment), [g1, curLog]);
+    const more5 = (await page.$('#wz-eqall')) ? (await page.innerText('.wz-eqmore')).replace(/\s+/g, ' ') : '';
+    ok('아래에 [고르지 않은 장비 1대도 보기]가 있고, 작업 일지에서 고른 장비만 보인다고 알려 줌', /고르지 않은 장비 1대도 보기/.test(more5) && /작업 일지에서 고른 장비만/.test(more5), more5);
+    await shot3(page, '51_넘겨받은_장비만.png');
+    await page.click('#wz-eqall'); await page.waitForTimeout(1200);
+    const g2 = { boxes: await page.$$eval('[data-box]', (b) => b.length), on: await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e)) };
+    ok('펼치면 다른 장비도 보이지만 체크는 안 되어 있고, 직접 체크하면 더해짐', g2.boxes === 2 && g2.on.join(',') === String(info.equipment), g2);
+    await page.check(`[data-e="${info.equipment2}"]`); await page.click('#wz-eqall'); await page.waitForTimeout(1200);
+    ok('더 고른 뒤 다시 접으면 고른 두 대가 모두 보임', (await page.$$('[data-box]')).length === 2 && (await page.$$('[data-e]:checked')).length === 2);
+    const g3 = await toInsp([]);
+    ok('장비를 고르지 않고 넘어가면 장비가 모두 보이고 아무것도 체크되어 있지 않음 (예전 로그로 미리 체크하지 않음)', g3.boxes.length === 2 && g3.on.length === 0 && (await page.$('#wz-eqall')) === null, g3);
+    await go(page, '#/new/' + info.customer); await page.waitForTimeout(1200); await page.click('#wz-next'); await page.waitForTimeout(1500);
+    ok('[점검 시작]을 직접 열었을 때는 전처럼 최근 이번 점검 로그가 있는 장비가 미리 체크됨', (await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e))).includes(info.equipment2), [curLog, await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e))]);
+
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
     for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports']) {

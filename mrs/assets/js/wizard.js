@@ -14,7 +14,7 @@ async function pageNew(v, arg) {
     if (pre.type) W.type = pre.type; if (pre.subtype) W.subtype = pre.subtype;
     if (pre.doc_mode === "done") { W.type = "workplan"; W.done = true; } // 완료 보고서 (v40): 작업 문서 틀에서 끝난 뒤 내는 문서
     const ok = new Set(W.customer.equipment.filter((e) => e.is_active && !e.disposed && !e.maint_off).map((e) => e.id));
-    W.eq = (pre.eq || []).filter((x) => ok.has(x)); W.preSkip = (pre.eq || []).length - W.eq.length; if ((pre.eq || []).length) W.eqInit = true; // 넘어온 장비만 미리 체크 (유지보수 중단·파기 장비는 문서에 넣지 않음)
+    W.eq = (pre.eq || []).filter((x) => ok.has(x)); W.preSkip = (pre.eq || []).length - W.eq.length; W.eqInit = true; W.eqOnly = W.eq.length > 0; W.eqShow = W.eq.slice(); // 넘겨받았으면 최근 로그로 다른 장비를 자동 체크하지 않고, 고른 장비 칸만 먼저 보임 (사용자 지시 2026-12-10 "선택한 장비만 보여야 정상") · 넘어온 장비만 미리 체크 (유지보수 중단·파기 장비는 문서에 넣지 않음)
     if (pre.incident_id) W.incident = { id: +pre.incident_id, title: pre.incident_title || "", kind_label: pre.incident_kind_label || "" }; W.preFrom = pre.from || "";
   } catch (_) {} }
   const C = S.catalog;
@@ -72,7 +72,7 @@ async function pageNew(v, arg) {
             <td><b>${esc(c.name)}</b></td><td class="small muted" data-l="주소">${esc(c.address || c.site || "-")}</td><td data-l="내 담당">${c.my_role ? roleChip(c.my_role) : '<span class="muted small">-</span>'}</td>
             <td class="small" data-l="정 담당자">${esc((c.main || {}).name || "-")}</td><td style="text-align:center" data-l="장비">${c.equipment_count}</td><td style="text-align:center" data-l="보고서">${c.report_count}</td><td data-l="최근 상태">${c.health ? healthCell(c.health) : '<span class="muted small">-</span>'}</td></tr>`).join("")}</tbody></table></div>`
           : '<div class="empty">등록된 고객이 없습니다. 고객 메뉴에서 등록하세요.</div>';
-        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.sign = undefined; W.eq = []; W.logs = []; W.eqInit = false; W.pastOpen = []; W.incident = null; W.preSkip = 0; list(); });
+        $$("[data-c]", z).forEach((o) => o.onclick = async () => { W.customer = await api("customers/" + o.dataset.c); W.sign = undefined; W.eq = []; W.logs = []; W.eqInit = false; W.eqOnly = false; W.eqShow = []; W.eqAll = false; W.pastOpen = []; W.incident = null; W.preSkip = 0; list(); });
       };
       $("#cq").oninput = list; list();
       $$("[data-cs]", z).forEach((b) => b.onclick = async () => { W.cs = b.dataset.cs; $$("[data-cs]", z).forEach((x) => x.classList.toggle("on", x === b)); S.customers = await api("customers?scope=" + W.cs); list(); });
@@ -135,6 +135,8 @@ async function pageNew(v, arg) {
       const ageDays = (l) => Math.floor((Date.now() - new Date(l.collected_at.replace(" ", "T"))) / 864e5), OLD = 31; // 수집한 지 31일 이상 된 이번 점검 로그는 '오래된 로그'
       const exIds = new Set(eqs.filter((e) => e.maint_off).map((e) => e.id)); W.eq = W.eq.filter((id) => !exIds.has(id)); // 유지보수 중단 장비는 보고서에 넣지 않음
       if (!W.eqInit) { W.eqInit = true; W.eq = [...new Set([...W.eq, ...logs.filter((l) => ageDays(l) < OLD).map((l) => l.equipment_id).filter((id) => eqs.some((e) => e.id === id))])]; } // 최근 이번 점검 로그가 있는 장비는 미리 체크
+      // 작업 일지·지원 건에서 장비를 골라 넘어왔으면 그 장비 칸만 보이고, 나머지는 [다른 장비도 보기]로 펼침
+      const shown = W.eqOnly && !W.eqAll ? eqs.filter((e) => (W.eqShow || []).includes(e.id) || W.eq.includes(e.id)) : eqs, hidN = eqs.length - shown.length;
       let box = []; try { box = (await OFF.list()).filter((it) => it.cid === W.customer.id); } catch (_) {}
       W.ct = W.ct || ""; // 수집 일시는 파일 내용에서 읽음. 파일에 날짜가 없을 때만 이 값을 씀
       const unassigned = logs.filter((l) => !l.equipment_id);
@@ -155,7 +157,7 @@ async function pageNew(v, arg) {
           ${box.length ? `<span class="small">이 PC 수집함에 이 고객 자료 <b>${box.length}건</b> · ${esc([...new Set(box.map((it) => it.ename))].join(", "))}</span><button class="btn sm primary right" id="wz-box-in">⬆ ${box.length}건 장비 칸에 넣기</button>`
             : '<span class="small muted">이 PC 수집함에 이 고객 자료가 없습니다. 내부망에서 수집한 .mrsbox 파일이 있으면 여세요.</span><span class="right"></span>'}
           <button class="btn sm" id="wz-box-f">📂 .mrsbox 파일 열기</button><input type="file" id="wz-box-ff" accept=".mrsbox" multiple hidden><a class="btn sm ghost" href="#/collect/${W.customer.id}">오프라인 수집 화면</a></div><div id="wz-box-st"></div></div>` : ""}
-      <div class="grid g2" style="margin-top:14px">${eqs.map((e) => `<div class="card${exIds.has(e.id) ? " eq-excl" : ""}" data-box="${e.id}" style="${W.eq.includes(e.id) ? "outline:2px solid var(--blue)" : ""}">
+      <div class="grid g2" style="margin-top:14px">${shown.map((e) => `<div class="card${exIds.has(e.id) ? " eq-excl" : ""}" data-box="${e.id}" style="${W.eq.includes(e.id) ? "outline:2px solid var(--blue)" : ""}">
           ${exIds.has(e.id) ? `<div class="eq-excl-note">⛔ ${EQ_EXCL_MSG}${e.maint_off_reason ? `<div class="muted" style="font-weight:500">사유: ${esc(e.maint_off_reason)} · ${esc(e.maint_off_at || "")}</div>` : ""}</div>` : ""}
           <div class="row" style="gap:8px"><label class="row grow" style="gap:8px;cursor:${exIds.has(e.id) ? "not-allowed" : "pointer"}"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""} ${exIds.has(e.id) ? "disabled" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b> ${eqClassChip(e)}${maintOffChip(e)}</label>${can("equipment.edit") ? `<button class="btn sm ghost" data-wrm="${e.id}" aria-label="${esc(e.name)} 장비 삭제">🗑 삭제</button>` : ""}</div>
           <div class="small muted">S/N ${esc(e.serial || "-")} · OS ${esc(e.os_version || "-")}${e.exclude_vols ? ` · 보고서 제외: ${esc(e.exclude_vols)}` : ""}</div>
@@ -166,10 +168,12 @@ async function pageNew(v, arg) {
           <div style="max-height:190px;overflow:auto;margin-top:4px">${curOf(e.id).map(logRow).join("") || `<div class="small muted">이번 점검 로그가 없습니다. 위 칸에 넣거나 아래 지난 점검 로그에서 고르세요.</div>`}</div>
           ${(() => { const pl = past.filter((l) => l.equipment_id === e.id); if (!pl.length) return ""; const open = W.pastOpen.includes(e.id) || pl.some((l) => W.logs.includes(l.id));
             return `<details class="past-pick" data-pd="${e.id}" ${open ? "open" : ""}><summary class="small">🗂 보관함의 지난 점검 로그에서 고르기 <span class="muted">(${pl.length}건${pl.some((l) => W.logs.includes(l.id)) ? ` · ${pl.filter((l) => W.logs.includes(l.id)).length}건 고름` : ""})</span></summary><div style="max-height:170px;overflow:auto">${pl.map(logRow).join("")}</div></details>`; })()}</div>`).join("") || '<div class="card empty">장비가 없습니다. 장비를 추가하세요.</div>'}</div>
+      ${W.eqOnly && eqs.length > (W.eqAll ? 0 : shown.length) ? `<div class="row small wz-eqmore" style="margin-top:10px;gap:8px"><button type="button" class="btn sm" id="wz-eqall" aria-expanded="${W.eqAll ? "true" : "false"}">${W.eqAll ? "고른 장비만 보기" : `＋ 고르지 않은 장비 ${hidN}대도 보기`}</button><span class="muted">${W.eqAll ? "이 고객의 장비를 모두 보이고 있습니다." : `${W.preFrom === "incident" ? "지원 건" : "작업 일지"}에서 고른 장비만 보이고 있습니다. 다른 장비는 체크되어 있지 않습니다.`}</span></div>` : ""}
       ${unassigned.length ? `<div class="card" style="margin-top:14px"><h3>장비가 지정되지 않은 로그 ${unassigned.length}건</h3><p class="small muted">예전에 장비 없이 올린 로그는 보고서에 쓰지 않습니다. [장비 · 로그 보관함]에서 장비를 지정하면 여기 장비 칸에 나타납니다.</p>
         ${unassigned.slice(0, 10).map((l) => `<div class="file-row"><b class="grow small">${esc(l.original_name)}</b><span class="small muted">${dt(l.collected_at)}</span></div>`).join("")}</div>` : ""}`;
       const vt = () => { $("#vt").innerHTML = W.eq.length ? `<span class="variant">📐 ${W.eq.length}대 선택</span>` : ''; };
       vt();
+      if ($("#wz-eqall", z)) $("#wz-eqall", z).onclick = () => { W.eqAll = !W.eqAll; if (!W.eqAll) W.eqShow = [...new Set([...(W.eqShow || []), ...W.eq])]; draw(); };
       const pick = (id, on) => { if (on && exIds.has(id)) { toast(EQ_EXCL_MSG, "err"); return; } W.eq = on ? [...new Set([...W.eq, id])] : W.eq.filter((x) => x !== id); const cb = $(`[data-e="${id}"]`, z); if (cb) cb.checked = on; const bx = $(`[data-box="${id}"]`, z); if (bx) bx.style.outline = on ? "2px solid var(--blue)" : ""; vt(); };
       $$("[data-e]", z).forEach((c) => c.onchange = () => pick(+c.dataset.e, c.checked));
       $$("[data-pd]", z).forEach((d) => d.ontoggle = () => { const id = +d.dataset.pd; W.pastOpen = d.open ? [...new Set([...W.pastOpen, id])] : W.pastOpen.filter((x) => x !== id); });
