@@ -777,5 +777,54 @@ if ($t !== null) { $q = squash($t); has('문서: 로그가 없는 장비의 값�
 $xt = isset($f['xlsx']) ? zip_text(file_bytes($RX, $f['xlsx']['id'])) : ''; has('엑셀에도 "확인 못 함"', $xt, '확인 못 함');
 $pt = isset($f['pptx']) ? zip_text(file_bytes($RX, $f['pptx']['id'])) : ''; has('PPT에도 "확인 못 함"', $pt, '확인 못 함');
 
+section('미해결 장애 및 작업 · 의견 (2026-12-10 "1개월이 지나도 해결되지 않은 문제들만 모아서", "의견을 달 수 있도록")');
+$cO = (int)post('customers', ['name' => '미해결고객', 'address' => '서울'])[1]['id'];
+$eO = (int)post("customers/$cO/equipment", ['name' => 'ODA', 'vendor' => 'NetApp', 'model' => 'FAS2720'])[1]['id'];
+$od0 = get('incidents/overdue', 'eng1')[1]; $base = (int)$od0['total'];
+$ago = function ($d) { return date('Y-m-d H:i', time() - $d * 86400); };
+$w1 = post('worklog', ['customer_id' => $cO, 'equipment_id' => $eO, 'kind' => 'fault', 'body' => "40일 전 장애\n아직 못 고침", 'work_at' => $ago(40)], 'eng1')[1]; $O1 = (int)$w1['incident_id'];
+$w2 = post('worklog', ['customer_id' => $cO, 'kind' => 'work', 'body' => '35일 전 작업 요청', 'work_at' => $ago(35)], 'eng2')[1]; $O2 = (int)$w2['incident_id'];
+$w3 = post('worklog', ['customer_id' => $cO, 'kind' => 'remote', 'body' => '10일 전 원격 요청', 'work_at' => $ago(10)], 'eng1')[1]; $O3 = (int)$w3['incident_id'];
+$w4 = post('worklog', ['customer_id' => $cO, 'kind' => 'etc', 'body' => '40일 전 기타 한 줄', 'work_at' => $ago(40)], 'eng1')[1];
+$w5 = post('worklog', ['customer_id' => $cO, 'kind' => 'mail', 'body' => '45일 전 메일 문의', 'work_at' => $ago(45)], 'eng1')[1]; $O5 = (int)$w5['incident_id'];
+post("incidents/$O5/close", ['cause' => 'x', 'action' => 'y'], 'eng1');
+post('worklog', ['customer_id' => $cO, 'kind' => 'work', 'body' => '어제 고객과 일정 조율', 'work_at' => $ago(1), 'incident_id' => $O2], 'eng2');
+$od = get('incidents/overdue', 'eng1'); $D = $od[1]; $rows = array_column($D['rows'], null, 'id');
+ok('접수 1개월이 지난 진행 중 건만 모임: 40일 전 장애·35일 전 작업은 들어가고, 10일 전 건·완료한 건·기타 기록은 안 들어감', $od[0] === 200 && (int)$D['total'] === $base + 2 && isset($rows[$O1], $rows[$O2]) && !isset($rows[$O3]) && !isset($rows[$O5]) && empty($w4['incident_id']), [$D['total'], $base, array_keys($rows)]);
+ok('오래된 순으로 나옴', array_search($O1, array_column($D['rows'], 'id')) < array_search($O2, array_column($D['rows'], 'id')));
+ok('건마다 지난 날 수·담당·진행 기록 수·마지막 진행 기록이 나옴', (int)$rows[$O1]['days'] === 40 && $rows[$O1]['owner_name'] === '김엔지' && (int)$rows[$O1]['log_n'] === 1 && $rows[$O2]['last_log']['body'] === '어제 고객과 일정 조율' && (int)$rows[$O2]['log_n'] === 2 && $rows[$O2]['last_log']['created_name'] === '박엔지', [$rows[$O1]['days'], $rows[$O1]['owner_name'], $rows[$O2]['last_log']]);
+ok('진행 없음: 진행 기록이 14일 넘게 없는 건만 표시(40일째 그대로인 건은 표시, 어제 적은 건은 아님)', $rows[$O1]['idle'] === true && (int)$rows[$O1]['idle_days'] === 40 && $rows[$O2]['idle'] === false && (int)$rows[$O2]['idle_days'] === 1 && (int)$D['idle_days'] === 14, [$rows[$O1]['idle_days'], $rows[$O2]['idle_days']]);
+post("incidents/$O1/cases", ['case_no' => '2009555555', 'priority' => 'P2'], 'eng1');
+$r1 = array_column(get('incidents/overdue', 'eng1')[1]['rows'], null, 'id')[$O1];
+ok('벤더 케이스 상태가 함께 보이고, 케이스가 열린 자동 줄은 진행 기록 수에 안 들어감', count($r1['cases']) === 1 && $r1['cases'][0]['status_label'] === '열림' && (int)$r1['case_open'] === 1 && (int)$r1['log_n'] === 1 && count($r1['recent']) === 2, [$r1['log_n'], count($r1['recent'])]);
+$f = get("incidents/overdue?kind=work&customer_id=$cO", 'eng1')[1]; ok('분류·고객으로 거르기', count($f['rows']) === 1 && (int)$f['rows'][0]['id'] === $O2 && (int)$f['total'] === $base + 2, array_column($f['rows'], 'id'));
+$f = get("incidents/overdue?owner_id=$eng2", 'eng1')[1]; ok('담당으로 거르기', in_array($O2, array_column($f['rows'], 'id'), true) && !in_array($O1, array_column($f['rows'], 'id'), true));
+$f = get("incidents/overdue?idle=1&customer_id=$cO", 'eng1')[1]; ok('진행 없는 건만 거르기', array_column($f['rows'], 'id') === [$O1], array_column($f['rows'], 'id'));
+ok('조회자도 미해결 목록을 볼 수 있음', get('incidents/overdue', 'view1')[0] === 200);
+$d1 = get("incidents/$O1", 'eng1')[1]; $d3 = get("incidents/$O3", 'eng1')[1];
+ok('건 화면·목록에도 미해결 표시와 지난 날 수', $d1['overdue'] === true && (int)$d1['days'] === 40 && $d3['overdue'] === false && (int)$d3['days'] === 10, [$d1['overdue'], $d1['days'], $d3['overdue']]);
+ok('대시보드에 미해결 건수', (int)get('dashboard', 'eng1')[1]['worklog']['incidents']['overdue_n'] === $base + 2);
+// 의견
+$n1 = post("incidents/$O1/notes", ['body' => '벤더에 에스컬레이션 요청하세요'], 'lead1'); $n2 = post("incidents/$O1/notes", ['body' => '다음 주 방문 때 교체 예정'], 'eng1');
+ok('팀장·엔지니어가 건에 의견을 달고, 쓴 사람과 때가 남음', $n1[0] === 200 && $n2[0] === 200 && $n1[1]['body'] === '벤더에 에스컬레이션 요청하세요' && $n1[1]['created_name'] !== '' && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $n1[1]['created_at']) === 1, $n1);
+eq('빈 의견은 못 닮', post("incidents/$O1/notes", ['body' => '  '], 'eng1')[0], 400);
+eq('조회자는 의견을 못 닮', post("incidents/$O1/notes", ['body' => '안됨'], 'view1')[0], 403);
+$r1 = array_column(get('incidents/overdue', 'eng1')[1]['rows'], null, 'id')[$O1];
+ok('미해결 목록에서 최근 의견이 위부터 보임', (int)$r1['note_n'] === 2 && $r1['notes'][0]['body'] === '다음 주 방문 때 교체 예정' && $r1['notes'][1]['body'] === '벤더에 에스컬레이션 요청하세요', $r1['notes']);
+$d1 = get("incidents/$O1", 'eng1')[1];
+ok('건 화면에도 의견이 보이고, 의견은 진행 기록·통계의 기록 수에 안 들어감', count($d1['notes']) === 2 && count(array_filter($d1['logs'], function ($l) { return !$l['is_auto']; })) === 1 && (int)$r1['log_n'] === 1);
+eq('남이 쓴 의견은 엔지니어가 못 지움', del('incident-notes/' . (int)$n1[1]['id'], [], 'eng1')[0], 403);
+ok('쓴 사람은 자기 의견을 지움', del('incident-notes/' . (int)$n2[1]['id'], [], 'eng1')[0] === 200 && count(get("incidents/$O1", 'eng1')[1]['notes']) === 1);
+ok('관리자는 남의 의견도 지움', del('incident-notes/' . (int)$n1[1]['id'])[0] === 200 && count(get("incidents/$O1", 'eng1')[1]['notes']) === 0);
+post("incidents/$O2/notes", ['body' => '완료 전 고객 확인 필요'], 'lead1');
+$x = call('GET', "incidents/overdue/export?customer_id=$cO", null, 'eng1')[1]; $xt = zip_text($x);
+ok('미해결 목록 엑셀: 건·마지막 진행·의견이 들어감', mb_strpos($xt, '미해결 장애 및 작업') !== false && mb_strpos($xt, '40일 전 장애') !== false && mb_strpos($xt, '어제 고객과 일정 조율') !== false && mb_strpos($xt, '완료 전 고객 확인 필요') !== false, mb_substr($xt, 0, 300));
+post("cases/" . (int)$r1['cases'][0]['id'] . "/close", ['cause' => '디스크', 'action' => '교체'], 'eng1'); $r = post("incidents/$O1/close", ['cause' => '디스크 불량', 'action' => '교체'], 'eng1');
+$D = get('incidents/overdue', 'eng1')[1];
+ok('완료 처리하면 미해결 목록에서 빠짐', $r[0] === 200 && (int)$D['total'] === $base + 1 && !in_array($O1, array_column($D['rows'], 'id'), true), [$r[0], $D['total']]);
+ok('의견이 달린 건은 기록을 다 지워도 건이 남음', del('worklog/' . (int)$w2['id'], [], 'eng2')[0] === 200 && get("incidents/$O2", 'eng1')[0] === 200);
+ok('건을 지우면 의견도 함께 지워짐', (function () use ($O3) { post("incidents/$O3/notes", ['body' => '지울 건의 의견'], 'eng1'); return del("incidents/$O3", [], 'eng1')[0] === 200 && get("incidents/$O3", 'eng1')[0] === 404; })());
+ok('왼쪽 메뉴 [작업 일지]에 [미해결 장애 및 작업]이 지원 건 다음에 있음', preg_match('/지원 건 · 벤더 케이스.{0,300}미해결 장애 및 작업.{0,400}기록 조회/su', ui_src()) === 1);
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

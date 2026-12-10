@@ -259,7 +259,7 @@ t('엔지니어·팀장·관리자는 작업 일지 권한이 있고 조회자�
 t('지우거나 고치면 감사 기록에 예전 내용이 남음', [strpos($wsrc, "audit('worklog.delete'") !== false, strpos($wsrc, "예전 내용: ") !== false], [true, true]);
 t('작업 일지는 보고서 표를 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $wsrc), false);
 t('스키마 v31: 작업 일지 표와 장비 설치일, 새로 설치할 때도 빠진 열을 채움', [SCHEMA_V >= 31, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_worklog') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false, substr_count($lib, '$addCols();')], [true, true, true, 2]);
-t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "worklog", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
+t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
 
 echo "[장애 건 · 벤더 케이스 v32] 진행 중·완료, NetApp 케이스 상태, 7일 넘게 멈춘 케이스 (사용자 결정 2026-12-09)\n";
 t('케이스 상태 여섯 가지, 벤더는 NetApp 하나, 멈춘 기준 7일', [array_values(CASE_STATUS), CASE_VENDOR, CASE_STALE_DAYS, array_values(INC_STATUS)], [['열림', '벤더 대기', '고객 대기', '부품 대기', '해결', '종료'], 'NetApp', 7, ['진행 중', '완료']]);
@@ -271,7 +271,7 @@ t('해결·종료한 케이스는 멈춘 케이스로 세지 않음', [case_stal
 t('멈춘 기준 일수를 바꾸면 그 일수로 판단', [case_stale(['status' => 'open', 'status_at' => '2026-12-05 09:00:00'], '2026-12-09', 3), case_stale(['status' => 'open', 'status_at' => '2026-12-05 09:00:00'], '2026-12-09', 7)], ['4일째 그대로', '']);
 t('장애 건 제목은 내용의 첫 줄, 100자까지', [inc_title_from("디스크 2개 장애\r\n고객 전화로 접수"), mb_strlen(inc_title_from(str_repeat('가', 150))), inc_title_from('')], ['디스크 2개 장애', 100, '']);
 $isrc = file_get_contents("$api/inc/incident.php"); $db = file_get_contents(dirname($api) . '/database.sql');
-t('장애 건·케이스를 만들고 고치고 닫고 지우는 길은 모두 작업 일지 권한', [substr_count($isrc, "route('P") + substr_count($isrc, "route('DELETE'"), substr_count($isrc, "need('worklog.write')")], [8, 8]);
+t('장애 건·케이스를 만들고 고치고 닫고 지우는 길은 모두 작업 일지 권한', [substr_count($isrc, "route('P") + substr_count($isrc, "route('DELETE'"), substr_count($isrc, "need('worklog.write')")], [10, 10]); // v35: 의견 달기·지우기 두 길이 늘어 10
 t('장애 건·케이스는 보고서 표를 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $isrc), false);
 t('열린 케이스가 있으면 장애 건을 완료하지 못하고, 케이스 종료에는 원인·조치가 필요', [strpos($isrc, '409') !== false, (bool)preg_match('/cause.{0,200}action/s', $isrc)], [true, true]);
 t('자동으로 남는 줄(케이스 열림·상태 바뀜)은 조회·통계에서 세지 않음', [strpos($wsrc, 'w.is_auto=0') !== false, strpos($isrc, "'is_auto' => 1") !== false], [true, true]);
@@ -313,7 +313,7 @@ t('화면: 사진 붙이기, 임시 저장함, 붙여 넣기, 오프라인에서
 
 echo "[작업 일지 화면 고침] 고객 찾기, 분류 한 줄, 장비 목록, 메뉴 순서 (사용자 지시 2026-12-10)\n";
 $css = file_get_contents(dirname($api) . '/assets/app.css'); $xsrc = file_get_contents("$api/inc/wlextra.php");
-t('메뉴: 기록 추가 · 지원 건 · 기록 조회 · 통계 순서이고 오래된 장비 메뉴는 없음', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "worklog", "wlstats"]]') !== false, strpos($js, 'wlold') === false, strpos($js, 'async function pageWlOld') === false, strpos($js, '["wlnew", "기록 추가"') < strpos($js, '["incidents", "지원 건') && strpos($js, '["incidents", "지원 건') < strpos($js, '["worklog", "기록 조회"') && strpos($js, '["worklog", "기록 조회"') < strpos($js, '["wlstats", "통계 · 기간 보고"')], [true, true, true, true]);
+t('메뉴: 기록 추가 · 지원 건 · 기록 조회 · 통계 순서이고 오래된 장비 메뉴는 없음', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]]') !== false, strpos($js, 'wlold') === false, strpos($js, 'async function pageWlOld') === false, strpos($js, '["wlnew", "기록 추가"') < strpos($js, '["incidents", "지원 건') && strpos($js, '["incidents", "지원 건') < strpos($js, '["worklog", "기록 조회"') && strpos($js, '["worklog", "기록 조회"') < strpos($js, '["wlstats", "통계 · 기간 보고"')], [true, true, true, true]);
 t('오래된 장비: 메뉴만 없애고 설치일 칸과 조회 길은 남김', [strpos($wsrc, "route('GET', 'worklog/old'") !== false, strpos($js, '["installed_at", "설치일') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false], [true, true, true]);
 t('고객 고르기: 검색 칸이 먼저, 아래에 정 담당·부 담당·전체', [strpos($js, 'id="wl-cq"') !== false, strpos($js, 'id="wl-cq"') < strpos($js, 'data-ct="${k}"'), strpos($js, '["main", `정 담당 ${nMain}`], ["sub", `부 담당 ${O.customers.length - nMain}`], ["all", `전체 ${O.customers.length}`]') !== false, strpos($js, 'id="wl-c"') === false], [true, true, true, true]);
 t('정 담당은 담당 배정 표의 내 줄(kind=main)로만 가림, 나머지는 부', [strpos($wsrc, "SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?") !== false, strpos($wsrc, "'main' => isset(\$main[(int)\$c['id']])") !== false, strpos($xsrc, "'main'") !== false], [true, true, true]);
@@ -378,6 +378,17 @@ t('건 목록은 분류로 거르고, 통계는 엔지니어 한 사람·장비�
 t('화면: 분류 표시·분류 거르기·기타 안내·엔지니어 고르기·장비별 장애 현황', [strpos($js2, 'data-ik=') !== false, strpos($js2, '기타는 저장하면 끝나는 한 줄 기록입니다') !== false, strpos($js2, 'id="ws-u"') !== false, strpos($js2, '장비별 장애 현황') !== false, strpos($js2, '${incChip(i)}${wlChip(i.kind)}') !== false, strpos($js2, '["incidents", "지원 건 · 벤더 케이스"') !== false], [true, true, true, true, true, true]);
 
 t('건 화면 안에서 이어 적기: [기록 추가] 화면으로 넘어가지 않고, 분류는 건의 분류가 기본', [strpos($js2, 'id="in-addbox"') !== false, strpos($js2, 'if (!AF.kind) AF.kind = D.kind;') !== false, strpos($js2, 'incident_id: D.id, client_key:') !== false, (bool)preg_match('/#in-add", v\\)\\.onclick = \\(\\) => \\{[^\n]*location\\.hash/', $js2)], [true, true, true, false]);
+
+echo "[미해결 장애 및 작업 · 의견 v35] 접수 1개월이 지나도 완료하지 않은 지원 건 (사용자 지시 2026-12-10)\n";
+$N0 = '2026-12-10 12:00:00';
+t('미해결 기준일: 지금부터 한 달 전', inc_overdue_cut($N0), '2026-11-10 12:00:00');
+t('접수 1개월이 지난 진행 중 건만 미해결 (완료한 건·한 달이 안 된 건은 아님)', [inc_is_overdue(['status' => 'open', 'opened_at' => '2026-11-10 12:00:00'], $N0), inc_is_overdue(['status' => 'open', 'opened_at' => '2026-11-10 12:00:01'], $N0), inc_is_overdue(['status' => 'done', 'opened_at' => '2026-01-01 00:00:00'], $N0), inc_is_overdue(['status' => 'open', 'opened_at' => ''], $N0)], [true, false, false, false]);
+t('지난 날 수: 꽉 찬 날만 세고, 모르면 빈칸', [inc_days('2026-12-09 12:00:00', $N0), inc_days('2026-12-09 12:00:01', $N0), inc_days('2026-11-10 12:00:00', $N0), inc_days('', $N0), inc_days('2026-12-11 00:00:00', $N0)], [1, 0, 30, null, null]);
+$isrc3 = file_get_contents("$api/inc/incident.php"); $lib3 = file_get_contents("$api/lib.php"); $js3 = js_src($api);
+t('미해결 목록·엑셀은 조회 권한으로 보고, 의견 달기·지우기는 작업 일지 권한', [strpos($isrc3, "route('GET', 'incidents/overdue', function () { need('customer.view')") !== false, (bool)preg_match("/route\('POST', 'incidents\/\(\\\\d\+\)\/notes'.{0,80}need\('worklog.write'\)/s", $isrc3), (bool)preg_match("/route\('DELETE', 'incident-notes\/\(\\\\d\+\)'.{0,80}need\('worklog.write'\)/s", $isrc3)], [true, true, true]);
+t('의견은 쓴 사람과 관리자만 지움', strpos($isrc3, "(int)\$n['created_by'] !== (int)\$me['id'] && !in_array('settings.manage', \$me['perms'], true)") !== false, true);
+t('스키마 v35: 의견 표', [SCHEMA_V >= 35, strpos($lib3, 'CREATE TABLE IF NOT EXISTS mrs_incident_note') !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'CREATE TABLE IF NOT EXISTS mrs_incident_note') !== false], [true, true, true]);
+t('화면: [미해결 장애 및 작업] 메뉴가 지원 건 다음, 대시보드에 미해결 건수, 건 화면에 의견 칸', [strpos($js3, '["overdue", "미해결 장애 및 작업"') > strpos($js3, '["incidents", "지원 건') && strpos($js3, '["overdue", "미해결 장애 및 작업"') < strpos($js3, '["worklog", "기록 조회"'), strpos($js3, 'async function pageOverdue') !== false, strpos($js3, 'href="#/overdue">1개월 넘은 미해결') !== false, strpos($js3, 'id="in-notes"') !== false], [true, true, true, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

@@ -7,6 +7,7 @@ const ROUTES = [
   ["dashboard", "대시보드", I.dash, "report.view"],
   ["wlnew", "기록 추가", I.plus, "worklog.write"],
   ["incidents", "지원 건 · 벤더 케이스", I.warn, "customer.view"],
+  ["overdue", "미해결 장애 및 작업", I.warn, "customer.view"], // 접수 1개월이 지나도 완료하지 않은 지원 건 (사용자 지시 2026-12-10)
   ["worklog", "기록 조회", I.doc, "customer.view"],
   ["wlstats", "통계 · 기간 보고", I.dash, "customer.view"],
   ["new", "점검 시작", I.plus, "report.create"],
@@ -22,7 +23,7 @@ const ROUTES = [
 // 왼쪽 메뉴: 묶음 제목 + 가는 선으로 이어진 하위 메뉴 (트리 모양)
 const NAV_GROUPS = [
   [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
-  ["작업 일지", I.tool, ["wlnew", "incidents", "worklog", "wlstats"]], // v31: 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록
+  ["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]], // v31: 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록
   ["점검 · 보고서", I.doc, ["new", "reports"]],
   ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
   ["관리", I.gear, ["fwrules", "users", "settings"]],
@@ -110,7 +111,7 @@ async function route() {
   view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
   if (my !== routeSeq) return;
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, incidents: pageIncidents, incident: pageIncident };
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident };
   const title = { report: "점검 건 · 보고서 상세", incident: "지원 건" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); if (my !== routeSeq) return; animate(view); a11yHeadings(view); if (r === "dashboard" || r === "worklog") wlqMount(view); }

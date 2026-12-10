@@ -1229,3 +1229,15 @@ td .wl-phs, li .wl-phs { display: flex; }
 .inc-add .wl-kinds .wl-pick { min-height: 36px; font-size: var(--fs-sm); } .inc-add textarea { width: 100%; background: #fff; }
 .inc-add-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .inc-add-bar input { width: auto; }
 @media (max-width: 720px) { .inc-add textarea, .inc-add-bar input { font-size: 16px; } .inc-add-bar input { flex: 1 1 100%; } .inc-add-bar .btn { min-height: 44px; } .inc-add-bar .btn.primary { flex: 1 1 100%; justify-content: center; } .inc-add .wl-kinds .wl-pick { min-height: 44px; } }
+
+/* ── 미해결 장애 및 작업 · 의견 (v35) ── */
+.inc-od-link { text-decoration: none; } .inc-od-link:hover { text-decoration: underline; }
+.od-kv dd.red { color: var(--red-t); }
+.od-idle { align-self: center; min-height: 36px; }
+.od-card { margin-top: var(--sp-3); border-left: 3px solid var(--red); display: grid; gap: 6px; } .od-card.idle { border-left-color: var(--amber); }
+.od-title { color: inherit; text-decoration: none; } .od-title:hover b { color: var(--blue); }
+.od-prog { margin-top: 4px; gap: 8px 12px; } .od-recent { margin: 0; padding-top: 4px; border-top: 1px dashed var(--line); }
+.inc-note-add { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; } .inc-note-add textarea { flex: 1; min-width: 0; min-height: 36px; } .inc-note-add .btn { flex: none; min-height: 36px; }
+.inc-note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .inc-note-list li { background: var(--soft); border-radius: 6px; padding: 6px 10px; display: grid; gap: 2px; }
+.inc-note-h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .inc-notes .inc-note-list li { padding: 8px 12px; }
+@media (max-width: 720px) { .inc-note-add { flex-direction: column; align-items: stretch; } .inc-note-add textarea { font-size: 16px; min-height: 44px; } .inc-note-add .btn { min-height: 44px; justify-content: center; } .od-prog { grid-template-columns: 1fr; gap: 2px; } .od-prog dt { margin-top: 6px; } .od-idle { min-height: 44px; } }

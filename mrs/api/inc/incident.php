@@ -14,6 +14,21 @@ const CASE_WAIT = ['open', 'vendor', 'customer', 'part']; // 멈췄는지 보는
 const CASE_PRIO = ['P1', 'P2', 'P3', 'P4'];
 const CASE_VENDOR = 'NetApp';
 const CASE_STALE_DAYS = 7;
+/* 미해결 장애 및 작업 (사용자 지시 2026-12-10): 접수한 지 1개월이 지나도 완료하지 않은 지원 건. 기타는 건이 아니라 대상이 아님
+   진행 없음 = 사람이 적은 진행 기록이 INC_IDLE_DAYS 일 넘게 없는 건 (14일은 내가 정한 값) */
+const INC_OVERDUE = '-1 month';
+const INC_IDLE_DAYS = 14;
+function inc_overdue_cut($now = null) { return date('Y-m-d H:i:s', strtotime(INC_OVERDUE, $now ? strtotime($now) : time())); }
+function inc_is_overdue($i, $now = null) { return ($i['status'] ?? '') === 'open' && (string)($i['opened_at'] ?? '') !== '' && (string)$i['opened_at'] <= inc_overdue_cut($now); }
+/* 의견 (v35, 사용자 지시 2026-12-10 "해당건에 대한 의견을 달 수 있도록"): 진행 기록(한 일)과 따로, 건을 어떻게 풀지에 대한 말. 누가 언제 썼는지 남음. 통계·기간 보고의 기록 수에는 들어가지 않음 */
+function inc_note_out($n) { return ['id' => (int)$n['id'], 'incident_id' => (int)$n['incident_id'], 'body' => (string)$n['body'], 'created_by' => (int)$n['created_by'], 'created_name' => (string)$n['created_name'], 'created_at' => substr((string)$n['created_at'], 0, 16)]; }
+function inc_notes($id) { return has_table('mrs_incident_note') ? array_map('inc_note_out', all("SELECT * FROM mrs_incident_note WHERE incident_id=? ORDER BY created_at DESC, id DESC LIMIT 200", [(int)$id])) : []; }
+function inc_notes_map($ids) {
+    $m = []; if (!$ids || !has_table('mrs_incident_note')) return $m;
+    foreach (all("SELECT * FROM mrs_incident_note WHERE incident_id IN (" . implode(',', array_map('intval', $ids)) . ") ORDER BY created_at DESC, id DESC") as $n) $m[(int)$n['incident_id']][] = inc_note_out($n);
+    return $m;
+}
+function inc_days($from, $now = null) { $a = strtotime((string)$from); $b = $now ? strtotime($now) : time(); return $a && $b >= $a ? intdiv($b - $a, 86400) : null; }
 
 /* 걸린 시간 글자: 초 → '2일 3시간' / '4시간 10분' / '35분'. 음수·모름은 빈칸 */
 function inc_span_text($sec) {
@@ -55,7 +70,8 @@ function inc_out($i, $cases = null) {
         'equipment_id' => $i['equipment_id'] ? (int)$i['equipment_id'] : null, 'equipment_name' => (string)($i['equipment_name'] ?? ''), 'equipment_model' => (string)($i['equipment_model'] ?? ''),
         'equipment_serial' => (string)($i['equipment_serial'] ?? ''), 'equipment_os' => (string)($i['equipment_os'] ?? ''), 'equipment_installed' => (string)($i['equipment_installed'] ?? ''),
         'opened_at' => substr((string)$i['opened_at'], 0, 16), 'closed_at' => substr((string)($i['closed_at'] ?? ''), 0, 16), 'span_sec' => $sp, 'span' => inc_span_text($sp),
-        'owner_id' => (int)$i['owner_id'], 'owner_name' => (string)$i['owner_name'], 'cause' => (string)($i['cause'] ?? ''), 'action' => (string)($i['action'] ?? '')];
+        'owner_id' => (int)$i['owner_id'], 'owner_name' => (string)$i['owner_name'], 'cause' => (string)($i['cause'] ?? ''), 'action' => (string)($i['action'] ?? ''),
+        'overdue' => inc_is_overdue($i), 'days' => $open ? inc_days($i['opened_at']) : null];
     if ($cases !== null) $o['cases'] = array_map('case_out', $cases);
     return $o;
 }
@@ -91,7 +107,7 @@ function inc_dash() {
         $o = case_out($k); if (!$o['stale']) continue;
         $stale[] = $o + ['title' => $k['title'], 'kind' => inc_kindv($k['inc_kind'] ?? ''), 'customer_name' => $k['customer_name'], 'equipment_name' => (string)($k['equipment_name'] ?? '')];
     }
-    return ['open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
+    return ['overdue_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open' AND opened_at<=?", [inc_overdue_cut()]), 'open_n' => (int)val("SELECT COUNT(*) FROM mrs_incident WHERE status='open'"), 'open' => $open, 'stale' => array_slice($stale, 0, 20), 'stale_n' => count($stale), 'stale_days' => stale_days()];
 }
 
 /* 기간 통계: 이 기간에 접수한 지원 건과 연 벤더 케이스. 걸린 시간 평균은 완료한 건만 */
@@ -112,7 +128,51 @@ function inc_stats($from, $to, $cid = 0, $uid = 0) {
     return $e;
 }
 
+/* 미해결 장애 및 작업 목록: 접수 1개월이 지난 진행 중 건을 오래된 순으로. 건마다 마지막 진행 기록·진행 기록 수·진행 없는 날 수·최근 3줄·벤더 케이스를 붙임
+   거르기 g: kind 분류, customer_id 고객, owner_id 담당, idle=1 진행 없는 건만. 요약(전체·분류별·진행 없음)은 거르기 전 전체 기준 */
+function inc_overdue_list($g = []) {
+    $rows = all("SELECT " . INC_COLS . INC_FROM . " WHERE i.status='open' AND i.opened_at<=? ORDER BY i.opened_at, i.id LIMIT 500", [inc_overdue_cut()]);
+    $ids = array_map('intval', array_column($rows, 'id')); $cm = inc_cases_map($ids); $nm = inc_notes_map($ids); $lg = [];
+    if ($ids) foreach (all("SELECT id, incident_id, kind, body, work_at, created_name, is_auto, case_id FROM mrs_worklog WHERE incident_id IN (" . implode(',', $ids) . ") ORDER BY work_at DESC, id DESC") as $l) $lg[(int)$l['incident_id']][] = $l;
+    $line = function ($l) { return ['id' => (int)$l['id'], 'kind' => (string)$l['kind'], 'body' => mb_substr((string)$l['body'], 0, 300), 'work_at' => substr((string)$l['work_at'], 0, 16), 'created_name' => (string)$l['created_name'], 'is_auto' => !empty($l['is_auto'])]; };
+    $out = []; $bk = array_fill_keys(INC_KINDS, 0); $idleN = 0; $owners = []; $custs = [];
+    foreach ($rows as $i) {
+        $o = inc_out($i, $cm[(int)$i['id']] ?? []); $ls = $lg[(int)$i['id']] ?? [];
+        $man = array_values(array_filter($ls, function ($l) { return empty($l['is_auto']); })); // 사람이 적은 줄 (케이스 열림·상태 바꿈 자동 줄은 뺌)
+        $last = $man[0] ?? null; $lastAt = $last ? (string)$last['work_at'] : (string)$i['opened_at'];
+        $o += ['log_n' => count($man), 'last_log' => $last ? $line($last) : null, 'idle_days' => inc_days($lastAt), 'recent' => array_map($line, array_slice($ls, 0, 3)),
+            'case_open' => count(array_filter($o['cases'], function ($k) { return $k['status'] !== 'closed'; })), 'case_stale' => count(array_filter($o['cases'], function ($k) { return $k['stale']; }))];
+        $o['idle'] = $o['idle_days'] !== null && $o['idle_days'] > INC_IDLE_DAYS;
+        $ns = $nm[(int)$i['id']] ?? []; $o['note_n'] = count($ns); $o['notes'] = array_slice($ns, 0, 3); // 최근 의견 3개
+        $bk[$o['kind']]++; if ($o['idle']) $idleN++; $owners[$o['owner_id']] = $o['owner_name']; $custs[$o['customer_id']] = $o['customer_name'];
+        if (inc_tracked($g['kind'] ?? '') && $o['kind'] !== $g['kind']) continue;
+        if ((int)($g['customer_id'] ?? 0) > 0 && $o['customer_id'] !== (int)$g['customer_id']) continue;
+        if ((int)($g['owner_id'] ?? 0) > 0 && $o['owner_id'] !== (int)$g['owner_id']) continue;
+        if (!empty($g['idle']) && !$o['idle']) continue;
+        $out[] = $o;
+    }
+    asort($owners); asort($custs); $pairs = function ($m) { $r = []; foreach ($m as $id => $n) $r[] = ['id' => (int)$id, 'name' => (string)$n]; return $r; };
+    $me = me();
+    return ['can_write' => $me && in_array('worklog.write', $me['perms'], true), 'me_id' => $me ? (int)$me['id'] : 0, 'can_manage' => $me && in_array('settings.manage', $me['perms'], true), 'total' => count($rows), 'by_kind' => $bk, 'idle_n' => $idleN, 'idle_days' => INC_IDLE_DAYS, 'oldest_days' => $rows ? inc_days($rows[0]['opened_at']) : null, 'cut' => substr(inc_overdue_cut(), 0, 10),
+        'kinds' => array_intersect_key(WL_KINDS, array_flip(INC_KINDS)), 'owners' => $pairs($owners), 'customers' => $pairs($custs), 'stale_days' => stale_days(), 'rows' => $out];
+}
+
 function incident_routes($in) {
+    /* 미해결 장애 및 작업: 조회 권한으로 보고 자료를 바꾸지 않음 */
+    route('GET', 'incidents/overdue', function () { need('customer.view'); out(inc_overdue_list($_GET)); });
+    route('GET', 'incidents/overdue/export', function () {
+        $me = need('customer.view'); $D = inc_overdue_list($_GET); $x = new Xlsx();
+        $ws = $x->sheet('미해결 장애 및 작업'); $ws->widths = [1 => 11, 2 => 17, 3 => 10, 4 => 22, 5 => 18, 6 => 36, 7 => 12, 8 => 10, 9 => 17, 10 => 50, 11 => 12, 12 => 12, 13 => 30];
+        $r = x_title($x, $ws, '미해결 장애 및 작업', '내부용 · 접수한 지 1개월이 지나도 완료하지 않은 지원 건 (' . $D['cut'] . ' 이전 접수) · ' . count($D['rows']) . '건 · 내려받은 때 ' . now() . ' · ' . ($me['full_name'] ?: $me['username']), 13);
+        $tb = [['분류', '접수', '지난 날', '고객', '장비', '제목', '담당', '진행 기록 수', '마지막 진행 기록', '마지막 진행 내용', '적은 사람', '진행 없는 날', '벤더 케이스', '최근 의견']];
+        foreach ($D['rows'] as $i) $tb[] = [$i['kind_label'], $i['opened_at'], $i['days'], $i['customer_name'], $i['equipment_name'], ['v' => $i['title'], 'align' => 'l'], $i['owner_name'], $i['log_n'],
+            $i['last_log'] ? $i['last_log']['work_at'] : '', ['v' => $i['last_log'] ? $i['last_log']['body'] : '', 'align' => 'l'], $i['last_log'] ? $i['last_log']['created_name'] : '', $i['idle_days'],
+            ['v' => implode(', ', array_map(function ($k) { return trim($k['vendor'] . ' ' . $k['case_no'] . ' ' . $k['status_label'] . ($k['stale'] ? ' (' . $k['stale_why'] . ')' : '')); }, $i['cases'])), 'align' => 'l'],
+            ['v' => implode("\n", array_map(function ($n) { return $n['created_at'] . ' ' . $n['created_name'] . ': ' . $n['body']; }, $i['notes'])), 'align' => 'l']];
+        $ws->widths[14] = 50; x_table($x, $ws, $r, $tb);
+        $tmp = tempnam(sys_get_temp_dir(), 'od'); $x->save($tmp); register_shutdown_function(function () use ($tmp) { @unlink($tmp); });
+        audit('incident.overdue_export', '', count($D['rows']) . '건'); send_file($tmp, '미해결_장애_및_작업_' . date('Ymd') . '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    });
     /* 목록: status = open(기본) / done / all, 분류(kind)·고객·장비로 거르기. by_kind = 고른 상태 안에서 분류별 건수 */
     route('GET', 'incidents', function () {
         need('customer.view'); $w = []; $p = []; $st = (string)g('status', 'open');
@@ -131,7 +191,7 @@ function incident_routes($in) {
     route('GET', 'incidents/(\d+)', function ($id) {
         $me = need('customer.view'); $i = inc_get($id);
         $logs = all("SELECT " . WL_COLS . WL_FROM . " WHERE w.incident_id=? ORDER BY w.work_at DESC, w.id DESC LIMIT 500", [(int)$id]);
-        out(inc_out($i, inc_cases($id)) + ['logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
+        out(inc_out($i, inc_cases($id)) + ['notes' => inc_notes($id), 'me_id' => (int)$me['id'], 'can_manage' => in_array('settings.manage', $me['perms'], true), 'logs' => wl_outs($logs), 'can_write' => in_array('worklog.write', $me['perms'], true), 'prios' => CASE_PRIO, 'case_status' => CASE_STATUS, 'vendor' => CASE_VENDOR, 'stale_days' => stale_days()]);
     });
     route('PUT', 'incidents/(\d+)', function ($id) use ($in) {
         need('worklog.write'); $i = inc_get($id); $t = s($in['title'] ?? '', 200); if ($t === '') fail('제목을 적어 주세요.');
@@ -157,8 +217,21 @@ function incident_routes($in) {
     route('DELETE', 'incidents/(\d+)', function ($id) {
         need('worklog.write'); $i = inc_get($id);
         if ((int)val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$id])) fail('벤더 케이스가 붙어 있어 지울 수 없습니다. 케이스를 먼저 지워 주세요.');
-        q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
+        q("UPDATE mrs_worklog SET incident_id=NULL WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident_note WHERE incident_id=?", [(int)$id]); q("DELETE FROM mrs_incident WHERE id=?", [(int)$id]);
         audit('incident.delete', $i['customer_name'], '#' . (int)$id . ' ' . $i['title'] . ' · 접수 ' . substr((string)$i['opened_at'], 0, 16)); out(['ok' => true]);
+    });
+
+    /* 의견 달기: 작업 일지 권한이 있으면 누구나 (엔지니어·팀장·관리자). 완료한 건에도 달 수 있음. 지우기는 쓴 사람과 관리자만 */
+    route('POST', 'incidents/(\d+)/notes', function ($id) use ($in) {
+        $me = need('worklog.write'); $i = inc_get($id); $b = trim(s($in['body'] ?? '', 2000)); if ($b === '') fail('의견을 적어 주세요.');
+        $nid = ins('mrs_incident_note', ['incident_id' => (int)$id, 'body' => $b, 'created_by' => $me['id'], 'created_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now()]);
+        audit('incident.note', $i['customer_name'], '#' . (int)$id . ' ' . mb_substr($b, 0, 80)); out(inc_note_out(one("SELECT * FROM mrs_incident_note WHERE id=?", [(int)$nid])) + ['notes' => inc_notes($id)]);
+    });
+    route('DELETE', 'incident-notes/(\d+)', function ($nid) {
+        $me = need('worklog.write'); $n = one("SELECT * FROM mrs_incident_note WHERE id=?", [(int)$nid]); if (!$n) fail('의견을 찾을 수 없습니다.', 404);
+        if ((int)$n['created_by'] !== (int)$me['id'] && !in_array('settings.manage', $me['perms'], true)) fail('의견은 쓴 사람과 관리자만 지울 수 있습니다.', 403);
+        $i = inc_get($n['incident_id']); q("DELETE FROM mrs_incident_note WHERE id=?", [(int)$nid]);
+        audit('incident.note_delete', $i['customer_name'], '#' . (int)$n['incident_id'] . ' ' . $n['created_name'] . ' ' . substr((string)$n['created_at'], 0, 16) . ' · ' . mb_substr((string)$n['body'], 0, 200)); out(['ok' => true, 'notes' => inc_notes($n['incident_id'])]);
     });
 
     /* ── 벤더 케이스 ── */

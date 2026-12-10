@@ -10,5 +10,6 @@ $e = (int)post("customers/$c/equipment", ['name' => 'UIA', 'vendor' => 'NetApp',
 upload("customers/$c/logs", ['equipment_id' => $e], 'UIA.txt', fx_log(['name' => 'UIA', 'date' => '', 'putty' => date('Y.m.d', time() - 86400) . ' 09:30:00', 'used' => 91]));
 post("customers/$c/assign", ['kind' => 'main']);
 $w = post('worklog', ['customer_id' => $c, 'kind' => 'fault', 'body' => '디스크 장애 접수 (화면 시험)', 'work_at' => date('Y-m-d H:i', time() - 3600), 'equipment_id' => $e])[1];
-echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'incident' => (int)$w['incident_id'], 'pw' => E2E_PW]) . "\n"; flush();
+$o = post('worklog', ['customer_id' => $c, 'kind' => 'work', 'body' => '화면 시험 미해결 건', 'work_at' => date('Y-m-d H:i', time() - 40 * 86400), 'equipment_id' => $e])[1]; // 40일 전에 접수해 아직 진행 중인 건
+echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

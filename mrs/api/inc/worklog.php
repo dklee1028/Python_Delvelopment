@@ -209,7 +209,7 @@ function worklog_routes($in) {
     route('DELETE', 'worklog/(\d+)', function ($id) {
         need('worklog.write'); $r = wl_get($id); $np = wl_files_purge($id); q("DELETE FROM mrs_worklog WHERE id=?", [(int)$id]);
         // 지원 건을 시작한 기록을 잘못 적어 지운 경우: 남은 기록도 벤더 케이스도 없으면 빈 지원 건도 함께 지움
-        if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']])) {
+        if (!empty($r['incident_id']) && !val("SELECT COUNT(*) FROM mrs_worklog WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_vendor_case WHERE incident_id=?", [(int)$r['incident_id']]) && !val("SELECT COUNT(*) FROM mrs_incident_note WHERE incident_id=?", [(int)$r['incident_id']])) {
             q("DELETE FROM mrs_incident WHERE id=?", [(int)$r['incident_id']]); audit('incident.delete', $r['customer_name'], '#' . (int)$r['incident_id'] . ' 기록이 모두 지워져 함께 지움');
         }
         audit('worklog.delete', $r['customer_name'], '#' . (int)$id . ' ' . (WL_KINDS[$r['kind']] ?? $r['kind']) . ' ' . substr((string)$r['work_at'], 0, 16) . ' · ' . mb_substr((string)$r['body'], 0, 300) . ' · 작성 ' . $r['created_name'] . ($np ? " · 사진 {$np}장도 지움" : ''));

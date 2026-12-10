@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '34';
+const SCHEMA_V = '35';
 
 function cfg() {
     static $c = false;
@@ -161,6 +161,9 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_worklog_file (id $pk, worklog_id INT NOT NULL, stored_path VARCHAR(300) NOT NULL DEFAULT '', original_name VARCHAR(200) NOT NULL DEFAULT '', size_bytes INT NOT NULL DEFAULT 0,
         width INT NOT NULL DEFAULT 0, height INT NOT NULL DEFAULT 0, uploaded_by INT, uploaded_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19))$end";
     $t[] = "CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id)";
+    // 지원 건 의견 (v35): 진행 기록과 따로 다는 의견. 누가 언제 썼는지 남음
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident_note (id $pk, incident_id INT NOT NULL, body TEXT, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX idx_incnote_inc ON mrs_incident_note (incident_id)";
     $t[] = "CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at)";
     $t[] = "CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id)";
     $t[] = "CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id)";

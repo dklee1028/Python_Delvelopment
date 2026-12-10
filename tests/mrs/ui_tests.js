@@ -36,12 +36,12 @@ const section = (t) => console.log('\n[' + t + ']');
     section('로그인 · 왼쪽 메뉴');
     ok('로그인하면 대시보드가 열림', /대시보드/.test(await text(page, 'body')));
     const menu = await page.$$eval('#nav a[data-r], nav a[data-r]', (a) => a.map((x) => x.dataset.r));
-    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 4개, 점검·보고서 2개, 고객·장비 4개, 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,worklog,wlstats,new,reports,customers,logs,collect,templates,fwrules,users,settings', menu.join(','));
+    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 4개, 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,logs,collect,templates,fwrules,users,settings', menu.join(','));
     const groups = await page.$$eval('.ng-h', (h) => h.map((x) => x.innerText.trim()));
     ok('메뉴 대분류: 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
 
     section('모든 화면이 오류 없이 열림');
-    const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],
+    const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['overdue', '미해결'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],
       ['logs', '로그'], [`logs/${info.customer}`, 'UIA'], ['collect', '수집'], ['templates', '양식'], ['fwrules', '기준'], ['users', '사용자'], ['settings', '설정'], [`incident/${info.incident}`, '진행 기록']];
     for (const [h, word] of screens) {
       const before = errs.length; await go(page, '#/' + h); const t = await text(page);
@@ -73,6 +73,21 @@ const section = (t) => console.log('\n[' + t + ']');
     ok('이어서 한 줄 더 적을 수 있음(연속 작업)', (await page.evaluate(() => location.hash)) === `#/incident/${info.incident}` && (await page.$$eval('.inc-logs li', (l) => l.length)) === lines0 + 2);
     ok('벤더 케이스 칸은 접어 두고 [펼쳐 보기]', (await page.$('#in-fold')) !== null);
 
+    section('미해결 장애 및 작업 · 의견 (2026-12-10)');
+    await go(page, '#/overdue');
+    const ot = await text(page);
+    ok('1개월 넘은 건이 카드로 보임(지난 날 수, 마지막 진행, 벤더 케이스, 의견 칸)', (await page.$(`[data-od="${info.overdue}"]`)) !== null && /화면 시험 미해결 건/.test(ot) && /40일째/.test(ot) && /마지막 진행/.test(ot) && /진행 없음/.test(ot), ot.slice(0, 300));
+    ok('한 달이 안 된 건은 목록에 없음', (await page.$(`[data-od="${info.incident}"]`)) === null);
+    await page.fill(`[data-nt="${info.overdue}"]`, '화면에서 단 의견'); await page.click(`[data-nadd="${info.overdue}"]`); await page.waitForTimeout(1200);
+    ok('그 자리에서 의견을 달면 화면을 떠나지 않고 바로 보임', (await page.evaluate(() => location.hash)) === '#/overdue' && (await page.innerText(`[data-od="${info.overdue}"]`)).includes('화면에서 단 의견') && (await page.inputValue(`[data-nt="${info.overdue}"]`)) === '');
+    await page.click(`[data-odx="${info.overdue}"]`); await page.waitForTimeout(900);
+    ok('[최근 진행 3줄 보기]로 진행 기록을 펼침', (await page.$(`[data-od="${info.overdue}"] .od-recent`)) !== null);
+    await go(page, `#/incident/${info.overdue}`);
+    const it = await text(page);
+    ok('건 화면에 미해결 표시와 의견이 보임', /미해결 40일째/.test(it) && /화면에서 단 의견/.test(it) && (await page.$('#in-notes')) !== null, it.slice(0, 200));
+    await go(page, '#/dashboard');
+    ok('대시보드에 미해결 건수와 가는 길', (await page.$('a[href="#/overdue"].inc-od-link')) !== null && /1개월 넘은 미해결 1건/.test(await text(page)));
+
     section('점검 시작 4단계 → 점검 건');
     await go(page, '#/new');
     await page.click('#view >> text=화면고객'); await page.waitForTimeout(400);
@@ -91,7 +106,7 @@ const section = (t) => console.log('\n[' + t + ']');
 
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
-    for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'reports']) {
+    for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports']) {
       const before = m.errs.length; await go(m.page, '#/' + h);
       const wide = await m.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       ok(`[${h}] 휴대폰 폭에서 오류 없고 옆으로 밀리지 않음`, m.errs.length === before && wide <= 2, m.errs.slice(before).join(' / ') || '넘침 ' + wide + 'px');
