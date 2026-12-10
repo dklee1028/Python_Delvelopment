@@ -18,7 +18,7 @@ function tpl_values($ctx) {
         'customer_name' => $c['name'], 'customer_address' => $c['address'], 'customer_site' => $c['site'], 'contact_name' => $c['contact_name'], 'contact_phone' => $c['contact_phone'],
         'contact_email' => $c['contact_email'], 'report_no' => $r['no'], 'report_title' => $r['title'], 'report_type' => $r['type_label'], 'report_made_date' => $r['made'], 'inspection_date' => $r['date'],
         'overall_status' => $r['overall_label'], 'health_score_avg' => ($sc = array_filter(array_map(function ($e) { return $e['analysis']['score'] ?? null; }, $eqs), 'is_numeric')) ? (string)round(array_sum($sc) / count($sc)) : '',
-        'diagnosis' => $ctx['diagnosis'], 'final_comment' => $ctx['final_comment'], 'engineer_name' => $eng['name'], 'engineer_title' => $eng['title'], 'engineer_phone' => $eng['phone'],
+        'diagnosis' => diag_plain($ctx['diagnosis']), 'final_comment' => $ctx['final_comment'], 'engineer_name' => $eng['name'], 'engineer_title' => $eng['title'], 'engineer_phone' => $eng['phone'],
         'engineer_email' => $eng['email'], 'company_name' => $ctx['company']['name'], 'company_address' => $ctx['company']['address'], 'equipment_count' => (string)count($eqs),
         'equipment_list' => implode("\n", array_map(function ($e) { return "{$e['seq']}. {$e['model']} ({$e['serial']}) - {$e['analysis']['status_label']}"; }, $eqs)),
         'plan_schedule' => $plan['schedule'] ?? '', 'plan_purpose' => $plan['purpose'] ?? '', 'plan_rollback' => $plan['rollback'] ?? '',

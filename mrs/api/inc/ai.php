@@ -77,11 +77,13 @@ function ai_payload($type, $sub, $customer, $eqs, $extra, $guides = true) {
 }
 
 function ai_rule_based($eqs, $type = 'regular') {
-    $st = array_map(function ($e) { return $e['analysis']['status'] ?? 'normal'; }, $eqs);
-    $verdict = in_array('critical', $st, true) ? '위험 (Critical)' : (in_array('warning', $st, true) ? '요주의 (Warning)' : '정상 (Normal)');
+    $ok = function ($e) { return !isset($e['analysis']['health']) ? !empty($e['analysis']) : !empty($e['analysis']['health']['judged']); }; // 로그로 판정한 장비만
+    $st = array_map(function ($e) { return $e['analysis']['status'] ?? 'normal'; }, array_filter($eqs, $ok));
+    $verdict = !$st ? NA_TEXT . ' (로그 없음)' : (in_array('critical', $st, true) ? '위험 (Critical)' : (in_array('warning', $st, true) ? '요주의 (Warning)' : '정상 (Normal)'));
     $L = ["[종합 판정: $verdict]", '', '[주요 진단]']; $n = 1; $recs = [];
     foreach ($eqs as $e) {
         $fs = $e['analysis']['findings'] ?? [];
+        if (!$fs && !$ok($e)) { $L[] = "$n. {$e['label']}: 로그가 없어 확인하지 못했습니다."; $n++; continue; }
         if (!$fs) { $L[] = "$n. {$e['label']}: 주요 지표가 정상 범위 내에서 안정적으로 운영되고 있습니다."; $n++; continue; }
         foreach ($fs as $x) {
             if ($x['severity'] === 'info') continue;
@@ -90,7 +92,7 @@ function ai_rule_based($eqs, $type = 'regular') {
     }
     $L[] = ''; $L[] = '[권고 사항]';
     foreach (array_unique($recs) as $r) $L[] = "- $r";
-    if (!$recs) $L[] = '- 현 상태 유지를 위해 정기적인 모니터링을 권장합니다.';
+    if (!$recs) $L[] = $st ? '- 현 상태 유지를 위해 정기적인 모니터링을 권장합니다.' : '- 장비 로그를 수집해 넣은 뒤 다시 점검하십시오.';
     $G = ai_guide_lines($eqs); if ($G) { $L[] = ''; $L[] = '[조치 방법] (NetApp Knowledge Base·공식 문서 기준)'; foreach ($G as $g) $L[] = $g; }
     if ($type === 'workplan') { $L[] = ''; $L[] = '[작업 리스크]'; $L[] = '- 작업 전 AutoSupport 수집 및 구성 백업을 완료하십시오.'; $L[] = '- HA Takeover 가능 여부와 Spare 디스크 상태를 사전에 확인하십시오.'; }
     return implode("\n", $L);
@@ -225,8 +227,13 @@ function ai_mask_names($customer, $eqs) {
         if (!empty($e['serial'])) foreach (preg_split('/[\s,\/]+/', $e['serial']) as $sn) if (strlen($sn) >= 4) $n['SN'][] = $sn;
         $p = $e['parsed'] ?? [];
         foreach ($p['aggregates'] ?? [] as $x) { if (!empty($x['name'])) $n['AGGR'][] = $x['name']; if (!empty($x['node'])) $n['HOST'][] = $x['node']; }
-        foreach ($p['volumes'] ?? [] as $x) { if (!empty($x['name'])) $n['VOL'][] = $x['name']; if (!empty($x['svm'])) $n['SVM'][] = $x['svm']; }
+        foreach ($p['volumes'] ?? [] as $x) { if (!empty($x['name'])) $n['VOL'][] = $x['name']; foreach (['svm', 'node'] as $k) if (!empty($x[$k]) && is_string($x[$k])) $n['SVM'][] = $x[$k]; }
         foreach (array_keys($p['nodes'] ?? []) as $nd) if (is_string($nd)) $n['HOST'][] = $nd;
+        $sy = (array)($p['system'] ?? []); $as = (array)($p['asup'] ?? []); $hx = (array)($p['ha'] ?? []);
+        if (!empty($sy['hostname'])) $n['HOST'][] = $sy['hostname'];
+        foreach ((array)($sy['nodes'] ?? []) as $nd) { if (is_string($nd)) $n['HOST'][] = $nd; elseif (!empty($nd['node'])) $n['HOST'][] = $nd['node']; }
+        foreach (['hostname', 'cluster', 'partner'] as $k) if (!empty($as[$k]) && is_string($as[$k])) $n['HOST'][] = $as[$k];
+        foreach ((array)($hx['nodes'] ?? []) as $nd) foreach (['node', 'partner'] as $k) if (!empty($nd[$k]) && is_string($nd[$k])) $n['HOST'][] = $nd[$k];
     }
     return $n;
 }
@@ -294,6 +301,7 @@ function ai_chat_turn($r, $ctx, $extra, $question, $chat, $tables = []) {
         . "- 이전 대화의 흐름을 이어서 이해합니다 ('아까 그 부분', '더 짧게' 등).\n"
         . "- 질문이면 분석 데이터에 근거해 답하고, 데이터에 없는 것은 없다고 말합니다. 추측은 추측이라고 밝힙니다.\n"
         . "- 의견을 고쳐 달라는 요청이면 '지금 진단 의견'을 바탕으로 요청한 부분만 고친 전체 진단 의견을 diagnosis 에 넣고, reply 에는 무엇을 바꿨는지 짧게 적습니다. 질문만 했으면 diagnosis 는 빈 문자열입니다.\n"
+        . "- diagnosis 의 서식: 큰 제목 줄은 '# 제목', 소제목 줄은 '## 소제목', 번호 항목은 '1. 내용', 글머리 항목은 '- 내용', 하위 항목은 앞에 공백 2칸, 표는 '| 칸 | 칸 |' 줄(첫 줄이 머리줄), 강조는 **굵게**. 지금 진단 의견이 이 서식이면 그대로 지킵니다.\n"
         . "- 이름표(CUST_A, HOST_1, IP_1 등)는 그대로 씁니다.\n"
         . ($tables ? "- 고객 점검양식의 표(점검 이력 등)에 기록해 달라는 요청이면, 알맞은 표 번호와 그 표의 열 순서에 맞춘 값으로 form_rows 에 넣습니다 (예: 날짜는 YYYY-MM-DD). 모르는 칸은 빈 문자열로 두고 reply 에 무엇을 넣었는지 적습니다. 요청이 없으면 form_rows 는 빈 배열입니다.\n" : '')
         . "출력은 JSON 하나만: {\"reply\":\"엔지니어에게 하는 답\",\"diagnosis\":\"수정한 전체 진단 의견 또는 빈 문자열\"" . ($tables ? ",\"form_rows\":[{\"table\":\"표 번호 (목록의 표 뒤 글자 그대로. 예: 3 또는 12@7)\",\"row\":[\"칸1\",\"칸2\"]}]" : '') . "}";

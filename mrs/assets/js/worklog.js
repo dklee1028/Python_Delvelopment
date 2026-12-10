@@ -1,0 +1,414 @@
+/* MRS 화면 · 작업 일지: 기록 추가, 사진·관련 파일, 임시 저장함, 기록 조회, 통계 · 기간 보고
+   index.php 가 assets/js/ 의 파일을 정해진 순서로 부릅니다. 모든 파일이 이름(함수·상수)을 함께 씁니다. */
+"use strict";
+
+// ───────────────────────── 작업 일지 (v31) ─────────────────────────
+// 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록. 내부용 (고객 보고서에는 들어가지 않음)
+const WL_KIND = { fault: "장애지원", work: "작업지원", remote: "원격지원", part: "부품교체", mail: "메일대응", etc: "기타" };
+const wlChip = (k) => `<span class="chip wlk wlk-${esc(k)}">${esc(WL_KIND[k] || k)}</span>`;
+const wlLocal = (d = new Date()) => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); }; // 이 기기의 지금 시각 YYYY-MM-DDTHH:mm
+const wlQs = (o) => Object.entries(o).filter(([, v]) => v !== "" && v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+const wlPlace = (r) => esc(r.customer_name) + (r.site_name ? " · " + esc(r.site_name) : "") + (r.customer_ended ? ' <span class="chip gray">계약 종료</span>' : "");
+// 장비 화면 등 다른 화면의 버튼: [이 장비에 기록] [이 장비 기록 모두 보기]
+addEventListener("click", (e) => {
+  const n = e.target.closest("[data-wlnew]"), a = e.target.closest("[data-wlall]");
+  if (n) { e.preventDefault(); const [c, s, q] = n.dataset.wlnew.split(":"); S.wlPre = { customer_id: +c || "", site_id: +s || "", equipment_id: +q || "" }; location.hash = "#/wlnew"; }
+  else if (a) { e.preventDefault(); const [c, q] = a.dataset.wlall.split(":"); S.wlF = { customer_id: +c || "", equipment_id: +q || "", equipment_name: a.dataset.name || "" }; location.hash = "#/worklog"; }
+});
+
+// ───────────────────────── 작업 일지 더하기 (v33): 사진 · 오프라인 임시 저장 ─────────────────────────
+const WLF = new Map(); // 화면에 그린 기록의 사진 목록 (기록 id → [사진…])
+const wlPhotoUrl = (f) => apiUrl("worklog/files/" + f.id);
+const wlIsPhoto = (f) => !f.kind || f.kind === "photo";
+const wlSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
+// 붙은 것 하나: 사진은 작은 그림, 관련 파일(로그·문서)은 이름표. 누르면 크게 보거나 내용을 봄
+const wlThumb = (rid, f, i) => wlIsPhoto(f) ? `<button type="button" class="wl-ph" data-ph="${rid}:${i}" aria-label="사진 ${esc(f.name)} 크게 보기"><img src="${wlPhotoUrl(f)}" alt="" loading="lazy"></button>`
+  : `<button type="button" class="wl-fl" data-ph="${rid}:${i}" title="${esc(f.name)} · ${wlSize(f.size)}">${I.doc}<span>${esc(f.name)}</span></button>`;
+function wlThumbs(r) {
+  const fs = r.files || []; WLF.set(r.id, fs);
+  return fs.length ? `<span class="wl-phs">${fs.map((f, i) => wlThumb(r.id, f, i)).join("")}</span>` : "";
+}
+// 큰 사진은 올리기 전에 긴 변 1920 으로 줄임 (휴대폰 사진 한 장이 수 MB → 수백 KB). 줄일 수 없으면 원본 그대로
+async function wlShrink(file) {
+  if (!/^image\//.test(file.type || "")) return file; // 로그·문서 같은 관련 파일은 그대로
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const k = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+    if (k === 1 && file.size < 1500000 && /jpe?g/i.test(file.type)) { bmp.close && bmp.close(); return file; }
+    const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close && bmp.close();
+    const b = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+    return b ? new File([b], (file.name || "photo").replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+  } catch (_) { return file; }
+}
+// 서버(PHP 설정)가 받는 파일 하나의 크기. 프로그램 한도는 없고, 이 값보다 큰 파일은 서버가 받지 못하므로 올리기 전에 알려 줌 (0 = 모름·한도 없음)
+const wlTooBig = (files) => { const mx = +S.wlMax || 0, big = mx ? files.filter((f) => f.size > mx) : []; if (big.length) toast(`${big.map((f) => f.name).join(", ")} 은(는) 이 서버가 받는 크기(파일 하나 ${wlSize(mx)})를 넘어 올릴 수 없습니다. 서버의 올리기 한도를 늘려야 합니다.`, "err"); return big.length > 0; };
+async function wlUpload(id, files) {
+  const fd = new FormData(); files.forEach((f, i) => fd.append("files[]", f, f.name || `file${i + 1}`));
+  return api(`worklog/${id}/files`, { method: "POST", form: fd });
+}
+function wlPhotoView(rid, idx) {
+  const fs = WLF.get(rid) || []; if (!fs.length) return;
+  let i = Math.min(idx, fs.length - 1);
+  const m = modal("", "wide wl-pv"), box = $(".modal", m);
+  const draw = () => {
+    const f = fs[i];
+    const ph = wlIsPhoto(f), url = wlPhotoUrl(f);
+    box.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">${ph ? "사진" : "파일"} ${i + 1} / ${fs.length}</h3><span class="small muted">${esc(f.name)} · ${wlSize(f.size)} · ${esc(f.by)} · ${dt(f.at)}</span></div>
+      ${ph ? `<div class="wl-pv-img"><img src="${url}" alt="기록에 붙인 사진 ${i + 1}"></div>`
+        : f.kind === "text" ? '<pre class="wl-pv-txt" tabindex="0">불러오는 중입니다.</pre>'
+        : f.kind === "pdf" ? `<iframe class="wl-pv-doc" title="${esc(f.name)}" src="${url}"></iframe>`
+        : `<div class="hint-box" style="margin:10px 0">${I.info}<span>이 파일은 화면에서 바로 볼 수 없습니다. [내려받기]로 받아서 여세요.</span></div>`}
+      <div class="actions">${fs.length > 1 ? '<button class="btn" data-pv="-1">이전</button><button class="btn" data-pv="1">다음</button>' : ""}<a class="btn" href="${url}&dl=1" download="${esc(f.name || "file")}">${I.down} 내려받기</a>${can("worklog.write") ? `<button class="btn danger" data-pvdel>이 ${ph ? "사진" : "파일"} 지우기</button>` : ""}<button class="btn primary" data-pvx>닫기</button></div>`;
+    if (f.kind === "text") { // 로그 같은 글 파일은 앞 300KB 를 그대로 보여 줌 (전체는 내려받기)
+      const pre = $(".wl-pv-txt", box), at = i;
+      fetch(url, { credentials: "same-origin" }).then((r) => { if (!r.ok) throw new Error("파일을 불러오지 못했습니다."); return r.blob(); }).then((b) => b.slice(0, 307200).text().then((t) => [t, b.size]))
+        .then(([t, n]) => { if (at === i && pre.isConnected) pre.textContent = t + (n > 307200 ? `\n\n… 앞 300KB 만 보여 줍니다. 전체 ${wlSize(n)} 는 [내려받기]로 받으세요.` : ""); })
+        .catch((e) => { if (pre.isConnected) pre.textContent = e.message; });
+    }
+  };
+  box.onclick = async (e) => {
+    const nv = e.target.closest("[data-pv]");
+    if (nv) { i = (i + +nv.dataset.pv + fs.length) % fs.length; draw(); return; }
+    if (e.target.closest("[data-pvx]")) { m.remove(); return; }
+    if (e.target.closest("[data-pvdel]")) {
+      if (!await confirmBox(`'${fs[i].name}' 을(를) 지울까요? 지운 사실은 감사 기록에 남습니다.`, "지우기")) return;
+      try { await api("worklog/files/" + fs[i].id, { method: "DELETE" }); fs.splice(i, 1); toast("지웠습니다.", "ok"); m.remove(); route(); } catch (err) { toast(err.message, "err"); }
+    }
+  };
+  draw();
+}
+// 이미 적은 기록에 사진·관련 파일 더 붙이기: [파일] 버튼 → 고르기 → 사진은 줄여서 올림
+function wlPhotoAdd(rid) {
+  const inp = document.createElement("input"); inp.type = "file"; inp.multiple = true;
+  inp.onchange = async () => {
+    const fl = [...inp.files]; if (!fl.length) return;
+    const sh = await Promise.all(fl.map(wlShrink)); if (wlTooBig(sh)) return;
+    toast(`${fl.length}개를 올리는 중입니다.`);
+    try { await wlUpload(rid, sh); toast("붙였습니다.", "ok"); route(); } catch (e) { toast(e.message, "err"); }
+  };
+  inp.click();
+}
+addEventListener("click", (e) => {
+  const ph = e.target.closest("[data-ph]"), ad = e.target.closest("[data-phadd]");
+  if (ph) { e.preventDefault(); const [r, i] = ph.dataset.ph.split(":"); wlPhotoView(+r, +i); }
+  else if (ad) { e.preventDefault(); wlPhotoAdd(+ad.dataset.phadd); }
+});
+const wlKey = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12) + "-" + Math.random().toString(36).slice(2, 12));
+// 쓰던 글: 창을 닫거나 새로 고쳐도 하루 동안 남김 (이 기기에만)
+const wlDraft = {
+  get() { try { const d = JSON.parse(localStorage.getItem("mrs-wl-draft") || "null"); return d && d.uid === S.me.id && Date.now() - d.t < 86400000 && (d.F.body || "").trim() ? d : null; } catch (_) { return null; } },
+  set(F) { try { localStorage.setItem("mrs-wl-draft", JSON.stringify({ uid: S.me.id, t: Date.now(), F: { customer_id: F.customer_id, site_id: F.site_id, equipment_id: F.equipment_id, kind: F.kind, body: F.body } })); } catch (_) {} },
+  clear() { try { localStorage.removeItem("mrs-wl-draft"); } catch (_) {} },
+};
+// 임시 저장함: 인터넷이 안 될 때 적은 기록(사진 포함)을 이 기기 브라우저에 두었다가 연결되면 올림
+const WLQ = {
+  db: null, busy: false,
+  open() {
+    if (this.db) return this.db;
+    this.db = new Promise((ok, no) => {
+      if (!("indexedDB" in window)) return no(new Error("이 브라우저는 임시 저장을 지원하지 않습니다."));
+      const r = indexedDB.open("mrs-wlq", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("q", { keyPath: "key" });
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error || new Error("임시 저장함을 열 수 없습니다."));
+    });
+    return this.db;
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, no) => { const t = db.transaction("q", mode); const r = fn(t.objectStore("q")); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error("저장 공간이 부족할 수 있습니다.")); });
+  },
+  put(it) { return this.tx("readwrite", (s) => s.put(it)); },
+  del(key) { return this.tx("readwrite", (s) => s.delete(key)); },
+  list() { return this.tx("readonly", (s) => s.getAll()).then((x) => (x || []).filter((it) => !it.uid || it.uid === S.me.id).sort((a, b) => (a.saved_at < b.saved_at ? -1 : 1))); },
+  async count() { try { return (await this.list()).length; } catch (_) { return 0; } },
+  // 오프라인에서 [기록 추가]를 열 때 쓸 고객·사이트·장비 목록 (온라인일 때 받아 둠)
+  cat() { try { return JSON.parse(localStorage.getItem("mrs-wl-cat") || "null"); } catch (_) { return null; } },
+  async prep() { if (S.wlPrepped || S.offline || !can("worklog.write")) return; S.wlPrepped = true; try { localStorage.setItem("mrs-wl-cat", JSON.stringify(await api("worklog/offcat"))); } catch (_) {} },
+  // 올리기: 하나씩 올리고 올린 것은 지움. 인터넷이 끊기면 멈추고, 서버가 거절한 것은 이유를 적어 남겨 둠
+  async flush() {
+    if (this.busy || S.offline) return null; this.busy = true; let ok = 0, bad = 0;
+    try {
+      for (const it of await this.list()) {
+        try {
+          const r = await api("worklog", { method: "POST", body: { ...it.data, client_key: it.key } });
+          if (it.photos && it.photos.length && !(r.duplicate && r.files.length)) await wlUpload(r.id, it.photos);
+          await this.del(it.key); ok++;
+        } catch (e) { if (e instanceof TypeError || !S.me) break; bad++; it.err = e.message; await this.put(it); }
+      }
+    } finally { this.busy = false; }
+    return { ok, bad, left: await this.count() };
+  },
+  // 로그인했거나 인터넷이 다시 됐을 때: 남은 것이 있으면 알아서 올림
+  async auto() {
+    if (S.offline || !S.me || !can("worklog.write") || !(await this.count())) return;
+    const r = await this.flush().catch(() => null); if (!r) return;
+    if (r.ok) toast(`임시 저장한 기록 ${r.ok}건을 올렸습니다.${r.bad ? ` ${r.bad}건은 올리지 못했습니다. [기록 추가]에서 이유를 확인하세요.` : ""}`, r.bad ? "err" : "ok");
+    else if (r.bad) toast(`임시 저장한 기록 ${r.bad}건을 올리지 못했습니다. [기록 추가]에서 이유를 확인하세요.`, "err");
+    if (r.ok || r.bad) { const h = location.hash.replace(/^#\/?/, "").split("/")[0] || "dashboard"; if (["dashboard", "worklog", "wlnew"].includes(h) && !$(".modal-bg")) route(); }
+  },
+};
+addEventListener("online", () => setTimeout(() => WLQ.auto(), 2500));
+// 화면 위에 '올리지 않은 기록' 묶음을 붙임 (없으면 아무것도 안 그림)
+async function wlqMount(v) {
+  let items = []; try { items = await WLQ.list(); } catch (_) {}
+  const old = $(".wlq", v); if (old) old.remove();
+  if (!items.length || !v.isConnected) return;
+  const el = document.createElement("div"); el.className = "card wlq";
+  el.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">이 기기에 임시 저장한 기록 <span class="amber">${items.length}건</span></h3><span class="small muted">아직 서버에 올리지 않았습니다.${S.offline ? " 인터넷이 되면 올립니다." : ""}</span>
+      <span class="right"></span>${S.offline ? "" : '<button class="btn sm primary" data-wlq-up>지금 올리기</button>'}</div>
+    <ul class="eq-hist-ev" style="margin-top:8px">${items.map((it) => `<li><span class="muted nowrap">${esc((it.data.work_at || "").replace("T", " "))}</span> ${wlChip(it.data.kind)} <b>${esc((it.label || {}).customer || "")}</b>${(it.label || {}).equipment ? " · " + esc(it.label.equipment) : ""} ${esc((it.data.body || "").slice(0, 80))}${it.photos && it.photos.length ? ` <span class="small muted">· 사진 ${it.photos.length}장</span>` : ""}
+      ${it.err ? `<div class="small" style="color:var(--red-t)">올리지 못함: ${esc(it.err)}</div>` : ""} <button class="btn sm danger" data-wlq-del="${esc(it.key)}">지우기</button></li>`).join("")}</ul>`;
+  v.prepend(el);
+  const up = $("[data-wlq-up]", el);
+  if (up) up.onclick = (e) => busy(e.target, async () => {
+    const r = await WLQ.flush(); if (!r) throw new Error("지금은 올릴 수 없습니다. 잠시 뒤에 다시 눌러 주세요.");
+    toast(r.ok ? `${r.ok}건을 올렸습니다.${r.bad ? ` ${r.bad}건은 올리지 못했습니다.` : ""}` : r.bad ? `${r.bad}건을 올리지 못했습니다. 이유를 확인해 주세요.` : "인터넷 연결을 확인해 주세요.", r.ok && !r.bad ? "ok" : "err");
+    route();
+  });
+  $$("[data-wlq-del]", el).forEach((b) => b.onclick = async () => {
+    const it = items.find((x) => x.key === b.dataset.wlqDel);
+    if (!await confirmBox(`임시 저장한 이 기록을 지울까요? 서버에 올리지 않은 채로 없어집니다.\n\n${(it.data.body || "").slice(0, 120)}`, "지우기")) return;
+    await WLQ.del(it.key); wlqMount(v);
+  });
+}
+
+// 기록 추가 · 수정: 고객(최근 간 곳) → 사이트 → 장비 → 분류 → 내용. 일시와 작성자는 자동
+async function pageWlNew(v, id) {
+  // 인터넷이 안 되면: 받아 둔 고객·장비 목록으로 열고, 적은 기록은 이 기기에 임시 저장
+  let O = null, OFFL = !!S.offline, CAT = null;
+  if (!OFFL) { try { O = await api("worklog/options"); S.wlMax = O.upload_max || 0; } catch (e) { if (!(e instanceof TypeError)) throw e; OFFL = true; } }
+  if (OFFL) {
+    CAT = WLQ.cat();
+    if (id) { v.innerHTML = '<div class="missing">인터넷이 안 되는 동안에는 이미 올린 기록을 고칠 수 없습니다. 새 기록은 적을 수 있습니다.</div>'; return; }
+    if (!CAT) { v.innerHTML = '<div class="missing">이 기기에 받아 둔 고객·장비 목록이 없습니다. 인터넷이 되는 곳에서 한 번 로그인하면 자동으로 받아 두고, 그 뒤로는 인터넷 없이도 기록을 적을 수 있습니다.</div>'; return; }
+    O = { can_write: can("worklog.write"), customers: CAT.customers, recent: [] };
+  }
+  if (!O.can_write) { v.innerHTML = '<div class="missing">작업 일지를 쓸 권한이 없습니다. 조회와 통계는 볼 수 있습니다.</div>'; return; }
+  const cur = id ? await api("worklog/" + id) : null;
+  const pre = S.wlPre || {}; S.wlPre = null;
+  const F = { customer_id: cur ? cur.customer_id : pre.customer_id || "", site_id: cur ? cur.site_id || "" : pre.site_id || "", equipment_id: cur ? cur.equipment_id || "" : pre.equipment_id || "",
+    kind: cur ? cur.kind : pre.incident_id ? "fault" : "", body: cur ? cur.body : "", work_at: cur ? cur.work_at.replace(" ", "T") : wlLocal(),
+    incident_id: cur ? cur.incident_id || "" : pre.incident_id || "", case_id: cur ? cur.case_id || "" : "" };
+  const fixed = !cur && pre.incident_id ? pre : null; // 장애 건 화면의 [덧붙이기]에서 온 경우: 그 건에 붙임
+  const useDraft = !cur && !fixed && !pre.customer_id; let restored = false; // 쓰던 글 되살리기 (다른 화면에서 고객·장비를 정해 온 경우는 빼고)
+  if (useDraft) { const d = wlDraft.get(); if (d && O.customers.some((c) => c.id === +d.F.customer_id || !d.F.customer_id)) { Object.assign(F, d.F); restored = true; } }
+  let PH = []; // 이번에 붙일 사진 [{ file, url }]
+  const CP = { open: false, q: "", tab: "" }; // 고객 고르기: 찾는 말, 정·부·전체 탭
+  let P = { sites: [], equipment: [], incidents: [] };
+  const loadP = async () => {
+    if (OFFL) { const c = CAT.customers.find((x) => x.id === +F.customer_id); P = c ? { sites: c.sites, equipment: c.equipment, incidents: [] } : { sites: [], equipment: [], incidents: [] }; return; }
+    try { P = F.customer_id ? await api("worklog/options/" + F.customer_id) : { sites: [], equipment: [], incidents: [] }; }
+    catch (e) { if (!(e instanceof TypeError)) throw e; const c = ((WLQ.cat() || {}).customers || []).find((x) => x.id === +F.customer_id); P = c ? { sites: c.sites, equipment: c.equipment, incidents: [] } : { sites: [], equipment: [], incidents: [] }; }
+  };
+  await loadP();
+  if (cur) $("#page-title").textContent = "기록 수정";
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+  const keep = () => { const b = $("#wl-body", v), t = $("#wl-at", v); if (b) F.body = b.value; if (t) F.work_at = t.value; if (useDraft) wlDraft.set(F); };
+  const draw = () => {
+    const eqs = P.equipment.filter((e) => !F.site_id || !e.site_id || e.site_id === +F.site_id);
+    const cust = O.customers.find((c) => c.id === +F.customer_id) || {}, cname = cust.name || "";
+    const nMain = O.customers.filter((c) => c.main).length; if (!CP.tab) CP.tab = nMain ? "main" : "all";
+    const incs = P.incidents || [];
+    const curFiles = cur ? cur.files || [] : []; if (cur) WLF.set(cur.id, curFiles);
+    v.innerHTML = `<div class="card wl-form">
+      ${OFFL ? `<div class="hint-box">인터넷이 안 됩니다. 적은 기록은 이 기기에 임시 저장하고, 연결되면 올립니다. 고객·장비 목록은 ${esc((CAT.at || "").slice(0, 16))}에 받아 둔 것입니다.</div>` : ""}
+      ${restored ? `<div class="hint-box">쓰던 글을 불러왔습니다. <button type="button" class="btn sm" id="wl-drx">지우고 새로 쓰기</button></div>` : ""}
+      ${fixed ? `<div class="hint-box">장애 건 <b>${esc(fixed.incident_title || "#" + fixed.incident_id)}</b>에 덧붙입니다.</div>` : ""}
+      <div class="wl-col"><div class="wl-f"><label class="f" for="wl-cq">고객 · 사이트 <span class="req">*</span></label>
+        ${F.customer_id && !CP.open ? `<div class="wl-csel"><b>${esc(cname)}</b>${(P.sites.find((x) => x.id === +F.site_id) || {}).name ? ` <span class="muted">· ${esc(P.sites.find((x) => x.id === +F.site_id).name)}</span>` : ""}${cust.ended ? ' <span class="chip gray">계약 종료</span>' : ""}<button type="button" class="btn sm" id="wl-cchg">고객 바꾸기</button></div>`
+        : `<input type="search" id="wl-cq" placeholder="고객이나 사이트 이름으로 찾기" autocomplete="off" value="${esc(CP.q)}">
+          <div id="wl-cres"></div>
+          ${O.recent.length ? `<div class="small muted" style="margin:8px 0 4px">최근 적은 곳</div><div class="wl-picks">${O.recent.map((r, i) => `<button type="button" class="wl-pick" data-rec="${i}">${esc(r.customer_name)}${r.site_name ? " · " + esc(r.site_name) : ""}</button>`).join("")}</div>` : ""}
+          <div class="small muted" style="margin:8px 0 4px">또는 눌러서 고르기</div>
+          <div class="tabs wl-ctabs" style="margin:0 0 6px;border:0">${[["main", `정 담당 ${nMain}`], ["sub", `부 담당 ${O.customers.length - nMain}`], ["all", `전체 ${O.customers.length}`]].map(([k, l]) => `<button type="button" data-ct="${k}" class="${CP.tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+          <div class="wl-clist" id="wl-clist"></div>
+          ${F.customer_id ? '<button type="button" class="btn sm" id="wl-ckeep" style="margin-top:6px">그대로 두기</button>' : ""}`}</div>
+      ${F.customer_id && P.sites.length > 1 ? `<div class="wl-f"><span class="f">사이트</span><div class="wl-picks"><button type="button" class="wl-pick ${!F.site_id ? "on" : ""}" data-site="">정하지 않음</button>${P.sites.map((s) => `<button type="button" class="wl-pick ${s.id === +F.site_id ? "on" : ""}" data-site="${s.id}">${esc(s.name)}</button>`).join("")}</div></div>` : ""}
+      ${F.customer_id ? `<div class="wl-f"><span class="f">장비 <span class="small muted" style="font-weight:400">고르지 않아도 됩니다${eqs.length >= 4 ? ` · ${eqs.length}대` : ""}</span></span>
+        ${eqs.length >= 4 ? `<div class="wl-eqlist" role="listbox" aria-label="장비"><button type="button" role="option" aria-selected="${!F.equipment_id}" class="${!F.equipment_id ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" role="option" aria-selected="${e.id === +F.equipment_id}" class="${e.id === +F.equipment_id ? "on" : ""}" data-eq="${e.id}"><b>${esc(e.name)}</b>${e.model ? ` <span class="small">${esc(e.model)}</span>` : ""}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`
+        : `<div class="wl-picks"><button type="button" class="wl-pick ${!F.equipment_id ? "on" : ""}" data-eq="">장비 없음</button>${eqs.map((e) => `<button type="button" class="wl-pick ${e.id === +F.equipment_id ? "on" : ""}" data-eq="${e.id}">${esc(e.name)}${e.maint_off ? ' <span class="small">(유지보수 중단)</span>' : ""}</button>`).join("")}</div>`}
+        ${!P.equipment.length ? `<div class="small muted" style="margin-top:4px">${esc(cname)}에 등록된 장비가 없습니다. 장비 없이 적을 수 있습니다.</div>` : ""}</div>` : ""}
+      <div class="wl-f"><span class="f">분류 <span class="req">*</span></span><div class="wl-kinds">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-pick ${F.kind === k ? "on" : ""}" data-kind="${k}">${l}</button>`).join("")}</div></div>
+      ${!fixed && F.kind === "fault" && F.customer_id && !(cur && cur.incident_id) ? `<div class="wl-f"><span class="f">장애 건</span><div class="wl-picks"><button type="button" class="wl-pick ${!F.incident_id ? "on" : ""}" data-inc="">새 장애 건으로 시작</button>${incs.map((i) => `<button type="button" class="wl-pick ${i.id === +F.incident_id ? "on" : ""}" data-inc="${i.id}">${esc(i.title)}${i.equipment_name ? " · " + esc(i.equipment_name) : ""} <span class="small">(${esc(i.span)}째)</span></button>`).join("")}</div>
+        <div class="small muted">${F.incident_id ? "고른 장애 건에 덧붙입니다." : OFFL ? "인터넷이 안 되는 동안에는 진행 중인 장애 건에 덧붙일 수 없습니다. 올리면 새 장애 건으로 시작합니다." : "저장하면 장애 건이 진행 중으로 남아 대시보드에 보입니다. 조치와 벤더 케이스를 이어서 붙이고 끝나면 완료 처리합니다."}</div></div>` : ""}
+      </div><div class="wl-col"><div class="wl-f"><label class="f" for="wl-body">내용 <span class="req">*</span></label>
+        <textarea id="wl-body" rows="7" placeholder="작업내용을 자세히 기록해 주세요">${esc(F.body)}</textarea>
+        ${SR ? `<button type="button" class="btn sm" id="wl-mic" style="margin-top:6px">${I.info} 말로 입력</button> <span class="small muted" id="wl-mic-s"></span>` : ""}</div>
+      <div class="wl-f"><span class="f">사진 · 관련 파일 <span class="small muted" style="font-weight:400">붙이지 않아도 됩니다 · 로그, 문서(PDF·엑셀·워드·한글), 압축 파일도 됩니다 · 기록 하나에 10개까지 · 크기 제한 없음${S.wlMax ? ` (이 서버는 파일 하나 ${wlSize(S.wlMax)}까지 받습니다)` : ""}</span></span>
+        ${curFiles.length || PH.length ? `<div class="wl-phs" style="margin-bottom:6px">${curFiles.map((f, i) => wlThumb(cur.id, f, i)).join("")}${PH.map((ph, i) => /^image\//.test(ph.file.type || "") ? `<span class="wl-ph new"><img src="${ph.url}" alt="새로 붙일 사진 ${i + 1}"><button type="button" data-phx="${i}" aria-label="이 사진 빼기">×</button></span>` : `<span class="wl-fl new">${I.doc}<span>${esc(ph.file.name)}</span><button type="button" data-phx="${i}" aria-label="이 파일 빼기">×</button></span>`).join("")}</div>` : ""}
+        <label class="btn sm wl-phbtn"><input type="file" id="wl-ph" multiple hidden>${I.plus} 사진 · 파일 붙이기</label></div>
+      <div class="wl-f"><label class="f" for="wl-at">일시</label><input type="datetime-local" id="wl-at" value="${esc(F.work_at)}" max="${wlLocal(new Date(Date.now() + 600000))}">
+        <div class="small muted" style="margin-top:4px">지금 시각이 들어가 있습니다. 지난 일을 적을 때만 바꾸세요. 작성자는 ${esc(S.me.full_name || S.me.username)}(으)로 남습니다.</div></div>
+      <div class="wl-bar">${OFFL ? "" : `<a class="btn" href="${F.incident_id && (fixed || cur) ? "#/incident/" + F.incident_id : "#/worklog"}">취소</a>`}${cur ? "" : '<button class="btn" id="wl-more">저장하고 하나 더</button>'}<button class="btn primary" id="wl-save">${cur ? "고친 내용 저장" : "저장"}</button></div></div>
+    </div>`;
+    const pickC = async (cid, sid) => { keep(); if (+cid !== +F.customer_id) { F.equipment_id = ""; if (!fixed) { F.incident_id = ""; F.case_id = ""; } } F.customer_id = +cid || ""; F.site_id = +sid || ""; CP.open = false; CP.q = ""; await loadP(); if (!F.site_id && P.sites.length === 1) F.site_id = P.sites[0].id; draw(); };
+    $$("[data-rec]", v).forEach((b) => b.onclick = () => { const r = O.recent[+b.dataset.rec]; pickC(r.customer_id, r.site_id || ""); });
+    if ($("#wl-cchg", v)) $("#wl-cchg", v).onclick = () => { keep(); CP.open = true; draw(); $("#wl-cq", v).focus(); };
+    if ($("#wl-ckeep", v)) $("#wl-ckeep", v).onclick = () => { keep(); CP.open = false; draw(); };
+    const cq = $("#wl-cq", v);
+    if (cq) {
+      const crow = (c, st) => `<button type="button" data-pc="${c.id}:${st ? st.id : ""}"><b>${esc(c.name)}</b>${st ? ` <span class="muted">· ${esc(st.name)}</span>` : ""}${c.main ? ' <span class="chip gray">정</span>' : ""}${c.ended ? ' <span class="small muted">(계약 종료)</span>' : ""}</button>`;
+      const bind = (box) => $$("[data-pc]", box).forEach((b) => b.onclick = () => { const [c, st] = b.dataset.pc.split(":"); pickC(c, st); });
+      // 찾기: 고객 이름이나 사이트 이름에 찾는 말이 들어 있는 것. 사이트 이름이 맞으면 그 사이트까지 고름
+      const search = () => {
+        const q = cq.value.trim().toLowerCase(), box = $("#wl-cres", v); CP.q = cq.value;
+        if (!q) { box.innerHTML = ""; return; }
+        const hit = []; O.customers.forEach((c) => { if (c.name.toLowerCase().includes(q)) hit.push([c, null]); (c.sites || []).forEach((st) => { if (st.name.toLowerCase().includes(q)) hit.push([c, st]); }); });
+        box.innerHTML = hit.length ? `<div class="wl-clist found">${hit.slice(0, 30).map(([c, st]) => crow(c, st)).join("")}</div>${hit.length > 30 ? `<div class="small muted">${hit.length}곳 가운데 30곳만 보입니다. 이름을 더 적어 주세요.</div>` : ""}` : '<div class="small muted" style="margin-top:4px">맞는 고객이 없습니다.</div>';
+        bind(box);
+      };
+      cq.oninput = search; cq.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const f = $("#wl-cres [data-pc]", v); if (f) f.click(); } };
+      const list = () => { const box = $("#wl-clist", v), cs = O.customers.filter((c) => CP.tab === "all" || (CP.tab === "main") === !!c.main); box.innerHTML = cs.length ? cs.map((c) => crow(c, null)).join("") : `<div class="small muted" style="padding:8px">${CP.tab === "main" ? "정 담당인 고객이 없습니다. [부 담당]이나 [전체]에서 고르세요." : "고객이 없습니다."}</div>`; bind(box); };
+      $$("[data-ct]", v).forEach((b) => b.onclick = () => { CP.tab = b.dataset.ct; $$("[data-ct]", v).forEach((x) => x.classList.toggle("on", x === b)); list(); });
+      list(); if (CP.q) search();
+    }
+    $$("[data-site]", v).forEach((b) => b.onclick = () => { keep(); F.site_id = +b.dataset.site || ""; const e = P.equipment.find((x) => x.id === +F.equipment_id); if (e && F.site_id && e.site_id && e.site_id !== F.site_id) F.equipment_id = ""; draw(); });
+    $$("[data-eq]", v).forEach((b) => b.onclick = () => { keep(); F.equipment_id = +b.dataset.eq || ""; const e = P.equipment.find((x) => x.id === F.equipment_id); if (e && e.site_id) F.site_id = e.site_id; draw(); });
+    $$("[data-kind]", v).forEach((b) => b.onclick = () => { keep(); F.kind = b.dataset.kind; draw(); $("#wl-body", v).focus(); });
+    $$("[data-inc]", v).forEach((b) => b.onclick = () => { keep(); F.incident_id = +b.dataset.inc || ""; draw(); });
+    $("#wl-body", v).oninput = keep;
+    if ($("#wl-drx", v)) $("#wl-drx", v).onclick = () => { wlDraft.clear(); restored = false; Object.assign(F, { customer_id: "", site_id: "", equipment_id: "", kind: "", body: "" }); P = { sites: [], equipment: [], incidents: [] }; draw(); };
+    $("#wl-ph", v).onchange = async (e) => {
+      keep(); const room = 10 - curFiles.length - PH.length, fl = [...e.target.files];
+      if (fl.length > room) toast(`사진과 파일은 기록 하나에 10개까지입니다. ${Math.max(0, room)}개만 붙입니다.`, "err");
+      for (const f of fl.slice(0, Math.max(0, room))) { const x = await wlShrink(f); if (wlTooBig([x])) continue; PH.push({ file: x, url: URL.createObjectURL(x) }); }
+      draw();
+    };
+    $$("[data-phx]", v).forEach((b) => b.onclick = () => { keep(); const [x] = PH.splice(+b.dataset.phx, 1); if (x) URL.revokeObjectURL(x.url); draw(); });
+    const save = (more) => (e) => busy(e.target, async () => {
+      keep();
+      if (!F.customer_id) throw new Error("고객을 골라 주세요."); if (!F.kind) throw new Error("분류를 골라 주세요."); if (!F.body.trim()) throw new Error("내용을 적어 주세요.");
+      const body = { customer_id: F.customer_id, site_id: F.site_id || null, equipment_id: F.equipment_id || null, kind: F.kind, body: F.body, work_at: F.work_at, incident_id: F.incident_id || null, case_id: F.case_id || null };
+      if (!cur) body.client_key = F.key || (F.key = wlKey()); // 올리다 끊겨 다시 눌러도 한 번만 들어가게 하는 표
+      let r = null;
+      if (!OFFL) { try { r = await api(cur ? "worklog/" + cur.id : "worklog", { method: cur ? "PUT" : "POST", body }); } catch (err) { if (!(err instanceof TypeError) || cur) throw err; } }
+      if (!r) { // 인터넷이 안 됨: 이 기기에 임시 저장
+        const eq = P.equipment.find((x) => x.id === +F.equipment_id), st = P.sites.find((x) => x.id === +F.site_id);
+        await WLQ.put({ key: body.client_key, uid: S.me.id, data: body, label: { customer: cname, site: st ? st.name : "", equipment: eq ? eq.name : "" }, photos: PH.map((x) => x.file), saved_at: new Date().toISOString() });
+        PH.forEach((x) => URL.revokeObjectURL(x.url)); PH = []; wlDraft.clear(); restored = false; F.key = null; F.body = ""; if (!fixed) { F.kind = ""; F.incident_id = ""; } F.work_at = wlLocal();
+        toast("인터넷이 안 되어 이 기기에 임시 저장했습니다. 연결되면 올립니다.", "ok"); draw(); scrollTo(0, 0); return;
+      }
+      if (PH.length) {
+        try { await wlUpload(r.id, PH.map((x) => x.file)); }
+        catch (err) { toast("기록은 저장했지만 사진·파일을 올리지 못했습니다: " + err.message + " [기록 조회]의 [파일]로 다시 붙일 수 있습니다.", "err"); }
+        PH.forEach((x) => URL.revokeObjectURL(x.url)); PH = [];
+      }
+      wlDraft.clear(); restored = false; F.key = null;
+      const newInc = !cur && !F.incident_id && r.incident_id;
+      toast(cur ? "고친 내용을 저장했습니다." : newInc ? "기록했습니다. 장애 건이 진행 중으로 남았습니다." : "기록했습니다.", "ok");
+      if (more) { F.body = ""; if (!fixed) { F.kind = ""; F.incident_id = ""; } F.work_at = wlLocal(); await loadP(); draw(); scrollTo(0, 0); } else location.hash = r.incident_id ? "#/incident/" + r.incident_id : "#/worklog";
+    });
+    $("#wl-save", v).onclick = save(false); if ($("#wl-more", v)) $("#wl-more", v).onclick = save(true);
+    if (!cur) wlqMount(v);
+    const mic = $("#wl-mic", v);
+    if (mic) mic.onclick = () => {
+      if (rec) { rec.stop(); return; }
+      rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = false; rec.continuous = true;
+      const st = $("#wl-mic-s", v); st.textContent = "듣는 중입니다. 다시 누르면 멈춥니다.";
+      rec.onresult = (ev) => { const ta = $("#wl-body", v); for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + ev.results[i][0].transcript.trim(); };
+      rec.onerror = (ev) => { st.textContent = ev.error === "not-allowed" ? "마이크 사용이 막혀 있습니다. 자판의 마이크로 받아쓰기를 쓸 수 있습니다." : "말을 알아듣지 못했습니다."; };
+      rec.onend = () => { rec = null; if (st.textContent.startsWith("듣는")) st.textContent = ""; };
+      try { rec.start(); } catch (_) { rec = null; }
+    };
+  };
+  draw();
+}
+
+// 기록 조회: 기간·고객·분류·작성자·찾는 말로 거르고, 고치고 지우고, 엑셀로 내려받기
+async function pageWorklog(v) {
+  const O = await api("worklog/options"); S.wlMax = O.upload_max || 0;
+  const F = S.wlF = Object.assign({ from: "", to: "", customer_id: "", equipment_id: "", equipment_name: "", kind: "", user_id: "", q: "", page: 1 }, S.wlF || {});
+  const qs = (page) => wlQs({ from: F.from, to: F.to, customer_id: F.customer_id, equipment_id: F.equipment_id, kind: F.kind, user_id: F.user_id, q: F.q, page });
+  const load = async () => {
+    const D = await api("worklog?" + qs(F.page));
+    const any = F.from || F.to || F.customer_id || F.equipment_id || F.kind || F.user_id || F.q;
+    v.innerHTML = `<div class="card wl-filter">
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div><label class="f" for="wf-from">기간</label><div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="wf-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="wf-to" value="${esc(F.to)}" aria-label="끝일"></div></div>
+        <div><label class="f" for="wf-c">고객</label><select id="wf-c"><option value="">전체</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+        <div><label class="f" for="wf-k">분류</label><select id="wf-k"><option value="">전체</option>${Object.entries(WL_KIND).map(([k, l]) => `<option value="${k}" ${F.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div><label class="f" for="wf-u">작성자</label><select id="wf-u"><option value="">전체</option>${O.users.map((u) => `<option value="${u.id}" ${u.id === +F.user_id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
+        <div class="grow" style="min-width:160px"><label class="f" for="wf-q">찾는 말</label><input type="search" id="wf-q" value="${esc(F.q)}" placeholder="내용, 고객, 장비 이름"></div>
+        <button class="btn primary" id="wf-go">${I.search} 찾기</button>${any ? '<button class="btn" id="wf-clr">조건 지우기</button>' : ""}
+      </div>
+      ${F.equipment_id ? `<div class="hint-box" style="margin-top:8px">장비 <b>${esc(F.equipment_name || "#" + F.equipment_id)}</b>의 기록만 보고 있습니다. <button class="btn sm" id="wf-eqx">장비 조건 풀기</button></div>` : ""}
+    </div>
+    <div class="card">
+      <div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">기록 <span class="muted" style="font-weight:400">${D.total.toLocaleString()}건</span></h3>
+        <span class="wl-cnt">${Object.entries(WL_KIND).map(([k, l]) => `<button type="button" class="wl-cntb ${F.kind === k ? "on" : ""}" data-fk="${k}">${wlChip(k)} <b>${D.by_kind[k] || 0}</b></button>`).join("")}</span>
+        <span class="right"></span>${D.total ? `<a class="btn sm" href="${apiUrl("worklog/export?" + qs(""))}" download>${I.down} 엑셀</a>` : ""}${O.can_write ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
+      ${D.rows.length ? `<table class="t mlist wl-t" style="margin-top:10px"><thead><tr><th>일시</th><th>분류</th><th>고객 · 사이트</th><th>장비</th><th>내용</th><th>작성자</th>${O.can_write ? "<th></th>" : ""}</tr></thead><tbody>
+        ${D.rows.map((r) => `<tr><td data-l="일시" class="nowrap">${dt(r.work_at)}</td><td data-l="분류">${wlChip(r.kind)}</td><td data-l="고객">${wlPlace(r)}</td><td data-l="장비" class="${r.equipment_name ? "" : "wl-none"}">${r.equipment_name ? esc(r.equipment_name) : '<span class="muted">-</span>'}</td>
+          <td data-l="내용" class="wl-body">${esc(r.body)}${r.edited ? ` <span class="small muted">(고침 ${dt(r.updated_at)})</span>` : ""}${r.incident_id ? ` <a class="small nowrap" href="#/incident/${r.incident_id}">장애 건 보기</a>` : ""}${wlThumbs(r)}</td><td data-l="작성자" class="nowrap">${esc(r.created_name)}</td><td class="wl-brk" aria-hidden="true"></td>
+          ${O.can_write ? `<td class="nowrap wl-act"><a class="btn sm" href="#/wlnew/${r.id}">수정</a> <button class="btn sm" data-phadd="${r.id}" title="사진이나 관련 파일(로그·문서)을 붙입니다">파일</button> <button class="btn sm danger" data-del="${r.id}">삭제</button></td>` : ""}</tr>`).join("")}</tbody></table>
+        ${D.pages > 1 ? `<div class="row" style="justify-content:center;gap:8px;margin-top:12px"><button class="btn sm" id="wf-prev" ${D.page <= 1 ? "disabled" : ""}>이전</button><span class="small muted">${D.page} / ${D.pages}</span><button class="btn sm" id="wf-next" ${D.page >= D.pages ? "disabled" : ""}>다음</button></div>` : ""}`
+        : `<div class="empty"><div class="big">${I.folder}</div>${any ? "조건에 맞는 기록이 없습니다." : "아직 기록이 없습니다."}${O.can_write && !any ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/wlnew">${I.plus} 첫 기록 남기기</a></div>` : ""}</div>`}
+    </div>`;
+    const read = () => { F.from = $("#wf-from", v).value; F.to = $("#wf-to", v).value; F.customer_id = +$("#wf-c", v).value || ""; F.kind = $("#wf-k", v).value; F.user_id = +$("#wf-u", v).value || ""; F.q = $("#wf-q", v).value.trim(); F.page = 1; };
+    const go = async () => { read(); try { await load(); } catch (e) { toast(e.message, "err"); } };
+    $("#wf-go", v).onclick = go; ["#wf-c", "#wf-k", "#wf-u", "#wf-from", "#wf-to"].forEach((s) => $(s, v).onchange = go);
+    $("#wf-q", v).onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); go(); } };
+    if ($("#wf-clr", v)) $("#wf-clr", v).onclick = () => { S.wlF = null; pageWorklog(v); };
+    if ($("#wf-eqx", v)) $("#wf-eqx", v).onclick = () => { F.equipment_id = ""; F.equipment_name = ""; go(); };
+    $$("[data-fk]", v).forEach((b) => b.onclick = () => { read(); F.kind = F.kind === b.dataset.fk ? "" : b.dataset.fk; load(); });
+    if ($("#wf-prev", v)) $("#wf-prev", v).onclick = () => { F.page--; load(); }; if ($("#wf-next", v)) $("#wf-next", v).onclick = () => { F.page++; load(); };
+    $$("[data-del]", v).forEach((b) => b.onclick = async () => {
+      const r = D.rows.find((x) => x.id === +b.dataset.del);
+      if (!await confirmBox(`이 기록을 지울까요?\n\n${r.work_at} · ${WL_KIND[r.kind]} · ${r.customer_name}\n${r.body.slice(0, 120)}\n\n지운 내용은 감사 기록에 남습니다.`, "지우기")) return;
+      try { await api("worklog/" + r.id, { method: "DELETE" }); toast("지웠습니다.", "ok"); await load(); } catch (e) { toast(e.message, "err"); }
+    });
+  };
+  await load();
+}
+
+// 통계: 기간 안의 분류별 건수, 달별 추이, 고객별·장비별·작성자별
+async function pageWlStats(v) {
+  const O = await api("worklog/options"); S.wlMax = O.upload_max || 0;
+  const now = new Date(), y = now.getFullYear(), ymd = (d) => wlLocal(d).slice(0, 10);
+  const PRE = { year: ["올해", `${y}-01-01`, ymd(now)], m12: ["최근 12개월", ymd(new Date(y, now.getMonth() - 11, 1)), ymd(now)], last: ["작년", `${y - 1}-01-01`, `${y - 1}-12-31`], month: ["이번 달", ymd(new Date(y, now.getMonth(), 1)), ymd(now)] };
+  const F = S.wlSF = Object.assign({ pre: "year", from: PRE.year[1], to: PRE.year[2], customer_id: "" }, S.wlSF || {});
+  const toList = (extra) => { S.wlF = Object.assign({ from: F.from, to: F.to, customer_id: F.customer_id }, extra); location.hash = "#/worklog"; };
+  const load = async () => {
+    const D = await api("worklog/stats?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }));
+    const K = Object.keys(WL_KIND), mx = Math.max(1, ...D.months.map((m) => m.total));
+    const kcells = (r) => K.map((k) => `<td data-l="${WL_KIND[k]}" class="num">${r[k] || '<span class="muted">0</span>'}</td>`).join("");
+    const khead = K.map((k) => `<th class="num">${WL_KIND[k]}</th>`).join("");
+    const m0 = D.months.findIndex((m) => m.total > 0), mShown = m0 > 0 ? D.months.slice(m0) : D.months; // 기록이 처음 생긴 달부터
+    v.innerHTML = `<div class="card wl-filter"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div><span class="f">기간</span><div class="tabs" style="margin:0;border:0" id="ws-pre">${Object.entries(PRE).map(([k, p]) => `<button data-pre="${k}" class="${F.pre === k ? "on" : ""}">${p[0]}</button>`).join("")}</div></div>
+        <div class="row" style="gap:4px;flex-wrap:nowrap"><input type="date" id="ws-from" value="${esc(F.from)}" aria-label="시작일"><span class="muted">~</span><input type="date" id="ws-to" value="${esc(F.to)}" aria-label="끝일"></div>
+        <div><label class="f" for="ws-c">고객</label><select id="ws-c"><option value="">전체</option>${O.customers.map((c) => `<option value="${c.id}" ${c.id === +F.customer_id ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+        <span class="right"></span><a class="btn sm" href="${apiUrl("worklog/export?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }))}" download>${I.down} 기록 엑셀</a><a class="btn sm primary" href="${apiUrl("worklog/report?" + wlQs({ from: F.from, to: F.to, customer_id: F.customer_id }))}" download>${I.down} 기간 보고 엑셀</a></div>
+      <div class="small muted" style="margin-top:6px">${esc(D.from)} ~ ${esc(D.to)} · 내부용입니다. 기록된 것만 셉니다. 숫자를 누르면 그 기록을 조회합니다.</div></div>
+    <div class="wl-kpis">
+      <button type="button" class="card kpi click" data-kk=""><div class="l">전체 기록</div><div class="v">${D.total.toLocaleString()}</div></button>
+      ${K.map((k) => `<button type="button" class="card kpi click" data-kk="${k}"><div class="l">${wlChip(k)}</div><div class="v">${(D.by_kind[k] || 0).toLocaleString()}</div></button>`).join("")}</div>
+    <div class="card wl-inc"><h3>장애 건 · 벤더 케이스 <span class="small muted" style="font-weight:400">이 기간에 접수한 건</span></h3>
+      <dl><div><dt>접수한 장애 건</dt><dd>${D.incidents.opened}</dd></div><div><dt>완료</dt><dd>${D.incidents.done}</dd></div><div><dt>진행 중</dt><dd class="${D.incidents.open ? "red" : ""}">${D.incidents.open}</dd></div>
+      <div><dt>완료 건 평균 걸린 시간</dt><dd>${esc(D.incidents.avg_span) || '<span class="muted">완료한 건 없음</span>'}</dd></div><div><dt>연 벤더 케이스</dt><dd>${D.incidents.cases}</dd></div><div><dt>그중 종료</dt><dd>${D.incidents.cases_closed}</dd></div></dl></div>
+    <div class="card" style="margin-top:var(--sp-4)"><h3>달별 기록 수</h3>
+      <div class="legend" style="margin-bottom:8px">${K.map((k) => `<span><i class="wlb-${k}"></i>${WL_KIND[k]}</span>`).join("")}</div>
+      <div style="overflow:auto"><table class="t wl-mt"><thead><tr><th>달</th><th style="min-width:160px">추이</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${mShown.map((m) => `<tr><td class="nowrap">${esc(m.month)}</td><td><div class="wl-stack" style="width:${Math.round(m.total / mx * 100)}%" role="img" aria-label="${esc(m.month)} ${m.total}건">${K.map((k) => m[k] ? `<span class="wlb-${k}" style="flex:${m[k]}" title="${WL_KIND[k]} ${m[k]}"></span>` : "").join("")}</div></td>${K.map((k) => `<td class="num">${m[k] || '<span class="muted">0</span>'}</td>`).join("")}<td class="num"><b>${m.total}</b></td></tr>`).join("")}
+        </tbody></table></div>${m0 > 0 ? `<div class="small muted" style="margin-top:6px">${esc(D.months[0].month)} ~ ${esc(D.months[m0 - 1].month)} (${m0}개월)은 기록이 없어 줄였습니다.</div>` : ""}</div>
+    <div class="grid g2" style="margin-top:var(--sp-4)">
+      <div class="card"><h3>고객별</h3>${D.customers.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>고객</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.customers.map((r) => `<tr><td><a href="#" data-sc="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
+      <div class="card"><h3>작성자별</h3>${D.users.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>작성자</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.users.map((r) => `<tr><td><a href="#" data-su="${r.id}">${esc(r.name)}</a></td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">기록이 없습니다.</div>'}</div>
+    </div>
+    <div class="card" style="margin-top:var(--sp-4)"><h3>장비별 <span class="small muted" style="font-weight:400">장애지원이 많은 순 · 설치일은 장비 등록 값</span></h3>${D.equipment.length ? `<div style="overflow:auto"><table class="t wl-st"><thead><tr><th>장비</th><th>고객</th><th>설치일</th>${khead}<th class="num">합계</th></tr></thead><tbody>
+        ${D.equipment.map((r) => `<tr><td><a href="#" data-se="${r.id}" data-name="${esc(r.name)}">${esc(r.name)}</a>${r.model ? ` <span class="small muted">${esc(r.model)}</span>` : ""}</td><td>${esc(r.customer_name)}</td><td class="nowrap">${r.installed_at ? `${esc(r.installed_at)} <span class="small muted">(${esc(r.age)})</span>` : '<span class="muted">-</span>'}</td>${kcells(r)}<td class="num"><b>${r.total}</b></td></tr>`).join("")}</tbody></table></div>` : '<div class="small muted">장비를 고른 기록이 없습니다.</div>'}</div>`;
+    const re = async () => { try { await load(); } catch (e) { toast(e.message, "err"); } };
+    $$("[data-pre]", v).forEach((b) => b.onclick = () => { F.pre = b.dataset.pre; F.from = PRE[F.pre][1]; F.to = PRE[F.pre][2]; re(); });
+    $("#ws-from", v).onchange = (e) => { F.from = e.target.value; F.pre = ""; re(); }; $("#ws-to", v).onchange = (e) => { F.to = e.target.value; F.pre = ""; re(); };
+    $("#ws-c", v).onchange = (e) => { F.customer_id = +e.target.value || ""; re(); };
+    $$("[data-kk]", v).forEach((b) => b.onclick = () => toList({ kind: b.dataset.kk }));
+    $$("[data-sc]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ customer_id: +a.dataset.sc }); });
+    $$("[data-su]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ user_id: +a.dataset.su }); });
+    $$("[data-se]", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); toList({ equipment_id: +a.dataset.se, equipment_name: a.dataset.name }); });
+    animate(v);
+  };
+  await load();
+}

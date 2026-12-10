@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '24';
+const SCHEMA_V = '33';
 
 function cfg() {
     static $c = false;
@@ -108,7 +108,7 @@ function schema_sql($driver) {
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_log_used (id $pk, report_id INT NOT NULL, log_id INT NOT NULL)$end"; // 보고서 분석에 실제로 쓴 로그 (직접 고른 것 + 자동으로 고른 것)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_file (id $pk, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
-        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19))$end";
+        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19), uploaded_by INT, pages INT, note VARCHAR(300))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_mail_log (id $pk, report_id INT NOT NULL, recipients TEXT, cc TEXT, subject VARCHAR(300), status VARCHAR(20), error TEXT,
         sent_by INT, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_audit_log (id $pk, at VARCHAR(19), user_id INT, user_name VARCHAR(110), action VARCHAR(50), target VARCHAR(150), detail TEXT, ip VARCHAR(45))$end";
@@ -141,13 +141,48 @@ function schema_sql($driver) {
         signer_name VARCHAR(100), signer_email VARCHAR(200), signer_contact_id INT, expires_at VARCHAR(19), doc_file_id INT, doc_sha256 VARCHAR(64), created_by INT, created_at VARCHAR(19), opened_at VARCHAR(19),
         signed_at VARCHAR(19), signed_name VARCHAR(100), signed_title VARCHAR(100), sign_ip VARCHAR(45), sign_ua VARCHAR(300), sign_image VARCHAR(200), signed_file_id INT, signed_sha256 VARCHAR(64), note VARCHAR(500),
         revoked_at VARCHAR(19), revoke_reason VARCHAR(200), mail_status VARCHAR(20), mail_error TEXT)$end";
+    // 점검 이력 (v25): 보고서를 최종 확정하면 한 줄 자동(src=auto, report_id), MRS 이전 이력은 직접 입력(src=manual). summary = 보고서에서 읽은 요약, note = 직접 적은 주요 내용
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_inspect_history (id $pk, customer_id INT NOT NULL, inspect_date VARCHAR(10) NOT NULL DEFAULT '', kind VARCHAR(40) NOT NULL DEFAULT '', target VARCHAR(300) NOT NULL DEFAULT '',
+        engineer VARCHAR(100) NOT NULL DEFAULT '', result VARCHAR(10) NOT NULL DEFAULT '', summary VARCHAR(300) NOT NULL DEFAULT '', note VARCHAR(500) NOT NULL DEFAULT '', src VARCHAR(10) NOT NULL DEFAULT 'manual',
+        report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    // 사이트 = 점검 이력 대장 (v30): 고객마다 보통 1개, 지역별로 나뉘면 2개 이상. 장비(mrs_equipment.site_id)·점검 이력 줄(mrs_inspect_history.site_id)·점검 건(mrs_report.site_id)이 사이트에 속함
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_site (id $pk, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    // 작업 일지 (v31): 사이트별 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록 한 줄. kind = fault/work/remote/part/mail/etc, work_at = 일이 있었던 일시
+    //   incident_id·case_id = 장애 건·벤더 케이스에 덧붙인 줄일 때 그 번호 (2·3단계에서 씀)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_worklog (id $pk, customer_id INT NOT NULL, site_id INT, equipment_id INT, kind VARCHAR(10) NOT NULL DEFAULT 'etc', body TEXT, work_at VARCHAR(19) NOT NULL DEFAULT '',
+        incident_id INT, case_id INT, is_auto INT NOT NULL DEFAULT 0, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19), client_key VARCHAR(40))$end";
+    // 장애 건 · 벤더 케이스 (v32): 장애지원 기록을 저장하면 장애 건이 생기고(status open → done), 벤더 케이스는 장애 건에 붙음
+    //   벤더 케이스 status = open 열림 / vendor 벤더 대기 / customer 고객 대기 / part 부품 대기 / solved 해결 / closed 종료, status_at = 상태가 바뀐 시각 (7일 넘게 그대로면 멈춘 케이스)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_incident (id $pk, customer_id INT NOT NULL, site_id INT, equipment_id INT, title VARCHAR(200) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+        opened_at VARCHAR(19) NOT NULL DEFAULT '', closed_at VARCHAR(19), owner_id INT, owner_name VARCHAR(100) NOT NULL DEFAULT '', cause VARCHAR(1000), action VARCHAR(1000), created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_vendor_case (id $pk, incident_id INT NOT NULL, vendor VARCHAR(50) NOT NULL DEFAULT 'NetApp', case_no VARCHAR(50) NOT NULL DEFAULT '', priority VARCHAR(4) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+        opened_at VARCHAR(10) NOT NULL DEFAULT '', closed_at VARCHAR(19), status_at VARCHAR(19), next_check VARCHAR(10), rma_no VARCHAR(100), tracking_no VARCHAR(100), cause VARCHAR(1000), action VARCHAR(1000), parts VARCHAR(1000),
+        created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19), stale_mailed_at VARCHAR(19))$end";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_worklog_file (id $pk, worklog_id INT NOT NULL, stored_path VARCHAR(300) NOT NULL DEFAULT '', original_name VARCHAR(200) NOT NULL DEFAULT '', size_bytes INT NOT NULL DEFAULT 0,
+        width INT NOT NULL DEFAULT 0, height INT NOT NULL DEFAULT 0, uploaded_by INT, uploaded_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id)";
+    $t[] = "CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at)";
+    $t[] = "CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id)";
+    $t[] = "CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id)";
+    $t[] = "CREATE INDEX idx_worklog_inc ON mrs_worklog (incident_id)";
+    $t[] = "CREATE INDEX idx_worklog_cust ON mrs_worklog (customer_id, work_at)";
+    $t[] = "CREATE INDEX idx_worklog_eq ON mrs_worklog (equipment_id, work_at)";
+    $t[] = "CREATE INDEX idx_worklog_at ON mrs_worklog (work_at)";
+    // 현장 점검표 빈 양식 구성 저장 (v26): customer_id 가 비면 공용(모든 고객). spec = 고른 항목(순서)·표별 칸 이름·빈 줄 수·추가 표 JSON
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id $pk, customer_id INT, name VARCHAR(100) NOT NULL, spec $T, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+    // 제출 회사 (v27): 점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 낼 때 쓰는 회사 목록. logo = data 아래 상대 경로
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_vendor (id $pk, name VARCHAR(100) NOT NULL, address VARCHAR(300) NOT NULL DEFAULT '', tel VARCHAR(50) NOT NULL DEFAULT '', email VARCHAR(200) NOT NULL DEFAULT '',
+        logo VARCHAR(200), is_active INT NOT NULL DEFAULT 1, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19))$end";
+    // 고객에 붙여 둔 스캔 (v28): 보고서가 아직 없을 때 올린 현장 점검표·빈 양식 스캔. 나중에 보고서에 연결하면 mrs_report_file(kind=sheet) 로 옮겨 갑니다
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_scan (id $pk, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
+        pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
         'ix_mrs_eq_c ON mrs_equipment (customer_id)', 'ix_mrs_ign_e ON mrs_ignore_rule (equipment_id)', 'ix_mrs_log_c ON mrs_log_file (customer_id)', 'ix_mrs_log_e ON mrs_log_file (equipment_id)', 'ix_mrs_log_ek ON mrs_log_file (equipment_id, kind, collected_at)', 'ix_mrs_log_st ON mrs_log_file (status)', 'ix_mrs_log_cu ON mrs_log_file (customer_id, used_report_id, kind)',
         'ix_mrs_log_at ON mrs_log_file (collected_at)', 'ix_mrs_rep_c ON mrs_report (customer_id)', 'ix_mrs_rep_st ON mrs_report (status)', 'ix_mrs_rep_ov ON mrs_report (overall_status)', 'ix_mrs_rep_eng ON mrs_report (engineer_id)', 'ix_mrs_rep_up ON mrs_report (updated_at)', 'ix_mrs_rep_ct ON mrs_report (customer_id, report_type, status, inspection_date)', 'ix_mrs_rep_es ON mrs_report (engineer_id, status, inspection_date, overall_status)',
         'ux_mrs_rep_eq ON mrs_report_equipment (report_id, equipment_id)', 'ix_mrs_rep_eq_e ON mrs_report_equipment (equipment_id)', 'ux_mrs_rep_log ON mrs_report_log (report_id, log_id)', 'ux_mrs_rep_lused ON mrs_report_log_used (report_id, log_id)', 'ix_mrs_rep_lused_l ON mrs_report_log_used (log_id)',
-        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)',
+        'ix_mrs_rfile_r ON mrs_report_file (report_id)', 'ux_mrs_assign ON mrs_customer_assign (customer_id, user_id)', 'ix_mrs_assign_u ON mrs_customer_assign (user_id)', 'ix_mrs_perf_e ON mrs_perf_archive (equipment_id)', 'ix_mrs_mail_r ON mrs_mail_log (report_id)', 'ix_mrs_audit_at ON mrs_audit_log (at)', 'ix_mrs_audit_tg ON mrs_audit_log (target)', 'ix_mrs_cform_c ON mrs_customer_form (customer_id)', 'ix_mrs_sign_r ON mrs_sign_request (report_id)', 'ix_mrs_sign_t ON mrs_sign_request (token_hash)', 'ix_mrs_rep_sign ON mrs_report (sign_status)', 'ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date)', 'ix_mrs_ihist_r ON mrs_inspect_history (report_id)', 'ix_mrs_site_c ON mrs_site (customer_id)', 'ix_mrs_spreset_c ON mrs_sheet_preset (customer_id)', 'ix_mrs_cscan_c ON mrs_customer_scan (customer_id)',
     ];
     foreach ($ix as $i) $t[] = (strpos($i, 'ux_') === 0 ? 'CREATE UNIQUE INDEX ' : 'CREATE INDEX ') . $i;
     return $t;
@@ -186,12 +221,35 @@ function install_schema($pdo, $driver) {
     foreach (['sign_required' => 'INT NOT NULL DEFAULT 0', 'sign_status' => 'VARCHAR(10)', 'signed_at' => 'VARCHAR(19)', 'signed_name' => 'VARCHAR(100)', 'sign_method' => 'VARCHAR(10)'] as $c => $ty) $add['mrs_report'][$c] = $ty;
     // v23 → v24: 양식 깊은 AI 분석 결과(mrs_form.ai_analysis: 구조 분석서·단계 기록). 장비별 반복·작성 시 입력 칸은 설계(spec)와 mrs_report.form_extra 안에 담음
     $add['mrs_form'] = ['ai_analysis' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
+    // v24 → v25: 포함 항목 선택 (mrs_report.include_sel = 이 보고서에서 켜고 끈 항목, mrs_customer.include_sel = 고객·종류별 기본 구성), 점검 이력 표 (mrs_inspect_history)
+    $add['mrs_report']['include_sel'] = 'TEXT'; $add['mrs_customer']['include_sel'] = 'TEXT';
+    // v26 → v27: 제출 회사 (mrs_vendor 테이블, mrs_customer.vendor_id = 고객 기본 제출 회사, mrs_report.vendor_id = 이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
+    $add['mrs_customer']['vendor_id'] = 'INT'; $add['mrs_report']['vendor_id'] = 'INT';
+    // v27 → v28: 스캔 파일 관리 (mrs_report_file.uploaded_by = 올린 사람, pages = 쪽수, note = 메모 / mrs_customer_scan 테이블 = 보고서 없이 고객에 붙여 둔 스캔)
+    $add['mrs_report_file'] = ['uploaded_by' => 'INT', 'pages' => 'INT', 'note' => 'VARCHAR(300)', 'ai_read' => 'TEXT']; // ai_read (v29) = 스캔을 AI 로 읽은 제안과 엔지니어가 확인해 반영한 기록
+    // v28 → v29: 점검 건 하나로 잇기 (mrs_report.field_out_at = 현장용으로 마지막 출력한 때, field_out_mode = blank 빈 양식 / log 로그 값 포함, field_out_n = 출력 횟수)
+    $add['mrs_report'] += ['field_out_at' => 'VARCHAR(19)', 'field_out_mode' => 'VARCHAR(10)', 'field_out_n' => 'INT NOT NULL DEFAULT 0',
+        'std_form_id' => 'INT', 'std_form_name' => 'VARCHAR(100)']; // std_form_* = 이 점검 건에 고른 고객 표준 양식 (mrs_sheet_preset). 고른 때의 구성은 include_sel 에 복사해 둠
+    // v29 → v30: 사이트별 점검 이력 대장 (mrs_site 테이블, 장비·이력 줄·점검 건의 site_id). 이미 있던 고객별 이력은 그 고객의 '기본' 대장으로 옮김
+    $add['mrs_equipment']['site_id'] = 'INT'; $add['mrs_report']['site_id'] = 'INT'; $add['mrs_inspect_history'] = ['site_id' => 'INT'];
+    // v30 → v31: 작업 일지 (mrs_worklog 테이블), 장비 설치일 (mrs_equipment.installed_at = YYYY-MM-DD, 오래된 장비 판단 기준)
+    $add['mrs_equipment']['installed_at'] = 'VARCHAR(10)';
+    // v31 → v32: 장애 건 · 벤더 케이스 (mrs_incident · mrs_vendor_case 테이블). mrs_worklog.is_auto = 1 은 케이스 열림·상태 바꿈처럼 시스템이 남긴 줄 (조회·통계 건수에서 뺌, 장애 건 진행 기록에는 보임)
+    $add['mrs_worklog'] = ['is_auto' => 'INT NOT NULL DEFAULT 0'];
+    // v32 → v33: 사진 붙이기 (mrs_worklog_file 테이블), 오프라인에서 적어 둔 기록을 두 번 올리지 않게 하는 표 (mrs_worklog.client_key), 멈춘 케이스 알림을 보낸 때 (mrs_vendor_case.stale_mailed_at)
+    $add['mrs_worklog']['client_key'] = 'VARCHAR(40)'; $add['mrs_vendor_case'] = ['stale_mailed_at' => 'VARCHAR(19)'];
+    $v30 = (int)get_setting('schema_v', '0') < 30;
+    // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
+    $v25 = (int)get_setting('schema_v', '0') < 25;
     $v20 = (int)get_setting('schema_v', '0') < 20 && has_table('mrs_log_file') && !in_array('collected_src', table_columns('mrs_log_file'), true);
-    foreach ($add as $tb => $cols) {
-        if (!has_table($tb)) continue;
-        $have = table_columns($tb);
-        foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
-    }
+    $addCols = function () use ($add, $pdo) {
+        foreach ($add as $tb => $cols) {
+            if (!has_table($tb)) continue;
+            $have = table_columns($tb);
+            foreach ($cols as $c => $ty) if (!in_array($c, $have, true)) $pdo->exec("ALTER TABLE $tb ADD COLUMN $c $ty");
+        }
+    };
+    $addCols();
     if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
@@ -207,6 +265,7 @@ function install_schema($pdo, $driver) {
             if (stripos($sql, 'CREATE TABLE') === 0) throw $e;
         }
     }
+    $addCols(); // 새로 설치할 때: 방금 만든 표에 CREATE 문에 없는 열(site_id·installed_at 등)을 채움 (v30 새 설치가 'no such column: site_id' 로 멈추던 문제)
     if (function_exists('os_risk_seed_sync') && !val("SELECT COUNT(*) FROM mrs_os_risk")) os_risk_seed_sync(); // 처음 한 번 기본 목록
     // v19 → v20: 이미 올린 로그는 보관 파일 내용에서 수집 일시를 다시 읽음 (30MB 이하, 처음 접속 때 최대 25초). 못 읽은 것은 업로드 때 입력한 값(input)으로 둠
     if ($v20 && function_exists('log_time_detect') && function_exists('extract_text')) {
@@ -224,6 +283,17 @@ function install_schema($pdo, $driver) {
         foreach (all("SELECT id FROM mrs_report") as $rr) report_used_logs_sync((int)$rr['id'], jd((string)val("SELECT analysis FROM mrs_report WHERE id=?", [$rr['id']]), []));
     }
     // v17 → v18: NetApp 부품 기준 자료 표 (mrs_part_disk·disk_model·adapter·shelf) + 기준 자료 넣기
+    // v24 → v25: 이미 최종 확정한 점검 보고서를 점검 이력에 한 번 채움
+    if ($v25 && function_exists('history_backfill') && has_table('mrs_report')) { try { history_backfill(); } catch (Throwable $e) { error_log('MRS 점검 이력 채우기: ' . $e->getMessage()); } }
+    // v29 → v30: 고객별로 쌓여 있던 점검 이력을 그 고객의 '기본' 대장으로 옮기고, 그 고객의 점검 건도 같은 대장을 가리키게 함 (줄은 하나도 지우지 않음)
+    if ($v30 && has_table('mrs_inspect_history') && has_table('mrs_site')) {
+        foreach (all("SELECT DISTINCT customer_id FROM mrs_inspect_history WHERE site_id IS NULL") as $x) {
+            $cid = (int)$x['customer_id']; $sid = (int)val("SELECT id FROM mrs_site WHERE customer_id=? ORDER BY id LIMIT 1", [$cid]);
+            if (!$sid) $sid = (int)ins('mrs_site', ['customer_id' => $cid, 'name' => '기본', 'note' => '', 'created_at' => now(), 'updated_at' => now()]);
+            q("UPDATE mrs_inspect_history SET site_id=? WHERE customer_id=? AND site_id IS NULL", [$sid, $cid]);
+            if (has_table('mrs_report')) q("UPDATE mrs_report SET site_id=? WHERE customer_id=? AND site_id IS NULL", [$sid, $cid]);
+        }
+    }
     if (function_exists('parts_ready')) parts_ready();
     set_setting('schema_v', SCHEMA_V);
 }
@@ -282,8 +352,11 @@ const SETTING_FIELDS = [
     'legacy_table' => ['기존 고객 테이블', 'text', false, 'pms_customers'],
     'site_url' => ['MRS 접속 주소 (서명 링크용)', 'text', false, ''],
     'sign_days' => ['서명 링크 유효 기간(일)', 'number', false, '7'],
+    'wl_stale_days' => ['멈춘 벤더 케이스 기준(일)', 'number', false, '7'],
+    'wl_stale_mail' => ['멈춘 벤더 케이스 알림 메일', 'select', false, 'on'],
 ];
 const SETTING_OPTIONS = [
+    'wl_stale_mail' => ['on' => '보냄 (담당자에게 하루 한 번, 같은 케이스는 7일마다)', 'off' => '보내지 않음'],
     'ai_speed' => ['fast' => '빠른 모드 (같은 모델·출력 최대 2.5배 빠름·토큰 단가 2배)', 'standard' => '표준 속도'],
     'mail_method' => ['smtp' => '일반 SMTP (아이디·비밀번호)', 'php' => '호스팅 서버 메일 (카페24 등 · 설정 불필요)', 'm365' => 'Microsoft 365 (OAuth · Graph API)'],
     'smtp_security' => ['starttls' => 'STARTTLS (보통 587)', 'ssl' => 'SSL/TLS (보통 465)', 'none' => '사용 안 함 (보통 25)'],
@@ -295,6 +368,7 @@ const PERMISSIONS = [
     'customer.view' => '고객 조회', 'customer.edit' => '고객·담당자 등록/수정/삭제', 'equipment.edit' => '장비 등록/수정/삭제',
     'log.upload' => '로그 업로드', 'log.delete' => '로그 삭제', 'report.view' => '보고서 조회', 'report.create' => '보고서 생성',
     'report.edit' => '보고서 수정', 'report.delete' => '보고서 삭제', 'report.send' => '보고서 메일 발송',
+    'worklog.write' => '작업 일지 쓰기·수정·삭제',
     'template.manage' => '고객 양식 관리', 'user.manage' => '사용자·권한 관리', 'settings.manage' => '시스템 설정(SMTP·회사정보·AI 키)',
 ];
 const ROLE_LABELS = ['admin' => '관리자', 'manager' => '팀장', 'engineer' => '엔지니어', 'viewer' => '조회자'];
@@ -303,7 +377,7 @@ function role_defaults() {
     return [
         'admin' => $all,
         'manager' => array_values(array_diff($all, ['user.manage', 'settings.manage'])),
-        'engineer' => ['customer.view', 'customer.edit', 'equipment.edit', 'log.upload', 'report.view', 'report.create', 'report.edit', 'report.send'],
+        'engineer' => ['customer.view', 'customer.edit', 'equipment.edit', 'log.upload', 'report.view', 'report.create', 'report.edit', 'report.send', 'worklog.write'],
         'viewer' => ['customer.view', 'report.view'],
     ];
 }

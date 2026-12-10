@@ -1,0 +1,118 @@
+/* MRS 화면 · 메뉴와 화면 이동(주소 # 뒤 경로 → 화면 함수)
+   index.php 가 assets/js/ 의 파일을 정해진 순서로 부릅니다. 모든 파일이 이름(함수·상수)을 함께 씁니다. */
+"use strict";
+
+// ───────────────────────── 라우팅 ─────────────────────────
+const ROUTES = [
+  ["dashboard", "대시보드", I.dash, "report.view"],
+  ["wlnew", "기록 추가", I.plus, "worklog.write"],
+  ["incidents", "장애 건 · 벤더 케이스", I.warn, "customer.view"],
+  ["worklog", "기록 조회", I.doc, "customer.view"],
+  ["wlstats", "통계 · 기간 보고", I.dash, "customer.view"],
+  ["new", "점검 시작", I.plus, "report.create"],
+  ["reports", "점검 건 · 보고서", I.doc, "report.view"],
+  ["customers", "고객 · 전산담당자", I.users, "customer.view"],
+  ["logs", "장비 · 로그 보관함", I.server, "customer.view"],
+  ["collect", "오프라인 수집함", I.box, "log.upload"],
+  ["templates", "고객 전용 양식", I.tpl, "report.view"],
+  ["fwrules", "버전·펌웨어 기준", I.doc, "report.view"],
+  ["users", "사용자 · 권한", I.shield, "report.view"],
+  ["settings", "시스템 설정", I.gear, "settings.manage"],
+];
+// 왼쪽 메뉴: 묶음 제목 + 가는 선으로 이어진 하위 메뉴 (트리 모양)
+const NAV_GROUPS = [
+  [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
+  ["작업 일지", I.tool, ["wlnew", "incidents", "worklog", "wlstats"]], // v31: 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록
+  ["점검 · 보고서", I.doc, ["new", "reports"]],
+  ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
+  ["관리", I.gear, ["fwrules", "users", "settings"]],
+];
+function navHtml() {
+  const ok = ROUTES.filter((r) => can(r[3]) && (!S.offline || r[0] === "collect" || (r[0] === "wlnew" && !S.standalone)));
+  return NAV_GROUPS.map(([t, ico, ids]) => {
+    const items = ok.filter((r) => ids.includes(r[0]));
+    if (!items.length) return "";
+    if (!t) return items.map((r) => `<a class="ng-top" href="#/${r[0]}" data-r="${r[0]}">${ico}<span>${r[1]}</span></a>`).join("");
+    return `<div class="ng"><div class="ng-h">${ico}<span>${t}</span></div><div class="ng-c">${items.map((r) => `<a href="#/${r[0]}" data-r="${r[0]}"><span>${r[1]}</span></a>`).join("")}</div></div>`;
+  }).join("");
+}
+let deferredInstall = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; const b = $("#install-btn"); if (b) b.hidden = false; });
+addEventListener("hashchange", () => route());
+
+// 'MRS 오프라인 수집기' 파일(HTML 한 개)로 열었을 때: 서버 없이 수집함만 씁니다
+const SA = window.MRS_STANDALONE || null;
+async function boot() {
+  try { document.documentElement.dataset.theme = localStorage.getItem("mrs-theme") || "light"; } catch (_) {}
+  if (SA) { S.me = SA.me; S.offline = true; S.standalone = true; OFF.persist(); return render(); }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  try { S.me = await api("auth/me"); OFF.saveMe(); }
+  catch (e) {
+    S.me = null;
+    // 인터넷이 안 되는 곳(내부망): 마지막으로 로그인했던 사용자로 '오프라인 수집함'만 엽니다
+    if (e instanceof TypeError && OFF.me()) { S.me = OFF.me(); S.offline = true; }
+  }
+  render();
+}
+
+function render() {
+  if (!S.me) return renderLogin();
+  $("#app").innerHTML = `
+  <a class="skip" href="#" id="skip">본문으로 건너뛰기</a>
+  <div class="shell">
+    <aside class="side" id="side">
+      <div class="brand"><img src="assets/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Management Report System</span></div></div>
+      <nav class="nav" aria-label="주 메뉴">${navHtml()}</nav>
+      <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span>MRS v1.0 · ${esc(S.me.role_label)}</span></div>
+    </aside>
+    <div class="main">
+      <header class="top">
+        <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
+        <h1 id="page-title">MRS</h1>
+        <div class="right row">
+          ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
+          <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
+          <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="av" aria-hidden="true">${esc([...(S.me.full_name || S.me.username || "?")][0])}</i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
+          ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm ghost" id="mysign-btn" title="보고서·점검표 서명란에 넣을 내 서명을 미리 등록합니다">내 서명</button><button class="btn sm ghost" id="pw-btn">비밀번호</button><button class="btn sm ghost" id="logout-btn">로그아웃</button>'}
+        </div>
+      </header>
+      <main class="content" id="view" tabindex="-1"></main>
+    </div>
+  </div>`;
+  $("#burger").onclick = () => $("#side").classList.toggle("open");
+  $("#logout-btn") && ($("#logout-btn").onclick = async () => { await api("auth/logout", { method: "POST" }); S.me = null; try { localStorage.removeItem("mrs-off-me"); } catch (_) {} render(); });
+  $("#theme-btn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("mrs-theme", t); } catch (_) {} };
+  $("#skip").onclick = (e) => { e.preventDefault(); $("#view").focus(); }; // 메뉴를 건너뛰고 본문으로 (주소 # 경로는 건드리지 않음)
+  $("#install-btn") && ($("#install-btn").onclick = async () => { if (!deferredInstall) return toast("브라우저 메뉴 › '앱 설치'를 이용하세요."); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $("#install-btn").hidden = true; });
+  $("#pw-btn") && ($("#pw-btn").onclick = changePassword);
+  $("#mysign-btn") && ($("#mysign-btn").onclick = mySignDialog);
+  route();
+  if (S.offline) return;
+  OFF.prep(); WLQ.prep(); setTimeout(() => WLQ.auto(), 1500);
+  if (S.me.must_change_pw) setTimeout(() => { toast("임시 비밀번호로 로그인했습니다. 비밀번호를 바꿔 주세요."); changePassword(); }, 400);
+  if (!localStorage.getItem("mrs-install-hint") && !matchMedia("(display-mode: standalone)").matches) {
+    setTimeout(() => { toast("처음 오셨군요! 상단 '내 PC에 MRS 설치'로 바탕화면에 MRS 아이콘을 만들 수 있습니다."); }, 1200);
+    try { localStorage.setItem("mrs-install-hint", "1"); } catch (_) {}
+  }
+}
+
+// 주소(# 뒤 경로)에 맞는 화면 함수를 부릅니다. 새 화면은 아래 pages 표와 위 ROUTES(메뉴)에 한 줄씩 넣습니다
+let routeSeq = 0;
+async function route() {
+  if (!S.me) return;
+  const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  const r = S.offline ? (name === "wlnew" && !S.standalone && can("worklog.write") ? "wlnew" : "collect") : name === "equipment" ? "customers" : (name || "dashboard");
+  $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === r || (r === "report" && a.dataset.r === "reports") || (r === "incident" && a.dataset.r === "incidents")));
+  $("#side")?.classList.remove("open");
+  // 화면을 옮길 때마다 본문 틀을 새것으로 바꿉니다. 앞 화면이 늦게 받은 자료로 지금 화면을 덮어쓰거나 오류를 띄우지 못하게 합니다
+  const my = ++routeSeq, old = $("#view"), view = old.cloneNode(false); old.replaceWith(view);
+  view.innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:70%"></div>';
+  view.style.animation = "none"; void view.offsetWidth; view.style.animation = "";
+  if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
+  if (my !== routeSeq) return;
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, incidents: pageIncidents, incident: pageIncident };
+  const title = { report: "점검 건 · 보고서 상세", incident: "장애 건" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
+  $("#page-title").textContent = title;
+  try { await (pages[r] || pageDashboard)(view, arg); if (my !== routeSeq) return; animate(view); a11yHeadings(view); if (r === "dashboard" || r === "worklog") wlqMount(view); }
+  catch (e) { if (my === routeSeq) view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
+}

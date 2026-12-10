@@ -139,10 +139,3 @@ function pdf_qr($pdf, $text, $x, $y, $size) {
             $pdf->rect($x + (2 + $s) * $q, $y + (2 + $r) * $q, ($c - $s) * $q + 0.05, $q + 0.05, '111111'); }
     }
 }
-/* 화면·메일용 SVG */
-function qr_svg($text, $px = 160) {
-    $m = qr_matrix($text); $n = count($m); $d = '';
-    foreach ($m as $r => $row) foreach ($row as $c => $v) if ($v) $d .= 'M' . ($c + 2) . ' ' . ($r + 2) . 'h1v1h-1z';
-    $w = $n + 4;
-    return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $w $w\" width=\"$px\" height=\"$px\" shape-rendering=\"crispEdges\"><rect width=\"$w\" height=\"$w\" fill=\"#fff\"/><path d=\"$d\" fill=\"#111\"/></svg>";
-}

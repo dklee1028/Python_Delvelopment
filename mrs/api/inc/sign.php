@@ -7,7 +7,6 @@
    - 종이 서명 예비: PDF 서명란 옆 보고서번호 QR, 스캔본을 올리면 그 보고서의 서명본으로 보관 */
 
 const SIGN_ROLES = ['' => '일반 담당자', 'ops' => '운영담당자 (서명)', 'maint' => '유지보수 담당자 (최종 보고 수신)'];
-const REPORT_MODES = ['mail' => '일반 (완료 후 바로 메일)', 'sign' => '서명 확인 필요 (서명 후 발송)'];
 const SIGN_STATUS_KO = ['wait' => '서명 대기', 'done' => '서명 완료'];
 const SIGN_METHOD_KO = ['web' => '메일 링크 전자서명', 'onsite' => '현장 전자서명', 'paper' => '종이 서명 (스캔본)'];
 
@@ -65,6 +64,13 @@ function sign_reset($r, $why) {
     upd('mrs_report', ['sign_status' => null, 'signed_at' => null, 'signed_name' => null, 'sign_method' => null], $r['id']);
 }
 function sign_locked($r) { return ($r['sign_status'] ?? '') === 'done'; }
+/* 잠금: 최종 확정(completed)·발송(sent)·고객 서명 완료된 보고서는 읽기 전용입니다. 내용·양식·로그·스캔을 바꾸려면 정정본(사유, -R{n})으로만 엽니다.
+   서명 받기·승인·메일 발송·로그 초기화처럼 확정 뒤에 하는 절차는 잠금과 상관없이 됩니다 */
+function report_locked($r) { return in_array($r['status'] ?? '', ['completed', 'sent'], true) || sign_locked($r); }
+function report_lock_check($r) {
+    sign_lock_check($r);
+    if (report_locked($r)) fail('최종 확정한 보고서는 고칠 수 없습니다. 고쳐야 하면 [정정본 만들기]로 사유를 적고 새 판을 여세요. (관리자·팀장)', 423);
+}
 function sign_lock_check($r) { if (sign_locked($r)) fail('고객 서명이 끝난 보고서는 고칠 수 없습니다. 고쳐야 하면 [정정본 만들기]로 새 판을 여세요. (관리자·팀장)', 423); }
 
 /* 서명 요청 만들기: 1회용 토큰(돌려준 값은 한 번만 보임, DB 에는 해시만) */
@@ -92,7 +98,7 @@ function mail_html_frame($title, $bodyHtml, $foot) {
 /* 운영담당자에게 서명 요청 메일 (링크 + 지금 PDF 첨부) */
 function sign_request_mail($r, $req, $token, $doc, $me, $message = '') {
     $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
-    $company = conf('company_name') ?: 'DATANEX'; $link = sign_link($token); $eng = engineer_of($r); $no = report_no_disp($r);
+    $vd = report_vendor($r); $co = company_for($vd); $company = $co['name']; $link = sign_link($token); $eng0 = engineer_of($r); $eng = eng_for_vendor($eng0, $vd); $no = report_no_disp($r);
     $exp = substr($req['expires_at'], 0, 16); $subject = "[$company] 보고서 확인 및 서명 요청 - {$r['title']}";
     $msg = trim($message) !== '' ? trim($message) : "안녕하세요, {$req['signer_name']} 님.\n\n{$r['title']}를 첨부와 같이 보내 드립니다.\n아래 [보고서 확인 및 서명하기]를 눌러 내용을 확인하신 뒤 서명해 주시면, 서명이 들어간 최종 보고서가 담당자분들께 자동으로 발송됩니다.";
     $text = "$msg\n\n보고서 확인 및 서명하기: $link\n(링크 유효 기간: $exp 까지 · 한 번만 서명할 수 있습니다)\n\n보고서 번호: $no";
@@ -100,14 +106,14 @@ function sign_request_mail($r, $req, $token, $doc, $me, $message = '') {
     $html = mail_html_frame($r['title'], nl2br($h($msg))
         . "<div style='margin:22px 0'><a href=\"" . $h($link) . "\" style='display:inline-block;background:#1969A5;color:#fff;text-decoration:none;font-weight:700;padding:13px 26px;border-radius:8px'>보고서 확인 및 서명하기</a></div>"
         . "<div style='font-size:12px;color:#6b7785'>링크 유효 기간: " . $h($exp) . " 까지 · 한 번만 서명할 수 있습니다.<br>버튼이 열리지 않으면 이 주소를 복사해 브라우저에 붙여 넣으세요:<br><span style='word-break:break-all'>" . $h($link) . "</span></div>",
-        ($sig ? $h($sig) . '<br>' : '') . $h($company . ' · ' . conf('company_address')) . '<br>보고서 번호: ' . $h($no) . ' · 첨부: ' . $h($doc['filename']));
-    mail_reply_to($eng['email'] ?: ($me['email'] ?? ''));
+        ($sig ? $h($sig) . '<br>' : '') . $h(implode(' · ', array_filter([$company, $co['address']]))) . '<br>보고서 번호: ' . $h($no) . ' · 첨부: ' . $h($doc['filename']));
+    mail_reply_to($eng0['email'] ?: ($me['email'] ?? ''));
     $st = 'sent'; $err = '';
     try { mail_send([$req['signer_email']], [], $subject, $text, $html, [[$doc['filename'], data_dir() . '/' . $doc['stored_path']]]); }
     catch (Throwable $e) { $st = 'failed'; $err = $e->getMessage(); }
     mail_reply_to('');
     upd('mrs_sign_request', ['mail_status' => $st, 'mail_error' => $err ?: null], $req['id']);
-    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je([$req['signer_email']]), 'cc' => '[]', 'subject' => $subject, 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
+    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je([$req['signer_email']]), 'cc' => '[]', 'subject' => mb_substr($subject, 0, 300), 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
     return [$st, $err];
 }
 /* 토큰으로 서명 요청 찾기 (없거나 닫혔으면 이유와 함께) */
@@ -140,7 +146,7 @@ function sign_store_image($dataUrl, $stem) {
 }
 /* 서명본 PDF: 표준 보고서 PDF 에 고객 서명 그림 + 전자 서명 기록을 넣어 다시 만듭니다 */
 function sign_build_pdf($r, $req) {
-    $ctx = build_context($r); $ctx['sign_qr'] = '';
+    $ctx = inc_apply(build_context($r), $r); $ctx['sign_qr'] = '';
     $ctx['customer_sign'] = ['name' => $req['signed_name'], 'title' => $req['signed_title'] ?: '', 'at' => substr($req['signed_at'], 0, 16), 'ip' => $req['sign_ip'], 'email' => $req['signer_email'] ?: '',
         'image' => $req['sign_image'] ? data_dir() . '/' . $req['sign_image'] : null, 'method' => SIGN_METHOD_KO[$req['method']] ?? '', 'doc_sha' => substr((string)$req['doc_sha256'], 0, 16)];
     $dir = report_dir($r['report_no']); $doc = $req['doc_file_id'] ? one("SELECT filename FROM mrs_report_file WHERE id=?", [$req['doc_file_id']]) : null;
@@ -174,20 +180,20 @@ function sign_complete($q, $in) {
 /* 서명본 자동 발송: 유지보수 담당자(없으면 보고서 수신 담당자) + 참조 운영담당자·엔지니어 */
 function sign_deliver($r, $file, $q, $me) {
     [$to, $cc] = sign_recipients($r, $q['signer_email'] ?? '');
-    $company = conf('company_name') ?: 'DATANEX'; $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
+    $vd = report_vendor($r); $co = company_for($vd); $company = $co['name']; $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
     $subject = "[$company] [서명 완료] {$r['title']}" . ($r['inspection_date'] ? " ({$r['inspection_date']})" : '');
     if (!$to) { $err = '서명본을 받을 메일 주소가 없습니다. 고객 정보에 유지보수 담당자 메일을 등록한 뒤 [서명본 보내기]를 누르세요.';
-        ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => '[]', 'cc' => '[]', 'subject' => $subject, 'status' => 'failed', 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
+        ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => '[]', 'cc' => '[]', 'subject' => mb_substr($subject, 0, 300), 'status' => 'failed', 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
         upd('mrs_sign_request', ['mail_status' => 'failed', 'mail_error' => $err], $q['id']); return ['failed', $err]; }
-    $eng = engineer_of($r); $who = trim(($q['signed_name'] ?? '') . ' ' . ($q['signed_title'] ?? ''));
+    $eng0 = engineer_of($r); $eng = eng_for_vendor($eng0, $vd); $who = trim(($q['signed_name'] ?? '') . ' ' . ($q['signed_title'] ?? ''));
     $msg = "안녕하세요, {$company}입니다.\n\n{$r['title']}에 고객 확인 서명이 완료되어 서명본을 첨부와 같이 송부드립니다.\n\n서명자: $who\n서명 일시: " . substr((string)$q['signed_at'], 0, 16) . "\n서명 방식: " . (SIGN_METHOD_KO[$q['method']] ?? '') . "\n보고서 번호: " . report_no_disp($r) . "\n\n감사합니다.";
     $sig = implode(' | ', array_filter([trim($eng['name'] . ' ' . $eng['title']), $eng['phone'], $eng['email']]));
-    $html = mail_html_frame($r['title'], nl2br($h($msg)), ($sig ? $h($sig) . '<br>' : '') . $h($company . ' · ' . conf('company_address')) . '<br>첨부: ' . $h($file['filename']));
-    mail_reply_to($eng['email']); $st = 'sent'; $err = '';
+    $html = mail_html_frame($r['title'], nl2br($h($msg)), ($sig ? $h($sig) . '<br>' : '') . $h(implode(' · ', array_filter([$company, $co['address']]))) . '<br>첨부: ' . $h($file['filename']));
+    mail_reply_to($eng0['email']); $st = 'sent'; $err = '';
     try { mail_send($to, $cc, $subject, $msg . ($sig ? "\n\n-- \n$sig" : ''), $html, [[$file['filename'], data_dir() . '/' . $file['stored_path']]]); upd('mrs_report', ['status' => 'sent', 'sent_at' => now()], $r['id']); }
     catch (Throwable $e) { $st = 'failed'; $err = $e->getMessage(); }
     mail_reply_to('');
-    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je($to), 'cc' => je($cc), 'subject' => $subject, 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
+    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je($to), 'cc' => je($cc), 'subject' => mb_substr($subject, 0, 300), 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
     upd('mrs_sign_request', ['mail_status' => $st, 'mail_error' => $err ?: null], $q['id']);
     return [$st, $err];
 }
@@ -195,8 +201,8 @@ function sign_deliver($r, $file, $q, $me) {
 function sign_paper($r, $f, $in, $me) {
     if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 보고서에만 서명본을 올릴 수 있습니다.');
     if (sign_locked($r)) fail('이미 서명을 받은 보고서입니다. 바꾸려면 정정본을 만드세요.');
-    $file = report_scan_store($r, $f, 'scan', '서명본(스캔)');
     $name = s($in['signed_name'] ?? '', 100); if ($name === '') fail('종이에 서명한 분의 이름을 입력하세요.');
+    $file = report_scan_store($r, $f, 'scan', '서명본(스캔)');
     $at = s($in['signed_date'] ?? '', 10); $at = preg_match('/^\d{4}-\d{2}-\d{2}$/', $at) ? "$at 00:00:00" : now();
     sign_revoke_open((int)$r['id'], '종이 서명본 등록');
     $doc = sign_doc_file($r['id']);
@@ -211,16 +217,70 @@ function sign_paper($r, $f, $in, $me) {
     return [$q, $file, $mail];
 }
 /* 스캔·사진 파일을 보고서 폴더에 보관 (kind: scan = 서명본, sheet = 현장 점검표) */
-function report_scan_store($r, $f, $kind, $label) {
+/* 올린 스캔 확인: PDF·JPG·PNG 만, 30MB 까지. 돌려주는 값: 확장자 */
+function scan_check($f) {
     if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) fail($f ? upload_err($f['error']) : '파일을 골라 주세요.');
     if ($f['size'] > 30 * 1048576) fail('스캔 파일은 30MB 까지 올릴 수 있습니다.');
     $head = (string)file_get_contents($f['tmp_name'], false, null, 0, 8);
     $ext = strncmp($head, '%PDF', 4) === 0 ? 'pdf' : (strncmp($head, "\x89PNG", 4) === 0 ? 'png' : (strncmp($head, "\xFF\xD8", 2) === 0 ? 'jpg' : ''));
     if (!$ext) fail('PDF · JPG · PNG 파일만 올릴 수 있습니다.');
+    return $ext;
+}
+/* 쪽수: 그림은 1쪽, PDF 는 쪽 개체를 셉니다(세지 못하면 0 = 모름) */
+function scan_pages($path, $ext) {
+    if ($ext !== 'pdf') return 1;
+    $s = (string)@file_get_contents($path, false, null, 0, 40 * 1048576);
+    return (int)preg_match_all('#/Type\s*/Page(?![a-zA-Z])#', $s);
+}
+function scan_move($f, $to) { return move_uploaded_file($f['tmp_name'], $to) || @rename($f['tmp_name'], $to) || @copy($f['tmp_name'], $to); }
+/* ----- 고객에 붙여 둔 스캔 (보고서가 아직 없을 때) ----- */
+function cscan_dir($cid) { $d = data_dir() . '/scans/c' . (int)$cid; if (!is_dir($d)) mkdir($d, 0755, true); protect_dir(data_dir() . '/scans'); return $d; }
+function cscan_store($cid, $f, $note, $uid) {
+    $ext = scan_check($f); $dir = cscan_dir($cid); $name = '현장점검표_스캔_' . date('Ymd_His') . '_' . bin2hex(random_bytes(2)) . ".$ext";
+    if (!scan_move($f, "$dir/$name")) fail('파일을 저장할 수 없습니다.', 500);
+    return ins('mrs_customer_scan', ['customer_id' => (int)$cid, 'filename' => $name, 'stored_path' => 'scans/c' . (int)$cid . "/$name", 'file_format' => $ext, 'size_bytes' => filesize("$dir/$name"),
+        'pages' => scan_pages("$dir/$name", $ext), 'note' => s($note, 300), 'uploaded_by' => $uid, 'created_at' => now()]);
+}
+/* 고객 스캔 → 보고서에 연결 (현장 점검표 스캔으로) */
+function cscan_attach($sc, $r) {
+    $dir = report_dir($r['report_no']); $n = (int)val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=? AND kind='sheet'", [$r['id']]) + 1;
+    $name = safe_stem(report_no_disp($r) . '_현장점검표') . ($n > 1 ? "_$n" : '') . '.' . $sc['file_format']; while (is_file("$dir/$name")) $name = safe_stem(report_no_disp($r) . '_현장점검표') . '_' . (++$n) . '.' . $sc['file_format'];
+    if (!@rename(data_dir() . '/' . $sc['stored_path'], "$dir/$name")) fail('파일을 옮길 수 없습니다.', 500);
+    $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => $sc['file_format'], 'kind' => 'sheet', 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => (int)$sc['size_bytes'],
+        'created_at' => $sc['created_at'], 'uploaded_by' => $sc['uploaded_by'], 'pages' => (int)$sc['pages'], 'note' => (string)$sc['note']]);
+    q("DELETE FROM mrs_customer_scan WHERE id=?", [$sc['id']]); return $fid;
+}
+/* 보고서의 현장 점검표 스캔 → 고객에 붙여 둠 (보고서에서 떼거나 보고서를 지울 때. 점검 기록이라 없애지 않습니다) */
+function rscan_detach($f, $r) {
+    $dir = cscan_dir($r['customer_id']); $name = $f['filename']; if (is_file("$dir/$name")) $name = pathinfo($name, PATHINFO_FILENAME) . '_' . bin2hex(random_bytes(2)) . '.' . $f['file_format'];
+    if (!@rename(data_dir() . '/' . $f['stored_path'], "$dir/$name")) return null;
+    $id = ins('mrs_customer_scan', ['customer_id' => (int)$r['customer_id'], 'filename' => $name, 'stored_path' => 'scans/c' . (int)$r['customer_id'] . "/$name", 'file_format' => $f['file_format'], 'size_bytes' => (int)$f['size_bytes'],
+        'pages' => (int)($f['pages'] ?? 0), 'note' => (string)($f['note'] ?? ''), 'from_report' => report_no_disp($r), 'uploaded_by' => $f['uploaded_by'] ?? null, 'created_at' => $f['created_at']]);
+    q("DELETE FROM mrs_report_file WHERE id=?", [$f['id']]); return $id;
+}
+const SCAN_KINDS = ['sheet' => '현장 점검표 스캔', 'scan' => '고객 서명본 (종이 스캔)'];
+/* 고객의 스캔 전체: 보고서에 붙은 것(현장 점검표 스캔·종이 서명본) + 고객에 붙여 둔 것. 올린 시각 최신순 */
+function customer_scans($cid, $from = '', $to = '') {
+    $out = [];
+    foreach (all("SELECT f.*, r.report_no, r.revision, r.title, r.inspection_date, r.report_type FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [(int)$cid]) as $f)
+        $out[] = ['key' => 'r' . $f['id'], 'id' => (int)$f['id'], 'src' => 'report', 'kind' => $f['kind'], 'kind_label' => SCAN_KINDS[$f['kind']], 'filename' => $f['filename'], 'format' => $f['file_format'], 'size' => (int)$f['size_bytes'], 'pages' => (int)($f['pages'] ?? 0),
+            'note' => (string)($f['note'] ?? ''), 'by' => user_name($f['uploaded_by'] ?? null), 'at' => substr((string)$f['created_at'], 0, 16), 'from_report' => '',
+            'report' => ['id' => (int)$f['report_id'], 'no' => report_no_disp($f), 'title' => $f['title'], 'date' => (string)$f['inspection_date'], 'type_label' => REPORT_TYPES[$f['report_type']] ?? '']];
+    foreach (all("SELECT * FROM mrs_customer_scan WHERE customer_id=?", [(int)$cid]) as $f)
+        $out[] = ['key' => 'c' . $f['id'], 'id' => (int)$f['id'], 'src' => 'customer', 'kind' => 'sheet', 'kind_label' => SCAN_KINDS['sheet'], 'filename' => $f['filename'], 'format' => $f['file_format'], 'size' => (int)$f['size_bytes'], 'pages' => (int)$f['pages'],
+            'note' => (string)$f['note'], 'by' => user_name($f['uploaded_by']), 'at' => substr((string)$f['created_at'], 0, 16), 'from_report' => (string)$f['from_report'], 'report' => null];
+    if ($from !== '' || $to !== '') $out = array_values(array_filter($out, function ($x) use ($from, $to) { $d = substr($x['at'], 0, 10); return ($from === '' || $d >= $from) && ($to === '' || $d <= $to); }));
+    usort($out, function ($a, $b) { return strcmp($b['at'] . $b['key'], $a['at'] . $a['key']); });
+    return $out;
+}
+function report_scan_store($r, $f, $kind, $label) {
+    $ext = scan_check($f);
     $dir = report_dir($r['report_no']); $n = (int)val("SELECT COUNT(*) FROM mrs_report_file WHERE report_id=? AND kind=?", [$r['id'], $kind]) + 1;
     $name = safe_stem(report_no_disp($r) . "_{$label}") . ($n > 1 ? "_$n" : '') . ".$ext";
-    if (!move_uploaded_file($f['tmp_name'], "$dir/$name") && !@rename($f['tmp_name'], "$dir/$name")) fail('파일을 저장할 수 없습니다.', 500);
-    $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => $ext, 'kind' => $kind, 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);
+    while (is_file("$dir/$name")) $name = safe_stem(report_no_disp($r) . "_{$label}") . '_' . (++$n) . ".$ext";
+    if (!scan_move($f, "$dir/$name")) fail('파일을 저장할 수 없습니다.', 500);
+    $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => $ext, 'kind' => $kind, 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now(),
+        'uploaded_by' => function_exists('me') && me() ? me()['id'] : null, 'pages' => scan_pages("$dir/$name", $ext)]);
     return one("SELECT * FROM mrs_report_file WHERE id=?", [$fid]);
 }
 /* 보고서 화면용 서명 정보 */

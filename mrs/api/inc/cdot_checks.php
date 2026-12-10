@@ -139,7 +139,7 @@ function ck_aggr($lines) {
         $rows[] = $l;
     }
     foreach ($rows as $l) {
-        if (preg_match('/^\s*(aggr0|root)/i', $l) || preg_match('/^\s*\S*_root\b/', $l)) continue; // 루트 Aggregate 는 구조상 사용률이 높아 판정에서 제외
+        if (is_os_aggr_name(strtok(trim($l), " \t"))) continue; // 루트 Aggregate 는 구조상 사용률이 높아 판정에서 제외
         if (preg_match('/\s(\d+)%\s+(\S+)/', $l, $m)) { $hi = max($hi, (int)$m[1]); if (!in_array(strtolower($m[2]), ['online'], true)) $bad[] = trim(strtok($l, ' ')); }
         if (preg_match('/\b(degraded|reconstruct|failed|offline|restricted)\b/i', $l)) $bad[] = trim(strtok($l, ' '));
     }
@@ -148,7 +148,7 @@ function ck_aggr($lines) {
 }
 function ck_pct($lines) {
     $hi = 0; $who = '';
-    foreach (ck_rows($lines) as $l) if (preg_match('/^(\S+).*\s(\d+)%/', $l, $m) && strpos($m[1], '.snapshot') === false && !preg_match('#/vol/vol0|_root|^aggr0#i', $m[1])) { if ((int)$m[2] > $hi) { $hi = (int)$m[2]; $who = $m[1]; } }
+    foreach (ck_rows($lines) as $l) if (preg_match('/^(\S+).*\s(\d+)%/', $l, $m) && strpos($m[1], '.snapshot') === false && !preg_match('#/vol/vol0#i', $m[1]) && !is_os_aggr_name($m[1])) { if ((int)$m[2] > $hi) { $hi = (int)$m[2]; $who = $m[1]; } }
     if (!$hi) return ['info', '출력 확인'];
     return [$hi >= 95 ? 'critical' : ($hi >= 85 ? 'warning' : 'normal'), "최대 {$hi}% ($who)"];
 }
@@ -158,7 +158,8 @@ function ck_event($lines) {
     return $r ? ['warning', "ERROR {$r}건"] : ['normal', 'ERROR 이상 이벤트 없음'];
 }
 function ck_diskpath($lines) {
-    $single = 0; foreach (ck_rows($lines) as $l) if (preg_match('/^\s*\S+\s+\S+\s+-\s/', $l) || preg_match('/single/i', $l)) $single++;
+    $rows = ck_rows($lines); if (!$rows) return ['info', '출력 확인'];
+    $single = 0; foreach ($rows as $l) if (preg_match('/^\s*\S+\s+\S+\s+-\s/', $l) || preg_match('/single/i', $l)) $single++;
     return $single ? ['warning', "단일 경로 의심 {$single}건"] : ['normal', '경로 이중화 확인'];
 }
 function ck_cpu($lines) {
@@ -175,6 +176,7 @@ function ck_latency($lines) {
     return [$mx >= 20 ? 'critical' : ($mx >= 5 ? 'warning' : 'normal'), sprintf('최대 지연 %.2fms (%s)', $mx, $who)];
 }
 function ck_ifstat($lines) {
+    if (!preg_grep('/CRC errors|Bad frames/i', $lines)) return ['info', '출력 확인'];
     $n = 0; foreach ($lines as $l) if (preg_match('/CRC errors\s*\|?\s*([1-9]\d*)|Bad frames\s*\|?\s*([1-9]\d*)/i', $l)) $n++;
     return $n ? ['warning', "CRC/에러 카운터 증가 {$n}건"] : ['normal', 'CRC 에러 없음'];
 }

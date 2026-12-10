@@ -75,7 +75,7 @@ function run_analysis($r, $keepAuto = true) {
         $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf];
         $per[] = $a;
     }
-    $st = $per ? overall_status($per) : 'normal';
+    $st = $per ? overall_status($per) : '';
     upd('mrs_report', ['analysis' => je($out), 'overall_status' => $st, 'updated_at' => now()], $r['id']);
     report_used_logs_sync((int)$r['id'], $out); // 보관함 '보고서 사용' 칸: 이 보고서에 실제로 쓴 로그
     if ($r['report_type'] !== 'workplan' && ($r['inspection_src'] ?? '') !== 'input') report_date_from_logs((int)$r['id']);
@@ -111,11 +111,11 @@ function cmd_check_rows($p, $type) {
     return $rows;
 }
 /* 여러 장비 표의 행 목록: 어느 한 장비라도 로그에 결과가 있는 명령어 (점검 목록 순서, 평시 다음 상세) */
-function cmd_check_base($eqs) {
+function cmd_check_base($eqs, $order = null) {
     $all = []; foreach ($eqs as $e) foreach ((array)($e['cmd_checks'] ?? []) as $c) if (!isset($all[$c['id']])) $all[$c['id']] = $c;
     $all = array_values($all);
     usort($all, function ($a, $b) { return [$a['kind'] === 'detail', $a['ord'] ?? 0] <=> [$b['kind'] === 'detail', $b['ord'] ?? 0]; });
-    return $all;
+    return $order ? inc_sort_cmds($all, $order) : $all; // 포함 항목에서 순서를 정했으면 그 순서
 }
 /* 등록된 서명 이미지 파일 경로 (없으면 null) */
 function user_sign_path($u) {
@@ -140,6 +140,29 @@ function store_image($f, $sub, $stem, $maxW = 800, $maxH = 400) {
     $ext = $ok[$sz[2]]; if (!move_uploaded_file($f['tmp_name'], "$dir/$name.$ext") && !rename($f['tmp_name'], "$dir/$name.$ext")) fail('그림을 저장할 수 없습니다.', 500);
     return "$sub/$name.$ext";
 }
+/* ---------- 제출 회사: 점검은 우리 직원이 하지만 문서는 다른 회사 이름으로 낼 때 ----------
+   고르는 순서: 이 보고서에서 고른 회사(mrs_report.vendor_id, 0 = 자사) > 고객 기본 제출 회사(mrs_customer.vendor_id) > 자사(시스템 설정의 회사명) */
+function vendor_logo_path($v) {
+    $f = (string)($v['logo'] ?? ''); if (!preg_match('#^vendors/[\w.\-]+\.(png|jpg)$#', $f)) return null;
+    $p = data_dir() . '/' . $f; return is_file($p) ? $p : null;
+}
+function vendor_out($v) { return ['id' => (int)$v['id'], 'name' => (string)$v['name'], 'address' => (string)$v['address'], 'tel' => (string)$v['tel'], 'email' => (string)$v['email'], 'has_logo' => (bool)vendor_logo_path($v), 'active' => (bool)(int)$v['is_active']]; }
+function vendor_resolve($cust, $r = null) {
+    $rv = $r['vendor_id'] ?? null; $id = $rv !== null && $rv !== '' ? (int)$rv : (int)($cust['vendor_id'] ?? 0);
+    return $id > 0 ? (one("SELECT * FROM mrs_vendor WHERE id=?", [$id]) ?: null) : null;
+}
+function report_vendor($r) { return vendor_resolve(one("SELECT vendor_id FROM mrs_customer WHERE id=?", [$r['customer_id']]) ?: [], $r); }
+/* 문서·메일에 적는 회사: 제출 회사가 있으면 그 회사, 없으면 자사 */
+function company_for($v) {
+    return $v ? ['name' => (string)$v['name'], 'address' => (string)$v['address'], 'other' => true] : ['name' => conf('company_name') ?: 'DATANEX', 'address' => (string)conf('company_address'), 'other' => false];
+}
+/* 다른 회사 이름으로 낼 때 엔지니어 메일 주소(자사 도메인)는 문서에 적지 않고 제출 회사 메일(없으면 빈칸)을 적습니다 */
+function eng_for_vendor($eng, $v) { if ($v) { $eng['email'] = (string)$v['email']; if ((string)$v['tel'] !== '' && (string)$eng['phone'] === '') $eng['phone'] = (string)$v['tel']; } return $eng; }
+/* 지금 만드는 문서의 제출 회사 표시(로고) — 문서 만드는 곳 어디서나 같은 값을 쓰도록 한 군데에 둡니다. null = 자사 */
+function brand_set($v) { $GLOBALS['MRS_BRAND'] = $v ? ['name' => (string)$v['name'], 'logo' => vendor_logo_path($v)] : null; }
+function brand_now() { return $GLOBALS['MRS_BRAND'] ?? null; }
+/* 문서에 넣을 로고 파일: 자사 = DATANEX 로고, 제출 회사 = 그 회사 로고(없으면 null → 회사 이름 글자로) */
+function logo_file() { $b = brand_now(); return $b ? $b['logo'] : dirname(__DIR__, 2) . '/assets/img/logo_color.png'; }
 function engineer_of($r) {
     $u = $r['engineer_id'] ? one("SELECT full_name, title, phone, email, sign_file FROM mrs_user WHERE id=?", [$r['engineer_id']]) : null;
     return ['name' => $u['full_name'] ?? '', 'title' => $u['title'] ?? '', 'phone' => $u['phone'] ?? '', 'email' => $u['email'] ?? '', 'sign' => user_sign_path($u)];
@@ -149,7 +172,8 @@ function build_context($r) {
     $cust = one("SELECT * FROM mrs_customer WHERE id=?", [$r['customer_id']]);
     $contacts = all("SELECT * FROM mrs_customer_contact WHERE customer_id=? ORDER BY is_primary DESC, id", [$cust['id']]);
     $contact = $contacts[0] ?? null;
-    $eng = engineer_of($r);
+    $vd = vendor_resolve($cust, $r); brand_set($vd); $co = company_for($vd);
+    $eng = eng_for_vendor(engineer_of($r), $vd);
     $analysis = jd($r['analysis'], []); $vis = jd($r['visual_inspection'], []);
     $eqs = [];
     foreach (report_eq_links($r['id']) as $i => $e) {
@@ -160,7 +184,7 @@ function build_context($r) {
             'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => disk_layout_text($data['parsed']['disk_layout'] ?? null) ?: ($e['disk_info'] ?: '-'),
             'disk_layout' => $data['parsed']['disk_layout'] ?? null, 'parts' => $data['analysis']['parts'] ?? null,
             'cells' => equip_cells((array)($data['parsed'] ?? []), (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), log_os($data['parsed']), $e['disk_info'] ?: '-'),
-            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
+            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'has_log' => !empty($data['log_ids']), 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
             'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
@@ -172,11 +196,11 @@ function build_context($r) {
             'subtype_label' => WORK_SUBTYPES[$r['work_subtype']] ?? '', 'title' => $r['title'], 'date' => $r['report_type'] === 'workplan' ? ($r['inspection_date'] ?: today()) : (string)$r['inspection_date'],
             'made' => substr((string)($r['created_at'] ?: now()), 0, 10), // 보고서 생성일 (점검일과 따로)
             'variant' => $r['variant'], 'variant_label' => '', // 1대용·2~3대용·4대 이상용 같은 구분은 보고서에 표시하지 않음
-            'overall_status' => $st, 'overall_label' => $judged ? (STATUS_LONG[$st] ?? '') : '판정 불가 (로그 없음)', 'judged' => $judged,
+            'overall_status' => $st, 'overall_label' => $judged ? (STATUS_LONG[$st] ?? '') : NA_TEXT . ' (로그 없음)', 'judged' => $judged,
             'service_codes' => jd($r['service_codes'], []), 'sections' => service_sections(jd($r['service_codes'], [])),
             'service' => service_rows(jd($r['service_codes'], []), (array)(jd($r['plan'], [])['service'] ?? []))],
         // 연락처는 회사 대표번호가 아니라 보고서 담당 엔지니어(사용자 등록 정보)의 연락처를 사용합니다.
-        'company' => ['name' => conf('company_name') ?: 'DATANEX', 'address' => conf('company_address'), 'tel' => $eng['phone'], 'email' => $eng['email']],
+        'company' => ['name' => $co['name'], 'address' => $co['address'], 'tel' => $eng['phone'], 'email' => $eng['email']],
         'customer' => ['name' => $cust['name'], 'address' => $cust['address'] ?: '', 'site' => $cust['site'] ?: '', 'contact_name' => $contact['name'] ?? '', 'contact_position' => $contact['position'] ?? '',
             'contact_phone' => $contact['phone'] ?? '', 'contact_email' => $contact['email'] ?? ''],
         'engineer' => $eng, 'equipments' => $eqs,
@@ -192,7 +216,8 @@ function report_dir($no) { $d = data_dir() . '/reports/' . preg_replace('/[^A-Za
 function report_no_disp($r) { $v = (int)($r['revision'] ?? 0); return $r['report_no'] . ($v ? '-R' . $v : ''); }
 
 function generate_files($r, $final) {
-    $ctx = build_context($r);
+    $full = build_context($r); if ($final) { $r['status'] = 'completed'; $r['completed_at'] = now(); } $ctx = inc_apply($full, $r); // 최종본: 지금이 엔지니어 확정(서명) 시각
+    // 표준 보고서에는 고른 포함 항목을 적용. 고객 양식(아래)은 양식이 구성을 정하므로 전체 내용($full)으로
     $dir = report_dir($r['report_no']);
     // 다시 만드는 파일만 지움 (서명본·종이 서명 스캔·현장 점검표 스캔은 그대로)
     foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind IN ('standard','custom','form')", [$r['id']]) as $f) @unlink(data_dir() . '/' . $f['stored_path']);
@@ -210,13 +235,13 @@ function generate_files($r, $final) {
         $t = one("SELECT * FROM mrs_report_template WHERE id=?", [$r['template_id']]);
         if ($t && is_file(data_dir() . '/' . $t['stored_path'])) {
             $name = "{$stem}_고객양식.{$t['file_format']}";
-            tpl_fill(data_dir() . '/' . $t['stored_path'], $t['file_format'], $ctx, "$dir/$name");
+            tpl_fill(data_dir() . '/' . $t['stored_path'], $t['file_format'], $full, "$dir/$name");
             $made[] = [$t['file_format'], 'custom', $name];
         }
     }
     if (!empty($r['form_id']) && ($fm = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { // 고객이 고른 점검양식으로 PPT·엑셀·PDF
-        $ctx['form_extra'] = jd($r['form_extra'] ?? '', []);
-        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $ctx, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
+        $full['form_extra'] = jd($r['form_extra'] ?? '', []);
+        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $full, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
         foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn);
     }
     $rel = 'reports/' . basename($dir);

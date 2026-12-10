@@ -90,19 +90,19 @@ class Pdf {
     /* 그림(로고·서명): 투명 배경은 흰색으로 채워 JPEG 로 넣습니다. GD 가 없으면 JPG 파일만 넣습니다 */
     function image($path, $x, $y, $w, $h) {
         if (!isset($this->imgs[$path])) {
-            $sz = @getimagesize($path); if (!$sz) return false; $data = null;
+            $sz = @getimagesize($path); if (!$sz) return false; $data = null; $raw = false;
             if (function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring(file_get_contents($path)))) {
                 $bg = imagecreatetruecolor($sz[0], $sz[1]); imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255)); imagecopy($bg, $im, 0, 0, 0, 0, $sz[0], $sz[1]);
                 ob_start(); imagejpeg($bg, null, 92); $data = ob_get_clean(); imagedestroy($im); imagedestroy($bg);
-            } elseif ($sz[2] === IMAGETYPE_JPEG) $data = file_get_contents($path);
+            } elseif ($sz[2] === IMAGETYPE_JPEG) { $data = file_get_contents($path); $raw = true; }
             if ($data === null) return false;
-            $this->imgs[$path] = ['n' => 'Im' . (count($this->imgs) + 1), 'd' => $data, 'w' => $sz[0], 'h' => $sz[1], 'gray' => ($sz['channels'] ?? 3) === 1 && $sz[2] === IMAGETYPE_JPEG];
+            $this->imgs[$path] = ['n' => 'Im' . (count($this->imgs) + 1), 'd' => $data, 'w' => $sz[0], 'h' => $sz[1], 'gray' => $raw && ($sz['channels'] ?? 3) === 1];
         }
         $this->o(sprintf('q %.2F 0 0 %.2F %.2F %.2F cm /%s Do Q', $w, $h, $x, $this->Y($y + $h), $this->imgs[$path]['n'])); return true;
     }
     /* 상자 안에 비율을 지켜 맞춰 넣기 (align: l/c/r) */
     function imageFit($path, $x, $y, $w, $h, $align = 'c') {
-        $sz = @getimagesize($path); if (!$sz) return false; $k = min($w / $sz[0], $h / $sz[1]); $iw = $sz[0] * $k; $ih = $sz[1] * $k;
+        if (!$path) return false; $sz = @getimagesize($path); if (!$sz) return false; $k = min($w / $sz[0], $h / $sz[1]); $iw = $sz[0] * $k; $ih = $sz[1] * $k;
         $ix = $align === 'l' ? $x : ($align === 'r' ? $x + $w - $iw : $x + ($w - $iw) / 2);
         return $this->image($path, $ix, $y + ($h - $ih) / 2, $iw, $ih);
     }

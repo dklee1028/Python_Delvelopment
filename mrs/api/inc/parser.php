@@ -4,7 +4,7 @@
    디스크·HA·포트 상태, 이벤트 로그를 추출합니다. 알 수 없는 형식이라도 오류 키워드 스캔은 항상 수행합니다. */
 
 const P_SIZE = '\d+(?:\.\d+)?\s?[KMGTP]?B';
-const P_DISK = '(?:\d+\.\d+\.\d+|\d+[a-z]\.\d+(?:\.\d+)?|[\w-]+:\d+[a-z]\.\d+)';
+const P_DISK = '(?:(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)|\d+[a-z]\.\d+(?:\.\d+)?|[\w-]+:\d+[a-z]\.\d+)';
 
 function to_gb($s) {
     if (!preg_match('/^\s*(\d+(?:\.\d+)?)\s?([KMGTP]?B)\s*$/i', $s, $m)) return 0.0;
@@ -314,7 +314,7 @@ function parse_text($txt) {
         if (preg_match($rx, $txt, $m)) { $sys['model'] = $m[1]; break; }
     $sn = log_serial($txt); if ($sn !== '') $sys['serial'] = $sn;
     if (preg_match('/^\s*(?:Hostname|Node(?:\s+Name)?)\s*[:=]\s*(\S+)/im', $txt, $m)) $sys['hostname'] = $m[1];
-    if (preg_match('/^\s*(?:State|autosupport\.enable)\s*[:=]?\s*(enable|on|disable|off)/im', $txt, $m)) $res['autosupport'] = in_array(strtolower($m[1]), ['enable', 'on'], true);
+    if (preg_match('/^\s*autosupport\.enable\s*[:=]?\s*(enable|on|disable|off)/im', $txt, $m) || preg_match('/autosupport[^\n]*show[^\n]*\n(?:[^\n]*\n){0,12}?\s*State\s*[:=]\s*(enable|on|disable|off)/i', $txt, $m)) $res['autosupport'] = in_array(strtolower($m[1]), ['enable', 'on'], true);
 
     $inode = [];
     if (preg_match_all('#^(/vol/[^/\s]+/?)\s+\d+\s+\d+\s+(\d+)%#m', $txt, $mm, PREG_SET_ORDER))
@@ -520,7 +520,6 @@ function disk_layout_nodes($txt) {
     }
     $L = disk_layout_one($txt); return $L ? [$L] : [];
 }
-function disk_layout($txt) { return disk_layout_combine(disk_layout_nodes($txt)); }
 /* 노드별 디스크 구성을 한 장비(HA 쌍) 표로: 노드마다 한 줄. 상대 노드 로그가 없으면 그 노드 줄은 디스크 수만 (구분은 그 노드 로그 필요) */
 function disk_layout_combine($Ls) {
     $Ls = array_values(array_filter($Ls)); if (!$Ls) return null;

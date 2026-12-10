@@ -2,8 +2,8 @@
 /* 고객 서명 페이지 HTML (sign.php). 로그인 없는 화면이라 앱 스크립트를 쓰지 않고 이 파일 하나로 그립니다. */
 function sign_page($q, $r, $err, $token) {
     $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
-    $company = conf('company_name') ?: 'DATANEX'; $state = $q ? sign_req_state($q) : 'error';
-    $eng = $r ? engineer_of($r) : ['name' => '', 'title' => '', 'phone' => '', 'email' => ''];
+    $vd = $r ? report_vendor($r) : null; $company = company_for($vd)['name']; $state = $q ? sign_req_state($q) : 'error';
+    $eng = $r ? eng_for_vendor(engineer_of($r), $vd) : ['name' => '', 'title' => '', 'phone' => '', 'email' => ''];
     $engLine = trim($eng['name'] . ' ' . $eng['title']) . ($eng['phone'] ? ' · ' . $eng['phone'] : '') . ($eng['email'] ? ' · ' . $eng['email'] : '');
     $t = rawurlencode($token);
     $body = '';
@@ -74,7 +74,7 @@ input:focus{outline:2px solid rgba(25,105,165,.35);border-color:var(--blue)}.req
 .ico{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;margin:0 auto;font-size:26px;font-weight:800}.ico.ok{background:#e3f3ea;color:var(--ok)}.ico.warn{background:#fdf1dc;color:var(--warn)}
 footer{max-width:760px;margin:0 auto 30px;padding:0 20px;color:var(--muted);font-size:12px;text-align:center}
 @media(max-width:640px){.pdf{display:none}.grid{grid-template-columns:1fr}.kv{grid-template-columns:92px 1fr}.card{padding:18px}header h1{font-size:16px}}
-</style></head><body><header><div class='in'><span class='logo'><img src='assets/img/logo_color.png' alt='" . $h($company) . "'></span><h1>보고서 확인 및 서명</h1></div></header><main>$body</main>
+</style></head><body><header><div class='in'><span class='logo'>" . ($vd ? "<b style='font-size:17px;color:#0B2E4F'>" . $h($company) . '</b>' : "<img src='assets/img/logo_color.png' alt='" . $h($company) . "'>") . "</span><h1>보고서 확인 및 서명</h1></div></header><main>$body</main>
 <footer>" . $h($company . (conf('company_address') ? ' · ' . conf('company_address') : '')) . "</footer>";
     if ($state === 'open') echo <<<'JS'
 <script>

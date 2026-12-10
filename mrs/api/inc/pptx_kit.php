@@ -4,8 +4,8 @@
 
 const FONT = '맑은 고딕';
 /* 온화한 색 구성: 진한 남색 띠 대신 옅은 회청색 바탕 + 차분한 상태색 */
-const C_BLUE = '4A7FB0'; const C_BLACK = '040000'; const C_NAVY = '2F4A66'; const C_INK = '333B45'; const C_GREY = '7D8793';
-const C_LINE = 'DEE5EC'; const C_LIGHT = 'F2F6F9'; const C_WHITE = 'FFFFFF'; const C_RED = 'C4675E'; const C_AMBER = 'C99A45';
+const C_BLUE = '1969A5'; const C_BLACK = '040000'; const C_NAVY = '2F4A66'; const C_INK = '333B45'; const C_GREY = '7D8793';
+const C_LINE = 'CBD5DF'; const C_LIGHT = 'F2F6F9'; const C_WHITE = 'FFFFFF'; const C_RED = 'C4675E'; const C_AMBER = 'C99A45';
 const C_GREEN = '5A9A7B'; const C_SKY = 'CBDCEA'; const C_ZEBRA = 'FAFBFC'; const C_TRACK = 'ECF0F4'; const C_HEAD = 'E6EDF4'; const C_PALE = 'F7F9FB';
 const SOFT_OF = [C_RED => 'F6E4E1', C_AMBER => 'F6EEDC', C_GREEN => 'E2F0E8', C_BLUE => 'E3ECF5', C_NAVY => 'E6EDF4'];
 const STATUS_COLOR = ['critical' => C_RED, 'warning' => C_AMBER, 'normal' => C_GREEN, 'info' => C_BLUE];
@@ -15,7 +15,7 @@ const STATUS_TEXT_COLOR = ['critical' => C_RED_T, 'warning' => C_AMBER_T, 'norma
 const STATUS_TEXT = ['critical' => 'Critical', 'warning' => 'Warning', 'normal' => 'Normal', 'info' => 'Info'];
 
 function cm($v) { return (int)round($v * 360000); }
-function xe($s) { return htmlspecialchars((string)$s, ENT_XML1 | ENT_QUOTES, 'UTF-8'); }
+function xe($s) { return htmlspecialchars(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string)$s), ENT_XML1 | ENT_QUOTES, 'UTF-8'); } // XML 에 못 넣는 제어 문자는 뺌 (파일이 안 열리는 것 방지)
 function clip($s, $n) { $s = str_replace("\n", ' ', (string)$s); return mb_strlen($s) <= $n ? $s : mb_substr($s, 0, $n - 1) . '…'; }
 function fit_lines($v, $max, $chars) {
     $out = []; $used = 0; $chars = max(1, $chars);
@@ -107,12 +107,12 @@ function theme_xml() {
     $fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     $ln = '<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="DATANEX"><a:themeElements>'
-        . '<a:clrScheme name="DATANEX"><a:dk1><a:srgbClr val="' . C_INK . '"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="' . C_NAVY . '"/></a:dk2><a:lt2><a:srgbClr val="' . C_LIGHT . '"/></a:lt2>'
+        . '<a:clrScheme name="MRS"><a:dk1><a:srgbClr val="' . C_INK . '"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="' . C_NAVY . '"/></a:dk2><a:lt2><a:srgbClr val="' . C_LIGHT . '"/></a:lt2>'
         . '<a:accent1><a:srgbClr val="' . C_BLUE . '"/></a:accent1><a:accent2><a:srgbClr val="' . C_NAVY . '"/></a:accent2><a:accent3><a:srgbClr val="' . C_GREEN . '"/></a:accent3>'
         . '<a:accent4><a:srgbClr val="' . C_AMBER . '"/></a:accent4><a:accent5><a:srgbClr val="' . C_RED . '"/></a:accent5><a:accent6><a:srgbClr val="' . C_GREY . '"/></a:accent6>'
         . '<a:hlink><a:srgbClr val="' . C_BLUE . '"/></a:hlink><a:folHlink><a:srgbClr val="' . C_NAVY . '"/></a:folHlink></a:clrScheme>'
-        . '<a:fontScheme name="DATANEX"><a:majorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:minorFont></a:fontScheme>'
-        . '<a:fmtScheme name="DATANEX"><a:fillStyleLst>' . $fill . $fill . $fill . '</a:fillStyleLst><a:lnStyleLst>' . $ln . $ln . $ln . '</a:lnStyleLst>'
+        . '<a:fontScheme name="MRS"><a:majorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="' . $f . '"/><a:ea typeface="' . $f . '"/><a:cs typeface=""/></a:minorFont></a:fontScheme>'
+        . '<a:fmtScheme name="MRS"><a:fillStyleLst>' . $fill . $fill . $fill . '</a:fillStyleLst><a:lnStyleLst>' . $ln . $ln . $ln . '</a:lnStyleLst>'
         . '<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>'
         . '<a:bgFillStyleLst>' . $fill . $fill . $fill . '</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>';
 }
@@ -132,6 +132,9 @@ function run_xml($t, $size, $bold, $color) {
 }
 /* 고객 서명 칸: 고객 담당자 이름이 있든 없든 "(서명)"이 칸 오른쪽 끝에 오도록 오른쪽 정렬 (PPT·엑셀·PDF 공통). 점검자 칸은 쓰지 않음 */
 function sign_cell($name) { $name = trim((string)$name); return ['v' => $name === '' ? '(서명)' : "$name   (서명)", 'align' => 'r']; }
+/* 서명 아래 '서명 일시': 실제로 서명(확정)한 시각이 있으면 그 값, 없으면 손으로 적을 빈 칸 */
+function sign_when($at) { return (string)$at !== '' ? '서명 일시 ' . $at : '서명 일시          년      월      일'; }
+function sign_when_v($at) { return (string)$at !== "" ? (string)$at : "        년      월      일"; } // 표 칸용: 머리말 없이 값만
 function customer_signer($ctx) { if (!empty($ctx['sign_signer'])) return $ctx['sign_signer']; return trim(($ctx['customer']['contact_name'] ?? '') . ' ' . ($ctx['customer']['contact_position'] ?? '')); }
 function para_xml($t, $size, $bold, $color, $align = 'l', $ls = 1.15) {
     $al = ['l' => 'l', 'c' => 'ctr', 'r' => 'r'][$align] ?? 'l';
@@ -146,8 +149,9 @@ function anchor_of($a) { return ['t' => 't', 'm' => 'ctr', 'b' => 'b'][$a] ?? 't
 function k_text($s, $x, $y, $w, $h, $value, $size = 10, $bold = false, $color = C_INK, $align = 'l', $anchor = 't', $ls = 1.15) {
     $id = $s->nid(); $ps = '';
     foreach (explode("\n", (string)$value) as $ln) {
-        $b = $bold || (mb_substr($ln, 0, 1) === '[' && mb_substr(rtrim($ln), -1) === ']');
-        $ps .= para_xml($ln, $size, $b, $color, $align, $ls);
+        $b = $bold || (mb_substr($ln, 0, 1) === '[' && mb_substr(rtrim($ln), -1) === ']'); $cl = $color;
+        if ($ln !== '' && ($ln[0] === "\x01" || $ln[0] === "\x02")) { $b = true; $cl = $ln[0] === "\x01" ? C_NAVY : C_BLUE; $ln = substr($ln, 1); } // 진단 의견의 제목·소제목 (diag_plain)
+        $ps .= para_xml($ln, $size, $b, $cl, $align, $ls);
     }
     $s->add('<p:sp><p:nvSpPr><p:cNvPr id="' . $id . '" name="Text ' . $id . '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>' . xfrm($x, $y, $w, $h)
         . '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="36000" tIns="18000" rIns="36000" bIns="18000" anchor="' . anchor_of($anchor) . '"><a:noAutofit/></a:bodyPr><a:lstStyle/>'
@@ -184,6 +188,7 @@ function k_image($s, $path, $x, $y, $h) {
 /* DATANEX 로고: 여백을 잘라 낸 파일(가로 8.2 : 세로 1)을 '가로 폭' 기준으로 놓습니다. $y 는 로고 세로 가운데.
    브랜드 가이드: 흰/옅은 바탕 = 컬러(검정 DATA + 파랑 NEX), 어두운 바탕 = 흰 DATA + 파랑 NEX */
 function k_logo($s, $x, $yMid, $w, $variant = 'color') {
+    if (function_exists('brand_now') && ($b = brand_now())) { k_brand($s, $x, $yMid, $w, (int)($w * 0.3), $b, $x > cm(8) ? 'r' : 'l', 11); return; } // 다른 회사 이름으로 내는 문서: 그 회사 로고(없으면 이름)
     $f = __DIR__ . '/../../assets/img/logo_' . $variant . '.png'; $sz = @getimagesize($f); if (!$sz) return;
     $h = (int)round($w * $sz[1] / $sz[0]); k_image($s, $f, $x, $yMid - intdiv($h, 2), $h);
 }

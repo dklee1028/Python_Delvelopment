@@ -1,3 +1,12 @@
+-- v33 에서 올릴 때 자동으로 추가: mrs_worklog_file (작업 일지 사진), mrs_worklog.client_key (오프라인에서 적어 둔 기록을 두 번 올리지 않게 하는 표), mrs_vendor_case.stale_mailed_at (멈춘 케이스 알림 메일을 보낸 때). 기존 자료는 바뀌지 않음
+-- v32 에서 올릴 때 자동으로 추가: mrs_incident (장애 건: 진행 중 open → 완료 done), mrs_vendor_case (벤더 케이스: NetApp, 장애 건에 붙음), mrs_worklog.is_auto (케이스 열림·상태 바뀜처럼 시스템이 남긴 줄 = 1, 조회·통계에서 세지 않음). 기존 자료는 바뀌지 않음
+-- v31 에서 올릴 때 자동으로 추가: mrs_worklog 테이블 (작업 일지: 장애지원·작업지원·원격지원·부품교체·메일대응·기타), mrs_equipment.installed_at (장비 설치일). 기존 자료는 바뀌지 않음
+-- v30 에서 올릴 때 자동으로 추가: mrs_site 테이블 (사이트 = 점검 이력 대장), mrs_equipment.site_id · mrs_inspect_history.site_id · mrs_report.site_id. 이미 있던 고객별 점검 이력은 그 고객의 '기본' 대장으로 옮김
+-- v29 에서 올릴 때 자동으로 추가: mrs_report.field_out_at · field_out_mode · field_out_n (현장용 출력 기록) · std_form_id · std_form_name (고른 고객 표준 양식), mrs_report_file.ai_read (스캔 자동 판독 제안과 반영 기록)
+-- v28 에서 올릴 때 자동으로 추가: mrs_customer_scan 테이블 (보고서 없이 고객에 붙여 둔 스캔), mrs_report_file.uploaded_by (올린 사람) · pages (쪽수) · note (메모)
+-- v27 에서 올릴 때 자동으로 추가: mrs_vendor 테이블 (제출 회사), mrs_customer.vendor_id (고객 기본 제출 회사), mrs_report.vendor_id (이 보고서의 제출 회사: 비면 고객 기본, 0 = 자사)
+-- v26 에서 올릴 때 자동으로 추가: mrs_sheet_preset 테이블 (현장 점검표 빈 양식 구성 저장: 고른 항목·순서, 표별 칸 이름·빈 줄 수, 추가 표. customer_id 가 비면 공용)
+-- v25 에서 올릴 때 자동으로 추가: mrs_report.include_sel, mrs_customer.include_sel (보고서 포함 항목 선택), mrs_inspect_history 테이블 (점검 이력: 최종 확정 때 자동 한 줄 + 직접 입력)
 -- v24 에서 올릴 때 자동으로 추가: mrs_form.ai_analysis (양식 깊은 AI 분석 결과)
 -- v13·v14 에서 올릴 때 자동으로 추가: mrs_log_file(used_report_id, used_at), mrs_perf_archive.used_report_id (보고서에 쓴 로그·성능 파일). v13 의 mrs_equipment(cycle_from, cycle_prev)는 옮긴 뒤 지움
 -- v12 에서 올릴 때 자동으로 추가: mrs_report.form_extra
@@ -55,7 +64,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_log (id INT AUTO_INCREMENT PRIMARY KEY, re
 CREATE TABLE IF NOT EXISTS mrs_report_log_used (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, log_id INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_report_file (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, file_format VARCHAR(10), kind VARCHAR(20), filename VARCHAR(300),
-        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        stored_path VARCHAR(600), size_bytes INT NOT NULL DEFAULT 0, created_at VARCHAR(19), uploaded_by INT, pages INT, note VARCHAR(300)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_mail_log (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, recipients TEXT, cc TEXT, subject VARCHAR(300), status VARCHAR(20), error TEXT,
         sent_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -77,6 +86,39 @@ CREATE TABLE IF NOT EXISTS mrs_os_risk (id INT AUTO_INCREMENT PRIMARY KEY, seed_
 CREATE TABLE IF NOT EXISTS mrs_ignore_rule (id INT AUTO_INCREMENT PRIMARY KEY, equipment_id INT, rule_key VARCHAR(300) NOT NULL, category VARCHAR(50), title VARCHAR(300), reason VARCHAR(500),
         created_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS mrs_inspect_history (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, inspect_date VARCHAR(10) NOT NULL DEFAULT '', kind VARCHAR(40) NOT NULL DEFAULT '', target VARCHAR(300) NOT NULL DEFAULT '',
+    engineer VARCHAR(100) NOT NULL DEFAULT '', result VARCHAR(10) NOT NULL DEFAULT '', summary VARCHAR(300) NOT NULL DEFAULT '', note VARCHAR(500) NOT NULL DEFAULT '', src VARCHAR(10) NOT NULL DEFAULT 'manual',
+    report_id INT, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_ihist_c ON mrs_inspect_history (customer_id, inspect_date);
+CREATE INDEX ix_mrs_ihist_r ON mrs_inspect_history (report_id);
+CREATE TABLE IF NOT EXISTS mrs_site (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, name VARCHAR(100) NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_site_c ON mrs_site (customer_id);
+-- 작업 일지 (v31)
+CREATE TABLE IF NOT EXISTS mrs_worklog (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, site_id INT, equipment_id INT, kind VARCHAR(10) NOT NULL DEFAULT 'etc', body TEXT, work_at VARCHAR(19) NOT NULL DEFAULT '', incident_id INT, case_id INT, is_auto INT NOT NULL DEFAULT 0, created_by INT, created_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19), client_key VARCHAR(40)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_worklog_cust ON mrs_worklog (customer_id, work_at);
+CREATE INDEX idx_worklog_eq ON mrs_worklog (equipment_id, work_at);
+CREATE INDEX idx_worklog_at ON mrs_worklog (work_at);
+CREATE INDEX idx_worklog_inc ON mrs_worklog (incident_id);
+-- 장애 건 · 벤더 케이스 (v32). 벤더 케이스 status = open 열림 / vendor 벤더 대기 / customer 고객 대기 / part 부품 대기 / solved 해결 / closed 종료
+CREATE TABLE IF NOT EXISTS mrs_incident (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, site_id INT, equipment_id INT, title VARCHAR(200) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+    opened_at VARCHAR(19) NOT NULL DEFAULT '', closed_at VARCHAR(19), owner_id INT, owner_name VARCHAR(100) NOT NULL DEFAULT '', cause VARCHAR(1000), action VARCHAR(1000), created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mrs_vendor_case (id INT AUTO_INCREMENT PRIMARY KEY, incident_id INT NOT NULL, vendor VARCHAR(50) NOT NULL DEFAULT 'NetApp', case_no VARCHAR(50) NOT NULL DEFAULT '', priority VARCHAR(4) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL DEFAULT 'open',
+    opened_at VARCHAR(10) NOT NULL DEFAULT '', closed_at VARCHAR(19), status_at VARCHAR(19), next_check VARCHAR(10), rma_no VARCHAR(100), tracking_no VARCHAR(100), cause VARCHAR(1000), action VARCHAR(1000), parts VARCHAR(1000),
+    created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19), stale_mailed_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- 작업 일지 사진 (v33). 파일은 data/worklog/년월/ 아래에 JPG 로 보관
+CREATE TABLE IF NOT EXISTS mrs_worklog_file (id INT AUTO_INCREMENT PRIMARY KEY, worklog_id INT NOT NULL, stored_path VARCHAR(300) NOT NULL DEFAULT '', original_name VARCHAR(200) NOT NULL DEFAULT '', size_bytes INT NOT NULL DEFAULT 0,
+    width INT NOT NULL DEFAULT 0, height INT NOT NULL DEFAULT 0, uploaded_by INT, uploaded_name VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_wlfile_w ON mrs_worklog_file (worklog_id);
+CREATE INDEX idx_incident_st ON mrs_incident (status, opened_at);
+CREATE INDEX idx_incident_eq ON mrs_incident (equipment_id);
+CREATE INDEX idx_vcase_inc ON mrs_vendor_case (incident_id);
+CREATE TABLE IF NOT EXISTS mrs_sheet_preset (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT, name VARCHAR(100) NOT NULL, spec MEDIUMTEXT, created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_spreset_c ON mrs_sheet_preset (customer_id);
+CREATE TABLE IF NOT EXISTS mrs_vendor (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, address VARCHAR(300) NOT NULL DEFAULT '', tel VARCHAR(50) NOT NULL DEFAULT '', email VARCHAR(200) NOT NULL DEFAULT '',
+    logo VARCHAR(200), is_active INT NOT NULL DEFAULT 1, created_by INT, created_at VARCHAR(19), updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS mrs_customer_scan (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
+    pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_cscan_c ON mrs_customer_scan (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id);
