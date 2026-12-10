@@ -93,6 +93,10 @@ function case_stale($c, $today = null, $days = CASE_STALE_DAYS) {
 function inc_title_from($body) { $l = trim((string)strtok(str_replace("\r", '', (string)$body), "\n")); return mb_substr($l, 0, 100); }
 function stale_days() { $n = (int)get_setting('wl_stale_days', CASE_STALE_DAYS); return $n >= 1 && $n <= 90 ? $n : CASE_STALE_DAYS; }
 
+/* 거르기: 그 사이트의 지원 건. 값은 같은 사이트 번호 세 번 (기록의 wl_site_where 와 같은 뜻) */
+function inc_site_where($alias = 'i') {
+    return "($alias.site_id=? OR EXISTS (SELECT 1 FROM mrs_equipment q1 WHERE q1.id=$alias.equipment_id AND q1.site_id=?) OR " . (wl_eq_has('mrs_incident_equipment') ? "EXISTS (SELECT 1 FROM mrs_incident_equipment x1 JOIN mrs_equipment q2 ON q2.id=x1.equipment_id WHERE x1.incident_id=$alias.id AND q2.site_id=?)" : "0=?") . ")";
+}
 const INC_FROM = " FROM mrs_incident i JOIN mrs_customer c ON c.id=i.customer_id LEFT JOIN mrs_site s ON s.id=i.site_id LEFT JOIN mrs_equipment e ON e.id=i.equipment_id";
 const INC_COLS = "i.*, c.name customer_name, s.name site_name, e.name equipment_name, e.model equipment_model, e.serial equipment_serial, e.os_version equipment_os, e.installed_at equipment_installed";
 function case_out($c) {
@@ -356,6 +360,8 @@ function incident_routes($in) {
         if ((int)g('unread', 0)) $w[] = 'i.id IN (' . ($um ? implode(',', array_keys($um)) : '0') . ')';
         $fw = []; $fp = []; // 고객·장비로 거른 조건 (탭의 건수도 같은 조건으로 셈)
         foreach (['customer_id' => 'i.customer_id'] as $k => $col) if ((int)g($k, 0) > 0) { $w[] = "$col=?"; $p[] = (int)g($k); $fw[] = "$col=?"; $fp[] = (int)g($k); }
+        // 사이트로 찾기 (사용자 지시 2026-12-10 "사이트로 찾는 칸을 넣어줘"): 건에 적힌 사이트이거나, 건의 장비(대표 장비 포함) 가운데 그 사이트의 장비가 있는 건. 두 사이트에 걸친 건은 두 사이트 모두에서 나옴
+        if (($qs = (int)g('site_id', 0)) > 0) { $x = inc_site_where('i'); $w[] = $x; $fw[] = $x; array_push($p, $qs, $qs, $qs); array_push($fp, $qs, $qs, $qs); }
         if (($qe = (int)g('equipment_id', 0)) > 0) { $x = wl_eq_where('mrs_incident_equipment', 'incident_id', 'i'); $w[] = $x; $fw[] = $x; array_push($p, $qe, $qe); array_push($fp, $qe, $qe); } // 장비를 여러 대 고른 건도 그 장비로 찾음 (v38)
         $cnt = function ($st) use ($fw, $fp) { return (int)val("SELECT COUNT(*) FROM mrs_incident i WHERE " . implode(' AND ', array_merge(['i.status=?'], $fw)), array_merge([$st], $fp)); };
         $bk = array_fill_keys(INC_KINDS, 0); foreach (all("SELECT i.kind, COUNT(*) n FROM mrs_incident i" . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . " GROUP BY i.kind", $p) as $r) $bk[inc_kindv($r['kind'])] += (int)$r['n'];

@@ -7,7 +7,7 @@ const CASE_ST = { open: "열림", vendor: "벤더 대기", customer: "고객 대
 const caseChip = (k) => `<span class="chip ${k.status === "closed" || k.status === "solved" ? "normal" : "warning"}">${esc(CASE_ST[k.status] || k.status)}</span>${k.stale ? ` <span class="chip critical" title="멈춘 케이스">${esc(k.stale_why)}</span>` : ""}`;
 const incChip = (i) => `<span class="chip ${i.status === "open" ? "critical" : "normal"}">${i.status === "open" ? "진행 중" : "완료"}</span>`;
 const incSpan = (i) => i.span ? (i.status === "open" ? `${esc(i.span)}째` : `걸린 시간 ${esc(i.span)}`) : "";
-const incPlace = (i) => esc(i.customer_name) + (i.site_name ? " · " + esc(i.site_name) : "") + (i.equipment_name ? " · " + esc(wlEqNames(i)) : "");
+const incPlace = (i) => esc(i.customer_name) + (wlSiteNames(i) ? " · " + esc(wlSiteNames(i)) : "") + (i.equipment_name ? " · " + esc(wlEqNames(i)) : "");
 const incRow = (i) => `<a class="inc-row" href="#/incident/${i.id}"><span class="inc-r1">${incChip(i)}${wlChip(i.kind)}${i.overdue ? `<span class="chip critical">미해결 ${i.days}일째</span>` : ""}${i.note_new ? `<span class="chip note-new">새 의견 ${i.note_new}</span>` : ""}<b>${esc(i.title || "(제목 없음)")}</b></span>
   <span class="small muted">${incPlace(i)}</span>
   <span class="inc-r3 small"><span class="muted">${incSpan(i)} · 접수 ${dt(i.opened_at)} · 담당 ${esc(i.owner_name || "-")}</span>${(i.cases || []).map((k) => `<span class="inc-case">${esc(k.vendor)} ${esc(k.case_no)} ${caseChip(k)}</span>`).join("") || '<span class="muted">벤더 케이스 없음</span>'}</span></a>`;
@@ -29,17 +29,27 @@ async function pageIncidents(v, arg) {
   if (arg === "unread") { S.incTab = "all"; S.incKind = ""; S.incEq = null; S.incUnread = true; } // 대시보드의 [읽지 않은 의견]에서 온 경우
   S.incTab = S.incTab || "open"; S.incKind = S.incKind || "";
   const EQ = S.incEq || null; // 통계의 [장비별 장애 현황]에서 온 경우: 그 장비의 건만
-  const D = await api("incidents?status=" + S.incTab + (S.incKind ? "&kind=" + S.incKind : "") + (EQ ? "&equipment_id=" + EQ.id : "") + (S.incUnread ? "&unread=1" : "")), nAll = Object.values(D.by_kind).reduce((a, b) => a + b, 0);
+  // 고객·사이트로 찾기 (사용자 지시 2026-12-10 "사이트로 찾는 칸을 넣어줘"). 사이트는 고객을 고르면 나옴. 고른 값은 화면을 떠났다 와도 그대로
+  if (!S.incCs) { try { S.incCs = (await api("worklog/options")).customers || []; } catch (_) { S.incCs = []; } }
+  const CS = S.incCs, SS = S.incC ? ((CS.find((c) => c.id === +S.incC) || {}).sites || []) : []; if (S.incSite && !SS.some((s) => s.id === +S.incSite)) S.incSite = "";
+  const D = await api("incidents?status=" + S.incTab + (S.incKind ? "&kind=" + S.incKind : "") + (S.incC ? "&customer_id=" + S.incC : "") + (S.incSite ? "&site_id=" + S.incSite : "") + (EQ ? "&equipment_id=" + EQ.id : "") + (S.incUnread ? "&unread=1" : "")), nAll = Object.values(D.by_kind).reduce((a, b) => a + b, 0);
   v.innerHTML = `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap"><div class="tabs" style="margin:0;border:0">${[["open", `진행 중 ${D.counts.open}`], ["done", `완료 ${D.counts.done}`], ["all", "전체"]].map(([k, l]) => `<button data-it="${k}" class="${S.incTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
       <span class="right"></span>${can("settings.manage") ? '<button class="btn sm" id="inc-mail" title="멈춘 벤더 케이스 알림 메일을 지금 한 번 보냅니다. 평소에는 하루 한 번 자동으로 나갑니다.">멈춘 케이스 알림 지금 보내기</button>' : ""}${can("worklog.write") ? `<a class="btn sm primary" href="#/wlnew">${I.plus} 기록</a>` : ""}</div>
     <div class="wl-picks inc-kinds" role="group" aria-label="분류로 거르기"><button type="button" class="wl-pick ${!S.incKind ? "on" : ""}" data-ik="">모든 분류 ${nAll}</button>${Object.keys(D.kinds).map((k) => `<button type="button" class="wl-pick ${S.incKind === k ? "on" : ""}" data-ik="${k}">${esc(D.kinds[k])} ${D.by_kind[k] || 0}</button>`).join("")}</div>
+    <div class="row inc-find" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:8px"><div><label class="f" for="inc-c">고객</label><select id="inc-c"><option value="">전체</option>${CS.map((c) => `<option value="${c.id}" ${c.id === +S.incC ? "selected" : ""}>${esc(c.name)}${c.ended ? " (계약 종료)" : ""}</option>`).join("")}</select></div>
+      ${S.incC ? `<div><label class="f" for="inc-s">사이트</label>${SS.length ? `<select id="inc-s"><option value="">전체</option>${SS.map((s) => `<option value="${s.id}" ${s.id === +S.incSite ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : '<span class="small muted">이 고객은 사이트가 없습니다</span>'}</div>` : '<span class="small muted" style="padding-bottom:8px">고객을 고르면 사이트로도 찾을 수 있습니다</span>'}
+      ${S.incC ? '<button type="button" class="btn sm" id="inc-fx" style="margin-bottom:2px">조건 지우기</button>' : ""}</div>
+    ${S.incSite ? '<div class="small muted" style="margin-top:4px">그 사이트의 장비가 들어간 건이 모두 나옵니다. 두 사이트의 장비를 함께 고른 건은 두 사이트 모두에서 보입니다.</div>' : ""}
     <label class="row small inc-unread" style="gap:6px;margin-top:8px"><input type="checkbox" id="inc-unread" ${S.incUnread ? "checked" : ""}> 읽지 않은 의견이 있는 건만 ${D.note_new_n ? `<span class="chip note-new">새 의견 ${D.note_new_n}</span>` : '<span class="muted">(읽지 않은 의견 없음)</span>'}</label>
     ${EQ ? `<div class="hint-box" style="margin-top:8px">장비 <b>${esc(EQ.name)}</b>의 건만 보고 있습니다. <button type="button" class="btn sm" id="inc-eqx">모든 장비 보기</button></div>` : ""}
     <p class="small muted" style="margin:6px 0 0">[기록 추가]에서 장애지원·작업지원·원격지원·부품교체·메일대응으로 기록하면 지원 건이 진행 중으로 생깁니다. 조치와 벤더 케이스를 덧붙이고 끝나면 완료 처리합니다. 정기점검·특별점검 건은 [점검 시작]에서 점검 건과 함께 생기고 보고서를 최종 확정하면 자동으로 완료됩니다. 기타는 건이 생기지 않습니다. 벤더 케이스가 ${D.stale_days}일 넘게 그대로이면 멈춘 케이스로 표시합니다.</p>
-    ${D.rows.length ? D.rows.map(incRow).join("") : `<div class="empty"><div class="big">${I.folder}</div>${S.incTab === "open" && !S.incKind && !EQ && !S.incUnread ? "진행 중인 지원 건이 없습니다." : "해당하는 지원 건이 없습니다."}</div>`}</div>`;
+    ${D.rows.length ? D.rows.map(incRow).join("") : `<div class="empty"><div class="big">${I.folder}</div>${S.incTab === "open" && !S.incKind && !EQ && !S.incUnread && !S.incC ? "진행 중인 지원 건이 없습니다." : "해당하는 지원 건이 없습니다."}</div>`}</div>`;
   $$("[data-it]", v).forEach((b) => b.onclick = () => { S.incTab = b.dataset.it; pageIncidents(v); });
   $$("[data-ik]", v).forEach((b) => b.onclick = () => { S.incKind = b.dataset.ik; pageIncidents(v); });
   if ($("#inc-eqx", v)) $("#inc-eqx", v).onclick = () => { S.incEq = null; pageIncidents(v); };
+  $("#inc-c", v).onchange = (e) => { S.incC = +e.target.value || ""; S.incSite = ""; pageIncidents(v); };
+  if ($("#inc-s", v)) $("#inc-s", v).onchange = (e) => { S.incSite = +e.target.value || ""; pageIncidents(v); };
+  if ($("#inc-fx", v)) $("#inc-fx", v).onclick = () => { S.incC = ""; S.incSite = ""; pageIncidents(v); };
   $("#inc-unread", v).onchange = (e) => { S.incUnread = e.target.checked; pageIncidents(v); };
   if ($("#inc-mail", v)) $("#inc-mail", v).onclick = (e) => busy(e.target, async () => { const r = await api("worklog/stale-mail", { method: "POST", body: {} }); toast(r.sent ? `알림 메일 ${r.sent}통을 보냈습니다.` : "보낼 알림이 없습니다. 멈춘 케이스가 없거나, 지난 7일 안에 이미 알린 케이스입니다.", "ok"); });
 }
@@ -63,7 +73,7 @@ async function pageIncident(v, id) {
     v.innerHTML = `<div class="card inc-head ${D.status}">
       <div class="row" style="gap:8px;flex-wrap:wrap">${incChip(D)}${wlChip(D.kind)}${D.overdue ? `<a class="chip critical" href="#/overdue" title="접수한 지 1개월이 지나도 완료하지 않은 건입니다">미해결 ${D.days}일째</a>` : ""}<span class="small muted">${incSpan(D)}</span><a class="btn sm right" href="${D.overdue ? "#/overdue" : "#/incidents"}">목록</a></div>
       <h2 class="inc-title">${esc(D.title || "(제목 없음)")}</h2>
-      <dl class="inc-kv"><dt>고객 · 사이트</dt><dd>${esc(D.customer_name)}${D.site_name ? " · " + esc(D.site_name) : ""}</dd>
+      <dl class="inc-kv"><dt>고객 · 사이트</dt><dd>${esc(D.customer_name)}${(D.sites || []).length ? " · " + esc(D.sites.map((s) => s.name).join(", ")) : D.site_name ? " · " + esc(D.site_name) : ""}</dd>
         <dt>장비</dt><dd id="in-eqs">${D.equipments.length ? D.equipments.map((e) => `<span class="in-eq"><a href="#/logs/${D.customer_id}">${esc(e.name)}</a>${e.model ? ` <span class="muted">${esc(e.model)}</span>` : ""}${e.maint_off ? ' <span class="small muted">(유지보수 중단)</span>' : ""}</span>`).join("") + (D.equipments.length > 1 ? ` <span class="chip gray">${D.equipments.length}대</span>` : "") : '<span class="muted">고르지 않음</span>'}${W && !(D.is_inspect && D.docs.length) ? ' <button type="button" class="btn sm ghost" id="in-eqedit">장비 고치기</button>' : ""}</dd>
         <dt>접수</dt><dd>${dt(D.opened_at)} · 담당 ${esc(D.owner_name || "-")}</dd>
         ${D.status === "done" ? `<dt>완료</dt><dd>${dt(D.closed_at)}</dd><dt>원인</dt><dd class="pre">${esc(D.cause) || '<span class="muted">적지 않음</span>'}</dd><dt>조치</dt><dd class="pre">${esc(D.action) || '<span class="muted">적지 않음</span>'}</dd>` : ""}</dl>

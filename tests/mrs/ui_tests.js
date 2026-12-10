@@ -415,9 +415,25 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('#hx-wlall'); await page.waitForTimeout(900);
     ok('[기록 조회에서 모두 보기]는 그 사이트 조건으로 기록 조회를 엶', (await page.evaluate(() => location.hash)) === '#/worklog' && (await page.$eval('#wf-s', (x) => x.value)) === String(mk.sa));
 
+    section('지원 건 목록을 사이트로 찾기 (2026-12-10 "사이트로 찾는 칸을 넣어줘")');
+    await page.evaluate(() => { S.incTab = 'open'; S.incKind = ''; S.incEq = null; S.incUnread = false; S.incC = ''; S.incSite = ''; S.incCs = null; }); await go(page, '#/incidents'); await page.waitForTimeout(800);
+    const n0 = (await page.$$('a.inc-row')).length;
+    ok('지원 건 목록에 [고객] 고르는 칸이 있고, 고객을 고르기 전에는 사이트 칸 대신 안내가 보임', (await page.$('#inc-c')) !== null && (await page.$('#inc-s')) === null && /고객을 고르면 사이트로도/.test(await page.innerText('.inc-find')) && n0 >= 2, n0);
+    await page.selectOption('#inc-c', String(mk.c)); await page.waitForTimeout(900);
+    const so = await page.$$eval('#inc-s option', (o) => o.map((x) => x.textContent.trim()));
+    ok('고객을 고르면 그 고객의 건만 남고 [사이트] 칸이 생김', so.join(',') === '전체,서울센터,부산센터' && (await page.$$('a.inc-row')).length === 1 && /두 사이트 작업 첫 줄/.test(await page.innerText('a.inc-row')), so);
+    ok('목록의 한 줄에 사이트 두 곳이 모두 적힘', /서울센터, 부산센터/.test(await page.innerText('a.inc-row')), await page.innerText('a.inc-row'));
+    await page.selectOption('#inc-s', String(mk.sb)); await page.waitForTimeout(900);
+    ok('부산센터를 골라도 두 사이트에 걸친 건이 나오고 안내가 보임', (await page.$$('a.inc-row')).length === 1 && /두 사이트 모두에서 보입니다/.test(await text(page)) && /진행 중 1/.test(await page.innerText('[data-it="open"]')));
+    await shot3(page, '71_지원건_사이트로_찾기.png');
+    await go(page, '#/dashboard'); await go(page, '#/incidents'); await page.waitForTimeout(800);
+    ok('다른 화면에 갔다 와도 고른 고객과 사이트가 그대로', (await page.$eval('#inc-c', (x) => x.value)) === String(mk.c) && (await page.$eval('#inc-s', (x) => x.value)) === String(mk.sb));
+    await page.click('#inc-fx'); await page.waitForTimeout(900);
+    ok('[조건 지우기]를 누르면 전체 목록으로 돌아감', (await page.$$('a.inc-row')).length === n0 && (await page.$eval('#inc-c', (x) => x.value)) === '' && (await page.$('#inc-s')) === null);
+
     section('휴대폰 폭(390)에서도 열림');
     const m = await newPage({ width: 390, height: 844 });
-    for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports', 'worklog', 'wlstats']) {
+    for (const h of ['dashboard', 'wlnew', `incident/${info.incident}`, 'overdue', 'reports', 'worklog', 'wlstats', 'incidents']) {
       const before = m.errs.length; await go(m.page, '#/' + h);
       const wide = await m.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       ok(`[${h}] 휴대폰 폭에서 오류 없고 옆으로 밀리지 않음`, m.errs.length === before && wide <= 2, m.errs.slice(before).join(' / ') || '넘침 ' + wide + 'px');

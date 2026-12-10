@@ -1214,5 +1214,24 @@ ok('화면: 장비 한 번에 고르기(전체·사이트별·해제), 장비별
 ok('화면: 작업 일지 장비 목록의 줄 높이를 절반으로 (44 → 24, 휴대폰 36)', strpos($css, '.wl-eqlist button { min-height: 24px;') !== false && strpos($css, '.wl-eqlist button { min-height: 36px;') !== false);
 ok('화면: 점검 시작은 넘겨받은 장비만 보이고 체크함 (자동 체크 안 함)', strpos((string)file_get_contents(__DIR__ . '/../../mrs/assets/js/wizard.js'), 'W.eqInit = true; W.eqOnly = W.eq.length > 0;') !== false);
 
+section('지원 건 목록을 사이트로 찾기 (2026-12-10 "사이트로 찾는 칸을 넣어줘")');
+$i1 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'fault', 'body' => '서울과 부산 동시 장애', 'equipment_ids' => [$qa1, $qb1]], 'eng1')[1]['incident_id'];
+$i2 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'work', 'body' => '서울 작업', 'equipment_ids' => [$qa2]], 'eng1')[1]['incident_id'];
+$i3 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'remote', 'body' => '부산 원격 (장비 없이)', 'site_id' => $sB], 'eng1')[1]['incident_id'];
+$i4 = (int)post('worklog', $NOW + ['customer_id' => $cS, 'kind' => 'part', 'body' => '사이트 없는 장비 부품', 'equipment_ids' => [$qn]], 'eng1')[1]['incident_id'];
+ok('지원 건 네 개를 만듦 (두 사이트에 걸침, 서울만, 장비 없이 부산, 사이트 없는 장비)', $i1 && $i2 && $i3 && $i4 && count(array_unique([$i1, $i2, $i3, $i4])) === 4);
+$iids = function ($q) { $r = get($q, 'eng1'); $x = array_column($r[1]['rows'], 'id'); sort($x); return [$x, $r[1]['counts']['open'], array_sum($r[1]['by_kind'])]; };
+eq('서울센터로 찾으면 서울 장비가 들어간 건 (걸친 건 포함), 탭의 건수와 분류별 수도 같은 조건', $iids("incidents?status=open&customer_id=$cS&site_id=$sA"), [[$i1, $i2], 2, 2]);
+eq('부산센터로 찾으면 걸친 건과 장비 없이 부산으로 적은 건', $iids("incidents?status=open&customer_id=$cS&site_id=$sB"), [[$i1, $i3], 2, 2]);
+eq('사이트를 고르지 않으면 그 고객의 건 모두', $iids("incidents?status=open&customer_id=$cS"), [[$i1, $i2, $i3, $i4], 4, 4]);
+eq('사이트와 분류를 함께 걸 수 있음', $iids("incidents?status=open&customer_id=$cS&site_id=$sB&kind=remote")[0], [$i3]);
+eq('없는 사이트로 찾으면 빈 목록 (오류 아님)', $iids("incidents?status=open&customer_id=$cS&site_id=999999")[0], []);
+$one = get("incidents/$i1", 'eng1')[1];
+ok('걸친 건은 사이트 두 곳이 모두 적혀 나옴', array_column($one['sites'], 'name') === ['서울센터', '부산센터'] && $one['site_names'] === '서울센터, 부산센터', $one['sites'] ?? null);
+post("incidents/$i1/close", ['cause' => '원인', 'action' => '조치'], 'eng1');
+eq('완료한 건은 완료 탭에서 같은 사이트 조건으로 찾음', [$iids("incidents?status=done&customer_id=$cS&site_id=$sB")[0], $iids("incidents?status=open&customer_id=$cS&site_id=$sB")[0]], [[$i1], [$i3]]);
+$ijs = (string)file_get_contents(__DIR__ . '/../../mrs/assets/js/incident.js');
+ok('화면: 지원 건 목록에 고객·사이트 고르는 칸과 조건 지우기', strpos($ijs, 'id="inc-c"') !== false && strpos($ijs, 'id="inc-s"') !== false && strpos($ijs, 'id="inc-fx"') !== false && strpos($ijs, '"&site_id=" + S.incSite') !== false);
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();
