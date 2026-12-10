@@ -68,7 +68,6 @@ const INSPECTION_SCOPE = [
 ];
 const VARIANT_LABEL = ['single' => '1대용', 'multi' => '2~3대용', 'fleet' => '4대 이상용'];
 const STATUS_KO = ['draft' => '작성 중', 'review' => '검토 중', 'completed' => '완료', 'sent' => '발송 완료'];
-const STATUS_LABEL = ['normal' => '정상', 'warning' => '요주의', 'critical' => '위험', 'info' => '참고'];
 
 function st_row($phase, $act, $detail, $min, $impact) { return ['phase' => phase_name($phase), 'activity' => $act, 'detail' => $detail, 'minutes' => $min, 'impact' => $impact]; }
 /* 작업 단계 번호: 단계 이름 앞의 숫자는 지우고, 지금 순서대로 1, 2, 3… 을 다시 매깁니다.

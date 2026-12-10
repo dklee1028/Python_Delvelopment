@@ -5,7 +5,7 @@ const SEV_ORDER = ['critical' => 0, 'warning' => 1, 'info' => 2];
 const STATUS_LONG = ['normal' => '정상 (Normal)', 'warning' => '요주의 (Warning)', 'critical' => '위험 (Critical)'];
 
 function vol_remark($pct) { return $pct >= 90 ? 'Check Req.' : ($pct >= 80 ? 'Monitoring' : 'Normal'); }
-function is_root_aggr($n) { return (bool)preg_match('/^aggr0|root/i', $n); }
+function is_root_aggr($n) { return is_os_aggr_name($n); } // 루트(OS) 애그리거트 판정은 parser.php 한 곳에서
 function old_ontap($v) {
     if (!$v) return false;
     if (stripos($v, '7-mode') !== false) return true;

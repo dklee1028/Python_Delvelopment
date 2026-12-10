@@ -39,11 +39,6 @@ function parts_sync($seed) {
     } catch (Throwable $e) { if ($own && $pdo->inTransaction()) $pdo->rollBack(); throw $e; }
     set_setting('parts_seed_v', $seed['version']); set_setting('parts_seed_at', now()); set_setting('parts_seed_error', '');
 }
-function parts_counts() {
-    if (!parts_ready()) return null; $o = [];
-    foreach (['disks' => 'mrs_part_disk', 'disk_models' => 'mrs_part_disk_model', 'adapters' => 'mrs_part_adapter', 'shelves' => 'mrs_part_shelf'] as $k => $t) $o[$k] = (int)val("SELECT COUNT(*) FROM $t");
-    return $o + ['version' => get_setting('parts_seed_v', ''), 'loaded_at' => get_setting('parts_seed_at', '')];
-}
 
 /* 디스크 모델 (로그의 disk show / sysconfig -a 'Model', 예: X336_TTCRE04TA07)
    1) 기준 자료의 'Sysconfig strings' 와 글자 그대로 같은 모델 → 그 파트넘버와 펌웨어 목록
@@ -219,12 +214,6 @@ function equip_rows($eqs, $score = false) {
     return $rows;
 }
 function cell_v($c) { return is_array($c) ? (string)($c['v'] ?? '') : (string)$c; }
-/* 장비 정보 표의 S/N 칸: 시리얼이 둘이면 C#1, C#2 두 줄 */
-function serial_cell($serial) {
-    $sn = array_values(array_filter(array_map('trim', explode('/', (string)$serial)), 'strlen'));
-    if (count($sn) < 2) return (string)$serial;
-    return implode("\n", array_map(function ($v, $i) { return 'C#' . ($i + 1) . ': ' . $v; }, $sn, array_keys($sn)));
-}
 /* 보고서 표 재료 (PDF·엑셀·PPT 공통): 디스크 구성 한 표 — 노드마다 한 줄 (개수) + 파트넘버·용량(종류마다 한 줄씩 같은 칸). 값이 없으면 빈칸 */
 function disk_report_rows($e) {
     $L = $e['disk_layout'] ?? null; $P = (array)($e['parts'] ?? []); $o = ['layout' => null, 'aggrs' => '', 'note' => ''];

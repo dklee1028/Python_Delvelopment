@@ -1,6 +1,7 @@
 /* MRS Service Worker — 화면 파일만 캐시(오프라인에서도 앱 실행), api 는 항상 네트워크 */
-const CACHE = "mrs-shell-v94";
-const SHELL = ["./", "assets/app.css", "assets/app.js", "assets/icons/mrs-192.png", "assets/icons/mrs-512.png",
+const CACHE = "mrs-shell-v95";
+const JS = ["core", "nav", "worklog", "incident", "auth", "dashboard", "wizard", "report", "reports", "customers", "equipment", "logs", "forms", "users", "settings", "collect", "boot"]; // index.php 의 $JS 와 같은 목록 · 같은 순서
+const SHELL = ["./", "assets/app.css", ...JS.map((n) => `assets/js/${n}.js`), "assets/icons/mrs-192.png", "assets/icons/mrs-512.png",
   "assets/img/logo_color.png", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
@@ -17,6 +18,6 @@ self.addEventListener("fetch", (e) => {
     fetch(e.request).then((res) => {
       if (res.ok && res.type === "basic") { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
       return res;
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }))
+    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match(e.request, { ignoreSearch: true }))) // 인터넷이 안 되면 마지막에 받은 판 그대로, 없으면 설치 때 받아 둔 것
   );
 });

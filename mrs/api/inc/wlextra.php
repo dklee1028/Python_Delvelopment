@@ -2,14 +2,21 @@
 /* 작업 일지 더하기 (v33): 사진 붙이기, 멈춘 벤더 케이스 알림 메일, 붙여 넣은 글에서 케이스 값 찾기, 오프라인에서 쓸 고객·장비 목록.
    내부용입니다. 고객 보고서와 점검 이력 대장은 건드리지 않습니다. */
 
-const WL_PHOTO_MAX = 10;        // 기록 하나에 붙일 수 있는 사진 수
+const WL_PHOTO_MAX = 10;        // 기록 하나에 붙일 수 있는 사진·파일 수
+const WL_FILE_BYTES = 31457280; // 사진이 아닌 관련 파일 하나의 크기 (30MB)
+/* 사진 말고 붙일 수 있는 관련 파일 (로그·문서·압축). 확장자 → 브라우저에서 바로 볼 때의 종류. 빈 값은 내려받기만 */
+const WL_FILE_EXT = ['txt' => 'text/plain; charset=utf-8', 'log' => 'text/plain; charset=utf-8', 'out' => 'text/plain; charset=utf-8', 'cfg' => 'text/plain; charset=utf-8', 'conf' => 'text/plain; charset=utf-8', 'csv' => 'text/plain; charset=utf-8',
+    'json' => 'text/plain; charset=utf-8', 'xml' => 'text/plain; charset=utf-8', 'pdf' => 'application/pdf', 'doc' => '', 'docx' => '', 'xls' => '', 'xlsx' => '', 'ppt' => '', 'pptx' => '', 'hwp' => '', 'hwpx' => '',
+    'zip' => '', '7z' => '', 'gz' => '', 'tgz' => '', 'tar' => '', 'eml' => '', 'msg' => ''];
 const WL_PHOTO_EDGE = 1920;     // 긴 변을 이 크기로 줄여 보관
 const WL_PHOTO_BYTES = 15728640; // 올릴 수 있는 사진 하나의 크기 (15MB)
 const CASE_REMAIL_DAYS = 7;     // 같은 케이스 알림은 이 날수가 지나야 다시 보냄
 
 /* ---------- 사진 ---------- */
 function wl_file_out($f) {
+    $ext = strtolower(pathinfo((string)$f['stored_path'], PATHINFO_EXTENSION)); $photo = in_array($ext, ['jpg', 'png'], true); $mime = WL_FILE_EXT[$ext] ?? '';
     return ['id' => (int)$f['id'], 'worklog_id' => (int)$f['worklog_id'], 'name' => (string)$f['original_name'], 'size' => (int)$f['size_bytes'], 'w' => (int)$f['width'], 'h' => (int)$f['height'],
+        'kind' => $photo ? 'photo' : (strpos($mime, 'text/') === 0 ? 'text' : ($ext === 'pdf' ? 'pdf' : 'file')), 'ext' => $ext, // photo=사진, text=글로 바로 보기, pdf=새 창에서 보기, file=내려받기만
         'by' => (string)$f['uploaded_name'], 'at' => substr((string)$f['created_at'], 0, 16)];
 }
 /* 기록 여러 줄의 사진을 한 번에: [기록 id => [사진…]] */
@@ -31,11 +38,35 @@ function wl_photo_fit($w, $h, $edge = WL_PHOTO_EDGE) {
     return [max(1, (int)round($w * $k)), max(1, (int)round($h * $k))];
 }
 /* 올린 사진 하나를 확인하고 줄여서 JPG 로 보관. [data 아래 상대 경로, 너비, 높이, 바이트] */
-function wl_photo_store($f, $wid) {
+/* 올린 사진 하나가 받을 수 있는 것인지 확인 (저장 전에 모든 파일을 먼저 확인해, 중간에 실패해 일부만 붙는 일이 없게). [getimagesize 결과, 종류 표] */
+const WL_PHOTO_PIXELS = 40000000; // 4천만 화소를 넘는 그림은 줄이다가 서버 메모리가 모자랄 수 있어 받지 않음
+function wl_photo_check($f) {
     if (!$f || $f['error'] !== UPLOAD_ERR_OK) fail($f ? upload_err($f['error']) : '사진 파일을 골라 주세요.');
     if ($f['size'] > WL_PHOTO_BYTES) fail('사진 하나는 15MB 까지 올릴 수 있습니다.');
     $sz = @getimagesize($f['tmp_name']); $ok = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
-    if (!$sz || !isset($ok[$sz[2]])) fail('사진(JPG·PNG) 파일만 올릴 수 있습니다: ' . s($f['name'], 80));
+    if (!$sz || !isset($ok[$sz[2]])) fail('사진(JPG·PNG·GIF·WEBP) 파일만 올릴 수 있습니다: ' . s($f['name'], 80));
+    if ($sz[0] * $sz[1] > WL_PHOTO_PIXELS) fail('사진이 너무 큽니다 (가로 ' . (int)$sz[0] . ' × 세로 ' . (int)$sz[1] . '). 4천만 화소 이하로 줄여서 올려 주세요: ' . s($f['name'], 80));
+    return [$sz, $ok];
+}
+/* 올린 것이 사진인지 관련 파일인지. 사진이 아니면 받을 수 있는 확장자·크기인지 확인하고 확장자를 돌려줌 ('' = 사진) */
+function wl_attach_ext($f) {
+    if (!$f || $f['error'] !== UPLOAD_ERR_OK) fail($f ? upload_err($f['error']) : '파일을 골라 주세요.');
+    $sz = @getimagesize($f['tmp_name']); if ($sz && in_array($sz[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true)) { wl_photo_check($f); return ''; }
+    $ext = strtolower(pathinfo((string)$f['name'], PATHINFO_EXTENSION));
+    if (!isset(WL_FILE_EXT[$ext])) fail('붙일 수 없는 파일 종류입니다: ' . s($f['name'], 80) . ' (사진, 또는 ' . implode('·', array_keys(WL_FILE_EXT)) . ' 파일만 붙일 수 있습니다)');
+    if ($f['size'] > WL_FILE_BYTES) fail('관련 파일 하나는 30MB 까지 올릴 수 있습니다: ' . s($f['name'], 80));
+    if ($f['size'] <= 0) fail('빈 파일입니다: ' . s($f['name'], 80));
+    return $ext;
+}
+/* 관련 파일(사진 아님)을 그대로 보관. [data 아래 상대 경로, 0, 0, 바이트] */
+function wl_file_store($f, $wid, $ext) {
+    $sub = 'worklog/' . date('Ym'); $dir = data_dir() . "/$sub"; protect_dir(data_dir() . '/worklog'); protect_dir($dir);
+    $name = 'w' . (int)$wid . '_' . date('dHis') . '_' . bin2hex(random_bytes(4));
+    if (!move_uploaded_file($f['tmp_name'], "$dir/$name.$ext") && !rename($f['tmp_name'], "$dir/$name.$ext")) fail('파일을 저장할 수 없습니다.', 500);
+    return ["$sub/$name.$ext", 0, 0, (int)filesize("$dir/$name.$ext")];
+}
+function wl_photo_store($f, $wid) {
+    [$sz, $ok] = wl_photo_check($f);
     $sub = 'worklog/' . date('Ym'); $dir = data_dir() . "/$sub"; protect_dir(data_dir() . '/worklog'); protect_dir($dir);
     $name = 'w' . (int)$wid . '_' . date('dHis') . '_' . bin2hex(random_bytes(4));
     if (function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring((string)file_get_contents($f['tmp_name'])))) {
@@ -55,7 +86,7 @@ function wl_photo_store($f, $wid) {
     $ext = $ok[$sz[2]]; if (!move_uploaded_file($f['tmp_name'], "$dir/$name.$ext") && !rename($f['tmp_name'], "$dir/$name.$ext")) fail('사진을 저장할 수 없습니다.', 500);
     return ["$sub/$name.$ext", (int)$sz[0], (int)$sz[1], (int)filesize("$dir/$name.$ext")];
 }
-function wl_file_path($f) { return preg_match('#^worklog/\d{6}/[\w.\-]+\.(jpg|png)$#', (string)$f['stored_path']) ? data_dir() . '/' . $f['stored_path'] : null; }
+function wl_file_path($f) { return preg_match('#^worklog/\d{6}/[\w\-]+\.([a-z0-9]{2,4})$#', (string)$f['stored_path'], $m) && ($m[1] === 'jpg' || $m[1] === 'png' || isset(WL_FILE_EXT[$m[1]])) ? data_dir() . '/' . $f['stored_path'] : null; }
 /* 기록을 지울 때 붙은 사진도 함께 지움. 지운 수를 돌려줌 */
 function wl_files_purge($wid) {
     if (!has_table('mrs_worklog_file')) return 0; $n = 0;
@@ -160,30 +191,34 @@ function wlextra_routes($in) {
     /* 사진 올리기 (여러 장). 기록 하나에 10장까지 */
     route('POST', 'worklog/(\d+)/files', function ($id) {
         $me = need('worklog.write'); $w = wl_get($id);
-        $files = upload_list('files'); if (!$files) fail('올릴 사진이 없습니다. (서버 post_max_size 한도를 넘었을 수 있습니다)');
+        $files = upload_list('files'); if (!$files) fail('올릴 사진이나 파일이 없습니다. (서버 post_max_size 한도를 넘었을 수 있습니다)');
         $have = (int)val("SELECT COUNT(*) FROM mrs_worklog_file WHERE worklog_id=?", [(int)$id]);
-        if ($have + count($files) > WL_PHOTO_MAX) fail('기록 하나에 사진은 ' . WL_PHOTO_MAX . '장까지 붙일 수 있습니다. (지금 ' . $have . '장)');
-        foreach ($files as $f) {
-            [$rel, $pw, $ph, $bytes] = wl_photo_store($f, $id);
-            ins('mrs_worklog_file', ['worklog_id' => (int)$id, 'stored_path' => $rel, 'original_name' => s($f['name'], 200), 'size_bytes' => $bytes, 'width' => $pw, 'height' => $ph,
+        if ($have + count($files) > WL_PHOTO_MAX) fail('기록 하나에 사진과 파일은 모두 ' . WL_PHOTO_MAX . '개까지 붙일 수 있습니다. (지금 ' . $have . '개)');
+        $exts = array_map('wl_attach_ext', $files); // 모두 확인한 뒤에 저장
+        foreach ($files as $i => $f) {
+            [$rel, $pw, $ph, $bytes] = $exts[$i] === '' ? wl_photo_store($f, $id) : wl_file_store($f, $id, $exts[$i]);
+            $nm = s($f['name'], 190); if ($exts[$i] === '' && substr($rel, -4) === '.jpg' && !preg_match('/\.jpe?g$/i', $nm)) $nm = preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', $nm) . '.jpg'; // JPG 로 바꿔 보관한 사진은 이름도 .jpg
+            ins('mrs_worklog_file', ['worklog_id' => (int)$id, 'stored_path' => $rel, 'original_name' => $nm, 'size_bytes' => $bytes, 'width' => $pw, 'height' => $ph,
                 'uploaded_by' => $me['id'], 'uploaded_name' => s($me['full_name'] ?: $me['username'], 100), 'created_at' => now()]);
         }
-        audit('worklog.photo', $w['customer_name'], '#' . (int)$id . ' 사진 ' . count($files) . '장'); out(wl_out1(wl_get($id)));
+        audit('worklog.photo', $w['customer_name'], '#' . (int)$id . ' 사진·파일 ' . count($files) . '개'); out(wl_out1(wl_get($id)));
     });
     route('GET', 'worklog/files/(\d+)', function ($fid) {
         need('customer.view'); $f = one("SELECT * FROM mrs_worklog_file WHERE id=?", [(int)$fid]); $p = $f ? wl_file_path($f) : null;
-        if (!$p) fail('사진을 찾을 수 없습니다.', 404);
-        header('Cache-Control: private, max-age=86400');
-        send_file($p, $f['original_name'] ?: 'photo.jpg', substr($p, -4) === '.png' ? 'image/png' : 'image/jpeg', true);
+        if (!$p) fail('파일을 찾을 수 없습니다.', 404);
+        $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $mime = ['jpg' => 'image/jpeg', 'png' => 'image/png'][$ext] ?? (WL_FILE_EXT[$ext] ?? '');
+        header('Cache-Control: private, max-age=86400'); header('X-Content-Type-Options: nosniff');
+        send_file($p, $f['original_name'] ?: "file.$ext", $mime ?: 'application/octet-stream', $mime !== '' && !g('dl')); // 사진·글·PDF 는 바로 보기, 나머지와 dl=1 은 내려받기
     });
     route('DELETE', 'worklog/files/(\d+)', function ($fid) {
-        need('worklog.write'); $f = one("SELECT * FROM mrs_worklog_file WHERE id=?", [(int)$fid]); if (!$f) fail('사진을 찾을 수 없습니다.', 404);
+        need('worklog.write'); $f = one("SELECT * FROM mrs_worklog_file WHERE id=?", [(int)$fid]); if (!$f) fail('파일을 찾을 수 없습니다.', 404);
         $w = wl_get($f['worklog_id']); if (($p = wl_file_path($f)) && is_file($p)) @unlink($p);
         q("DELETE FROM mrs_worklog_file WHERE id=?", [(int)$fid]);
         audit('worklog.photo_delete', $w['customer_name'], '#' . (int)$f['worklog_id'] . ' ' . $f['original_name'] . ' · 올린 사람 ' . $f['uploaded_name']); out(wl_out1(wl_get($f['worklog_id'])));
     });
     /* 붙여 넣은 벤더 메일 글에서 케이스 번호·우선순위·RMA·운송장 찾기. 저장하지 않고 찾은 값만 돌려줌 */
-    route('POST', 'worklog/paste', function () use ($in) { need('worklog.write'); out(wl_paste($in['text'] ?? '', (int)($in['customer_id'] ?? 0), !isset($in['ai']) || !empty($in['ai']))); });
+    route('POST', 'worklog/paste', function () use ($in) { need('worklog.write'); $cid = (int)($in['customer_id'] ?? 0);
+        out(wl_paste($in['text'] ?? '', $cid, $cid && (!isset($in['ai']) || !empty($in['ai'])))); }); // 고객을 모르면 'AI 사용 안 함' 고객인지 확인할 수 없으므로 AI 로 보내지 않음
     /* 오프라인에서 [기록 추가]를 열 때 쓸 고객·사이트·장비 목록 (온라인일 때 받아 이 기기에 둠) */
     route('GET', 'worklog/offcat', function () {
         $me = need('worklog.write'); $cs = [];

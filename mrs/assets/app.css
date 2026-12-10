@@ -748,18 +748,12 @@ table.t th { color: var(--muted); }
 /* ---------- 장비 이력 (로그 보관함 장비 펼침) ---------- */
 .eq-hist { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; background: var(--card); }
 .eq-hist-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.eq-hist-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
 .eq-hist-h { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
-.eq-hist-reps { display: flex; flex-direction: column; gap: 4px; max-height: 420px; overflow: auto; }
-.eq-hist-row { display: flex; align-items: center; gap: 6px; } .eq-hist-row:hover { background: var(--soft); border-radius: 6px; }
-.eq-hist-rep { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; padding: 5px 8px; border-radius: 6px; color: inherit; text-decoration: none; }
-.eq-hist-rep:hover { background: var(--soft); }
 .eq-hist-ev { list-style: none; margin: 0; padding: 0; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .eq-hist-ev li { padding: 4px 0; border-bottom: 1px dashed var(--line); } .eq-hist-ev li:last-child { border-bottom: 0; }
 .arch-eq tr[data-eqrow] { scroll-margin-top: 140px; }
 tr.flash > td { animation: eqflash 1.6s ease-out; }
 @keyframes eqflash { 0%, 40% { background: rgba(25,105,165,.16); } 100% { background: transparent; } }
-@media (max-width: 720px) { .eq-hist-grid { grid-template-columns: 1fr; } }
 
 /* ---------- 펼쳐보기 (MRS 전체 공통): details 제목에 여백·화살표 ---------- */
 details > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px; margin: 0 4px 0 0; border-radius: 6px; cursor: pointer; }
@@ -1134,7 +1128,6 @@ table.t th.num, table.t td.num { text-align: right; white-space: nowrap; }
 .wl-inc dl { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-3); margin: 0; }
 .wl-inc dt { font-size: var(--fs-sm); color: var(--muted); } .wl-inc dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 700; } .wl-inc dd.red { color: var(--red-t); } .wl-inc dd .muted { font-size: var(--fs-sm); font-weight: 400; }
 @media (max-width: 900px) { .wl-inc dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.wl-oy { flex-wrap: wrap; } .wl-oy button { white-space: nowrap; }
 
 /* 작업 일지 더하기 (v33): 사진, 임시 저장 */
 .wl-phs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -1149,7 +1142,7 @@ td .wl-phs, li .wl-phs { display: flex; }
 .wl-pv-img img { max-width: 100%; max-height: 68vh; display: block; }
 .wlq { border-top: 3px solid var(--amber, #e09a2b); margin-bottom: var(--sp-4); } .wlq .amber { color: var(--amber-t); } .wlq li .btn { margin-left: 6px; }
 .case-box.filled { outline: 2px solid var(--blue); outline-offset: 2px; }
-@media (max-width: 700px) { .wl-form .wl-phbtn { min-height: 44px; padding: 0 16px; } .wl-pv .actions { flex-wrap: wrap; } }
+@media (max-width: 720px) { .wl-form .wl-phbtn { min-height: 44px; padding: 0 16px; } .wl-pv .actions { flex-wrap: wrap; } }
 
 /* 기록 추가 화면 고침 (2026-12-10): 고객은 검색 먼저·정/부로 골라 누르기, 분류는 한 줄, 내용 칸 넓게, 장비 4대 이상은 목록 */
 .wl-kinds .wl-pick { min-height: 44px; white-space: nowrap; }
@@ -1165,3 +1158,45 @@ td .wl-phs, li .wl-phs { display: flex; }
 .wl-eqlist button.on { background: var(--navy); color: #fff; } :root[data-theme="dark"] .wl-eqlist button.on { background: var(--blue); }
 .wl-ctabs button { min-height: 36px; }
 @media (max-width: 700px) { .wl-kinds { gap: 3px; } .wl-kinds .wl-pick { font-size: 12px; padding: 0; letter-spacing: -.3px; } .wl-form #wl-body { min-height: 220px; } }
+
+/* ── 작업 일지 화면 균형 (전체 리뷰 때 맞춤) ──
+   기록 추가: 넓은 화면은 두 단(왼쪽 = 어디서·무슨 일, 오른쪽 = 내용·사진·일시·저장), 좁은 화면은 한 단
+   기록 조회: 고객·장비 칸이 두 줄로 꺾이지 않게, 휴대폰 카드는 버튼을 작게 오른쪽으로 모아 카드 높이를 고르게
+   장애 건 목록: 휴대폰에서 제목은 항상 상태 칩 아래 한 줄로 */
+.wl-col { display: grid; gap: var(--sp-4); align-content: start; min-width: 0; }
+@media (min-width: 1180px) {
+  .wl-form { max-width: 1240px; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: var(--sp-5); align-items: start; }
+  .wl-form > .hint-box { grid-column: 1 / -1; }
+  .wl-form > .wl-col + .wl-col { border-left: 1px solid var(--line); padding-left: var(--sp-5); }
+  .wl-form #wl-body { min-height: 260px; }
+}
+@media (min-width: 701px) {
+  .wl-t th { white-space: nowrap; } .wl-t td[data-l="고객"], .wl-t td[data-l="장비"], .wl-t td[data-l="작성자"] { white-space: nowrap; }
+  .wl-t td.wl-act { white-space: nowrap; text-align: right; }
+}
+@media (max-width: 700px) {
+  .wl-filter .row > div { flex: 1 1 calc(50% - 4px); min-width: 0; } .wl-filter .row > div:first-child, .wl-filter .row > div:has(input[type=search]) { flex-basis: 100%; }
+  .wl-filter select { min-width: 0; }
+  table.mlist.wl-t td.wl-act { display: flex; justify-content: flex-end; gap: 4px; padding-top: 2px; }
+  .wl-t .wl-act .btn { min-height: 36px; padding: 0 12px; }
+  .inc-r1 b { flex: 1 1 100%; }
+  #inc-mail { order: 9; flex: 1 1 100%; justify-content: center; }
+}
+/* 휴대폰: 입력 글자가 16px 보다 작으면 iOS 가 화면을 확대하므로 작업 일지 입력 칸도 16px, 통계 표는 이름과 합계만 */
+@media (max-width: 900px) { .wl-form select, .wl-form textarea, .wl-form input[type=datetime-local], .wl-form input[type=search], .case-grid input, .case-f textarea { font-size: 16px; } }
+@media (max-width: 720px) {
+  .wl-st th.num:not(:last-child), .wl-st td.num:not(:last-child) { display: none; }
+  .wl-ph.new button { width: 32px; height: 32px; }
+}
+@media (max-width: 1100px) and (min-width: 721px) { .wl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .wl-kpis .kpi:first-child { grid-column: 1 / -1; } }
+.card.wlq:has(+ .wl-form) { max-width: 720px; } @media (min-width: 1180px) { .card.wlq:has(+ .wl-form) { max-width: 1240px; } }
+
+/* 작업 일지: 사진 말고 붙인 관련 파일(로그·문서) 이름표와 미리 보기 */
+.wl-fl { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); color: var(--ink); font-size: 13px; cursor: pointer; }
+.wl-fl svg { width: 14px; height: 14px; flex: none; color: var(--blue); } .wl-fl > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-fl:hover { border-color: var(--blue); } .wl-fl.new { cursor: default; border-color: var(--blue); padding-right: 4px; }
+.wl-fl.new button { width: 24px; height: 24px; border: 0; border-radius: 50%; background: rgba(15,27,42,.75); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; flex: none; }
+.wl-phs { align-items: center; }
+.wl-pv-txt { margin: 10px 0; padding: 12px; max-height: 68vh; overflow: auto; background: #0f1b2a; color: #e6edf5; border-radius: 4px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.wl-pv-doc { width: 100%; height: 68vh; margin: 10px 0; border: 1px solid var(--line); border-radius: 4px; }
+@media (max-width: 720px) { .wl-fl { height: 40px; max-width: 100%; } .wl-fl.new button { width: 32px; height: 32px; } }

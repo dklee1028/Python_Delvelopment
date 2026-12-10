@@ -27,10 +27,10 @@ function wl_age_text($installed, $today = null) {
     $a = wl_age($installed, $today); if ($a === null) return '';
     return $a[0] ? ($a[1] ? "{$a[0]}년 {$a[1]}개월" : "{$a[0]}년") : "{$a[1]}개월";
 }
-/* 기간의 달 목록: ['2026-01', …, '2026-12'] (최대 36달) */
+/* 기간의 달 목록: ['2026-01', …, '2026-12'] (최대 120달 = 10년) */
 function wl_months($from, $to) {
     $o = []; $y = (int)substr($from, 0, 4); $m = (int)substr($from, 5, 2); $end = substr($to, 0, 7);
-    while (count($o) < 36) { $k = sprintf('%04d-%02d', $y, $m); if ($k > $end) break; $o[] = $k; if (++$m > 12) { $m = 1; $y++; } }
+    while (count($o) < 120) { $k = sprintf('%04d-%02d', $y, $m); if ($k > $end) break; $o[] = $k; if (++$m > 12) { $m = 1; $y++; } }
     return $o;
 }
 /* 통계 틀 만들기: 줄(분류·달·건수)을 달 × 분류 표로. 기록이 없는 달도 0 으로 넣어 빠진 달이 보이게 함 */
@@ -48,7 +48,8 @@ function wl_where($g) {
     foreach (['customer_id' => 'w.customer_id', 'site_id' => 'w.site_id', 'equipment_id' => 'w.equipment_id', 'user_id' => 'w.created_by'] as $k => $col) if ((int)($g[$k] ?? 0) > 0) { $w[] = "$col=?"; $p[] = (int)$g[$k]; }
     if (($k = wl_kind($g['kind'] ?? '')) !== '') { $w[] = 'w.kind=?'; $p[] = $k; }
     $kw = mb_substr(trim((string)($g['q'] ?? '')), 0, 100);
-    if ($kw !== '') { $w[] = '(w.body LIKE ? OR c.name LIKE ? OR e.name LIKE ?)'; array_push($p, "%$kw%", "%$kw%", "%$kw%"); }
+    if ($kw !== '') { $lk = '%' . strtr($kw, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%'; // 찾는 말 속의 % 와 _ 는 글자 그대로 찾음
+        $w[] = "(w.body LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!' OR e.name LIKE ? ESCAPE '!')"; array_push($p, $lk, $lk, $lk); }
     return [' WHERE ' . implode(' AND ', $w), $p];
 }
 const WL_FROM = " FROM mrs_worklog w JOIN mrs_customer c ON c.id=w.customer_id LEFT JOIN mrs_site s ON s.id=w.site_id LEFT JOIN mrs_equipment e ON e.id=w.equipment_id";

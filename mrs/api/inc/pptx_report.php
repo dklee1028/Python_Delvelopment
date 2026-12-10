@@ -358,21 +358,6 @@ function p_system_detail($s, $ctx, $e, $y, $sw, $vl = 10, $al = 6, $fl = 5) {
     $y = k_section($s, $m, $y, $W, '로그 분석 진단 (Diagnostic Findings)');
     return k_table($s, $m, $y, $W, p_find_rows($e, $fl), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'row_h' => cm(0.62), 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]) + cm(0.3);
 }
-function p_system_compact($s, $ctx, $e, $y, $sw, $vl = 5, $fl = 3) {
-    $W = $sw - 2 * M_(); $m = M_();
-    k_rect($s, $m, $y, $W, cm(0.9), C_LIGHT);
-    k_text($s, $m + cm(0.3), $y + cm(0.1), $W - cm(4), cm(0.7), "System {$e['seq']}  |  {$e['vendor']} {$e['model']}  (S/N: " . clip($e['serial'], 36) . ')', 9.5, true, C_NAVY, 'l', 'm');
-    $st = $e['analysis']['status'];
-    k_pill($s, $m + $W - cm(2.9), $y + cm(0.17), cm(2.6), cm(0.55), STATUS_TEXT[$st] . ' · ' . $e['analysis']['score'], STATUS_COLOR[$st], C_WHITE, 8);
-    $y += cm(1.15); $tw = (int)($W * 0.62);
-    $b1 = k_table($s, $m, $y, $tw, p_aggr_rows($e, 4), ['col_w' => [1.3, 1.6, 1.0, 1.0, 0.9, 1.0], 'size' => 7, 'row_h' => cm(0.5)]);
-    $aggs = array_slice($e['parsed']['aggregates'] ?? [], 0, 4);
-    if ($aggs) k_bars($s, $m + $tw + cm(0.3), $y, $W - $tw - cm(0.3), max($b1 - $y, cm(2.4)), array_column($aggs, 'name'), array_column($aggs, 'pct'));
-    $y = max($b1, $y + cm(2.4)) + cm(0.2);
-    $y = k_table($s, $m, $y, $W, p_vol_rows($e, $vl), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7, 'row_h' => cm(0.46), 'status_col' => 6]) + cm(0.2);
-    $y = k_table($s, $m, $y, $W, p_find_rows($e, $fl), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7, 'row_h' => cm(0.55), 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]);
-    return $y + cm(0.6);
-}
 /* 성능 세부 분석 (perf_archive) — 지표 표 + 해석. 성능 아카이브가 있는 장비만 */
 const PERF_GROUP_KO = ['cpu' => 'CPU', 'latency' => '지연시간', 'ops' => 'IOPS', 'throughput' => '처리량', 'disk' => '디스크', 'net' => '네트워크', 'other' => '기타'];
 function perf_num($v) { if ($v === null) return '-'; $a = abs($v); return $a >= 1000 ? number_format($v, 0) : ($a >= 10 ? number_format($v, 1) : number_format($v, 2)); }

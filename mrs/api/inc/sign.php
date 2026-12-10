@@ -7,7 +7,6 @@
    - 종이 서명 예비: PDF 서명란 옆 보고서번호 QR, 스캔본을 올리면 그 보고서의 서명본으로 보관 */
 
 const SIGN_ROLES = ['' => '일반 담당자', 'ops' => '운영담당자 (서명)', 'maint' => '유지보수 담당자 (최종 보고 수신)'];
-const REPORT_MODES = ['mail' => '일반 (완료 후 바로 메일)', 'sign' => '서명 확인 필요 (서명 후 발송)'];
 const SIGN_STATUS_KO = ['wait' => '서명 대기', 'done' => '서명 완료'];
 const SIGN_METHOD_KO = ['web' => '메일 링크 전자서명', 'onsite' => '현장 전자서명', 'paper' => '종이 서명 (스캔본)'];
 
@@ -114,7 +113,7 @@ function sign_request_mail($r, $req, $token, $doc, $me, $message = '') {
     catch (Throwable $e) { $st = 'failed'; $err = $e->getMessage(); }
     mail_reply_to('');
     upd('mrs_sign_request', ['mail_status' => $st, 'mail_error' => $err ?: null], $req['id']);
-    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je([$req['signer_email']]), 'cc' => '[]', 'subject' => $subject, 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
+    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je([$req['signer_email']]), 'cc' => '[]', 'subject' => mb_substr($subject, 0, 300), 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
     return [$st, $err];
 }
 /* 토큰으로 서명 요청 찾기 (없거나 닫혔으면 이유와 함께) */
@@ -184,7 +183,7 @@ function sign_deliver($r, $file, $q, $me) {
     $vd = report_vendor($r); $co = company_for($vd); $company = $co['name']; $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
     $subject = "[$company] [서명 완료] {$r['title']}" . ($r['inspection_date'] ? " ({$r['inspection_date']})" : '');
     if (!$to) { $err = '서명본을 받을 메일 주소가 없습니다. 고객 정보에 유지보수 담당자 메일을 등록한 뒤 [서명본 보내기]를 누르세요.';
-        ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => '[]', 'cc' => '[]', 'subject' => $subject, 'status' => 'failed', 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
+        ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => '[]', 'cc' => '[]', 'subject' => mb_substr($subject, 0, 300), 'status' => 'failed', 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
         upd('mrs_sign_request', ['mail_status' => 'failed', 'mail_error' => $err], $q['id']); return ['failed', $err]; }
     $eng0 = engineer_of($r); $eng = eng_for_vendor($eng0, $vd); $who = trim(($q['signed_name'] ?? '') . ' ' . ($q['signed_title'] ?? ''));
     $msg = "안녕하세요, {$company}입니다.\n\n{$r['title']}에 고객 확인 서명이 완료되어 서명본을 첨부와 같이 송부드립니다.\n\n서명자: $who\n서명 일시: " . substr((string)$q['signed_at'], 0, 16) . "\n서명 방식: " . (SIGN_METHOD_KO[$q['method']] ?? '') . "\n보고서 번호: " . report_no_disp($r) . "\n\n감사합니다.";
@@ -194,7 +193,7 @@ function sign_deliver($r, $file, $q, $me) {
     try { mail_send($to, $cc, $subject, $msg . ($sig ? "\n\n-- \n$sig" : ''), $html, [[$file['filename'], data_dir() . '/' . $file['stored_path']]]); upd('mrs_report', ['status' => 'sent', 'sent_at' => now()], $r['id']); }
     catch (Throwable $e) { $st = 'failed'; $err = $e->getMessage(); }
     mail_reply_to('');
-    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je($to), 'cc' => je($cc), 'subject' => $subject, 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
+    ins('mrs_mail_log', ['report_id' => (int)$r['id'], 'recipients' => je($to), 'cc' => je($cc), 'subject' => mb_substr($subject, 0, 300), 'status' => $st, 'error' => $err, 'sent_by' => $me['id'] ?? null, 'created_at' => now()]);
     upd('mrs_sign_request', ['mail_status' => $st, 'mail_error' => $err ?: null], $q['id']);
     return [$st, $err];
 }
@@ -202,8 +201,8 @@ function sign_deliver($r, $file, $q, $me) {
 function sign_paper($r, $f, $in, $me) {
     if (!in_array($r['status'], ['completed', 'sent'], true)) fail('최종 확정한 보고서에만 서명본을 올릴 수 있습니다.');
     if (sign_locked($r)) fail('이미 서명을 받은 보고서입니다. 바꾸려면 정정본을 만드세요.');
-    $file = report_scan_store($r, $f, 'scan', '서명본(스캔)');
     $name = s($in['signed_name'] ?? '', 100); if ($name === '') fail('종이에 서명한 분의 이름을 입력하세요.');
+    $file = report_scan_store($r, $f, 'scan', '서명본(스캔)');
     $at = s($in['signed_date'] ?? '', 10); $at = preg_match('/^\d{4}-\d{2}-\d{2}$/', $at) ? "$at 00:00:00" : now();
     sign_revoke_open((int)$r['id'], '종이 서명본 등록');
     $doc = sign_doc_file($r['id']);

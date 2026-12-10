@@ -225,8 +225,13 @@ function ai_mask_names($customer, $eqs) {
         if (!empty($e['serial'])) foreach (preg_split('/[\s,\/]+/', $e['serial']) as $sn) if (strlen($sn) >= 4) $n['SN'][] = $sn;
         $p = $e['parsed'] ?? [];
         foreach ($p['aggregates'] ?? [] as $x) { if (!empty($x['name'])) $n['AGGR'][] = $x['name']; if (!empty($x['node'])) $n['HOST'][] = $x['node']; }
-        foreach ($p['volumes'] ?? [] as $x) { if (!empty($x['name'])) $n['VOL'][] = $x['name']; if (!empty($x['svm'])) $n['SVM'][] = $x['svm']; }
+        foreach ($p['volumes'] ?? [] as $x) { if (!empty($x['name'])) $n['VOL'][] = $x['name']; foreach (['svm', 'node'] as $k) if (!empty($x[$k]) && is_string($x[$k])) $n['SVM'][] = $x[$k]; }
         foreach (array_keys($p['nodes'] ?? []) as $nd) if (is_string($nd)) $n['HOST'][] = $nd;
+        $sy = (array)($p['system'] ?? []); $as = (array)($p['asup'] ?? []); $hx = (array)($p['ha'] ?? []);
+        if (!empty($sy['hostname'])) $n['HOST'][] = $sy['hostname'];
+        foreach ((array)($sy['nodes'] ?? []) as $nd) { if (is_string($nd)) $n['HOST'][] = $nd; elseif (!empty($nd['node'])) $n['HOST'][] = $nd['node']; }
+        foreach (['hostname', 'cluster', 'partner'] as $k) if (!empty($as[$k]) && is_string($as[$k])) $n['HOST'][] = $as[$k];
+        foreach ((array)($hx['nodes'] ?? []) as $nd) foreach (['node', 'partner'] as $k) if (!empty($nd[$k]) && is_string($nd[$k])) $n['HOST'][] = $nd[$k];
     }
     return $n;
 }

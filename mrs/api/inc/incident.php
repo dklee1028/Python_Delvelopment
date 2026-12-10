@@ -161,6 +161,7 @@ function incident_routes($in) {
     };
     route('POST', 'incidents/(\d+)/cases', function ($id) use ($in, $caseIn) {
         $me = need('worklog.write'); $i = inc_get($id); $d = $caseIn($in);
+        if ($i['status'] !== 'open') fail('완료한 장애 건에는 벤더 케이스를 붙일 수 없습니다. 장애 건을 먼저 [다시 열기] 해 주세요.');
         if (one("SELECT id FROM mrs_vendor_case WHERE incident_id=? AND case_no=?", [(int)$id, $d['case_no']])) fail('이 장애 건에 같은 번호의 케이스가 이미 있습니다.');
         $kid = ins('mrs_vendor_case', $d + ['incident_id' => (int)$id, 'vendor' => CASE_VENDOR, 'status' => 'open', 'status_at' => now(), 'created_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
         ins('mrs_worklog', ['customer_id' => (int)$i['customer_id'], 'site_id' => $i['site_id'], 'equipment_id' => $i['equipment_id'], 'kind' => 'fault', 'body' => '벤더 케이스 열림: ' . CASE_VENDOR . ' ' . $d['case_no'] . ($d['priority'] ? ' (' . $d['priority'] . ')' : ''),
@@ -172,6 +173,7 @@ function incident_routes($in) {
         $me = need('worklog.write'); $k = case_get($id); $i = inc_get($k['incident_id']); $d = $caseIn($in, $k);
         $st = array_key_exists('status', $in) ? (string)$in['status'] : $k['status']; if (!isset(CASE_STATUS[$st])) fail('알 수 없는 상태입니다.');
         if ($st === 'closed' && $k['status'] !== 'closed') fail('종료는 [케이스 종료]에서 원인과 조치를 적고 닫아 주세요.');
+        if ($k['status'] === 'closed' && $st !== 'closed' && $i['status'] !== 'open') fail('완료한 장애 건의 케이스는 다시 열 수 없습니다. 장애 건을 먼저 [다시 열기] 해 주세요.');
         $chg = $st !== $k['status']; $d['status'] = $st; if ($chg) { $d['status_at'] = now(); if ($k['status'] === 'closed') $d['closed_at'] = null; }
         upd('mrs_vendor_case', $d + ['updated_at' => now()], $id);
         $note = s($in['note'] ?? '', 5000); $line = trim(($chg ? '상태: ' . CASE_STATUS[$k['status']] . ' → ' . CASE_STATUS[$st] . ($note !== '' ? "\n" : '') : '') . $note);

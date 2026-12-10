@@ -512,3 +512,27 @@ Chrome/Edge 에서 접속 후 상단 **[내 PC에 MRS 설치]** 를 누르면 �
 7. **메뉴**: [작업 일지] 아래 순서가 [기록 추가] [장애 건 · 벤더 케이스] [기록 조회] [통계 · 기간 보고]입니다. **[오래된 장비] 메뉴는 없앴습니다.** 장비 등록·수정 창의 설치일 칸, 장비 이력의 설치일·지난 기간, 통계의 장비별 표는 그대로 남아 있습니다.
 8. **오프라인**: 인터넷이 안 될 때 여는 [기록 추가]에서도 같은 검색과 탭으로 고릅니다(마지막으로 받아 둔 고객 목록 기준).
 9. **올릴 때**: DB 변경은 없습니다(v33 그대로). 화면 파일이 바뀌어 캐시 이름만 v94 로 올렸습니다.
+
+## 5-3-26. 작업 일지: 사진 · 관련 파일 (2026-12-10, DB 변경 없음)
+- [기록 추가]의 사진 칸이 **사진 · 관련 파일**로 바뀌었습니다. 사진 말고도 로그(txt·log·out·cfg·conf·csv·json·xml), 문서(pdf·doc·docx·xls·xlsx·ppt·pptx·hwp·hwpx), 압축(zip·7z·gz·tgz·tar), 메일(eml·msg) 파일을 붙일 수 있습니다. 그 밖의 종류(실행 파일 등)는 받지 않습니다.
+- 사진과 파일을 합쳐 기록 하나에 10개까지, 관련 파일 하나는 30MB 까지입니다. 서버 PHP 의 `upload_max_filesize`·`post_max_size` 가 이보다 작으면 그 값이 한도입니다.
+- 내용 칸의 안내 글은 "작업내용을 자세히 기록해 주세요" 입니다.
+- 장애 건 화면의 **진행 기록** 줄마다 붙은 사진과 파일이 보입니다. 사진은 누르면 크게, 로그 같은 글 파일은 누르면 화면에서 바로 내용(앞 300KB)을, PDF 는 창 안에서 보여 줍니다. 그 밖의 파일은 [내려받기]로 받습니다. [기록 조회]와 장비 이력의 작업 일지 줄도 같습니다.
+- 파일은 `data/worklog/년월/` 에 사진과 함께 보관하고, 기록을 지우면 함께 지웁니다.
+
+## 9. 코드 구조 (2026-12-10 정리)
+고치거나 지우거나 새 기능을 넣을 때 볼 파일이 기능별로 나뉘어 있습니다.
+
+| 위치 | 내용 |
+|---|---|
+| `api/index.php` | 시작 준비(세션·요청 읽기·공통 함수)와 길(route) 파일 목록, 실행. 기능 코드는 없습니다 |
+| `api/routes/*.php` | 화면이 부르는 길. `auth_users`(로그인·사용자·기준 목록) `customers`(고객·담당자·장비) `logs`(로그·성능) `forms`(고객 양식) `collect`(오프라인 수집함) `report_core`·`report_parts`·`reports`(보고서) `sign_sheet`(서명·현장 점검표) `settings`(설정) |
+| `api/inc/*.php` | 계산과 문서 만들기: 로그 읽기(`parser`), 판정(`analyzer`·`cdot_checks`), PPT·엑셀·PDF, AI, 메일, 서명, 작업 일지(`worklog`·`incident`·`wlextra`) |
+| `api/lib.php` | DB 연결, 표 만들기·올리기(스키마 버전) |
+| `assets/js/*.js` | 화면. `core`(공통 도구) `nav`(메뉴·화면 이동) 다음에 화면별 파일(`worklog` `incident` `dashboard` `wizard` `report` `reports` `customers` `equipment` `logs` `forms` `users` `settings` `collect`), 맨 끝이 `boot` |
+| `assets/app.css` | 화면 모양 (한 파일) |
+
+- 새 서버 기능: `api/routes/` 에 파일을 만들고 `api/index.php` 의 목록에 이름을 넣습니다.
+- 새 화면: `assets/js/` 에 파일을 만들고 `index.php` 의 `$JS` 와 `sw.js` 의 `JS` 목록에 같은 순서로 이름을 넣은 뒤, `nav.js` 의 `ROUTES`(메뉴)와 `route()` 의 `pages` 표에 한 줄씩 넣습니다. `sw.js` 의 `CACHE` 번호도 올립니다.
+- 예전의 `assets/app.js` 한 파일은 없어졌습니다. 서버에 올릴 때 **예전 `assets/app.js` 는 지워도 되고 남아 있어도 쓰이지 않습니다.** `api/routes/` 폴더가 빠지면 화면이 열리지 않으니 폴더째 올려야 합니다.
+- 확인: `php tests/mrs/run_tests.php` 가 목록과 폴더의 파일이 맞는지, 같은 길이나 같은 이름의 함수가 두 번 있지 않은지도 함께 봅니다.

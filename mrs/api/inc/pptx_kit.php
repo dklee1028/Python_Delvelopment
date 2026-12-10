@@ -15,7 +15,7 @@ const STATUS_TEXT_COLOR = ['critical' => C_RED_T, 'warning' => C_AMBER_T, 'norma
 const STATUS_TEXT = ['critical' => 'Critical', 'warning' => 'Warning', 'normal' => 'Normal', 'info' => 'Info'];
 
 function cm($v) { return (int)round($v * 360000); }
-function xe($s) { return htmlspecialchars((string)$s, ENT_XML1 | ENT_QUOTES, 'UTF-8'); }
+function xe($s) { return htmlspecialchars(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string)$s), ENT_XML1 | ENT_QUOTES, 'UTF-8'); } // XML 에 못 넣는 제어 문자는 뺌 (파일이 안 열리는 것 방지)
 function clip($s, $n) { $s = str_replace("\n", ' ', (string)$s); return mb_strlen($s) <= $n ? $s : mb_substr($s, 0, $n - 1) . '…'; }
 function fit_lines($v, $max, $chars) {
     $out = []; $used = 0; $chars = max(1, $chars);

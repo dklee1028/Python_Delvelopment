@@ -6,6 +6,11 @@ $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
 foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
+/* 서버 길은 api/index.php + api/routes/*.php, 화면은 assets/js/*.js 로 나뉘어 있어 글자 확인은 모두 이어 붙인 것으로 합니다 */
+function api_route_files($api) { return preg_match('/foreach \(\[([^\]]+)\] as \$rf\)/', file_get_contents("$api/index.php"), $m) ? array_map(function ($x) { return trim($x, " '"); }, explode(',', $m[1])) : []; }
+function api_src($api) { $s = file_get_contents("$api/index.php"); foreach (api_route_files($api) as $r) $s .= "\n" . file_get_contents("$api/routes/$r.php"); return $s; }
+function js_files($api) { return preg_match('/\$JS = \[([^\]]+)\];/', file_get_contents(dirname($api) . '/index.php'), $m) ? array_map(function ($x) { return trim($x, " '"); }, explode(',', $m[1])) : []; }
+function js_src($api) { $s = ''; foreach (js_files($api) as $j) $s .= file_get_contents(dirname($api) . "/assets/js/$j.js") . "\n"; return $s; }
 
 $fail = 0; $n = 0;
 function t($name, $got, $want) {
@@ -196,7 +201,7 @@ if (!function_exists('report_locked')) require_once "$api/inc/sign.php";
 t('작성 중·검토 중은 열려 있음', [report_locked(['status' => 'draft']), report_locked(['status' => 'review', 'sign_status' => 'wait'])], [false, false]);
 t('최종 확정·발송은 잠김', [report_locked(['status' => 'completed']), report_locked(['status' => 'sent', 'sign_status' => null])], [true, true]);
 t('고객 서명 완료는 상태와 상관없이 잠김', report_locked(['status' => 'review', 'sign_status' => 'done']), true);
-$src = file_get_contents("$api/index.php"); preg_match_all('/sign_lock_check\(/', $src, $mm);
+$src = api_src($api); preg_match_all('/sign_lock_check\(/', $src, $mm);
 t('바꾸는 경로는 모두 잠금 검사를 거침 (서명 받기 켜기 한 곳만 서명 잠금 검사)', [count($mm[0]), substr_count($src, 'report_lock_check(') >= 18, strpos($src, "'status' => 'review'], \$id); sign_reset") === false], [1, true, true]);
 
 echo "[16] 진단 의견 문서 구조 (제목·번호·글머리·들여쓰기·표)\n";
@@ -209,18 +214,18 @@ $pl = diag_plain($dx);
 t('기호 없는 글: **, #, [ ], | 구분선이 남지 않음', [strpos($pl, '**'), strpos($pl, '#'), strpos($pl, '[종합'), strpos($pl, '---'), strpos($pl, '■ 종합 판정') === 0, strpos($pl, '   - 단기: 하위') !== false], [false, false, false, false, true, true]);
 t('앞부분 강조 나누기', diag_lead('**단기(1개월)**: 정리합니다'), ['단기(1개월):', '단기(1개월): 정리합니다']);
 t('빈 글은 빈 목록, 서식 없는 글은 본문 한 줄', [diag_blocks(''), diag_blocks('정상입니다.')], [[], [['t' => 'p', 'lv' => 0, 'text' => '정상입니다.']]]);
-$js = file_get_contents(dirname($api) . '/assets/app.js');
+$js = js_src($api);
 t('② AI 조언은 원문 그대로, ③ 진단 의견은 문서형 편집기', [strpos($js, 'aiReport('), strpos($js, '<div class="ai-box">${esc(R.ai_advice)}</div>') !== false, strpos($js, 'dxMount($("#diag")') !== false], [false, true, true]);
 
 echo "[17] 보고서 목록은 전체 기간이 기본, 묶음 목록, 장비 화면은 로그 중심\n";
-$src = file_get_contents("$api/index.php");
+$src = api_src($api);
 t('목록 화면 기본 기간은 전체, 장비 화면에는 보고서 삭제 버튼이 없고 [이 장비 보고서 보기]만 있음', [strpos($js, 'id === "rep" ? "all" : "3"') !== false, strpos($js, 'data-hrd'), strpos($js, 'data-eqrep="${h.id}"') !== false], [true, false, true]);
 t('보고서 목록 응답에 장비와 사이트가 들어감 (사이트 = 장비의 소속 사이트, 정하지 않았으면 설치 위치, 없으면 고객 사이트)', [strpos($src, "\$r['equipments'] = \$eq[\$r['id']] ?? []; \$r['customer_site']") !== false, strpos($js, '(e && e.site) || r.customer_site || "사이트 미지정"') !== false], [true, true]);
 t('묶는 기준 네 가지와 같은 묶음 안의 이전·다음', [strpos($js, '[["eq", "장비별"], ["ym", "시점별"], ["cust", "고객별"], ["flat", "묶지 않음"]]') !== false, strpos($js, 'id="pv-prev"') !== false, strpos($js, 'function eqLogMonths(ls)') !== false], [true, true, true]);
 t('잠긴 보고서 삭제는 관리자만 (삭제 경로의 잠금 검사 유지)', strpos($src, "if (report_locked(\$r) && !is_admin_u(\$me)) fail('최종 확정·발송·서명한 보고서는 관리자만 삭제할 수 있습니다.', 403);") !== false, true);
 
 echo "[18] 점검 이력 넣는 과정\n";
-$src = file_get_contents("$api/index.php"); $inc = file_get_contents("$api/inc/include.php"); $js = file_get_contents(dirname($api) . '/assets/app.js');
+$src = api_src($api); $inc = file_get_contents("$api/inc/include.php"); $js = js_src($api);
 t('확정 전 이번 점검 메모 줄(wait)은 이력 목록·건수에 안 나오고, 최종 확정 때 자동 줄이 됨', [strpos($inc, "WHERE h.site_id=? AND h.src<>'wait'") !== false, strpos($inc, "\$d + ['src' => 'auto', 'site_id' => \$site['id'], 'updated_at' => now()]") !== false, strpos($src, "DELETE FROM mrs_inspect_history WHERE report_id=? AND src='wait'") !== false], [true, true, true]);
 t('이번 점검 주요 내용 저장은 잠금 검사를 거치고, 점검 건 이력 경로가 있음. 여러 줄 넣기(일괄)는 없음', [(bool)preg_match("#reports/\\(\\\\d\\+\\)/history-note'.{0,120}report_lock_check#s", $src), strpos($src, "history/bulk"), strpos($src, "'reports/(\\d+)/history'") !== false], [true, false, true]);
 t('점검 건 화면에 이력 카드, 여러 줄 붙여 넣기 화면은 없음', [strpos($js, '${histCard(R)}') !== false, strpos($js, 'historyBulk'), strpos($js, 'hxParse'), strpos($js, 'id="hx-cur-note"') !== false], [true, false, false, true]);
@@ -247,8 +252,8 @@ t('기간의 달 목록', wl_months('2026-11-15', '2027-02-01'), ['2026-11', '20
 $mt = wl_month_table([['mo' => '2026-11', 'kind' => 'fault', 'n' => 2], ['mo' => '2026-11', 'kind' => 'mail', 'n' => 1], ['mo' => '2027-01', 'kind' => 'etc', 'n' => 4], ['mo' => '2025-01', 'kind' => 'work', 'n' => 9], ['mo' => '2026-12', 'kind' => 'zzz', 'n' => 9]], '2026-11-01', '2027-01-31');
 t('달별 표: 기록 없는 달도 0 으로 나오고, 기간 밖과 모르는 분류는 세지 않음', array_map(function ($m) { return [$m['month'], $m['fault'], $m['mail'], $m['etc'], $m['total']]; }, $mt), [['2026-11', 2, 1, 0, 3], ['2026-12', 0, 0, 0, 0], ['2027-01', 0, 0, 4, 4]]);
 [$w, $pp] = wl_where(['from' => '2026-01-01', 'to' => '잘못', 'customer_id' => '3', 'kind' => 'part', 'q' => '디스크', 'user_id' => '0']);
-t('조회 조건: 틀린 값은 빼고, 값은 모두 자리표로 넘김', [$w, $pp], [' WHERE w.is_auto=0 AND w.work_at>=? AND w.customer_id=? AND w.kind=? AND (w.body LIKE ? OR c.name LIKE ? OR e.name LIKE ?)', ['2026-01-01 00:00:00', 3, 'part', '%디스크%', '%디스크%', '%디스크%']]);
-$wsrc = file_get_contents("$api/inc/worklog.php"); $lib = file_get_contents("$api/lib.php"); $js = file_get_contents(dirname($api) . '/assets/app.js');
+t('조회 조건: 틀린 값은 빼고, 값은 모두 자리표로 넘김', [$w, $pp], [' WHERE w.is_auto=0 AND w.work_at>=? AND w.customer_id=? AND w.kind=? AND (w.body LIKE ? ESCAPE \'!\' OR c.name LIKE ? ESCAPE \'!\' OR e.name LIKE ? ESCAPE \'!\')', ['2026-01-01 00:00:00', 3, 'part', '%디스크%', '%디스크%', '%디스크%']]);
+$wsrc = file_get_contents("$api/inc/worklog.php"); $lib = file_get_contents("$api/lib.php"); $js = js_src($api);
 t('쓰기·수정·삭제는 작업 일지 권한, 조회·통계는 고객 조회 권한', [substr_count($wsrc, "need('worklog.write')"), strpos($wsrc, "route('GET', 'worklog', function () {\n        need('customer.view')") !== false], [3, true]);
 t('엔지니어·팀장·관리자는 작업 일지 권한이 있고 조회자는 없음', [in_array('worklog.write', role_defaults()['engineer'], true), in_array('worklog.write', role_defaults()['manager'], true), in_array('worklog.write', role_defaults()['admin'], true), in_array('worklog.write', role_defaults()['viewer'], true)], [true, true, true, false]);
 t('지우거나 고치면 감사 기록에 예전 내용이 남음', [strpos($wsrc, "audit('worklog.delete'") !== false, strpos($wsrc, "예전 내용: ") !== false], [true, true]);
@@ -290,7 +295,7 @@ $ck = [['id' => 1, 'status' => 'vendor', 'status_at' => '2026-12-01 09:00:00', '
 $pk = case_remind_pick($ck, '2026-12-10');
 t('알림: 멈춘 케이스만, 알린 지 7일이 안 된 것은 빼고, 해결한 것은 빼고', array_column($pk, 'id'), [1, 4, 6]);
 t('알림: 왜 멈췄는지 함께', array_column($pk, 'stale_why'), ['9일째 그대로', '39일째 그대로', '확인일 지남 (2026-12-09)']);
-$wx = file_get_contents("$api/inc/wlextra.php"); $idx = file_get_contents("$api/index.php");
+$wx = file_get_contents("$api/inc/wlextra.php"); $idx = api_src($api);
 t('알림: 받는 사람은 내부 사용자(담당자·케이스를 연 사람, 없으면 관리자)뿐이고 고객 담당자 표는 읽지 않음', [strpos($wx, 'FROM mrs_user') !== false, strpos($wx, 'mrs_customer_contact') === false, strpos($wx, '고객에게는 가지 않습니다') !== false], [true, true, true]);
 t('알림: 하루 첫 요청 뒤에 돌고, 설정으로 끌 수 있음', [strpos($idx, 'case_remind_due()') !== false, strpos($idx, 'case_remind_run()') !== false, isset(SETTING_FIELDS['wl_stale_mail']), isset(SETTING_FIELDS['wl_stale_days']), array_keys(SETTING_OPTIONS['wl_stale_mail'])], [true, true, true, true, ['on', 'off']]);
 $mail = "NetApp Technical Support Case Number: 2009912345 has been updated.\nPriority: P2\nRMA Number: 8001234999\nCarrier: DHL  Tracking Number: 1234567890\nSerial 721912000123";
@@ -314,6 +319,37 @@ t('고객 고르기: 검색 칸이 먼저, 아래에 정 담당·부 담당·전
 t('정 담당은 담당 배정 표의 내 줄(kind=main)로만 가림, 나머지는 부', [strpos($wsrc, "SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?") !== false, strpos($wsrc, "'main' => isset(\$main[(int)\$c['id']])") !== false, strpos($xsrc, "'main'") !== false], [true, true, true]);
 t('장비 4대 이상은 목록, 3대까지는 단추', [strpos($js, 'eqs.length >= 4') !== false, strpos($js, 'wl-eqlist') !== false, strpos($css, '.wl-eqlist') !== false], [true, true, true]);
 t('분류 6개는 한 줄, 내용 칸은 넓게', [(bool)preg_match('/\.wl-kinds\s*\{[^}]*grid-template-columns:\s*repeat\(6,/', $css), (bool)preg_match('/#wl-body\s*\{[^}]*min-height:\s*190px/', $css)], [true, true]);
+
+echo "[코드 구조] 기능별 파일로 나눔 (사용자 지시 2026-12-10: 모듈화, 쓰레기 코드 정리)\n";
+$rf = api_route_files($api); $onDisk = array_map(function ($p) { return basename($p, '.php'); }, glob("$api/routes/*.php")); sort($onDisk); $rs = $rf; sort($rs);
+t('서버 길 파일: index.php 의 목록과 routes/ 폴더의 파일이 같음', [$rs, count($rf) >= 10], [$onDisk, true]);
+t('서버 길 파일은 직접 열 수 없게 막음 (.htaccess, 파일 머리의 확인)', [is_file("$api/routes/.htaccess"), count(array_filter($rf, function ($r) use ($api) { return strpos(file_get_contents("$api/routes/$r.php"), "if (!function_exists('route'))") === false; }))], [true, 0]);
+preg_match_all("/route\('([A-Z]+)', '([^']*)'/", api_src($api) . file_get_contents("$api/inc/worklog.php") . file_get_contents("$api/inc/incident.php") . file_get_contents("$api/inc/wlextra.php"), $rm, PREG_SET_ORDER);
+$seen = []; $dup = []; foreach ($rm as $x) { $k = "$x[1] $x[2]"; if (isset($seen[$k])) $dup[] = $k; $seen[$k] = 1; }
+t('같은 길을 두 번 등록한 곳이 없음', $dup, []);
+$jf = js_files($api); $jd = array_map(function ($p) { return basename($p, '.js'); }, glob(dirname($api) . '/assets/js/*.js')); sort($jd); $js2 = $jf; sort($js2);
+$sw = file_get_contents(dirname($api) . '/sw.js'); preg_match('/const JS = \[([^\]]+)\];/', $sw, $sm); $swl = array_map(function ($x) { return trim($x, ' "'); }, explode(',', $sm[1] ?? ''));
+t('화면 파일: index.php 목록 = assets/js 폴더 = sw.js 목록, core 가 맨 앞이고 boot 가 맨 뒤', [$js2, $swl, $jf[0], end($jf), is_file(dirname($api) . '/assets/app.js')], [$jd, $jf, 'core', 'boot', false]);
+$all = js_src($api); preg_match_all('/^(?:async )?function (\w+)/m', $all, $fm); $fc = array_count_values($fm[1]);
+t('화면 파일끼리 같은 이름의 함수를 두 번 만들지 않음', array_keys(array_filter($fc, function ($c) { return $c > 1; })), []);
+t('오프라인에서는 마지막에 받은 판을 먼저 쓰고, 없을 때만 설치 때 받아 둔 것', strpos($sw, 'caches.match(e.request).then((hit) => hit || caches.match(e.request, { ignoreSearch: true }))') !== false, true);
+
+echo "[리뷰에서 고친 것] 2026-12-10 전체 코드 리뷰\n";
+t('루트 애그리거트 판정은 한 곳 (aggr01 은 데이터)', [is_root_aggr('aggr01'), is_root_aggr('aggr0'), is_root_aggr('aggr0_node1'), is_root_aggr('data_root_x')], [false, true, true, false]);
+t('IP 주소를 디스크 이름으로 읽지 않음', [preg_match('/(' . P_DISK . ')/', 'ip 10.1.2.3 failed'), preg_match('/(' . P_DISK . ')/', '1.0.11 broken'), preg_match('/(' . P_DISK . ')/', '0a.00.5 failed')], [0, 1, 1]);
+t('PPT·엑셀에 못 넣는 제어 문자는 뺌', xe("a\x01b\x0Bc\td"), "abc\td");
+t('경로·CRC 점검: 읽은 줄이 없으면 정상이라 하지 않음', [ck_diskpath([])[0], ck_ifstat(['no counters here'])[0]], ['info', 'info']);
+$as = api_src($api);
+t('확정한 보고서는 로그 수집 일시를 고쳐도 점검일이 바뀌지 않음', (bool)preg_match("/inspection_src,''\)<>'input' AND r\.status NOT IN \('completed','sent'\) AND COALESCE\(r\.sign_status,''\)<>'done'/", $as), true);
+t('만든 보고서의 고객은 못 바꾸고, 보고서를 지우면 정정 기록 줄도 지움', [strpos($as, '만든 보고서의 고객은 바꿀 수 없습니다') !== false, strpos($as, "'mrs_sign_request', 'mrs_report_revision'] as \$t) q(\"DELETE FROM") !== false], [true, true]);
+t('작업 일지·장애 건이 있는 고객은 지울 수 없음', (bool)preg_match('/mrs_worklog WHERE customer_id=\?.{0,400}계약 종료/s', $as), true);
+t('AI 대화 기록은 칸 크기를 넘지 않게 오래된 것부터 뺌', strpos($as, 'strlen(je($chat)) > 60000') !== false, true);
+
+echo "[작업 일지] 사진 · 관련 파일, 내용 칸 안내 글, 장애 조치별 파일 보기 (사용자 지시 2026-12-10)\n";
+t('관련 파일 보관 경로: 받는 확장자만, 실행 파일·다른 폴더는 열지 않음', [wl_file_path(['stored_path' => 'worklog/202612/w1_10084300_ab12cd34.log']) !== null, wl_file_path(['stored_path' => 'worklog/202612/w1_10084300_ab12cd34.pdf']) !== null, wl_file_path(['stored_path' => 'worklog/202612/w1_10084300_ab12cd34.php']), wl_file_path(['stored_path' => 'worklog/202612/../../config.php']), isset(WL_FILE_EXT['php']), isset(WL_FILE_EXT['html']), isset(WL_FILE_EXT['exe'])], [true, true, null, null, false, false, false]);
+$fo = function ($p) { return wl_file_out(['id' => 1, 'worklog_id' => 1, 'stored_path' => $p, 'original_name' => 'x', 'size_bytes' => 1, 'width' => 0, 'height' => 0, 'uploaded_name' => '', 'created_at' => '2026-12-10 09:00:00'])['kind']; };
+t('붙은 것의 종류: 사진 / 글로 바로 보기 / PDF / 내려받기만', [$fo('worklog/202612/a.jpg'), $fo('worklog/202612/a.log'), $fo('worklog/202612/a.pdf'), $fo('worklog/202612/a.zip')], ['photo', 'text', 'pdf', 'file']);
+t('화면: 내용 칸 안내 글, [사진 · 파일 붙이기], 장애 건 진행 기록마다 붙은 것 보기', [strpos($all, 'placeholder="작업내용을 자세히 기록해 주세요"') !== false, strpos($all, '사진 · 파일 붙이기') !== false, strpos($all, 'accept="image/*" multiple') === false, strpos($all, '사진·파일 붙이기</a>` : ""}${wlThumbs(l)}') !== false, strpos($all, 'wl-pv-txt') !== false], [true, true, true, true, true]);
 
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
