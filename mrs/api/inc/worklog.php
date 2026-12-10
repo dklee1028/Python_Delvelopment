@@ -92,6 +92,12 @@ function wl_dash($me) {
         'month_n' => (int)val("SELECT COUNT(*) FROM mrs_worklog WHERE work_at>=? AND is_auto=0", [date('Y-m') . '-01 00:00:00'])];
 }
 
+/* 고객 고르기 목록: 내가 정 담당인 고객은 main = true (정이 아닌 고객은 자동으로 부), 사이트 이름으로도 찾을 수 있게 사이트를 붙임 */
+function wl_customers($cs, $me) {
+    $main = []; if (has_table('mrs_customer_assign')) foreach (all("SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?", [(int)$me['id']]) as $a) $main[(int)$a['customer_id']] = true;
+    $sites = []; foreach (all("SELECT id, customer_id, name FROM mrs_site ORDER BY id") as $s) $sites[(int)$s['customer_id']][] = ['id' => (int)$s['id'], 'name' => $s['name']];
+    return array_map(function ($c) use ($main, $sites) { return ['id' => (int)$c['id'], 'name' => $c['name'], 'ended' => !empty($c['contract_ended_at']), 'main' => isset($main[(int)$c['id']]), 'sites' => $sites[(int)$c['id']] ?? []]; }, $cs);
+}
 /* 통계 (화면과 기간 보고가 같이 씀). 기록된 것만 셈 */
 function wl_stats($g) {
     $g['from'] = wl_date($g['from'] ?? '') ?: date('Y') . '-01-01'; $g['to'] = wl_date($g['to'] ?? '') ?: today();
@@ -146,7 +152,7 @@ function worklog_routes($in) {
             if (count($rec) >= 5) break;
         }
         out(['kinds' => WL_KINDS, 'can_write' => in_array('worklog.write', $me['perms'], true),
-            'customers' => array_map(function ($c) { return ['id' => (int)$c['id'], 'name' => $c['name'], 'ended' => !empty($c['contract_ended_at'])]; }, $cs), 'recent' => $rec,
+            'customers' => wl_customers($cs, $me), 'recent' => $rec,
             'users' => array_map(function ($u) { return ['id' => (int)$u['id'], 'name' => $u['full_name'] ?: $u['username']]; }, all("SELECT id, username, full_name FROM mrs_user WHERE id IN (SELECT DISTINCT created_by FROM mrs_worklog) ORDER BY full_name, username"))]);
     });
     /* 고른 고객의 사이트와 장비 (파기한 장비는 빼고, 유지보수 제외·중단 장비는 넣음) */

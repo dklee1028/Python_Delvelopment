@@ -186,9 +186,10 @@ function wlextra_routes($in) {
     route('POST', 'worklog/paste', function () use ($in) { need('worklog.write'); out(wl_paste($in['text'] ?? '', (int)($in['customer_id'] ?? 0), !isset($in['ai']) || !empty($in['ai']))); });
     /* 오프라인에서 [기록 추가]를 열 때 쓸 고객·사이트·장비 목록 (온라인일 때 받아 이 기기에 둠) */
     route('GET', 'worklog/offcat', function () {
-        need('worklog.write'); $cs = [];
+        $me = need('worklog.write'); $cs = [];
+        $main = []; foreach (all("SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?", [(int)$me['id']]) as $a) $main[(int)$a['customer_id']] = true;
         foreach (all("SELECT id, name, contract_ended_at FROM mrs_customer ORDER BY CASE WHEN contract_ended_at IS NULL OR contract_ended_at='' THEN 0 ELSE 1 END, name") as $c)
-            $cs[(int)$c['id']] = ['id' => (int)$c['id'], 'name' => $c['name'], 'ended' => !empty($c['contract_ended_at']), 'sites' => [], 'equipment' => []];
+            $cs[(int)$c['id']] = ['id' => (int)$c['id'], 'name' => $c['name'], 'ended' => !empty($c['contract_ended_at']), 'main' => isset($main[(int)$c['id']]), 'sites' => [], 'equipment' => []];
         foreach (all("SELECT id, customer_id, name FROM mrs_site ORDER BY id") as $s) if (isset($cs[(int)$s['customer_id']])) $cs[(int)$s['customer_id']]['sites'][] = ['id' => (int)$s['id'], 'name' => $s['name']];
         foreach (all("SELECT id, customer_id, name, model, site_id, maint_off_at FROM mrs_equipment WHERE disposed_at IS NULL OR disposed_at='' ORDER BY name") as $e) if (isset($cs[(int)$e['customer_id']]))
             $cs[(int)$e['customer_id']]['equipment'][] = ['id' => (int)$e['id'], 'name' => $e['name'], 'model' => (string)$e['model'], 'site_id' => $e['site_id'] ? (int)$e['site_id'] : null, 'maint_off' => !empty($e['maint_off_at'])];

@@ -1066,7 +1066,7 @@ table.hx td { vertical-align: top; }
 .wl-form .f { display: block; font-size: var(--fs-sm); font-weight: 600; color: var(--ink); margin: 0 0 var(--sp-1); }
 .wl-form select, .wl-form textarea, .wl-form input[type=datetime-local] { width: 100%; box-sizing: border-box; min-height: 44px; font-size: var(--fs-md); }
 .wl-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-.wl-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.wl-kinds { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .wl-pick { min-height: 44px; padding: 0 12px; border: 1px solid var(--line-2, var(--line)); background: var(--card); color: var(--ink); border-radius: 3px; font-weight: 600; font-size: var(--fs-base); cursor: pointer; }
 .wl-pick:hover { border-color: var(--blue); } .wl-pick.on { background: var(--navy); border-color: var(--navy); color: #fff; }
 :root[data-theme="dark"] .wl-pick.on { background: var(--blue); border-color: var(--blue); }
@@ -1150,3 +1150,18 @@ td .wl-phs, li .wl-phs { display: flex; }
 .wlq { border-top: 3px solid var(--amber, #e09a2b); margin-bottom: var(--sp-4); } .wlq .amber { color: var(--amber-t); } .wlq li .btn { margin-left: 6px; }
 .case-box.filled { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 700px) { .wl-form .wl-phbtn { min-height: 44px; padding: 0 16px; } .wl-pv .actions { flex-wrap: wrap; } }
+
+/* 기록 추가 화면 고침 (2026-12-10): 고객은 검색 먼저·정/부로 골라 누르기, 분류는 한 줄, 내용 칸 넓게, 장비 4대 이상은 목록 */
+.wl-kinds .wl-pick { min-height: 44px; white-space: nowrap; }
+.wl-form #wl-body { min-height: 190px; }
+.wl-form input[type=search] { width: 100%; box-sizing: border-box; min-height: 44px; font-size: var(--fs-md); }
+.wl-csel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line-2, var(--line)); border-radius: 3px; background: var(--soft); font-size: var(--fs-md); }
+.wl-csel .btn { margin-left: auto; }
+.wl-clist, .wl-eqlist { border: 1px solid var(--line-2, var(--line)); border-radius: 3px; max-height: 232px; overflow: auto; background: var(--card); }
+.wl-clist.found { margin-top: 6px; border-color: var(--blue); }
+.wl-clist button, .wl-eqlist button { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; min-height: 44px; padding: 6px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: var(--fs-base); text-align: left; cursor: pointer; }
+.wl-clist button:last-child, .wl-eqlist button:last-child { border-bottom: 0; }
+.wl-clist button:hover, .wl-eqlist button:hover { background: var(--soft); }
+.wl-eqlist button.on { background: var(--navy); color: #fff; } :root[data-theme="dark"] .wl-eqlist button.on { background: var(--blue); }
+.wl-ctabs button { min-height: 36px; }
+@media (max-width: 700px) { .wl-kinds { gap: 3px; } .wl-kinds .wl-pick { font-size: 12px; padding: 0; letter-spacing: -.3px; } .wl-form #wl-body { min-height: 220px; } }
