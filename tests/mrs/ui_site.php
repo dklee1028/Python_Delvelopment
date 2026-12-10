@@ -1,0 +1,14 @@
+<?php
+/* 화면 회귀 시험(ui_tests.js)이 쓰는 시험 사이트: 임시 폴더에 MRS 를 새로 깔고 기본 자료를 넣은 뒤 주소를 한 줄(JSON)로 알려 줍니다.
+   표준 입력이 닫히면(=ui_tests.js 가 끝나면) 서버를 끄고 임시 폴더를 지웁니다. 운영 서버·운영 DB 는 건드리지 않습니다. */
+if (PHP_SAPI !== 'cli') exit;
+require __DIR__ . '/e2e_lib.php';
+e2e_start(); login('admin');
+$c = (int)post('customers', ['name' => '화면고객', 'address' => '서울 화면로 1', 'site' => '본사', 'inspect_cycle' => 3])[1]['id'];
+post("customers/$c/contacts", ['name' => '운영담당', 'email' => 'ops@example.com', 'is_primary' => true, 'receive_reports' => true, 'sign_role' => 'ops']);
+$e = (int)post("customers/$c/equipment", ['name' => 'UIA', 'vendor' => 'NetApp', 'model' => 'FAS2720'])[1]['id'];
+upload("customers/$c/logs", ['equipment_id' => $e], 'UIA.txt', fx_log(['name' => 'UIA', 'date' => '', 'putty' => date('Y.m.d', time() - 86400) . ' 09:30:00', 'used' => 91]));
+post("customers/$c/assign", ['kind' => 'main']);
+$w = post('worklog', ['customer_id' => $c, 'kind' => 'fault', 'body' => '디스크 장애 접수 (화면 시험)', 'work_at' => date('Y-m-d H:i', time() - 3600), 'equipment_id' => $e])[1];
+echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'incident' => (int)$w['incident_id'], 'pw' => E2E_PW]) . "\n"; flush();
+while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }
