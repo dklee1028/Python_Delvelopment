@@ -43,6 +43,14 @@ route('DELETE', 'templates/(\d+)', function ($id) {
 
 /* ===== 고객 점검양식 (AI 재현) ===== */
 function form_get($id) { $f = one("SELECT * FROM mrs_form WHERE id=? AND status<>'deleted'", [(int)$id]); if (!$f) fail('양식을 찾을 수 없습니다.', 404); return $f; }
+/* 원본 모양 그대로 쓰는 양식이면 화면에 원본 모양을 보여 주기 위한 정보: lf = PDF·스캔·사진(쪽 그림 있음), office = PPT·엑셀·워드 */
+function form_orig($f) {
+    $s = ff_src($f); if (!$s || ff_mode($f) !== 'original') return null;
+    if (!in_array($s[1], LF_EXT, true)) return ['kind' => 'office', 'ext' => $s[1]];
+    if (!lf_can($s[0])) return null;
+    $n = 0; $lj = $s[0] . '.lf/' . (vf_has($s[0]) ? 'vision.json' : 'layout.json'); if (is_file($lj)) { $j = json_decode((string)file_get_contents($lj), true); $n = count((array)($j['pages'] ?? [])); }
+    return ['kind' => 'lf', 'ext' => $s[1], 'pages' => $n];
+}
 function form_out($f, $full = false) {
     $uses = (int)val("SELECT COUNT(*) FROM mrs_report WHERE form_id=?", [$f['id']]);
     $cust = $f['customer_id'] ? val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '';
@@ -53,7 +61,7 @@ function form_out($f, $full = false) {
         'selected_by' => count(array_filter($sel, function ($s) use ($f) { return (int)$s['form_id'] === (int)$f['id']; })), 'spec' => fb_clean(jd($f['spec'], [])),
         'variant_of' => !empty($f['variant_of']) ? (int)$f['variant_of'] : null, 'variant_of_name' => !empty($f['variant_of']) ? (string)val("SELECT name FROM mrs_form WHERE id=?", [$f['variant_of']]) : '', // MRS 디자인 변형본이면 원본 모양 양식
         'variants' => array_map(function ($x) { return ['id' => (int)$x['id'], 'name' => $x['name']]; }, all("SELECT id, name FROM mrs_form WHERE variant_of=? AND status<>'deleted' ORDER BY id", [$f['id']])),
-        'ai_note' => jd($f['ai_note'] ?? '', null)];
+        'ai_note' => jd($f['ai_note'] ?? '', null), 'orig' => form_orig($f)];
     if ($full) { $d['history'] = array_map(function ($h) { return ['at' => $h['at'] ?? '', 'by' => $h['by'] ?? '', 'note' => $h['note'] ?? '']; }, array_reverse(jd($f['history'], [])));
         $d['chat'] = form_chat($f); $d['outline'] = fb_outline($d['spec']); $d['deep'] = jd($f['ai_analysis'] ?? '', null); $d['inputs'] = fb_inputs($d['spec']); $d['src_labels'] = FB_SRC; $d['form_model'] = fb_ai_model(); }
     return $d;
@@ -288,14 +296,22 @@ route('POST', 'forms/(\d+)/vision', function ($id) { // 스캔·사진 양식을
     audit('form.vision', $f['name'], count($L['pages']) . '쪽 · 읽지 못한 곳 ' . count($L['unread']));
     out(ff_out(form_get($id)));
 });
+/* 원본 모양 양식의 쪽 그림(SVG, 예시 값으로 채움): 목록·고르기·편집 화면 썸네일용 */
+route('GET', 'forms/(\d+)/page', function ($id) {
+    need('report.view'); $f = form_get($id); $s = ff_src($f); if (!$s || ff_mode($f) !== 'original' || !in_array($s[1], LF_EXT, true)) fail('원본 모양 양식이 아닙니다.', 404);
+    try { $L = lf_fill(lf_layout($s[0]), ff_map($f), fb_blank_ctx(), fb_clean(jd($f['spec'], [])))[0]; } catch (Throwable $e) { fail('양식 그림을 만들 수 없습니다: ' . $e->getMessage()); }
+    $n = max(1, min(count($L['pages']), (int)g('n', '1'))); $svg = lf_svg($L, $n - 1);
+    if (ob_get_level()) ob_end_clean(); header('Content-Type: image/svg+xml; charset=utf-8'); header('Cache-Control: private, max-age=300'); header('X-Pages: ' . count($L['pages'])); echo $svg; exit;
+});
 route('GET', 'forms/(\d+)/fill/preview', function ($id) { // 예시 내용으로 채운 원본 양식을 바로 내려받기
     need('report.view'); $f = form_get($id); $s = ff_src($f); if (!$s) fail('원본 양식 파일(PPT·엑셀·워드·PDF)이 없습니다.', 404);
     $lf = in_array($s[1], LF_EXT, true); $fmt = $lf ? (in_array(g('fmt', ''), ['pptx', 'xlsx'], true) ? g('fmt', '') : 'pdf') : $s[1]; // PDF·스캔·사진 양식은 PPT·엑셀·PDF 로 받아 볼 수 있음
     $dir = data_dir() . '/tmp'; if (!is_dir($dir)) mkdir($dir, 0755, true); protect_dir($dir); $p = "$dir/ff_" . bin2hex(random_bytes(8)) . '.' . $fmt;
-    try { if ($lf) { $L = lf_fill(lf_layout($s[0]), ff_map($f), fb_sample_ctx(), fb_clean(jd($f['spec'], [])))[0]; if ($fmt === 'pptx') lf_pptx($L, $p, $f['name']); elseif ($fmt === 'xlsx') lf_xlsx($L, $p, $f['name']); else lf_pdf($L, $p, $f['name']); }
-        else ff_fill($s[0], $s[1], ff_map($f), fb_sample_ctx(), $p, fb_clean(jd($f['spec'], []))); } catch (Throwable $e) { @unlink($p); fail('미리보기를 만들 수 없습니다: ' . $e->getMessage()); }
+    $pctx = g('sample', '') === '1' ? fb_sample_ctx() : fb_blank_ctx(); // 기본은 빈 양식(원본 모양에 값 칸은 빈칸), sample=1 이면 예시 값
+    try { if ($lf) { $L = lf_fill(lf_layout($s[0]), ff_map($f), $pctx, fb_clean(jd($f['spec'], [])))[0]; if ($fmt === 'pptx') lf_pptx($L, $p, $f['name']); elseif ($fmt === 'xlsx') lf_xlsx($L, $p, $f['name']); else lf_pdf($L, $p, $f['name']); }
+        else ff_fill($s[0], $s[1], ff_map($f), $pctx, $p, fb_clean(jd($f['spec'], []))); } catch (Throwable $e) { @unlink($p); fail('미리보기를 만들 수 없습니다: ' . $e->getMessage()); }
     register_shutdown_function(function () use ($p) { @unlink($p); });
-    send_file($p, safe_stem($f['name']) . '_원본양식_미리보기.' . $fmt);
+    send_file($p, safe_stem($f['name']) . '_원본양식_' . (g('sample', '') === '1' ? '예시' : '빈양식') . '.' . $fmt, $fmt === 'pdf' ? 'application/pdf' : 'application/octet-stream', $fmt === 'pdf' && g('inline', '') === '1'); // inline=1: 화면 안에서 PDF 로 바로 보기
 });
 route('GET', 'forms/(\d+)/source', function ($id) { need('report.view'); $f = form_get($id); if (!$f['source_path']) fail('원본 파일이 없습니다.', 404); send_file(data_dir() . '/' . $f['source_path'], $f['source_name'] ?: 'form'); });
 /* 미리보기: 예시 보고서 내용으로 PPT·엑셀·PDF 를 만들어 바로 내려받기 (저장 전 설계는 POST 로 보내 미리 볼 수 있음) */
