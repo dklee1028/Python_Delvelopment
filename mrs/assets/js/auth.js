@@ -4,16 +4,20 @@
 
 // ───────────────────────── 로그인 ─────────────────────────
 function renderLogin() {
+  // PMS 로그인 화면과 같은 배치: 왼쪽 위 회사 로고, 왼쪽 큰 글, 오른쪽 로그인 칸 (사용자 지시 2026-12-11)
+  document.title = "MRS · 로그인";
   $("#app").innerHTML = `
-  <main class="login"><div class="orb a"></div><div class="orb b"></div>
-    <form class="login-card" id="login-form">
-      <div class="row"><img class="mrs" src="assets/icons/mrs-192.png" alt="MRS"><img class="logo right" src="assets/img/logo_color.png" alt="DATANEX"></div>
-      <h1>Management Report System</h1>
-      <p class="muted" style="margin:4px 0 18px">로그만 넣으면, 컨설턴트 수준의 보고서가 완성됩니다.</p>
-      <label class="f" for="lg-u">아이디</label><input type="text" id="lg-u" name="username" autocomplete="username" required autofocus>
-      <label class="f" for="lg-p">비밀번호</label><input type="password" id="lg-p" name="password" autocomplete="current-password" required>
-      <button class="btn primary" style="width:100%;margin-top:20px;padding:12px">로그인</button>
-    </form></main>`;
+  <main class="login"><div class="glow"></div>
+    <div class="lg-head"><img src="assets/img/logo_white.png" alt="DATANEX"></div>
+    <div class="lg-body">
+      <div class="lg-copy"><div class="eyebrow">Management Report System</div><h2>로그만 넣으면,<br>보고서가<br>완성되도록.</h2><p>로그 분석과 진단, 보고서 작성과 고객 발송까지 점검의 흐름 전체를 한 화면에서 관리합니다.</p></div>
+      <form class="lg-card" id="login-form"><h1>로그인</h1>
+        <div class="fld"><label class="f" for="lg-u">아이디</label><input type="text" id="lg-u" name="username" autocomplete="username" required autofocus></div>
+        <div class="fld"><label class="f" for="lg-p">비밀번호</label><input type="password" id="lg-p" name="password" autocomplete="current-password" required></div>
+        <button class="btn primary" type="submit">로그인</button>
+        <p class="hint">계정이 없거나 비밀번호를 잊은 경우 관리자에게 문의하세요.</p>
+      </form>
+    </div><div class="lg-foot">© ${new Date().getFullYear()} DATANEX</div></main>`;
   $("#login-form").onsubmit = async (e) => {
     e.preventDefault(); const f = new FormData(e.target);
     try {
@@ -30,11 +34,10 @@ function renderLogin() {
 function otpStep(email) {
   return new Promise((done) => {
     const card = $("#login-form");
-    card.innerHTML = `<div class="row"><img class="mrs" src="assets/icons/mrs-192.png" alt="MRS"><img class="logo right" src="assets/img/logo_color.png" alt="DATANEX"></div>
-      <h1>메일 인증 코드</h1><p class="muted" style="margin:4px 0 18px"><b>${esc(email)}</b>(으)로 보낸 6자리 코드를 5분 안에 입력하세요.</p>
-      <label class="f" for="lg-o">인증 코드</label><input id="lg-o" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" required style="width:100%;box-sizing:border-box;font-size:22px;letter-spacing:8px;text-align:center">
-      <button class="btn primary" style="width:100%;margin-top:20px;padding:12px">확인</button>
-      <div class="row small" style="margin-top:12px"><a href="#" id="lg-re">코드 다시 받기</a><a href="#" class="right" id="lg-back">처음으로</a></div>`;
+    card.innerHTML = `<h1>메일 인증 코드</h1><p class="hint" style="margin:-10px 0 16px"><b>${esc(email)}</b>(으)로 보낸 6자리 코드를 5분 안에 입력하세요.</p>
+      <div class="fld"><label class="f" for="lg-o">인증 코드</label><input id="lg-o" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" required style="font-size:22px;letter-spacing:8px;text-align:center"></div>
+      <button class="btn primary" type="submit">확인</button>
+      <div class="row small" style="margin-top:14px"><a href="#" id="lg-re">코드 다시 받기</a><a href="#" class="right" id="lg-back">처음으로</a></div>`;
     $("#lg-o").focus();
     $("#lg-re").onclick = async (e) => { e.preventDefault(); try { await api("auth/otp-resend", { method: "POST", body: {} }); toast("코드를 다시 보냈습니다.", "ok"); } catch (err) { toast(err.message, "err"); } };
     $("#lg-back").onclick = (e) => { e.preventDefault(); done(null); renderLogin(); };

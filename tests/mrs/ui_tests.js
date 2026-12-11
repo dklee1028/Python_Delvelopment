@@ -33,12 +33,52 @@ const section = (t) => console.log('\n[' + t + ']');
 
     const { page, errs } = await newPage({ width: 1400, height: 900 });
 
-    section('로그인 · 왼쪽 메뉴');
+    section('로그인 · 메뉴 (2026-12-11 부터 PMS 와 같은 위쪽 메뉴)');
     ok('로그인하면 대시보드가 열림', /대시보드/.test(await text(page, 'body')));
-    const menu = await page.$$eval('#nav a[data-r], nav a[data-r]', (a) => a.map((x) => x.dataset.r));
-    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 4개, 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,logs,collect,templates,fwrules,users,settings', menu.join(','));
-    const groups = await page.$$eval('.ng-h', (h) => h.map((x) => x.innerText.trim()));
-    ok('메뉴 대분류: 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
+    const groups = await page.$$eval('#nav a[data-s]', (h) => h.map((x) => x.innerText.trim()));
+    ok('메뉴 대분류: 대시보드 / 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '대시보드|작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
+    const menu = [];
+    for (const k of await page.$$eval('#nav a[data-s]', (a) => a.map((x) => x.dataset.s))) {
+      await page.click(`#nav a[data-s="${k}"]`); await page.waitForTimeout(500);
+      const sub = await page.$$eval('#subnav a[data-r]', (a) => a.map((x) => x.dataset.r));
+      menu.push(...(sub.length ? sub : [await page.evaluate(() => location.hash.replace('#/', ''))]));
+    }
+    ok('메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 4개, 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,logs,collect,templates,fwrules,users,settings', menu.join(','));
+
+    section('화면 틀을 PMS 와 같은 배치로 (2026-12-11 "데스크탑앱 모양을 PMS랑 똑같이 하고 색깔톤만 다르게")');
+    await go(page, '#/worklog');
+    const fr = await page.evaluate(() => { const r = (q) => { const e = document.querySelector(q); return e ? e.getBoundingClientRect() : null; }; const cs = (q, k) => getComputedStyle(document.querySelector(q))[k];
+      const top = r('.ptop'), brand = r('.pbrand'), secs = r('#nav'), ub = r('#ub'), sub = r('#subnav'), page = r('main.page'), h1 = r('#page-title'), on = document.querySelector('#nav a.on'), son = document.querySelector('#subnav a.on');
+      return { noSide: !document.querySelector('#side, .side, #burger'), topY: top.top, topH: top.height, order: brand.left < secs.left && secs.right < ub.left, ubRight: innerWidth - ub.right, subY: sub.top, subItems: document.querySelectorAll('#subnav a').length,
+        on: on && on.innerText.trim(), onBg: cs('#nav a.on', 'backgroundColor'), son: son && son.innerText.trim(), h1: document.querySelector('#page-title').innerText.trim(), psub: document.querySelector('#page-sub').innerText.trim(), h1Size: parseFloat(cs('#page-title', 'fontSize')), h1Below: h1.top > sub.bottom,
+        pageW: page.width, foot: (document.querySelector('.pfoot') || {}).innerText || '', tab: cs('.tabbar', 'display'), sticky: cs('.ptop', 'position') + '/' + cs('#subnav', 'position'), accent: getComputedStyle(document.documentElement).getPropertyValue('--blue').trim().toLowerCase(), logo: (document.querySelector('.pbrand img') || {}).alt, mark: (document.querySelector('.pbrand b') || {}).innerText }; });
+    ok('왼쪽 메뉴가 없고, 위쪽 줄(60px)에 회사 로고·MRS → 큰 메뉴 → 오른쪽 끝 내 이름 칸 순서', fr.noSide && fr.topY === 0 && fr.topH === 60 && fr.order && fr.ubRight <= 24 && fr.logo === 'DATANEX' && fr.mark === 'MRS', fr);
+    ok('위쪽 줄 아래에 묶음 안의 화면 줄: 작업 일지는 5개, 지금 화면(기록 조회)에 밑줄', fr.subY === 60 && fr.subItems === 5 && fr.on === '작업 일지' && fr.son === '기록 조회', fr);
+    ok('본문 위에 큰 화면 제목(26px)과 한 줄 설명', fr.h1 === '기록 조회' && fr.h1Size === 26 && fr.psub.length > 3 && fr.h1Below, fr);
+    ok('본문은 가운데로 모이고 맨 아래에 © DATANEX · MRS 한 줄, PC 에서는 아래쪽 메뉴 없음, 위쪽 두 줄은 내려도 따라옴', fr.pageW <= 1560 && /DATANEX · MRS/.test(fr.foot) && fr.tab === 'none' && fr.sticky === 'sticky/sticky', fr);
+    ok('색 톤은 PMS(파랑 #1969a5)와 다름: 실행 색이 보라, 선택된 큰 메뉴는 짙은 남보라', fr.accent === '#4f46c8' && fr.onBg === 'rgb(28, 27, 58)', fr);
+    await go(page, '#/dashboard');
+    ok('대시보드는 묶음에 화면이 하나라 아래 줄이 없고 큰 제목도 감춤 (PMS 와 같음)', await page.evaluate(() => document.querySelector('#subnav').hidden && document.querySelector('.phead').hidden && document.querySelector('#nav a.on').innerText.trim() === '대시보드'));
+    await go(page, `#/incident/${info.incident}`);
+    ok('상세 화면(지원 건)에서도 큰 메뉴는 작업 일지, 아래 줄은 지원 건 · 벤더 케이스에 표시', await page.evaluate(() => document.querySelector('#nav a.on').innerText.trim() === '작업 일지' && document.querySelector('#subnav a.on').dataset.r === 'incidents' && document.querySelector('#page-title').innerText.trim() === '지원 건'));
+    await go(page, '#/wlnew'); await page.evaluate(() => { document.querySelector('#subnav .sub-in').dataset.keep = '1'; }); await go(page, '#/worklog');
+    ok('같은 묶음 안에서 옮길 때 아래 줄은 새로 그리지 않음 (깜빡임 막기)', await page.evaluate(() => document.querySelector('#subnav .sub-in').dataset.keep === '1' && document.querySelector('#subnav a.on').dataset.r === 'worklog'));
+    await page.click('#ub'); await page.waitForTimeout(150);
+    const um = await page.evaluate(() => ({ open: getComputedStyle(document.querySelector('#ub-menu')).display !== 'none', items: [...document.querySelectorAll('#ub-menu button')].map((b) => b.innerText.trim()) }));
+    ok('내 이름 칸을 누르면 내 서명 · 비밀번호 변경 · 밝게 / 어둡게 · 로그아웃이 펼쳐짐', um.open && um.items.join('|') === '내 서명|비밀번호 변경|밝게 / 어둡게|로그아웃', um);
+    await page.click('#page-title'); await page.waitForTimeout(100);
+    ok('바깥을 누르면 내 메뉴가 닫힘', await page.evaluate(() => getComputedStyle(document.querySelector('#ub-menu')).display === 'none'));
+    await page.click('#ub'); await page.click('#pw-btn'); await page.waitForTimeout(300);
+    ok('내 메뉴의 비밀번호 변경을 누르면 전처럼 창이 뜸', (await page.$('#pw-save')) !== null); await page.click('.modal [data-close]').catch(() => {}); await page.waitForTimeout(200);
+    await page.click('#ub'); await page.click('#theme-btn'); await page.waitForTimeout(500);
+    const dk = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, on: getComputedStyle(document.querySelector('#nav a.on')).backgroundColor, body: getComputedStyle(document.body).backgroundColor }));
+    ok('밝게 / 어둡게: 어두운 화면에서도 위쪽 줄이 어두운 바탕이 되고 선택된 메뉴가 보임', dk.theme === 'dark' && dk.on === 'rgb(101, 93, 214)' && dk.body === 'rgb(13, 13, 24)', dk);
+    await page.click('#ub'); await page.click('#theme-btn'); await page.waitForTimeout(150);
+    { const lp = await browser.newContext({ viewport: { width: 1400, height: 900 }, serviceWorkers: 'block' }); await lp.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort()); const pg = await lp.newPage(); await pg.goto(info.base); await pg.waitForSelector('#login-form');
+      const lg = await pg.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const c = r('.lg-copy'), f = r('#login-form'), h = r('.lg-head img');
+        return { side: c.right <= f.left && Math.abs((c.top + c.bottom) / 2 - (f.top + f.bottom) / 2) < 40, logoTopLeft: h.top < 60 && h.left < 120, eyebrow: document.querySelector('.lg-copy .eyebrow').innerText.trim(), h1: document.querySelector('#login-form h1').innerText.trim(), bg: getComputedStyle(document.querySelector('.login')).backgroundColor, btn: getComputedStyle(document.querySelector('#login-form button')).backgroundColor, foot: document.querySelector('.lg-foot').innerText }; });
+      ok('로그인 화면도 PMS 와 같은 배치: 왼쪽 위 회사 로고, 왼쪽 큰 글, 오른쪽 로그인 칸, 아래 © DATANEX — 색은 짙은 남보라', lg.side && lg.logoTopLeft && lg.eyebrow === 'Management Report System' && lg.h1 === '로그인' && lg.bg === 'rgb(23, 21, 58)' && lg.btn === 'rgb(79, 70, 200)' && /DATANEX/.test(lg.foot), lg);
+      await lp.close(); }
 
     section('모든 화면이 오류 없이 열림');
     const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['overdue', '미해결'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],
@@ -551,6 +591,16 @@ const section = (t) => console.log('\n[' + t + ']');
       const wide = await m.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       ok(`[${h}] 휴대폰 폭에서 오류 없고 옆으로 밀리지 않음`, m.errs.length === before && wide <= 2, m.errs.slice(before).join(' / ') || '넘침 ' + wide + 'px');
     }
+
+    await go(m.page, '#/worklog');
+    const mf = await m.page.evaluate(() => { const cs = (q, k) => getComputedStyle(document.querySelector(q))[k], tb = document.querySelector('.tabbar').getBoundingClientRect();
+      return { secs: cs('#nav', 'display'), tab: cs('.tabbar', 'display'), pos: cs('.tabbar', 'position'), bottom: Math.round(innerHeight - tb.bottom), items: [...document.querySelectorAll('.tabbar a')].map((a) => a.innerText.trim()), on: (document.querySelector('.tabbar a.on') || {}).innerText, who: cs('.userbox .who-t', 'display'), sub: document.querySelectorAll('#subnav a').length, burger: !!document.querySelector('#burger'), minH: Math.min(...[...document.querySelectorAll('.tabbar a')].map((a) => a.getBoundingClientRect().height)) }; });
+    ok('휴대폰(2026-12-11, PMS 와 같음): 위쪽 큰 메뉴 대신 화면 아래에 붙은 메뉴 5개, ☰ 버튼 없음, 내 이름은 동그라미만', mf.secs === 'none' && mf.tab === 'grid' && mf.pos === 'fixed' && mf.bottom === 0 && mf.items.join('|') === '대시보드|작업 일지|점검 · 보고서|고객 · 장비|관리' && (mf.on || '').trim() === '작업 일지' && mf.who === 'none' && mf.sub === 5 && !mf.burger && mf.minH >= 40, mf);
+    await m.page.click('.tabbar a[data-s="cust"]'); await m.page.waitForTimeout(700);
+    ok('휴대폰 아래 메뉴를 누르면 그 묶음의 첫 화면으로 가고 위에 그 묶음의 화면 줄이 나옴', await m.page.evaluate(() => location.hash === '#/customers' && document.querySelectorAll('#subnav a').length === 4 && document.querySelector('.tabbar a.on').dataset.s === 'cust'));
+    await go(m.page, '#/wlnew');
+    const mbar = await m.page.evaluate(() => { const b = document.querySelector('.wl-bar'), t = document.querySelector('.tabbar').getBoundingClientRect(); if (!b) return null; window.scrollTo(0, document.documentElement.scrollHeight); const r = b.getBoundingClientRect(); return { barBottom: Math.round(r.bottom), tabTop: Math.round(t.top) }; });
+    ok('휴대폰: 맨 아래로 내리면 저장 줄이 아래쪽 메뉴에 가리지 않고 다 보임', !mbar || mbar.barBottom <= mbar.tabTop + 1, mbar);
 
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }

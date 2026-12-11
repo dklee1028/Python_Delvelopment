@@ -1,8 +1,8 @@
 /* MRS Service Worker — 화면 파일만 캐시(오프라인에서도 앱 실행), api 는 항상 네트워크 */
-const CACHE = "mrs-shell-v109";
+const CACHE = "mrs-shell-v110";
 const JS = ["core", "nav", "worklog", "incident", "auth", "dashboard", "wizard", "report", "reports", "customers", "equipment", "logs", "forms", "users", "settings", "collect", "boot"]; // index.php 의 $JS 와 같은 목록 · 같은 순서
 const SHELL = ["./", "assets/app.css", ...JS.map((n) => `assets/js/${n}.js`), "assets/icons/mrs-192.png", "assets/icons/mrs-512.png",
-  "assets/img/logo_color.png", "manifest.webmanifest"];
+  "assets/img/logo_color.png", "assets/img/logo_white.png", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));

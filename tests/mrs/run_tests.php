@@ -260,7 +260,7 @@ t('엔지니어·팀장·관리자는 작업 일지 권한이 있고 조회자�
 t('지우거나 고치면 감사 기록에 예전 내용이 남음', [strpos($wsrc, "audit('worklog.delete'") !== false, strpos($wsrc, "예전 내용: ") !== false], [true, true]);
 t('작업 일지는 보고서 표를 건드리지 않음 (잠긴 보고서를 바꾸는 길 없음)', (bool)preg_match('/(UPDATE|DELETE FROM|INSERT INTO)\s+mrs_report|upd\(\'mrs_report|ins\(\'mrs_report/', $wsrc), false);
 t('스키마 v31: 작업 일지 표와 장비 설치일, 새로 설치할 때도 빠진 열을 채움', [SCHEMA_V >= 31, strpos($lib, 'CREATE TABLE IF NOT EXISTS mrs_worklog') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false, substr_count($lib, '$addCols();')], [true, true, true, 2]);
-t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
+t('화면: 작업 일지 대분류 메뉴(기록 추가·기록 조회·통계)와 장비 설치일 칸', [strpos($js, '"작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]]') !== false, strpos($js, '["installed_at", "설치일') !== false], [true, true]);
 
 echo "[장애 건 · 벤더 케이스 v32] 진행 중·완료, NetApp 케이스 상태, 7일 넘게 멈춘 케이스 (사용자 결정 2026-12-09)\n";
 t('케이스 상태 여섯 가지, 벤더는 NetApp 하나, 멈춘 기준 7일', [array_values(CASE_STATUS), CASE_VENDOR, CASE_STALE_DAYS, array_values(INC_STATUS)], [['열림', '벤더 대기', '고객 대기', '부품 대기', '해결', '종료'], 'NetApp', 7, ['진행 중', '완료']]);
@@ -316,7 +316,7 @@ t('화면: 사진 붙이기, 임시 저장함, 붙여 넣기, 오프라인에서
 
 echo "[작업 일지 화면 고침] 고객 찾기, 분류 한 줄, 장비 목록, 메뉴 순서 (사용자 지시 2026-12-10)\n";
 $css = file_get_contents(dirname($api) . '/assets/app.css'); $xsrc = file_get_contents("$api/inc/wlextra.php");
-t('메뉴: 기록 추가 · 지원 건 · 기록 조회 · 통계 순서이고 오래된 장비 메뉴는 없음', [strpos($js, '["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]]') !== false, strpos($js, 'wlold') === false, strpos($js, 'async function pageWlOld') === false, strpos($js, '["wlnew", "기록 추가"') < strpos($js, '["incidents", "지원 건') && strpos($js, '["incidents", "지원 건') < strpos($js, '["worklog", "기록 조회"') && strpos($js, '["worklog", "기록 조회"') < strpos($js, '["wlstats", "통계 · 기간 보고"')], [true, true, true, true]);
+t('메뉴: 기록 추가 · 지원 건 · 기록 조회 · 통계 순서이고 오래된 장비 메뉴는 없음', [strpos($js, '"작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]]') !== false, strpos($js, 'wlold') === false, strpos($js, 'async function pageWlOld') === false, strpos($js, '["wlnew", "기록 추가"') < strpos($js, '["incidents", "지원 건') && strpos($js, '["incidents", "지원 건') < strpos($js, '["worklog", "기록 조회"') && strpos($js, '["worklog", "기록 조회"') < strpos($js, '["wlstats", "통계 · 기간 보고"')], [true, true, true, true]);
 t('오래된 장비: 메뉴만 없애고 설치일 칸과 조회 길은 남김', [strpos($wsrc, "route('GET', 'worklog/old'") !== false, strpos($js, '["installed_at", "설치일') !== false, strpos($lib, "\$add['mrs_equipment']['installed_at']") !== false], [true, true, true]);
 t('고객 고르기: 검색 칸이 먼저, 아래에 정 담당·부 담당·전체', [strpos($js, 'id="wl-cq"') !== false, strpos($js, 'id="wl-cq"') < strpos($js, 'data-ct="${k}"'), strpos($js, '["main", `정 담당 ${nMain}`], ["sub", `부 담당 ${O.customers.length - nMain}`], ["all", `전체 ${O.customers.length}`]') !== false, strpos($js, 'id="wl-c"') === false], [true, true, true, true]);
 t('정 담당은 담당 배정 표의 내 줄(kind=main)로만 가림, 나머지는 부', [strpos($wsrc, "SELECT customer_id FROM mrs_customer_assign WHERE kind='main' AND user_id=?") !== false, strpos($wsrc, "'main' => isset(\$main[(int)\$c['id']])") !== false, strpos($xsrc, "'main'") !== false], [true, true, true]);
@@ -331,6 +331,10 @@ preg_match_all("/route\('([A-Z]+)', '([^']*)'/", api_src($api) . file_get_conten
 $seen = []; $dup = []; foreach ($rm as $x) { $k = "$x[1] $x[2]"; if (isset($seen[$k])) $dup[] = $k; $seen[$k] = 1; }
 t('같은 길을 두 번 등록한 곳이 없음', $dup, []);
 $jf = js_files($api); $jd = array_map(function ($p) { return basename($p, '.js'); }, glob(dirname($api) . '/assets/js/*.js')); sort($jd); $js2 = $jf; sort($js2);
+// 2026-12-11 "데스크탑앱 모양을 PMS랑 똑같이 하고 색깔톤만 다르게"
+$css = file_get_contents(dirname($api) . '/assets/app.css');
+t('화면 틀: 왼쪽 메뉴(.side·.ng-·burger) 코드가 남아 있지 않고, 위쪽 큰 메뉴·아래 줄·아래쪽 메뉴가 있음', [strpos($js, 'id="side"') === false, strpos($js, 'burger') === false, preg_match('/(^|[\s,}])\.(side|shell|ng-[a-z]+)[\s{.,:]/m', $css), strpos($js, 'class="secs"') !== false, strpos($js, 'id="subnav"') !== false, strpos($js, 'class="tabbar"') !== false], [true, true, 0, true, true, true]);
+t('깜빡임 규칙 유지: 본문(#view)에 늘 도는 움직임을 새로 넣지 않음', preg_match('/(#view|\.content|\.page)\s*(>\s*\.card\s*)?\{[^}]*animation\s*:(?!\s*none)/', substr($css, strpos($css, 'PMS 와 같은 화면 틀'))), 0);
 $sw = file_get_contents(dirname($api) . '/sw.js'); preg_match('/const JS = \[([^\]]+)\];/', $sw, $sm); $swl = array_map(function ($x) { return trim($x, ' "'); }, explode(',', $sm[1] ?? ''));
 t('화면 파일: index.php 목록 = assets/js 폴더 = sw.js 목록, core 가 맨 앞이고 boot 가 맨 뒤', [$js2, $swl, $jf[0], end($jf), is_file(dirname($api) . '/assets/app.js')], [$jd, $jf, 'core', 'boot', false]);
 $all = js_src($api); preg_match_all('/^(?:async )?function (\w+)/m', $all, $fm); $fc = array_count_values($fm[1]);
