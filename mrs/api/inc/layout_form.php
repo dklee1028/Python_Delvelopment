@@ -193,6 +193,37 @@ function lf_cell_lines($tx, $w, $h, $sz, $b, $lh, $mw) {
 }
 function lf_img_path($L, $src) { $m = $L['imgs'][(string)$src] ?? null; if (!$m || empty($L['dir'])) return null; $p = $L['dir'] . '/' . $m['f']; return is_file($p) ? $p : null; }
 
+/* ───────── 화면용 그림(SVG): 양식 목록·고르기·편집 화면의 썸네일을 원본 모양 그대로 (2026-12-11 "그대로 만든거냐") ─────────
+   글자 폭은 어림셈(전각 1, 반각 0.55)이라 실제 PDF 와 줄바꿈이 조금 다를 수 있음. 그림은 data: 로 넣음(<img> 안의 SVG 는 밖의 파일을 못 읽음) */
+function lf_svg($L, $pi = 0) {
+    $P = $L['pages'][$pi] ?? null; if (!$P) return '';
+    $e = function ($t) { return htmlspecialchars((string)$t, ENT_QUOTES | ENT_XML1, 'UTF-8'); };
+    $mw = function ($t, $sz) { $w = 0; foreach (preg_split('//u', (string)$t, -1, PREG_SPLIT_NO_EMPTY) as $ch) $w += strlen($ch) > 1 ? 1.0 : 0.55; return $w * $sz; };
+    $col = function ($c, $d = '000000') { $c = preg_replace('/[^0-9A-Fa-f]/', '', (string)$c); return '#' . (strlen($c) === 6 ? $c : $d); };
+    $txt = function ($x, $y, $t, $sz, $b, $co, $al = 'l', $w = 0) use ($e, $col) {
+        $a = $al === 'c' ? ' text-anchor="middle"' : ($al === 'r' ? ' text-anchor="end"' : ''); $xx = $al === 'c' ? $x + $w / 2 : ($al === 'r' ? $x + $w : $x);
+        return '<text x="' . round($xx, 1) . '" y="' . round($y + $sz * 0.88, 1) . '" font-size="' . round($sz, 1) . '"' . ($b ? ' font-weight="700"' : '') . ' fill="' . $col($co) . '"' . $a . '>' . $e($t) . '</text>'; };
+    $o = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . round($P['w'], 1) . ' ' . round($P['h'], 1) . '" font-family="Pretendard, \'Malgun Gothic\', sans-serif"><rect width="100%" height="100%" fill="#fff"/>';
+    foreach ($P['items'] as $it) if ($it['t'] === 'rect') $o .= '<rect x="' . round($it['x'], 1) . '" y="' . round($it['y'], 1) . '" width="' . round($it['w'], 1) . '" height="' . round($it['h'], 1) . '" fill="' . ($it['fill'] !== '' ? $col($it['fill']) : 'none') . '"' . ($it['stroke'] !== '' ? ' stroke="' . $col($it['stroke']) . '" stroke-width="' . max(0.3, (float)$it['lw']) . '"' : '') . '/>';
+    foreach ($P['items'] as $it) { if ($it['t'] !== 'tbl') continue; $X = $it['x']; $Y = $it['y'];
+        foreach ($it['cells'] as $c) { $x0 = $X[$c['c']]; $x1 = $X[$c['c'] + $c['cs']]; $y0 = $Y[$c['r']]; $y1 = $Y[$c['r'] + $c['rs']];
+            if ($c['bg'] !== '') $o .= '<rect x="' . round($x0, 1) . '" y="' . round($y0, 1) . '" width="' . round($x1 - $x0, 1) . '" height="' . round($y1 - $y0, 1) . '" fill="' . $col($c['bg']) . '"/>';
+            if ($c['tx'] !== '' && $c['sz'] > 0) { $pad = min(max(2, $c['pad']), 8);
+                [$lines, $sz, $lh] = lf_cell_lines($c['tx'], max(4, $x1 - $x0 - 2 * $pad), $y1 - $y0, $c['sz'], $c['b'], $c['lh'] ?: $c['sz'] * $L['lh'], function ($t, $z) use ($mw) { return $mw($t, $z); });
+                $bh = count($lines) * $lh; $ty = $c['va'] === 't' ? $y0 + 1.5 : ($c['va'] === 'b' ? $y1 - $bh - 1.5 : $y0 + ($y1 - $y0 - $bh) / 2);
+                foreach ($lines as $i => $ln) $o .= $txt($c['al'] === 'l' ? $x0 + $pad : $x0, $ty + $i * $lh + ($lh - $sz) / 2, $ln, $sz, $c['b'], $c['co'], $c['al'], $c['al'] === 'r' ? $x1 - $x0 - $pad : $x1 - $x0); } }
+        if ($it['bw'] > 0) foreach ($it['cells'] as $c) { $x0 = $X[$c['c']]; $x1 = $X[$c['c'] + $c['cs']]; $y0 = $Y[$c['r']]; $y1 = $Y[$c['r'] + $c['rs']]; $st = ' stroke="' . $col($it['bc']) . '" stroke-width="' . max(0.3, $it['bw']) . '"/>';
+            foreach ([[0, $x0, $y0, $x0, $y1], [2, $x1, $y0, $x1, $y1], [1, $x0, $y0, $x1, $y0], [3, $x0, $y1, $x1, $y1]] as [$k, $a, $b2, $c2, $d]) if ($c['bd'][$k]) $o .= '<line x1="' . round($a, 1) . '" y1="' . round($b2, 1) . '" x2="' . round($c2, 1) . '" y2="' . round($d, 1) . '"' . $st; }
+    }
+    foreach ($P['items'] as $it) if ($it['t'] === 'line') $o .= '<line x1="' . round($it['x0'], 1) . '" y1="' . round($it['y0'], 1) . '" x2="' . round($it['x1'], 1) . '" y2="' . round($it['y1'], 1) . '" stroke="' . $col($it['co']) . '" stroke-width="' . max(0.3, (float)$it['w']) . '"/>';
+    foreach ($P['items'] as $it) if ($it['t'] === 'img' && empty($it['sig']) && ($ip = lf_img_path($L, $it['src'])) && filesize($ip) < 600000) {
+        $mt = strtolower(pathinfo($ip, PATHINFO_EXTENSION)) === 'png' ? 'image/png' : 'image/jpeg';
+        $o .= '<image x="' . round($it['x'], 1) . '" y="' . round($it['y'], 1) . '" width="' . round($it['w'], 1) . '" height="' . round($it['h'], 1) . '" preserveAspectRatio="none" href="data:' . $mt . ';base64,' . base64_encode((string)file_get_contents($ip)) . '"/>'; }
+    foreach ($P['items'] as $it) { if ($it['t'] !== 'txt' || $it['tx'] === '') continue; $lh = $it['sz'] * $L['lh'];
+        foreach (explode("\n", $it['tx']) as $i => $ln) $o .= $txt($it['x'], $it['y'] + $i * $lh, $ln, $it['sz'], $it['b'], $it['co'], $it['al'], $it['w']); }
+    return $o . '</svg>';
+}
+
 /* ───────── PDF ───────── */
 function lf_pdf($L, $path, $title = '') {
     $pdf = new Pdf(); $pdf->W = $L['pages'][0]['w']; $pdf->H = $L['pages'][0]['h']; $mw = function ($s, $size, $b) use ($pdf) { return $pdf->width($s, $size, (bool)$b); };
@@ -356,7 +387,7 @@ function lf_guess($L, $cust = '', $type = '') {
         // 로그 값 칸(CPU·Memory 등)은 장비별 작성 시 입력 칸으로 둠: 로그 값이 기본값이 되고 엔지니어가 고칠 수 있음 (lv_effective)
         $map['rows'] = array_values(array_filter($map['rows'], function ($r) { return $r['list'] !== 'logtbl'; })); // 로그 표(Network·FC·LUN)도 작성 시 입력 표로: 로그 줄이 기본값
         foreach ($map['cells'] as $id => $t) if (is_string($t) && preg_match('/^\{\{eq\d+_lv\.\w+\}\}$/', $t) && in_array($pageOf($id), array_merge(...array_values($groups)), true)) unset($map['cells'][$id]);
-        $lf['pg'] = ['s' => $groups[1][0], 'n' => count($groups[1]), 'drop' => []]; $seed = []; $inputs = []; $usedKeys = []; $secs = [];
+        $lf['pg'] = ['s' => $groups[1][0], 'n' => count($groups[1]), 'drop' => []]; $seed = []; $inputs = []; $usedKeys = []; $secs = []; $csecs = [];
         foreach ($groups as $n => $pages) {
             $sn = isset($serialCell[$n]) ? lf_serial($text[$serialCell[$n]] ?? '') : ''; $sd = ['in' => [], 'x' => []]; $keys = []; $ruled = [];
             foreach ($map['rows'] as $rule) for ($r = $rule['head']; $r <= $rule['end']; $r++) $ruled[$rule['tbl'] . '.' . $r] = 1;
@@ -381,24 +412,36 @@ function lf_guess($L, $cust = '', $type = '') {
                         $lab = null; }
                 } }
             if ($sn !== '') $seed[$sn] = $sd;
-            if ($n > 1) $lf['pg']['drop'] = array_merge($lf['pg']['drop'], $pages);
+            if ($n > 1) $lf['pg']['drop'] = array_merge($lf['pg']['drop'], array_slice($pages, 0, count($groups[1]))); // 본 묶음보다 긴 묶음의 남는 쪽(스냅미러 상태 같은 장비 한 쌍 뒤의 쪽)은 버리지 않고 장비 쪽들 뒤에 한 번 (2026-12-11 "원본 11쪽 그대로")
         }
+        // 묶음 사이에 남긴 쪽(스냅미러 상태 등)의 목록 표: 견본 줄(다른 때의 값)은 버리고 [작성 시 입력] 표(장비 공통)로. 지난 보고서에 적은 줄이 다음 보고서의 기본값
+        $keep = []; foreach ($groups as $n => $pages) if ($n > 1) foreach (array_slice($pages, count($groups[1])) as $kp) $keep[$kp] = 1;
+        $ctitles = []; foreach ($B as $bi => $b) { if ($b['kind'] !== 'tbl' || !isset($keep[$pageOf($b['id'])])) continue; $R = $b['rows']; if (count($R) < 2) continue;
+            $hd = array_values(array_filter($R[0]['cells'], function ($c) { return $c['text'] !== ''; })); if (count($hd) < 2 || count(array_filter($hd, function ($c) { return $c['lab']; })) !== count($hd)) continue;
+            $end = 0; for ($j = 1; $j < count($R); $j++) { $lab = false; foreach ($R[$j]['cells'] as $c) if ($c['lab'] || $c['bg']) $lab = true; if ($lab) break; $end = $j; } if (!$end) continue;
+            $title = $b['title'] !== '' ? $b['title'] : ''; for ($k = $bi - 1; $k >= 0 && $title === ''; $k--) { $q = $B[$k]; if ($pageOf($q['id']) !== $pageOf($b['id'])) break; $tx = trim((string)($q['text'] ?? '')); if ($q['kind'] === 'p' && $tx !== '' && mb_strlen($tx) <= 30 && $k >= 1) $title = $tx; }
+            $title = trim(preg_replace('/^\s*\d+[.)]\s*/u', '', $title !== '' ? $title : '표')); while (isset($ctitles[$title])) $title .= ' ';
+            $ctitles[$title] = 1; $hk = array_column($hd, 'k'); $cells = []; foreach ($hk as $i => $k) $cells[(string)$k] = '{{row.c' . ($i + 1) . '}}';
+            $map['rows'] = array_values(array_filter($map['rows'], function ($r) use ($b) { return $r['tbl'] !== $b['id']; }));
+            $map['rows'][] = ['tbl' => $b['id'], 'head' => $R[0]['r'], 'row' => $R[1]['r'], 'end' => $R[$end]['r'], 'list' => 'extra', 'eq' => 0, 'max' => 0, 'cells' => $cells, 'x' => $title];
+            $csecs[] = ['type' => 'table', 'title' => $title, 'columns' => array_map(function ($c) { return str_replace("\n", ' ', $c['text']); }, $hd), 'rows' => []]; }
         // 본으로 쓰지 않는 묶음의 칸·표 규칙은 지움
         $drop = array_flip($lf['pg']['drop']);
         foreach ($map['cells'] as $id => $t) if (isset($drop[$pageOf($id)])) unset($map['cells'][$id]);
         $map['rows'] = array_values(array_filter($map['rows'], function ($r) use ($drop, $pageOf) { return !isset($drop[$pageOf($r['tbl'])]); }));
-        if ($seed) $lf['seed'] = $seed; $map['secs'] = $secs;
+        if ($seed) $lf['seed'] = $seed; $map['secs'] = $secs; $map['csecs'] = $csecs;
         // 장비 쪽 안의 의견 칸은 그 장비의 진단 결과로, 종합 진단·최종 Comment 는 맨 뒤 '종합 의견' 쪽으로
         foreach ($map['cells'] as $id => $t) { if (!is_string($t) || strpos($t, '{{diagnosis}}') === false || !in_array($pageOf($id), $groups[1], true)) continue; $map['cells'][$id] = '{{eq.findings}}';
             if (preg_match('/^g(\d+)\.(t\d+)\.r(\d+)\./', $id, $m)) foreach ($B as $b) if ($b['kind'] === 'tbl' && $b['id'] === "g{$m[1]}.{$m[2]}" && in_array((int)$m[3], array_column($b['rows'], 'r'), true)) $lf['tail'] = ['p' => (int)$m[1], 't' => $m[2], 'r' => $b['rows'][0]['r']];
             break; }
     }
-    $secs = $map['secs'] ?? []; unset($map['secs']); if ($lf) $map['lf'] = $lf;
-    $map = ff_clean($map); $map['secs'] = $secs; return $map;
+    $secs = $map['secs'] ?? []; $csecs = $map['csecs'] ?? []; unset($map['secs'], $map['csecs']); if ($lf) $map['lf'] = $lf;
+    $map = ff_clean($map); $map['secs'] = $secs; $map['csecs'] = $csecs; return $map;
 }
 /* 양식 설계(spec): 보고서 화면의 [작성 시 입력]에 장비별 입력 칸·입력 표가 보이게 함 */
 function lf_spec($name, $map) {
     $secs = $map['secs'] ?? []; $s = ['title' => $name ?: '점검 보고서', 'sections' => $secs ? array_merge([['type' => 'eq_start']], $secs, [['type' => 'eq_end']]) : [['type' => 'text', 'text' => '']]];
+    if (!empty($map['csecs'])) $s['sections'] = array_merge($s['sections'], $map['csecs']); // 장비 공통 입력 표 (반복 밖)
     return fb_clean(ff_spec_inputs($s, $map));
 }
 /* 이미 있는 설계에 입력 표·입력 칸을 더함 (같은 제목의 표가 있으면 그대로 둠) */
@@ -406,6 +449,7 @@ function lf_spec_merge($spec, $map) {
     $secs = $map['secs'] ?? []; $have = []; foreach ($spec['sections'] as $s) if ($s['type'] === 'table') $have[(string)($s['title'] ?? '')] = 1;
     $add = array_values(array_filter($secs, function ($s) use ($have) { return !isset($have[$s['title']]); }));
     if ($add) $spec['sections'] = array_merge($spec['sections'], [['type' => 'eq_start']], $add, [['type' => 'eq_end']]);
+    $cadd = array_values(array_filter((array)($map['csecs'] ?? []), function ($s) use ($have) { return !isset($have[$s['title']]); })); if ($cadd) $spec['sections'] = array_merge($spec['sections'], $cadd);
     return fb_clean(ff_spec_inputs($spec, $map));
 }
 /* 이 PDF 를 배치 엔진이 읽을 수 있는지 (스캔본처럼 못 읽는 파일은 표시해 두고 다시 시도하지 않음) */

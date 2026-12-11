@@ -498,7 +498,9 @@ function ff_values($ctx, $spec = null) {
         foreach (FF_STATE as $sk => [$vi, $dom, $ok]) $v[$p . 'st.' . $sk] = ff_state($e, $vi, $dom, $ok);
         foreach (lv_eq($e) as $lk => $lx) $v[$p . 'lv.' . $lk] = $lx; // 로그 값 (없으면 빈칸)
     }
-    return $v + ff_chk($ctx['equipments']);
+    $v += ff_chk($ctx['equipments']);
+    if (!empty($ctx['blank'])) foreach ($v as $k => $x) if (is_string($x)) $v[$k] = ''; // 빈 양식 미리보기: 값 칸은 모두 빈칸
+    return $v;
 }
 function ff_size($k, $gb) {
     if ($gb === null || $gb === '' || !is_numeric($gb)) return [$k => '', "{$k}_gb" => '', "{$k}_gbn" => '', "{$k}_gbi" => '', "{$k}_gbc" => '', "{$k}_tb" => '', "{$k}_tbn" => ''];
@@ -533,7 +535,7 @@ function ff_list_rows($rule, $ctx, $scope = 0) {
     } elseif ($kind === 'extra') { // 보고서 화면의 [작성 시 입력] 표에 적은 줄
         $spec = (array)($ctx['form_spec'] ?? []); $X = (array)($ctx['form_extra'] ?? []);
         foreach ((array)($spec['sections'] ?? []) as $si => $sec) { if (($sec['type'] ?? '') !== 'table' || (string)($sec['title'] ?? '') !== (string)($rule['x'] ?? '')) continue;
-            foreach ($eqs ?: [null] as $e) foreach (fb_extra_rows($X, $e && $n > 0 ? "$si@{$e['id']}" : (string)$si, $sec) as $r) { $it = []; foreach (array_values($r) as $ci => $cv) $it['row.c' . ($ci + 1)] = (string)$cv; $rows[] = $it; }
+            foreach (($n > 0 ? $eqs : []) ?: [null] as $e) foreach (fb_extra_rows($X, $e && $n > 0 ? "$si@{$e['id']}" : (string)$si, $sec) as $r) { $it = []; foreach (array_values($r) as $ci => $cv) $it['row.c' . ($ci + 1)] = (string)$cv; $rows[] = $it; }
             break; }
     }
     foreach ($rows as $i => $r) { $rows[$i]['row.seq'] = (string)($i + 1); unset($rows[$i]['_pct']); }

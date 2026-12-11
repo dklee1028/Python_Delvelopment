@@ -1331,7 +1331,7 @@ $m = ['cells' => [], 'rows' => $F[1]['rows'], 'inputs' => []]; foreach ($F[1]['b
 eq('엔지니어는 채울 칸을 못 고침(양식 관리 권한)', put("forms/$fP/fill", ['map' => $m], 'eng1')[0], 403);
 $r = put("forms/$fP/fill", ['map' => $m]); $sp = get("forms/$fP")[1]['spec'];
 ok('채울 칸을 고쳐 저장: 글자와 값을 섞어 쓸 수 있고, {{in.키}} 는 작성 시 입력 칸으로 등록됨', $r[0] === 200 && in_array('room', array_column($sp['inputs'] ?? [], 'key'), true), [detail($r), $sp['inputs'] ?? null]);
-$pv = call('GET', "forms/$fP/fill/preview", null, 'admin'); ok('고친 칸이 결과에 반영됨', is_string($pv[1]) && (bool)preg_match('/\S+ 스토리지 보고서/u', squash(zip_text($pv[1]))) && mb_strpos(zip_text($pv[1]), '스토리지 서비스 보고서') === false);
+$pv = call('GET', "forms/$fP/fill/preview?sample=1", null, 'admin'); ok('고친 칸이 결과에 반영됨', is_string($pv[1]) && (bool)preg_match('/\S+ 스토리지 보고서/u', squash(zip_text($pv[1]))) && mb_strpos(zip_text($pv[1]), '스토리지 서비스 보고서') === false);
 $r = post("forms/$fP/fill/guess", []); ok('[규칙으로 다시 찾기]는 처음 찾은 대로 되돌림', $r[0] === 200 && $r[1]['stats']['cells'] === $F[1]['stats']['cells'] && $r[1]['stats']['rows'] === 1, $r[1]['stats'] ?? detail($r));
 $r = post("forms/$fP/copy", []); $fPc = (int)($r[1]['id'] ?? 0); $pv = call('GET', "forms/$fPc/fill/preview", null, 'admin');
 ok('양식을 복사하면 원본 파일과 채울 칸도 같이 복사됨', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && is_string($pv[1]) && strncmp($pv[1], 'PK', 2) === 0, [detail($r), $r[1]['fill_mode'] ?? null]); del("forms/$fPc");
@@ -1518,6 +1518,22 @@ $r = call('DELETE', "forms/$fW", null, 'admin'); $s2 = call('GET', "forms/$vW/so
 ok('원본 모양 양식을 지워도 변형본이 쓰는 원본 파일은 남음', $r[0] === 200 && $s2[0] === 200 && strncmp((string)$s2[1], '%PDF', 4) === 0, [$r[0], $s2[0]]);
 $r = post('reports', ['customer_id' => $cW, 'report_type' => 'regular', 'equipment_ids' => []], 'eng1');
 hasnt('서버 기록에 PHP 경고·오류가 없음 (변형본)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+section('원본 모양 양식의 그림·미리보기는 원본 모양 그대로, 값 칸은 빈칸 (2026-12-11 "PDF점검보고서를 올려서 만들어 달라니 저따위로", "미리보기에는 원본 데이타가 없는 빈칸으로")');
+$r = post('customers', ['name' => '미리보기고객', 'address' => '서울 미리로 1']); $cP = (int)$r[1]['id'];
+$r = upload('forms', ['name' => '원본 미리보기 양식', 'customer_id' => $cP, 'report_type' => 'regular'], 'pv.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fP = (int)($r[1]['id'] ?? 0);
+$fl = array_column(get('forms')[1] ?? [], null, 'id');
+ok('양식 목록: 원본 모양 그대로 쓰는 PDF 양식은 원본 그림 표시용 정보(orig.kind=lf, 쪽 수)', ($fl[$fP]['orig']['kind'] ?? '') === 'lf' && ($fl[$fP]['orig']['pages'] ?? 0) === 2, $fl[$fP]['orig'] ?? null);
+$r = call('GET', "forms/$fP/page?n=2");
+ok('쪽 그림(SVG): 원본의 이름표·표 머리글은 그대로, 견본 값(LVMODEL-X · 999 MB · 9.9.9.9)은 빈칸', $r[0] === 200 && is_string($r[1]) && strpos($r[1], '<svg') !== false && strpos($r[1], 'Memory') !== false && strpos($r[1], 'Link상태') !== false && strpos($r[1], 'LVMODEL-X') === false && strpos($r[1], '999 MB') === false && strpos($r[1], '9.9.9.9') === false && strpos($r[1], '‹') === false, [$r[0], is_string($r[1]) ? mb_substr($r[1], 0, 200) : $r[1]]);
+$r = call('GET', "forms/$fP/fill/preview"); $w = pdf_words(is_string($r[1]) ? $r[1] : '');
+ok('원본 양식 미리보기 PDF 도 기본은 빈 양식 (예시 고객사·견본 값 없음, 이름표는 있음)', $r[0] === 200 && mb_strpos($w, 'Memory') !== false && mb_strpos($w, '예시 고객사') === false && mb_strpos($w, 'LVMODEL-X') === false && mb_strpos($w, '999 MB') === false && mb_strpos($w, '‹') === false, mb_substr($w, 0, 300));
+$r = call('GET', "forms/$fP/fill/preview?sample=1"); $w = pdf_words(is_string($r[1]) ? $r[1] : '');
+ok('예시 값이 필요하면 sample=1 로 예전처럼 받을 수 있음', $r[0] === 200 && mb_strpos($w, 'AFF A300') !== false, mb_substr($w, 0, 200));
+$r = upload('forms', ['name' => '다시 그리기 양식', 'customer_id' => $cP, 'report_type' => 'regular', 'fill' => 'rebuild', 'use_ai' => '0'], 'pv2.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fR = (int)($r[1]['id'] ?? 0);
+$fl = array_column(get('forms')[1] ?? [], null, 'id');
+ok('[MRS 모양으로 다시 그리기] 양식과 변형본은 예전처럼 MRS 설계 그림 (orig 없음)', array_key_exists('orig', $fl[$fR] ?? []) && $fl[$fR]['orig'] === null && call('GET', "forms/$fR/page")[0] === 404, [$fl[$fR]['orig'] ?? 'x', $fl[$fR]['fill_mode'] ?? null]);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (원본 미리보기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 section('공용 점검보고서 기본 구성 (2026-12-11 "표지(서명),이력,고객정보,현재장비 운영건전성평가,장비현황,디스크현황,AGGR현황,볼륨현황,inode현황,네트웍현황,장비별,서명 이것을 기본으로 유지하고 현재 개발되어 있는 사항은 그대로", "로그 진단의견도 넣어주고 기본으로 넣었던 엔지니어 의견도", "로그 명령어별 상태 조견표도", "로그에 있는 명령어만")');

@@ -1344,3 +1344,9 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .ff-t td{vertical-align:top}
 .ff-src{white-space:pre-line;max-width:320px;overflow-wrap:anywhere}
 .file-ico.docx { background: #2b579a; }
+/* 원본 모양 양식 그림 (2026-12-11) */
+.fth.fth-orig { background: #fff; overflow: hidden; }
+.fth.fth-orig img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
+.fpv-frame { width: 100%; height: 72vh; border: 1px solid var(--line, #dfe3ea); border-radius: 8px; background: #fff; }
+.fpv-pages { overflow: auto; padding: 12px; background: #eef1f5; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.fpv-pages img { width: min(100%, 640px); background: #fff; box-shadow: 0 1px 4px rgba(20,40,60,.18); }

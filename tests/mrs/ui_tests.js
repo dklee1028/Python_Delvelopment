@@ -618,6 +618,15 @@ const section = (t) => console.log('\n[' + t + ']');
     ok('보고서 화면 포함 항목에 [하드웨어 사양]·[LUN 현황]이 보이고 로그에 있어 켜져 있음', JSON.stringify(hl) === JSON.stringify([['하드웨어 사양', true, false], ['LUN 현황', true, false]]), hl);
     await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
 
+    section('원본 모양 양식 그림 (2026-12-11 "그대로 만든거냐", "미리보기에는 원본 데이타가 없는 빈칸으로")');
+    await go(page, '#/templates'); await page.waitForSelector(`[data-big="${info.pdfform}"]`, { timeout: 8000 }).catch(() => {});
+    const oi = await page.evaluate((id) => { const b = document.querySelector(`[data-big="${id}"]`); const im = b && b.querySelector('.fth-orig img'); return im ? { src: im.getAttribute('src'), ok: im.complete && im.naturalWidth > 0 } : null; }, info.pdfform);
+    ok('양식 목록: PDF 양식 그림은 원본 모양(쪽 그림)으로 나옴', !!oi && /forms%2F|forms\/\d+\/page|page&n=1/.test(oi.src) && oi.ok, oi);
+    await page.click(`[data-big="${info.pdfform}"]`).catch(() => {}); await page.waitForSelector('#fpv-pages img', { timeout: 8000 }).catch(() => {});
+    const bi = await page.evaluate(() => ({ n: document.querySelectorAll('#fpv-pages img').length, t: (document.querySelector('.modal') || document.body).innerText }));
+    ok('크게 보기: 원본 모양 쪽 그림과 [빈 양식] 안내', bi.n >= 1 && /값 칸은 비워서/.test(bi.t), bi.n);
+    await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+
     section('② 스캔·사진 양식도 원본 모양 그대로 (2026-12-11 "원본그림으로 하면 안되고")');
     await go(page, '#/templates/' + info.visionform); await page.waitForSelector('.ffill .ff-vis', { timeout: 8000 }).catch(() => {});
     const vf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const h = b.querySelector('.ff-vis'); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 300), h: h ? h.innerText.replace(/\s+/g, ' ') : '', on: (b.querySelector('input[name="ff-mode"][value="original"]') || {}).checked, re: !!b.querySelector('#ff-vis'), pp: !!b.querySelector('#ff-pv-pptx'), rows: b.querySelectorAll('.ff-t tbody tr').length }; });

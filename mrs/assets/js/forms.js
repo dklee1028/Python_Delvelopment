@@ -36,6 +36,13 @@ function formDeepView(f) {
 }
 const formTypeLabel = (t) => t ? (S.catalog.report_types[t] || t) : "모든 보고서";
 /* 양식 첫 장 모양을 작은 그림으로 (설계만 보고 그립니다. 값은 {{치환자}} 대신 예시 글자) */
+/* 양식 그림: 원본 모양 그대로 쓰는 양식은 원본 모양(PDF·스캔·사진은 쪽 그림, PPT·엑셀·워드는 원본 표시), 아니면 MRS 설계 그림 (2026-12-11 "그대로 만든거냐") */
+function formPic(f, w = 200) {
+  const o = f && f.orig, h = Math.round(w * 1.414);
+  if (o && o.kind === "lf") return `<div class="fth fth-orig" style="width:${w}px;height:${h}px" title="원본 모양 그대로 (빈 양식)"><img src="${apiUrl(`forms/${f.id}/page`)}&n=1&v=${encodeURIComponent(f.updated_at || "")}" alt="" loading="lazy"></div>`;
+  if (o && o.kind === "office") return `<div class="fth std fth-orig" style="width:${w}px;height:${h}px"><span>${esc(o.ext.toUpperCase())} 원본<br><small>올린 파일 모양 그대로</small></span></div>`;
+  return formThumb(f.spec, w);
+}
 function formThumb(spec, w = 200) {
   const acc = FORM_ACCENT[spec.accent] || FORM_ACCENT.blue, k = w / 400;
   const ph = (s) => esc(String(s || "").replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, x) => ({ customer_name: "예시 고객사", inspection_date: "2026-11-30", report_no: "MRS-001" }[x] || "····")));
@@ -61,6 +68,17 @@ function formThumb(spec, w = 200) {
     <div class="fcv"><div class="fbar" style="background:${acc}"></div><div style="flex:1;min-width:0"><div class="ft">${esc(spec.title)}</div><div class="fsub">${esc([spec.subtitle, "예시 고객사", "2026-11-30"].filter(Boolean).join(" · "))}</div></div><div class="fco">${spec.company?.logo ? `<img src="${apiUrl("forms/logo/" + spec.company.logo)}" alt="">` : esc(spec.company?.name || "DATANEX")}</div></div>${body}</div></div>`;
 }
 function formThumbBig(f) {
+  const o = f.orig;
+  if (o && o.kind === "lf") { const pg = (n) => `${apiUrl(`forms/${f.id}/page`)}&n=${n}&v=${encodeURIComponent(f.updated_at || "")}`;
+    const m = modal(`<h3>${esc(f.name)} <span class="chip gray">원본 모양 그대로</span></h3>
+    <div class="fpv-frame fpv-pages" id="fpv-pages" aria-label="${esc(f.name)} 원본 모양 미리보기"><img src="${pg(1)}" alt="1쪽"></div>
+    <p class="small muted">올린 양식을 원본 모양 그대로, 값 칸은 비워서 보여 주는 미리보기입니다(장비 쪽은 한 대분). 보고서를 만들면 이 빈칸에 로그·입력 값이 들어간 PPT·엑셀·PDF 가 나옵니다.</p>
+    <div class="actions"><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=pptx">⬇ PPT</a><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=xlsx">⬇ 엑셀</a><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ PDF</a><button class="btn primary" data-close>닫기</button></div>`, "wide");
+    fetch(pg(1), { credentials: "same-origin" }).then((r) => { const n = +(r.headers.get("X-Pages") || 1), box = $("#fpv-pages", m); for (let i = 2; i <= Math.min(n, 60) && box; i++) box.insertAdjacentHTML("beforeend", `<img src="${pg(i)}" alt="${i}쪽" loading="lazy">`); }).catch(() => {});
+    return m; }
+  if (o && o.kind === "office") return modal(`<h3>${esc(f.name)} <span class="chip gray">원본 모양 그대로</span></h3>
+    <p>올린 ${esc(o.ext.toUpperCase())} 파일의 모양(표·색·로고·글꼴)을 그대로 두고 값만 넣어 만듭니다. 빈 양식 파일을 받아 확인하세요.</p>
+    <div class="actions"><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ 빈 양식 받기</a><button class="btn primary" data-close>닫기</button></div>`);
   const m = modal(`<h3>${esc(f.name)}</h3><div style="display:flex;justify-content:center;overflow:auto;max-height:70vh">${formThumb(f.spec, Math.min(520, innerWidth - 80))}</div>
     <p class="small muted">설계 모양을 줄여 그린 그림입니다. 실제 글자·값은 미리보기 파일에서 확인하세요.</p>
     <div class="actions">${f.id ? `<a class="btn" href="${apiUrl(`forms/${f.id}/preview`)}&fmt=pdf" target="_blank" rel="noopener">PDF 미리보기</a>` : ""}<button class="btn primary" data-close>닫기</button></div>`, "wide");
@@ -80,7 +98,7 @@ async function pageTemplates(v, arg) {
   const ed = can("template.manage");
   box.innerHTML = `<div class="card"><div class="row"><div class="grow"><h3 style="margin:0">양식</h3><p class="small muted" style="margin:4px 0 0">고객이 쓰던 고객 전용 양식(PPT·엑셀·워드·PDF·사진)을 올리면 AI 가 같은 구조로 다시 만들고, 글꼴·색·간격은 MRS 표준으로 다듬습니다. 고객에게 양식을 지정하면 그때부터 새로 만드는 보고서가 그 양식으로 함께 만들어집니다(PPT·엑셀·PDF).</p></div>
     ${ed ? '<button class="btn primary sm" id="fm-new">＋ 양식 만들기</button>' : ""}${can("customer.edit") ? '<button class="btn sm" id="fm-sel">고객에 양식 지정</button>' : ""}</div>
-    <div class="fgrid" style="margin-top:14px">${forms.map((f) => `<div class="fcard"><button class="fth-btn" data-big="${f.id}" aria-label="${esc(f.name)} 크게 보기">${formThumb(f.spec, 168)}</button>
+    <div class="fgrid" style="margin-top:14px">${forms.map((f) => `<div class="fcard"><button class="fth-btn" data-big="${f.id}" aria-label="${esc(f.name)} 크게 보기">${formPic(f, 168)}</button>
       <div class="fmeta"><b>${esc(f.name)}</b>${formKindChip(f)}<div class="small muted">${f.customer_name ? esc(f.customer_name) + " 전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div>
         <div class="small muted">쓰는 고객 ${f.selected_by}곳 · 작성 보고서 ${f.reports}건</div><div class="small muted">${dt(f.updated_at)} ${esc(f.updated_by || "")}${f.ai_model ? " · AI" : ""}</div>
         <div class="row" style="gap:4px;margin-top:6px"><a class="btn sm" href="#/templates/${f.id}">${ed ? "열기·수정" : "보기"}</a>${ed ? `<button class="btn sm" data-cp="${f.id}">복사</button><button class="btn sm danger" data-del="${f.id}">삭제</button>` : ""}</div></div></div>`).join("")
@@ -165,7 +183,7 @@ async function formSelect(cid, custs, forms, done) {
     const c = +$("#sc-c", m).value, t = $("#sc-t", m).value;
     const list = forms.filter((f) => (!f.customer_id || f.customer_id === c) && (!f.report_type || !t || f.report_type === t));
     $("#sc-g", m).innerHTML = `<div class="fcard pick ${pick === 0 ? "on" : ""}" data-pk="0"><div class="fth std" style="width:132px;height:187px"><span>MRS 표준 보고서<br><small>(고객 전용 양식 없음)</small></span></div><div class="fmeta"><b>표준 양식만</b><div class="small muted">고객 전용 양식 해제</div></div></div>`
-      + list.map((f) => `<div class="fcard pick ${pick === f.id ? "on" : ""}" data-pk="${f.id}" tabindex="0" role="radio" aria-checked="${pick === f.id}">${formThumb(f.spec, 132)}<div class="fmeta"><b>${esc(f.name)}</b>${formKindChip(f)}<div class="small muted">${f.customer_name ? "전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div><button class="btn sm ghost" data-zoom="${f.id}">🔍 크게</button></div></div>`).join("");
+      + list.map((f) => `<div class="fcard pick ${pick === f.id ? "on" : ""}" data-pk="${f.id}" tabindex="0" role="radio" aria-checked="${pick === f.id}">${formPic(f, 132)}<div class="fmeta"><b>${esc(f.name)}</b>${formKindChip(f)}<div class="small muted">${f.customer_name ? "전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div><button class="btn sm ghost" data-zoom="${f.id}">🔍 크게</button></div></div>`).join("");
     $$("[data-pk]", m).forEach((x) => x.onclick = (e) => { if (e.target.closest("[data-zoom]")) return; pick = +x.dataset.pk; draw(); });
     $$("[data-zoom]", m).forEach((x) => x.onclick = () => formThumbBig(forms.find((f) => f.id === +x.dataset.zoom)));
   };
@@ -185,7 +203,7 @@ async function formStatus(box) {
     <div class="card"><div class="row"><h3 style="margin:0">양식 선택 현황</h3><span class="small muted">고객·보고서 종류별로 지금 적용 중인 양식</span>${can("customer.edit") ? '<button class="btn primary sm right" id="st-add">고객에 양식 지정</button>' : ""}</div>
     <div style="overflow:auto"><table class="t" style="margin-top:10px"><thead><tr><th>고객</th><th>보고서 종류</th><th>적용 양식</th><th>지정일</th><th>지정한 사람</th><th style="text-align:center">지정 후 작성 보고서</th><th>메모</th><th></th></tr></thead><tbody>
     ${d.current.map((r) => `<tr><td><a href="#/customers/${r.customer_id}"><b>${esc(r.customer_name)}</b></a></td><td>${esc(formTypeLabel(r.report_type))}</td>
-      <td>${r.form_id ? `<span class="row" style="gap:8px">${byId[r.form_id] ? `<button class="fth-btn" data-big="${r.form_id}" aria-label="양식 크게 보기">${formThumb(byId[r.form_id].spec, 40)}</button>` : ""}<span><b>${esc(r.form_name)}</b>${r.form_deleted ? ' <span class="chip gray">삭제됨</span>' : ""}</span></span>` : '<span class="muted">표준 양식</span>'}</td>
+      <td>${r.form_id ? `<span class="row" style="gap:8px">${byId[r.form_id] ? `<button class="fth-btn" data-big="${r.form_id}" aria-label="양식 크게 보기">${formPic(byId[r.form_id], 40)}</button>` : ""}<span><b>${esc(r.form_name)}</b>${r.form_deleted ? ' <span class="chip gray">삭제됨</span>' : ""}</span></span>` : '<span class="muted">표준 양식</span>'}</td>
       <td class="small">${dt(r.selected_at)}</td><td class="small">${esc(r.selected_by)}</td><td style="text-align:center">${r.form_id ? r.reports_since + "건" : "-"}</td><td class="small muted">${esc(r.note)}</td>
       <td style="white-space:nowrap"><button class="btn sm" data-hist="${r.customer_id}">기록</button>${can("customer.edit") ? `<button class="btn sm" data-chg="${r.customer_id}">변경</button>` : ""}</td></tr>`).join("")
       || '<tr><td colspan="8" class="muted">아직 양식을 지정한 고객이 없습니다. 모든 고객이 표준 양식으로 작성합니다.</td></tr>'}</tbody></table></div></div>`;
@@ -236,15 +254,17 @@ async function formEditor(v, id) {
     v.innerHTML = `<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/templates">← 고객 전용 양식</a><h2 style="font-size:18px;margin:0 8px">${esc(f.name)}</h2>${f.source_name ? `<span class="small muted">원본 ${f.has_source ? `<a href="${apiUrl(`forms/${f.id}/source`)}">${esc(f.source_name)}</a>` : esc(f.source_name)}</span>` : ""}
       <span class="right small muted" id="fe-dirty">${dirty ? "● 저장하지 않은 변경" : ""}</span>${ed ? '<button class="btn primary" id="fe-save">저장</button>' : ""}</div>
     <div class="grid fe-grid">
-      <div class="card fe-left"><button class="fth-btn" id="fe-big" aria-label="크게 보기">${formThumb(spec, 300)}</button>
-        <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><span class="small muted">예시 내용으로 미리보기</span><button class="btn sm" data-pv="pdf">PDF</button><button class="btn sm" data-pv="pptx">PPT</button><button class="btn sm" data-pv="xlsx">엑셀</button></div>
+      <div class="card fe-left"><button class="fth-btn" id="fe-big" aria-label="크게 보기">${f.orig ? formPic(f, 300) : formThumb(spec, 300)}</button>
+        ${f.orig ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><span class="small muted"><b>원본 모양 그대로</b> 빈 양식 미리보기</span>${f.orig.kind === "lf" ? `<a class="btn sm" href="${apiUrl(`forms/${f.id}/fill/preview`)}&inline=1" target="_blank" rel="noopener">PDF</a><a class="btn sm" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=pptx">PPT</a><a class="btn sm" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=xlsx">엑셀</a>` : `<a class="btn sm" href="${apiUrl(`forms/${f.id}/fill/preview`)}">${esc(f.orig.ext.toUpperCase())}</a>`}</div>
+        <details class="small" style="margin-top:8px"><summary class="muted">대체용 MRS 모양 미리보기</summary><div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn sm" data-pv="pdf">PDF</button><button class="btn sm" data-pv="pptx">PPT</button><button class="btn sm" data-pv="xlsx">엑셀</button></div></details>`
+          : `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><span class="small muted">예시 내용으로 미리보기</span><button class="btn sm" data-pv="pdf">PDF</button><button class="btn sm" data-pv="pptx">PPT</button><button class="btn sm" data-pv="xlsx">엑셀</button></div>`}
         ${ed ? `<h3 style="margin-top:18px">AI 와 대화하며 수정</h3>${H.ai && f.has_source ? `<button class="btn sm" id="fe-deep" style="width:100%;margin-bottom:8px">✦ AI 로 원본 다시 깊게 분석${f.deep?.analysis ? "" : " (아직 분석 전)"}</button>` : ""}${H.ai ? `${(f.chat || []).length ? `<div class="ai-chat" id="fe-chat">${f.chat.map((c) => `<div class="me">${esc(c.cmd)}</div><div class="bot">${(c.changes || []).map((x) => "✓ " + esc(x)).join("<br>") || "변경 없음"}${(c.not_done || []).length ? `<div class="nd">${c.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div>`).join("")}</div>` : '<p class="small muted">이전 대화를 기억합니다. "아까 그 표", "원본처럼" 같은 말도 알아듣습니다. 번호는 오른쪽 구성의 번호입니다.</p>'}
           <textarea id="fe-ai" rows="3" placeholder="예: 원본 엑셀처럼 3장으로 나눠 줘 / 2번 표에 '계약 번호' 칸 추가 (Ctrl+Enter 로 보내기)"></textarea>
           <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:6px">${["색을 남색으로 바꿔 줘", "서명 칸 이름을 '고객사 확인'으로", "장비 표에 설치 위치 칸 추가", "육안 점검을 다음 장에서 시작"].map((x) => `<button class="btn sm ghost" data-ex="${esc(x)}">${esc(x)}</button>`).join("")}</div>
           <button class="btn primary" id="fe-ai-go" style="margin-top:8px;width:100%">AI 에게 보내기</button><p class="small muted">AI 가 고친 결과를 전/후 그림으로 먼저 보여 드리고, [적용]을 눌러야 저장됩니다. 적용한 뒤에도 수정 기록에서 되돌릴 수 있습니다.</p>` : '<p class="small muted">AI 키가 없어 AI 명령을 쓸 수 없습니다. 오른쪽에서 직접 고치세요.</p>'}` : ""}
         <h3 style="margin-top:18px">수정 기록</h3>${f.history.length ? `<div class="fe-hist">${f.history.map((h, i) => `<div class="row small"><span class="grow">${esc(h.at)} ${esc(h.by)}<br><span class="muted">${esc(h.note)} 이전</span></span>${ed ? `<button class="btn sm" data-rs="${i}">되돌리기</button>` : ""}</div>`).join("")}</div>` : '<p class="small muted">아직 수정 기록이 없습니다.</p>'}
       </div>
-      <div class="card"><div class="grid g2">
+      <div class="card">${f.orig ? `<div class="hint-box" style="margin-bottom:12px">${I.info}<span><b>이 양식은 올린 원본 모양 그대로 만듭니다.</b> 보고서를 만들면 왼쪽 그림과 같은 모양(원본 ${esc(f.orig.ext.toUpperCase())}${f.orig.pages ? " " + f.orig.pages + "쪽" : ""})에 로그 값이 들어간 파일이 나옵니다. 값을 넣을 칸은 아래 <b>[원본 그대로 채우기]</b>에서 고칩니다. 이 아래 구성(제목·섹션)은 원본으로 만들지 못할 때만 쓰는 <b>대체용 MRS 모양</b>입니다.</span></div>` : ""}<div class="grid g2">
         <div><label class="f">양식 이름</label><input type="text" id="fe-name" value="${esc(f.name)}" ${ed ? "" : "readonly"}></div>
         <div><label class="f">문서 제목</label><input type="text" id="fe-title" value="${esc(spec.title)}" ${ed ? "" : "readonly"}></div>
         <div><label class="f">부제</label><input type="text" id="fe-sub" value="${esc(spec.subtitle)}" ${ed ? "" : "readonly"}></div>
@@ -278,7 +298,7 @@ async function formEditor(v, id) {
       </div></div>`;
     bind();
   };
-  const mark = () => { dirty = true; const d = $("#fe-dirty"); if (d) d.textContent = "● 저장하지 않은 변경"; const t = $("#fe-big"); if (t) t.innerHTML = formThumb(spec, 300); };
+  const mark = () => { dirty = true; const d = $("#fe-dirty"); if (d) d.textContent = "● 저장하지 않은 변경"; const t = $("#fe-big"); if (t && !f.orig) t.innerHTML = formThumb(spec, 300); };
   const save = async (note) => { const r = await api("forms/" + id, { method: "PUT", body: { name: $("#fe-name").value.trim(), customer_id: +$("#fe-cust").value || null, report_type: $("#fe-type").value, spec, note } }); Object.assign(f, r); spec = JSON.parse(JSON.stringify(r.spec)); dirty = false; return r; };
   const bind = () => {
     $("#fe-var") && ($("#fe-var").onclick = (e) => busy(e.target, async () => { e.target.innerHTML = '<span class="spin"></span> 변형본을 만들고 있습니다 (AI 의견 포함, 1~3분)…'; const v = await api(`forms/${id}/variant`, { method: "POST", body: {} }); toast(`MRS 디자인 변형본 '${v.name}'을 만들었습니다. 원본 모양 양식과 함께 양식 선택에 보입니다.${v.ai_note && v.ai_note.by !== "ai" ? " " + v.ai_note.why : ""}`, "ok"); location.hash = "#/templates/" + v.id; }));
@@ -427,7 +447,7 @@ async function formFill(f, box, ed, changed) {
       <div class="row" style="gap:16px;margin-top:6px;flex-wrap:wrap"><label class="row small" style="gap:6px"><input type="radio" name="ff-mode" value="original" ${on ? "checked" : ""} ${ed ? "" : "disabled"}> 올린 양식 파일 그대로 (권장)</label>
         <label class="row small" style="gap:6px"><input type="radio" name="ff-mode" value="rebuild" ${on ? "" : "checked"} ${ed ? "" : "disabled"}> MRS 모양으로 다시 그리기 (아래 '구성'대로)</label></div>
       ${on ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><span class="small">값을 넣는 칸 <b>${F.stats.cells}</b>곳 · 목록 표 <b>${F.stats.rows}</b>개${F.stats.eq_blocks ? ` · 장비 ${F.stats.eq_blocks}대분 칸` : ""}</span><span class="right"></span>
-        <a class="btn sm" id="ff-pv" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ 예시 값으로 채운 원본 받기</a>${F.lf ? `<a class="btn sm" id="ff-pv-pptx" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=pptx">⬇ PPT</a><a class="btn sm" id="ff-pv-xlsx" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=xlsx">⬇ 엑셀</a>` : ""}${ed ? '<button class="btn sm" id="ff-guess">규칙으로 다시 찾기</button><button class="btn sm primary" id="ff-save">채울 칸 저장</button>' : ""}</div>
+        <a class="btn sm" id="ff-pv" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ 빈 양식(원본 모양) 받기</a>${F.lf ? `<a class="btn sm" id="ff-pv-pptx" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=pptx">⬇ PPT</a><a class="btn sm" id="ff-pv-xlsx" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=xlsx">⬇ 엑셀</a>` : ""}${ed ? '<button class="btn sm" id="ff-guess">규칙으로 다시 찾기</button><button class="btn sm primary" id="ff-save">채울 칸 저장</button>' : ""}</div>
       <p class="small muted" style="margin:6px 0">넣을 값은 로그와 등록 정보에서 확인된 것만 들어가고, 모르는 값은 빈칸으로 둡니다. 아래에 없는 글은 원본 그대로 나옵니다. ${F.ext === "pptx" && F.stats.eq_blocks === 1 ? "장비 칸이 한 벌인 양식이라, 장비가 여러 대면 그 장을 장비마다 복사합니다. " : ""}진단 의견이 칸보다 길면 글자를 줄이고, 그래도 넘치면 마지막에 이어지는 장을 붙입니다.</p>
       ${F.rows.map((r, i) => `<div class="ff-rule"><div class="row small" style="gap:8px;flex-wrap:wrap"><b>목록 표</b><select data-rl="${i}" ${ed ? "" : "disabled"}>${Object.entries(F.lists).map(([k, l]) => `<option value="${k}" ${k === r.list ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><span class="muted">${esc((F.blocks.find((b) => b.id === r.tbl) || {}).loc || "")} · 견본 ${r.end - r.row + 1}줄을 실제 목록으로 바꿉니다${r.eq ? ` · ${r.eq}번째 장비만` : ""}</span>
           <label class="row" style="gap:4px">최대 <input type="number" data-rmax="${i}" value="${r.max || ""}" min="0" max="500" placeholder="모두" style="width:70px" ${ed ? "" : "readonly"}> 줄</label>${ed ? `<span class="right"></span><button class="btn sm ghost danger" data-rrm="${i}" title="이 표를 목록으로 채우지 않고 원본 그대로 둡니다">목록으로 채우지 않기</button>` : ""}</div>
@@ -452,7 +472,7 @@ async function formFill(f, box, ed, changed) {
     $$("[data-rl]", box).forEach((x) => x.onchange = () => { F.rows[+x.dataset.rl].list = x.value; dirty = true; draw(); });
     $$("[data-rmax]", box).forEach((x) => x.oninput = () => { F.rows[+x.dataset.rmax].max = +x.value || 0; dirty = true; });
     $$("[data-rrm]", box).forEach((x) => x.onclick = () => { F.rows.splice(+x.dataset.rrm, 1); dirty = true; draw(); });
-    const sv = $("#ff-save", box); if (sv) sv.onclick = (e) => busy(e.target, async () => { await save(); toast("채울 칸을 저장했습니다. [예시 값으로 채운 원본 받기]로 확인해 보세요.", "ok"); draw(); changed && changed(); });
+    const sv = $("#ff-save", box); if (sv) sv.onclick = (e) => busy(e.target, async () => { await save(); toast("채울 칸을 저장했습니다. [빈 양식(원본 모양) 받기]로 확인해 보세요.", "ok"); draw(); changed && changed(); });
     const pv = $("#ff-pv", box); if (pv) pv.onclick = async (e) => { if (!dirty || !ed) return; e.preventDefault(); try { await save(); location.href = pv.href; } catch (err) { toast(err.message, "err"); } };
     const vs = $("#ff-vis", box); if (vs) vs.onclick = async (e) => { if (F.can && !await confirmBox("AI 가 스캔·사진 양식을 다시 읽습니다. 채울 칸도 새로 찾으므로 여기서 직접 고친 내용은 지워집니다. 계속할까요?", "다시 읽기")) return; busy(e.target, async () => { e.target.innerHTML = '<span class="spin"></span> AI 가 읽고 있습니다 (쪽마다 1분 안팎)…'; F = await api(`forms/${f.id}/vision`, { method: "POST" }); dirty = false; toast(`AI 가 ${F.vision.pages}쪽을 읽었습니다. 값을 넣을 칸 ${F.stats.cells}곳, 목록 표 ${F.stats.rows}개를 찾았습니다.${F.vision.unread.length ? ` 확실히 읽지 못한 곳 ${F.vision.unread.length}곳은 원본과 대조하세요.` : ""}`, "ok"); draw(); changed && changed(); }); };
     const gs = $("#ff-guess", box); if (gs) gs.onclick = async (e) => { if (!await confirmBox("채울 칸을 규칙으로 다시 찾습니다. 여기서 직접 고친 내용은 지워집니다. 계속할까요?", "다시 찾기")) return; busy(e.target, async () => { F = await api(`forms/${f.id}/fill/guess`, { method: "POST" }); dirty = false; toast(`값을 넣을 칸 ${F.stats.cells}곳, 목록 표 ${F.stats.rows}개를 찾았습니다.`, "ok"); draw(); }); };

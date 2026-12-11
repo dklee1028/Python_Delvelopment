@@ -622,5 +622,9 @@ t('AGGR·디스크·네트워크: 로그에 없으면 빈 표 (추정 금지)', 
 t('작업계획서·완료 보고서에는 기본 현황을 넣지 않음', [std_sections(['report' => ['type' => 'workplan'], 'equipments' => [$e1]], 30), count(std_sections(['report' => ['type' => 'regular'], 'equipments' => [$e1]], 30))], [[], 6]);
 $P = parse_text("C::*> vol show\nVserver   Volume       Aggregate    State      Type       Size  Available Used%\n--------- ------------ ------------ ---------- ---- ---------- ---------- -----\nsvm01     data01       aggr1        online     RW         30TB    10.33TB   63%\n1 entries were displayed.\n\nC::*> df -i\nFilesystem               iused      ifree  %iused  Mounted on\n/vol/data01/           900000     100000     90%  /vol/data01/\n");
 t('df -i 의 inode 사용률이 vol show 볼륨에도 들어감', array_column($P['volumes'], 'inode_pct', 'name')['data01'] ?? null, 90);
+echo "\n[원본 모양 미리보기·남는 쪽 (2026-12-11 \"그대로 만든거냐\", \"미리보기에는 원본 데이타가 없는 빈칸으로\")]\n";
+$lfs2 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/layout_form.php'); $ffs2 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/form_fill.php');
+t('장비 묶음보다 긴 묶음의 남는 쪽(스냅미러 상태 등)은 버리지 않고, 그 쪽 표는 견본 줄 대신 장비 공통 [작성 시 입력] 표로', [strpos($lfs2, "array_slice(\$pages, 0, count(\$groups[1]))") !== false, strpos($lfs2, "'list' => 'extra', 'eq' => 0") !== false, strpos($ffs2, "foreach ((\$n > 0 ? \$eqs : []) ?: [null] as \$e)") !== false], [true, true, true]);
+$er = error_reporting(E_ALL & ~E_WARNING); $bc = fb_blank_ctx(); error_reporting($er); t('빈 양식 미리보기 값: 고객·장비·진단 값은 모두 빈칸', [$bc['customer']['name'], $bc['equipments'][0]['model'], $bc['diagnosis'], count($bc['equipments']), fb_in_val(['key' => 'cpu', 'label' => 'CPU'], [], $bc)], ['', '', '', 1, '']);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
