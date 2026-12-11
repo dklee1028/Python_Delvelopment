@@ -587,5 +587,9 @@ $vb = vf_img_block('png', str_repeat('x', 10)); t('AI 로 보내는 그림 블�
 file_put_contents("$vd/f.png.lf/vision.json", json_encode($vL)); t('AI 로 읽어 둔 배치가 있으면 사진도 배치 양식(lf_can), 없으면 아님', [lf_can("$vd/f.png"), vf_can_read("$vd/f.png", 'png'), lf_layout("$vd/f.png")['vision'] ?? 0, (function () use ($vd) { @copy("$vd/f.png", "$vd/g.png"); return lf_can("$vd/g.png"); })()], [true, true, 1, false]);
 t('배치 양식 형식 목록에 사진이 들어감 (보고서·미리보기·채울 칸 찾기가 같은 길로)', [LF_EXT, in_array('png', VF_EXT, true)], [['pdf', 'png', 'jpg', 'jpeg'], true]);
 
+echo "\n[MRS 기존 디자인 변형본 (2026-12-11)]\n";
+$lib42 = file_get_contents("$api/lib.php"); $fr42 = file_get_contents("$api/routes/forms.php");
+t('스키마 v42: 양식에 변형본 표시(variant_of)와 AI 의견(ai_note) 칸, 설치 SQL 에도', [SCHEMA_V >= 42, strpos($lib42, "'variant_of' => 'INT'") !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'variant_of INT, ai_note MEDIUMTEXT') !== false], [true, true, true]);
+t('변형본은 원본 그대로 채우지 않음(늘 MRS 디자인), 원본 파일은 마지막 양식을 지울 때만 지움', [ff_src(['source_path' => 'forms/x.pptx', 'variant_of' => 3]), strpos($fr42, "SELECT COUNT(*) FROM mrs_form WHERE source_path=? AND id<>?") !== false, strpos($fr42, 'FORM_VARIANT_HINT') !== false], [null, true, true]);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

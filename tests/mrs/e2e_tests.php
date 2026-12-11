@@ -1475,5 +1475,26 @@ ai_off(); ai_none();
 hasnt('서버 기록에 PHP 경고·오류가 없음 (스캔·사진 양식)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 ok('PHP 만으로 동작 (AI 읽기 모듈도 외부 프로그램을 부르지 않음)', !preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/vision_form.php')));
 
+section('MRS 기존 디자인 변형본: 원본 모양 양식은 그대로, 변형본을 하나 더 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가 하는것을 선택", "변형할 경우 AI의견", "둘다 양식선택에서 보이게")');
+$r = post('customers', ['name' => '변형본고객', 'address' => '서울 변형로 3']); $cW = (int)$r[1]['id'];
+$r = upload('forms', ['name' => '변형 시험 양식', 'customer_id' => $cW, 'report_type' => 'regular'], 'vform.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fW = (int)($r[1]['id'] ?? 0);
+ok('원본 모양 양식은 예전처럼 그대로 등록 (변형본을 만들어도 이 양식은 바뀌지 않음)', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['variants'] ?? null) === [] && array_key_exists('variant_of', $r[1]) && $r[1]['variant_of'] === null, detail($r));
+ai_reqs(); $r = post("forms/$fW/variant", []); $vW = (int)($r[1]['id'] ?? 0);
+ok('AI 키가 없으면 변형본을 규칙으로 만들고 AI 의견이 없는 까닭을 적음 (AI 로 보내지 않음)', $r[0] === 200 && $r[1]['name'] === '변형 시험 양식 (MRS 디자인)' && $r[1]['variant_of'] === $fW && $r[1]['variant_of_name'] === '변형 시험 양식' && $r[1]['fill_mode'] === 'rebuild' && ($r[1]['ai_note']['by'] ?? '') === 'rule' && mb_strpos((string)($r[1]['ai_note']['why'] ?? ''), 'AI 키가 없어') !== false && !ai_reqs(), [detail($r), $r[1]['ai_note'] ?? null]);
+ok('변형본 내용은 원본 양식에서 (장비 스펙·성능·Network 구성 항목), 디자인은 MRS 모양으로 다시 그림', mb_strpos(json_encode($r[1]['spec'] ?? [], JSON_UNESCAPED_UNICODE), '장비 스펙') !== false && mb_strpos(json_encode($r[1]['spec'] ?? [], JSON_UNESCAPED_UNICODE), 'Network') !== false && ($F = get("forms/$vW/fill")[1]) && $F['mode'] === 'rebuild' && $F['can'] === false && empty($F['vision_can']), [$r[1]['spec']['sections'] ?? null]);
+$all = get('forms')[1]; $ids = array_column($all, 'id'); $o = get("forms/$fW")[1];
+ok('두 양식 모두 양식 목록·양식 선택에 보이고, 원본 모양 양식에는 변형본이 이어져 있음', in_array($fW, $ids, true) && in_array($vW, $ids, true) && ($o['variants'] ?? []) === [['id' => $vW, 'name' => '변형 시험 양식 (MRS 디자인)']], $o['variants'] ?? null);
+$r = post("customers/$cW/forms", ['report_type' => 'regular', 'form_id' => $vW]); ok('고객에게 변형본을 지정할 수 있음', $r[0] === 200, detail($r));
+$r = put("forms/$vW/fill", ['mode' => 'original']); ok('변형본은 원본 그대로 채우기로 바꿀 수 없음 (늘 MRS 디자인)', $r[0] === 400, detail($r));
+$r = post("forms/$vW/variant", []); ok('변형본의 변형본은 만들지 않음', $r[0] === 400 && mb_strpos(detail($r), '이미 MRS 디자인 변형본') !== false, detail($r));
+ai_on(); ai_reply(json_encode(['changes' => ['표지를 MRS 표준 표지로 바꿈', '장비 스펙 표를 두 쌍씩 놓는 이름-값 표로'], 'not_done' => ['원본의 병합 칸은 한 칸으로 옮김'], 'spec' => ['title' => '변형 시험 양식', 'sections' => [['type' => 'cover'], ['type' => 'heading', 'text' => '1. 장비 스펙'], ['type' => 'kv', 'rows' => [['모델명', '{{eq.model}}']]]]]], JSON_UNESCAPED_UNICODE));
+$r = post("forms/$fW/variant", []); $q = ai_reqs(); $v2 = (int)($r[1]['id'] ?? 0);
+ok('AI 키가 있으면 AI 가 변형본을 만들고 의견(바뀐 점·옮기지 못한 점)을 붙임, 원본 PDF 를 그대로 보냄', $r[0] === 200 && ($r[1]['ai_note']['by'] ?? '') === 'ai' && ($r[1]['ai_note']['changes'] ?? []) === ['표지를 MRS 표준 표지로 바꿈', '장비 스펙 표를 두 쌍씩 놓는 이름-값 표로'] && ($r[1]['ai_note']['not_done'] ?? []) === ['원본의 병합 칸은 한 칸으로 옮김'] && count($q) === 1 && ($q[0]['kinds'][0] ?? '') === 'document:application/pdf' && count($r[1]['chat'] ?? []) === 1, [detail($r), $r[1]['ai_note'] ?? null, $q]);
+ai_off(); ai_none();
+$r = call('DELETE', "forms/$fW", null, 'admin'); $s2 = call('GET', "forms/$vW/source", null, 'admin');
+ok('원본 모양 양식을 지워도 변형본이 쓰는 원본 파일은 남음', $r[0] === 200 && $s2[0] === 200 && strncmp((string)$s2[1], '%PDF', 4) === 0, [$r[0], $s2[0]]);
+$r = post('reports', ['customer_id' => $cW, 'report_type' => 'regular', 'equipment_ids' => []], 'eng1');
+hasnt('서버 기록에 PHP 경고·오류가 없음 (변형본)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

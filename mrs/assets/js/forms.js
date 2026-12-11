@@ -81,7 +81,7 @@ async function pageTemplates(v, arg) {
   box.innerHTML = `<div class="card"><div class="row"><div class="grow"><h3 style="margin:0">양식</h3><p class="small muted" style="margin:4px 0 0">고객이 쓰던 고객 전용 양식(PPT·엑셀·워드·PDF·사진)을 올리면 AI 가 같은 구조로 다시 만들고, 글꼴·색·간격은 MRS 표준으로 다듬습니다. 고객에게 양식을 지정하면 그때부터 새로 만드는 보고서가 그 양식으로 함께 만들어집니다(PPT·엑셀·PDF).</p></div>
     ${ed ? '<button class="btn primary sm" id="fm-new">＋ 양식 만들기</button>' : ""}${can("customer.edit") ? '<button class="btn sm" id="fm-sel">고객에 양식 지정</button>' : ""}</div>
     <div class="fgrid" style="margin-top:14px">${forms.map((f) => `<div class="fcard"><button class="fth-btn" data-big="${f.id}" aria-label="${esc(f.name)} 크게 보기">${formThumb(f.spec, 168)}</button>
-      <div class="fmeta"><b>${esc(f.name)}</b><div class="small muted">${f.customer_name ? esc(f.customer_name) + " 전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div>
+      <div class="fmeta"><b>${esc(f.name)}</b>${formKindChip(f)}<div class="small muted">${f.customer_name ? esc(f.customer_name) + " 전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div>
         <div class="small muted">쓰는 고객 ${f.selected_by}곳 · 작성 보고서 ${f.reports}건</div><div class="small muted">${dt(f.updated_at)} ${esc(f.updated_by || "")}${f.ai_model ? " · AI" : ""}</div>
         <div class="row" style="gap:4px;margin-top:6px"><a class="btn sm" href="#/templates/${f.id}">${ed ? "열기·수정" : "보기"}</a>${ed ? `<button class="btn sm" data-cp="${f.id}">복사</button><button class="btn sm danger" data-del="${f.id}">삭제</button>` : ""}</div></div></div>`).join("")
       || `<div class="empty" style="grid-column:1/-1"><div class="big">🗂</div>아직 만든 고객 전용 양식이 없습니다.${ed ? " [＋ 양식 만들기]에서 고객 전용 양식 파일을 올려 보세요." : ""}</div>`}</div></div>`;
@@ -106,6 +106,7 @@ function formCreate(custs) {
       <div style="grid-column:1/-1"><label class="f">만드는 방법</label>
         <label class="row small" style="gap:6px;margin-top:6px"><input type="radio" name="fill" id="fo" value="original" checked> <span><b>올린 양식 파일 그대로 쓰기</b> — PPT·엑셀·워드 원본의 모양(표·색·로고·글꼴)은 그대로 두고 값만 넣습니다. PDF 는 표·글·선을 읽어 같은 모양의 PPT·엑셀·PDF 로 다시 만듭니다(그림으로 깔지 않음). AI 없이 바로 등록됩니다.${ai ? " 사진·스캔한 PDF 는 AI 가 표·글·선의 자리를 읽어 같은 모양으로 다시 만듭니다(그림으로 깔지 않음, 쪽마다 1분 안팎)." : ""}</span></label>
         <label class="row small" style="gap:6px;margin-top:4px"><input type="radio" name="fill" id="fr" value="rebuild"> <span>MRS 모양으로 다시 그리기 — 양식의 구성만 본떠 MRS 가 새로 그립니다 ${ai ? "" : " (AI 키가 없으면 사진·스캔한 PDF 양식은 이 방법만 됩니다)"}.</span></label></div>
+      <div id="fv-box" style="grid-column:1/-1"><label class="row small" style="gap:6px"><input type="checkbox" id="fv"> <span><b>MRS 기존 디자인 변형본도 추가</b> — 원본 모양 양식은 그대로 만들고, 내용은 같게 MRS 표준 보고서 디자인으로 다시 그린 양식을 하나 더 만듭니다. 두 양식 모두 양식 선택에 보이고, 변형본에는 AI 의견이 붙습니다${ai ? "" : " (AI 키가 없으면 AI 의견 없이 규칙으로)"}.</span></label></div>
       <div id="fa-box" hidden><label class="f">AI 로 재현</label><label class="row small" style="gap:6px;margin-top:8px"><input type="checkbox" id="fa" ${ai ? "checked" : "disabled"}> ${ai ? "AI(Claude)가 원본을 깊게 분석해 만들기" : "AI 키가 없어 규칙으로 만듭니다"}</label></div></div>
     <div id="fa-more" hidden>${ai ? '<p class="small muted" style="margin:4px 0 0">샘플을 넣으면 AI 가 ① 쪽·표·칸을 하나씩 분석 → ② 양식 만들기 → ③ 원본과 대조·보완 순서로 처리합니다 (3~10분). 로그로 채울 칸과 보고서 작성 때 입력할 칸을 나누어 주고, 만든 뒤에는 AI 와 대화하며 고칠 수 있습니다.</p>' : ""}
     <div id="fdeep-box"></div>
@@ -115,7 +116,7 @@ function formCreate(custs) {
   let file = null;
   const OK = ai ? /\.(pptx|xlsx|docx|pdf|png|jpe?g)$/i : /\.(pptx|xlsx|docx|pdf)$/i; // 사진은 AI 가 읽을 수 있을 때만 원본 모양으로
   const orig = () => $("#fo", m).checked && (!file || OK.test(file.name)) && !!file; // 원본 그대로 쓰기 (스캔·사진을 AI 로 읽지 못하면 서버가 다시 그리기로 돌림)
-  const sync = () => { const no = !!file && !OK.test(file.name); if (no) $("#fr", m).checked = true; $("#fo", m).disabled = no; const rb = $("#fr", m).checked || !file; $("#fa-box", m).hidden = !rb; $("#fa-more", m).hidden = !rb; };
+  const sync = () => { const no = !!file && !OK.test(file.name); if (no) $("#fr", m).checked = true; $("#fo", m).disabled = no; const rb = $("#fr", m).checked || !file; $("#fa-box", m).hidden = !rb; $("#fv-box", m).hidden = rb; $("#fa-more", m).hidden = !rb; };
   $$('input[name="fill"]', m).forEach((x) => x.onchange = sync); sync();
   setupDrop($("#fdrop", m), $("#ff", m), (fs) => { file = fs[0]; $("#ffn", m).textContent = "📎 " + file.name; sync(); });
   $("#fs", m).onclick = (e) => busy(e.target, async () => {
@@ -131,12 +132,25 @@ function formCreate(custs) {
       catch (err) { m.remove(); toast("AI 분석이 중간에 멈췄습니다: " + err.message + " 양식 화면의 [AI 로 다시 깊게 분석]으로 이어서 할 수 있습니다.", "err"); location.hash = "#/templates/" + f.id; return; }
       m.remove(); toast("AI 가 양식을 만들었습니다. 분석 결과와 미리보기를 확인하고, 다른 곳은 AI 와 대화하며 고치세요.", "ok"); location.hash = "#/templates/" + f.id; return;
     }
-    if (f.fill) { m.remove(); toast(`올린 양식 파일 그대로 등록했습니다. 값을 넣을 칸 ${f.fill.cells}곳, 목록 표 ${f.fill.rows}개를 찾았습니다.${f.fill.pages ? (f.fill.vision ? ` AI 가 스캔·사진 ${f.fill.pages}쪽의 표·글·선을 읽어 같은 모양의 PPT·엑셀·PDF 로 만듭니다.${f.fill.unread && f.fill.unread.length ? ` 확실히 읽지 못한 곳 ${f.fill.unread.length}곳은 양식 화면에서 확인하세요.` : ""}` : ` PDF ${f.fill.pages}쪽을 읽어 PPT·엑셀·PDF 로 만듭니다.`) : ""}${f.fill.inputs ? ` 로그에 없는 칸 ${f.fill.inputs}개는 보고서 작성 때 장비별로 적습니다.` : ""}${f.fill.history ? ` 양식에 적힌 지난 점검 이력 ${f.fill.history}줄을 점검 이력 대장에 넣었습니다.` : ""} [원본 그대로 채우기]에서 확인하고 예시 값으로 받아 보세요.`, "ok"); location.hash = "#/templates/" + f.id; return; }
+    if (f.fill && $("#fv", m).checked) { e.target.closest(".modal").querySelector("#fs").innerHTML = '<span class="spin"></span> MRS 디자인 변형본을 만들고 있습니다 (AI 의견 포함, 1~3분)…';
+      try { const v = await api(`forms/${f.id}/variant`, { method: "POST", body: {} }); f.variant = v; } catch (err) { f.variant_err = err.message; } }
+    if (f.fill) { m.remove(); if (f.variant || f.variant_err) setTimeout(() => toast(f.variant ? `MRS 디자인 변형본 '${f.variant.name}'도 만들었습니다. 두 양식 모두 양식 선택에 보입니다.${f.variant.ai_note && f.variant.ai_note.by !== "ai" ? " " + f.variant.ai_note.why : " AI 의견은 변형본 화면에서 볼 수 있습니다."}` : "변형본을 만들지 못했습니다: " + f.variant_err + " 양식 화면의 [＋ 변형본 만들기]로 다시 해 보세요.", f.variant ? "ok" : "err"), 400); toast(`올린 양식 파일 그대로 등록했습니다. 값을 넣을 칸 ${f.fill.cells}곳, 목록 표 ${f.fill.rows}개를 찾았습니다.${f.fill.pages ? (f.fill.vision ? ` AI 가 스캔·사진 ${f.fill.pages}쪽의 표·글·선을 읽어 같은 모양의 PPT·엑셀·PDF 로 만듭니다.${f.fill.unread && f.fill.unread.length ? ` 확실히 읽지 못한 곳 ${f.fill.unread.length}곳은 양식 화면에서 확인하세요.` : ""}` : ` PDF ${f.fill.pages}쪽을 읽어 PPT·엑셀·PDF 로 만듭니다.`) : ""}${f.fill.inputs ? ` 로그에 없는 칸 ${f.fill.inputs}개는 보고서 작성 때 장비별로 적습니다.` : ""}${f.fill.history ? ` 양식에 적힌 지난 점검 이력 ${f.fill.history}줄을 점검 이력 대장에 넣었습니다.` : ""} [원본 그대로 채우기]에서 확인하고 예시 값으로 받아 보세요.`, "ok"); location.hash = "#/templates/" + f.id; return; }
     m.remove(); toast(f.warning || "양식을 만들었습니다. 미리보기로 확인하고, 다른 곳은 고치거나 AI 와 대화하며 바꾸세요.", f.warning ? "err" : "ok"); location.hash = "#/templates/" + f.id;
     if (f.ai_notes && (f.ai_notes.changes.length || f.ai_notes.not_done.length)) setTimeout(() => modal(`<h3>AI 가 양식을 만들며 한 일</h3><div class="ai-chat"><div class="bot">${f.ai_notes.changes.map((x) => "✓ " + esc(x)).join("<br>") || "원본 그대로 옮겼습니다."}${f.ai_notes.not_done.length ? `<div class="nd">${f.ai_notes.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div></div><div class="actions"><button class="btn primary" data-close>확인</button></div>`), 900);
   });
 }
 /* 고객에게 양식 지정 (양식마다 썸네일, 누르면 크게) */
+/* 양식 종류 표시: 원본 모양 그대로 / MRS 디자인 변형본 (2026-12-11 "둘다 양식선택에서 보이게") */
+function formKindChip(f) { return f.variant_of ? ' <span class="chip note fkind">MRS 디자인 변형본</span>' : f.fill_mode === "original" ? ' <span class="chip gray fkind">원본 모양</span>' : ""; }
+/* 양식 화면의 변형본 칸: 변형본이면 원본 모양 양식과 AI 의견, 원본 모양 양식이면 변형본 목록과 [변형본 만들기] */
+function formVariantBox(f, ed) {
+  if (f.variant_of) { const n = f.ai_note || {};
+    return `<div class="fsec fvar" style="margin-top:8px"><div class="row"><b>MRS 디자인 변형본</b><span class="small muted">원본 모양 양식 <a href="#/templates/${f.variant_of}">${esc(f.variant_of_name || "#" + f.variant_of)}</a>의 내용은 그대로 두고 디자인만 MRS 표준 보고서 디자인으로 바꾼 양식입니다. 두 양식 모두 [고객에 양식 지정]에서 고를 수 있습니다.</span></div>
+      <div class="ai-chat" style="margin-top:6px"><div class="bot"><b>AI 의견</b>${n.at ? ` <span class="small muted">${esc(n.at)}</span>` : ""}<br>${n.by === "ai" ? ((n.changes || []).map((x) => "✓ " + esc(x)).join("<br>") || "원본 내용을 그대로 MRS 디자인으로 옮겼습니다.") + ((n.not_done || []).length ? `<div class="nd">${n.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : "") : `<span class="muted">${esc(n.why || "AI 의견이 없습니다.")}</span>`}</div></div></div>`; }
+  if (!f.has_source) return "";
+  return `<div class="fsec fvar" style="margin-top:8px"><div class="row"><b>MRS 디자인 변형본</b><span class="small muted">이 양식(원본 모양)은 그대로 두고, 내용은 같게 MRS 기존 보고서 디자인으로 다시 그린 양식을 하나 더 만듭니다. AI 가 변형에 대한 의견을 붙입니다.</span>${ed ? '<button class="btn sm right" id="fe-var">＋ 변형본 만들기</button>' : ""}</div>
+    ${(f.variants || []).length ? `<div class="small" style="margin-top:6px">만든 변형본: ${f.variants.map((x) => `<a href="#/templates/${x.id}">${esc(x.name)}</a>`).join(" · ")}</div>` : ""}</div>`;
+}
 async function formSelect(cid, custs, forms, done) {
   custs = custs || await api("customers?scope=all"); forms = (forms || await api("forms"));
   let pick = null;
@@ -151,7 +165,7 @@ async function formSelect(cid, custs, forms, done) {
     const c = +$("#sc-c", m).value, t = $("#sc-t", m).value;
     const list = forms.filter((f) => (!f.customer_id || f.customer_id === c) && (!f.report_type || !t || f.report_type === t));
     $("#sc-g", m).innerHTML = `<div class="fcard pick ${pick === 0 ? "on" : ""}" data-pk="0"><div class="fth std" style="width:132px;height:187px"><span>MRS 표준 보고서<br><small>(고객 전용 양식 없음)</small></span></div><div class="fmeta"><b>표준 양식만</b><div class="small muted">고객 전용 양식 해제</div></div></div>`
-      + list.map((f) => `<div class="fcard pick ${pick === f.id ? "on" : ""}" data-pk="${f.id}" tabindex="0" role="radio" aria-checked="${pick === f.id}">${formThumb(f.spec, 132)}<div class="fmeta"><b>${esc(f.name)}</b><div class="small muted">${f.customer_name ? "전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div><button class="btn sm ghost" data-zoom="${f.id}">🔍 크게</button></div></div>`).join("");
+      + list.map((f) => `<div class="fcard pick ${pick === f.id ? "on" : ""}" data-pk="${f.id}" tabindex="0" role="radio" aria-checked="${pick === f.id}">${formThumb(f.spec, 132)}<div class="fmeta"><b>${esc(f.name)}</b>${formKindChip(f)}<div class="small muted">${f.customer_name ? "전용" : "공용"} · ${esc(formTypeLabel(f.report_type))}</div><button class="btn sm ghost" data-zoom="${f.id}">🔍 크게</button></div></div>`).join("");
     $$("[data-pk]", m).forEach((x) => x.onclick = (e) => { if (e.target.closest("[data-zoom]")) return; pick = +x.dataset.pk; draw(); });
     $$("[data-zoom]", m).forEach((x) => x.onclick = () => formThumbBig(forms.find((f) => f.id === +x.dataset.zoom)));
   };
@@ -251,6 +265,7 @@ async function formEditor(v, id) {
             ${!co.name ? '<p class="small" style="color:var(--amber-t)">회사명을 적어야 다른 회사로 저장됩니다.</p>' : ""}` : ""}
         </div>
         ${f.has_source ? '<div id="fe-fill"></div>' : ""}
+        ${formVariantBox(f, ed)}
         ${formDeepView(f)}
         <div class="fsec" style="margin-top:8px"><div class="row"><b>작성 시 입력 칸</b><span class="small muted">로그로 알 수 없어 엔지니어가 보고서를 만들 때 채우는 칸. 같은 고객의 다음 보고서에는 지난 값이 이어집니다</span></div>
           <textarea id="fe-inputs" rows="${Math.min(12, (spec.inputs || []).length + 2)}" placeholder="키 | 이름 | 장비별 또는 보고서 | 기본값(선택)   예: cpu | CPU | 장비별" ${ed ? "" : "readonly"}>${esc((spec.inputs || []).map((x) => [x.key, x.label, x.scope === "eq" ? "장비별" : "보고서", (x.multi ? "여러줄 " : "") + (x.default || "")].join(" | ").replace(/ \| $/, "")).join("\n"))}</textarea>
@@ -266,6 +281,7 @@ async function formEditor(v, id) {
   const mark = () => { dirty = true; const d = $("#fe-dirty"); if (d) d.textContent = "● 저장하지 않은 변경"; const t = $("#fe-big"); if (t) t.innerHTML = formThumb(spec, 300); };
   const save = async (note) => { const r = await api("forms/" + id, { method: "PUT", body: { name: $("#fe-name").value.trim(), customer_id: +$("#fe-cust").value || null, report_type: $("#fe-type").value, spec, note } }); Object.assign(f, r); spec = JSON.parse(JSON.stringify(r.spec)); dirty = false; return r; };
   const bind = () => {
+    $("#fe-var") && ($("#fe-var").onclick = (e) => busy(e.target, async () => { e.target.innerHTML = '<span class="spin"></span> 변형본을 만들고 있습니다 (AI 의견 포함, 1~3분)…'; const v = await api(`forms/${id}/variant`, { method: "POST", body: {} }); toast(`MRS 디자인 변형본 '${v.name}'을 만들었습니다. 원본 모양 양식과 함께 양식 선택에 보입니다.${v.ai_note && v.ai_note.by !== "ai" ? " " + v.ai_note.why : ""}`, "ok"); location.hash = "#/templates/" + v.id; }));
     $("#fe-fill") && formFill(f, $("#fe-fill"), ed, async () => { Object.assign(f, await api("forms/" + id)); if (!dirty) { spec = JSON.parse(JSON.stringify(f.spec)); draw(); } });
     $("#fe-big").onclick = () => formThumbBig({ ...f, spec });
     $$("[data-pv]", v).forEach((b) => b.onclick = (e) => busy(e.target, async () => { if (dirty && ed) { await save("미리보기 전 저장"); draw(); } window.open(apiUrl(`forms/${id}/preview`) + "&fmt=" + b.dataset.pv, b.dataset.pv === "pdf" ? "_blank" : "_self"); }));

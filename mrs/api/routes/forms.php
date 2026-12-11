@@ -50,7 +50,10 @@ function form_out($f, $full = false) {
     $d = ['id' => (int)$f['id'], 'name' => $f['name'], 'customer_id' => $f['customer_id'] === null ? null : (int)$f['customer_id'], 'customer_name' => $cust ?: '', 'report_type' => $f['report_type'] ?: '',
         'source_name' => $f['source_name'] ?: '', 'has_source' => (bool)$f['source_path'], 'fill_mode' => ff_mode($f), 'fill_can' => (bool)ff_src($f), 'ai_model' => $f['ai_model'] ?: '', 'updated_at' => substr((string)$f['updated_at'], 0, 16),
         'updated_by' => (string)val("SELECT full_name FROM mrs_user WHERE id=?", [(int)$f['updated_by']]), 'reports' => $uses,
-        'selected_by' => count(array_filter($sel, function ($s) use ($f) { return (int)$s['form_id'] === (int)$f['id']; })), 'spec' => fb_clean(jd($f['spec'], []))];
+        'selected_by' => count(array_filter($sel, function ($s) use ($f) { return (int)$s['form_id'] === (int)$f['id']; })), 'spec' => fb_clean(jd($f['spec'], [])),
+        'variant_of' => !empty($f['variant_of']) ? (int)$f['variant_of'] : null, 'variant_of_name' => !empty($f['variant_of']) ? (string)val("SELECT name FROM mrs_form WHERE id=?", [$f['variant_of']]) : '', // MRS 디자인 변형본이면 원본 모양 양식
+        'variants' => array_map(function ($x) { return ['id' => (int)$x['id'], 'name' => $x['name']]; }, all("SELECT id, name FROM mrs_form WHERE variant_of=? AND status<>'deleted' ORDER BY id", [$f['id']])),
+        'ai_note' => jd($f['ai_note'] ?? '', null)];
     if ($full) { $d['history'] = array_map(function ($h) { return ['at' => $h['at'] ?? '', 'by' => $h['by'] ?? '', 'note' => $h['note'] ?? '']; }, array_reverse(jd($f['history'], [])));
         $d['chat'] = form_chat($f); $d['outline'] = fb_outline($d['spec']); $d['deep'] = jd($f['ai_analysis'] ?? '', null); $d['inputs'] = fb_inputs($d['spec']); $d['src_labels'] = FB_SRC; $d['form_model'] = fb_ai_model(); }
     return $d;
@@ -199,7 +202,7 @@ route('DELETE', 'forms/(\d+)', function ($id) {
     foreach (all("SELECT * FROM mrs_customer_form WHERE id IN (SELECT MAX(id) FROM mrs_customer_form GROUP BY customer_id, report_type)") as $s)
         if ((int)$s['form_id'] === (int)$id) ins('mrs_customer_form', ['customer_id' => $s['customer_id'], 'report_type' => $s['report_type'], 'form_id' => null, 'note' => '양식 삭제: ' . mb_substr($f['name'], 0, 200), 'selected_by' => $u['id'], 'selected_at' => now()]);
     if ((int)val("SELECT COUNT(*) FROM mrs_report WHERE form_id=?", [$id])) upd('mrs_form', ['status' => 'deleted', 'updated_at' => now()], $id);
-    else { if ($f['source_path']) @unlink(data_dir() . '/' . $f['source_path']); q("DELETE FROM mrs_form WHERE id=?", [$id]); }
+    else { if ($f['source_path'] && !(int)val("SELECT COUNT(*) FROM mrs_form WHERE source_path=? AND id<>?", [$f['source_path'], $id])) @unlink(data_dir() . '/' . $f['source_path']); q("DELETE FROM mrs_form WHERE id=?", [$id]); } // 원본 파일은 변형본·원본 모양 양식이 함께 쓰므로 마지막 하나를 지울 때만
     audit('form.delete', $f['name']); out(['ok' => true]);
 });
 /* 제출 회사 로고: 올리면 파일 이름을 돌려주고, 화면이 설계(spec.company.logo)에 넣어 저장합니다 */
@@ -224,6 +227,30 @@ route('POST', 'forms/(\d+)/fill/guess', function ($id) { // 채울 칸을 규칙
     try { $m = ff_guess_src($s, $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)$f['report_type']); } catch (Throwable $e) { fail('양식 파일을 읽을 수 없습니다: ' . $e->getMessage()); }
     upd('mrs_form', (in_array($s[1], LF_EXT, true) ? ['spec' => je(lf_spec_merge(fb_clean(jd($f['spec'], [])), $m))] : []) + ['fill_map' => je(ff_clean($m)), 'updated_by' => me()['id'], 'updated_at' => now()], $id); audit('form.fill_guess', $f['name']); out(ff_out(form_get($id)));
 });
+/* MRS 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가 하는것을 선택", "변형할 경우 AI의견", "둘다 양식선택에서 보이게")
+   원본 모양 양식은 그대로 두고, 같은 원본 파일로 내용(쪽·섹션·표·항목)은 그대로 MRS 표준 디자인으로 다시 그린 양식을 하나 더 만듭니다. 변형에 대한 AI 의견을 붙입니다 */
+const FORM_VARIANT_HINT = "이 양식은 원본 모양 양식과 따로 'MRS 기존 디자인 변형본'으로 만듭니다. 내용(쪽 구성·섹션 순서·표의 행과 열·항목 이름·체크 항목)은 하나도 빼거나 보태지 말고, 디자인만 MRS 표준 보고서 디자인으로 바꿉니다. changes 에는 디자인이 어떻게 바뀌었는지와 엔지니어가 확인할 점, 더 읽기 좋은 배치 제안을 적고, not_done 에는 MRS 디자인으로 옮기지 못한 원본 요소(병합 칸·로고·색 등)와 대신 한 것을 적습니다.";
+function form_layout_text($L) { $o = []; foreach (lf_blocks($L) as $b) { if ($b['kind'] === 'p') { $o[] = $b['text']; continue; } if ($b['title'] !== '') $o[] = $b['title']; foreach ($b['rows'] as $r) { if ($b['title'] !== '' && count($r['cells']) === 1 && $r['cells'][0]['text'] === $b['title']) continue; $o[] = implode(' | ', array_map(function ($c) { return str_replace("\n", ' ', $c['text']); }, $r['cells'])); } } return implode("\n", $o); }
+function form_variant_make($f) {
+    if (!empty($f['variant_of'])) fail('이미 MRS 디자인 변형본입니다. 원본 모양 양식에서 만들어 주세요.');
+    $p = (string)$f['source_path']; $src = $p !== '' ? data_dir() . "/$p" : ''; if ($src === '' || !is_file($src)) fail('원본 양식 파일이 없어 변형본을 만들 수 없습니다.');
+    $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $text = (string)$f['source_text'];
+    if ($text === '' && in_array($ext, LF_EXT, true) && lf_can($src)) { try { $text = form_layout_text(lf_layout($src)); } catch (Throwable $e) { $text = ''; } } // PDF·스캔·사진: 읽어 둔 배치의 글 (규칙으로 만들 때)
+    if (($cn = $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '') !== '') $text = str_replace($cn, '{{customer_name}}', $text);
+    $note = ['by' => 'rule', 'changes' => [], 'not_done' => [], 'why' => '', 'at' => substr(now(), 0, 16)]; $model = null; $spec = null;
+    if (!form_ai_allowed($f['customer_id'])) $note['why'] = conf('anthropic_key') ? '이 고객은 AI 사용이 꺼져 있어 AI 의견 없이 규칙으로 만들었습니다.' : 'AI 키가 없어 AI 의견 없이 규칙으로 만들었습니다.';
+    else { @set_time_limit(320);
+        try { [$spec, $model, $r] = fb_ai_from_source($text, $src, $ext, FORM_VARIANT_HINT); $note = ['by' => 'ai', 'changes' => array_values(array_slice((array)($r['changes'] ?? []), 0, 30)), 'not_done' => array_values(array_slice((array)($r['not_done'] ?? []), 0, 30)), 'why' => '', 'model' => $model, 'at' => substr(now(), 0, 16)]; }
+        catch (Throwable $e) { $spec = null; $note['why'] = 'AI 로 만들지 못해 규칙으로 만들었습니다: ' . $e->getMessage(); } }
+    if (!$spec) $spec = $text !== '' ? fb_guess($text) : fb_default_spec($f['name']);
+    $spec = fb_clean($spec); $u = me(); $name = mb_substr(preg_replace('/\s*\(MRS 디자인\)$/u', '', $f['name']) . ' (MRS 디자인)', 0, 200);
+    $id = ins('mrs_form', ['name' => $name, 'customer_id' => $f['customer_id'], 'report_type' => $f['report_type'] ?? '', 'source_name' => $f['source_name'], 'source_path' => $p, 'source_text' => $text, 'spec' => je($spec),
+        'history' => je([['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?? '', 'note' => 'MRS 디자인 변형본 만듦 (원본 모양 양식: ' . $f['name'] . ')', 'spec' => $spec] + ($note['by'] === 'ai' ? ['ai' => ['cmd' => 'MRS 기존 디자인으로 변형 (내용은 그대로)', 'changes' => $note['changes'], 'not_done' => $note['not_done']]] : [])]),
+        'ai_model' => $model, 'status' => 'active', 'fill_mode' => 'rebuild', 'variant_of' => (int)$f['id'], 'ai_note' => je($note), 'created_by' => $u['id'], 'created_at' => now(), 'updated_by' => $u['id'], 'updated_at' => now()]);
+    audit('form.variant', $name, '원본 모양 양식 #' . $f['id'] . ($note['by'] === 'ai' ? ' (AI 의견)' : ' (규칙)'));
+    return form_get($id);
+}
+route('POST', 'forms/(\d+)/variant', function ($id) { need('template.manage'); $v = form_variant_make(form_get($id)); out(form_out($v, true)); });
 route('POST', 'forms/(\d+)/vision', function ($id) { // 스캔·사진 양식을 AI 로 (다시) 읽어 원본 모양 배치를 만듦. 채울 칸도 새로 찾음 (직접 고친 내용은 지워짐)
     need('template.manage'); $f = form_get($id); $p = (string)$f['source_path']; $src = data_dir() . "/$p"; $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION));
     if ($p === '' || !is_file($src)) fail('원본 양식 파일이 없습니다.');

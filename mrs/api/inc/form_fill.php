@@ -794,7 +794,7 @@ function ff_pptx_add_slides($z, $copies, $put) {
 }
 
 /* ───────── 양식(mrs_form)과 잇기 ───────── */
-function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '') return null; $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $full = data_dir() . '/' . $p; if (!is_file($full)) return null; if (in_array($ext, LF_EXT, true)) return lf_can($full) ? [$full, $ext] : null; /* 글 정보가 있는 PDF, AI 로 읽어 둔 스캔·사진 */ return in_array($ext, FF_EXT, true) ? [$full, $ext] : null; }
+function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '' || !empty($f['variant_of'])) return null; /* MRS 디자인 변형본은 늘 MRS 모양으로 */ $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $full = data_dir() . '/' . $p; if (!is_file($full)) return null; if (in_array($ext, LF_EXT, true)) return lf_can($full) ? [$full, $ext] : null; /* 글 정보가 있는 PDF, AI 로 읽어 둔 스캔·사진 */ return in_array($ext, FF_EXT, true) ? [$full, $ext] : null; }
 /* 이 양식으로 보고서를 어떻게 만드는지: original = 원본 파일 그대로 채우기, rebuild = MRS 모양으로 다시 그리기. 원본(PPT·엑셀·워드)이 있으면 기본은 original */
 function ff_mode($f) { return ff_src($f) && ($f['fill_mode'] ?? '') !== 'rebuild' ? 'original' : 'rebuild'; }
 /* 원본 파일에서 채울 칸을 규칙으로 찾음 (PDF 는 배치 엔진) */
@@ -838,7 +838,7 @@ function ff_out($f) {
     $vis = $full !== '' && vf_has($full) ? json_decode((string)@file_get_contents($full . '.lf/vision.json'), true) : null;
     $o = ['mode' => ff_mode($f), 'can' => (bool)$s, 'ext' => $ext, 'lf' => in_array($ext, LF_EXT, true), // lf = 같은 모양의 PPT·엑셀·PDF 세 가지로 다시 그리는 양식
         'vision' => is_array($vis) ? ['unread' => $vis['unread'] ?? [], 'at' => substr((string)($vis['at'] ?? ''), 0, 16), 'pages' => count($vis['pages'] ?? [])] : null, // AI 가 스캔·사진을 읽어 만든 배치
-        'vision_can' => $full !== '' && is_file($full) && vf_can_read($full, $ext) && function_exists('form_ai_allowed') && form_ai_allowed($f['customer_id'] ?? null), 'blocks' => [], 'rows' => [], 'inputs' => (object)[], 'keys' => ff_keys(), 'lists' => FF_LISTS, 'row_keys' => FF_ROW_KEYS, 'stats' => ['cells' => 0, 'rows' => 0, 'eq_blocks' => 0]];
+        'vision_can' => $full !== '' && empty($f['variant_of']) && is_file($full) && vf_can_read($full, $ext) && function_exists('form_ai_allowed') && form_ai_allowed($f['customer_id'] ?? null), 'blocks' => [], 'rows' => [], 'inputs' => (object)[], 'keys' => ff_keys(), 'lists' => FF_LISTS, 'row_keys' => FF_ROW_KEYS, 'stats' => ['cells' => 0, 'rows' => 0, 'eq_blocks' => 0]];
     if (!$s) return $o;
     $map = ff_map($f); $cut = function ($t) { return mb_strlen($t) > 160 ? mb_substr($t, 0, 160) . '…' : $t; };
     foreach (ff_scan($s[0], $s[1]) as $b) {

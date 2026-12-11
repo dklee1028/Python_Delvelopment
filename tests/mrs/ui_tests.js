@@ -617,6 +617,21 @@ const section = (t) => console.log('\n[' + t + ']');
     const vf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const h = b.querySelector('.ff-vis'); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 300), h: h ? h.innerText.replace(/\s+/g, ' ') : '', on: (b.querySelector('input[name="ff-mode"][value="original"]') || {}).checked, re: !!b.querySelector('#ff-vis'), pp: !!b.querySelector('#ff-pv-pptx'), rows: b.querySelectorAll('.ff-t tbody tr').length }; });
     ok('사진 양식 화면: AI 가 읽은 배치라고 알리고 읽지 못한 곳을 보여 줌, 원본 그대로 켜짐, PPT·엑셀·PDF 세 가지, 키가 없으면 [다시 읽기] 단추 없음', !!vf && vf.on && /AI 가 스캔·사진 1쪽을 보고 표·글·선의 자리를 읽어 만든 배치/.test(vf.h) && /원본 그림은 깔지 않습니다/.test(vf.h) && /1쪽 아래 손글씨 메모/.test(vf.h) && /사진 양식은 같은 모양의 PPT·엑셀·PDF 세 가지로 나옵니다/.test(vf.t) && vf.pp && !vf.re && vf.rows > 3, vf);
 
+    section('MRS 기존 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가", "둘다 양식선택에서 보이게")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    await page.setInputFiles('.modal #ff', { name: '고객양식.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await page.waitForTimeout(200);
+    const vc = await page.evaluate(() => ({ box: !document.querySelector('.modal #fv-box').hidden, on: document.querySelector('.modal #fv').checked, t: document.querySelector('.modal #fv-box').innerText.replace(/\s+/g, ' ') }));
+    await page.check('.modal #fr'); await page.waitForTimeout(150); const vh = await page.evaluate(() => document.querySelector('.modal #fv-box').hidden);
+    ok('양식 만들기 창: [원본 모양 그대로]는 그대로 두고 [MRS 기존 디자인 변형본도 추가]를 체크로 고름 (기본은 체크 안 함, 다시 그리기를 고르면 숨김)', vc.box && !vc.on && /MRS 기존 디자인 변형본도 추가/.test(vc.t) && /두 양식 모두 양식 선택에 보이고/.test(vc.t) && vh, vc);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.pdfform); await page.waitForSelector('#fe-var', { timeout: 8000 }).catch(() => {});
+    await page.click('#fe-var'); await page.waitForSelector('.fvar .ai-chat', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(400);
+    const vv = await page.evaluate(() => { const b = document.querySelector('.fvar'); return b ? { t: b.innerText.replace(/\s+/g, ' '), link: !!b.querySelector('a[href^="#/templates/"]'), hash: location.hash } : null; });
+    ok('[＋ 변형본 만들기]: 변형본 화면으로 가서 원본 모양 양식 링크와 AI 의견 칸(키가 없으면 그 까닭)을 보여 줌', !!vv && /MRS 디자인 변형본/.test(vv.t) && /AI 의견/.test(vv.t) && /AI 키가 없어/.test(vv.t) && vv.link && vv.hash !== '#/templates/' + info.pdfform, vv);
+    await go(page, '#/templates'); await page.waitForTimeout(500);
+    const vl = await page.evaluate(() => [...document.querySelectorAll('.fcard .fmeta')].map((x) => x.innerText.replace(/\s+/g, ' ')).filter((t) => /화면 PDF 양식/.test(t)));
+    ok('양식 목록에 원본 모양 양식과 변형본이 둘 다 보이고 [원본 모양]·[MRS 디자인 변형본] 표시', vl.some((t) => /원본 모양/.test(t) && !/변형본/.test(t)) && vl.some((t) => /화면 PDF 양식 \(MRS 디자인\)/.test(t) && /MRS 디자인 변형본/.test(t)), vl);
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));
