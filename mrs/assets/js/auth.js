@@ -13,6 +13,7 @@ function renderLogin() {
       <label class="f" for="lg-u">아이디</label><input type="text" id="lg-u" name="username" autocomplete="username" required autofocus>
       <label class="f" for="lg-p">비밀번호</label><input type="password" id="lg-p" name="password" autocomplete="current-password" required>
       <button class="btn primary" style="width:100%;margin-top:20px;padding:12px">로그인</button>
+      <p class="small muted" id="lg-ver" style="margin:14px 0 0;text-align:center">MRS v${esc(MRS_VER.v)}${MRS_VER.d ? " · 갱신 " + esc(MRS_VER.d) : ""}</p>
     </form></main>`;
   $("#login-form").onsubmit = async (e) => {
     e.preventDefault(); const f = new FormData(e.target);

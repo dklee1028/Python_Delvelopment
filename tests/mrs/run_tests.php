@@ -473,5 +473,12 @@ t('완전 삭제는 이름 확인·로그 삭제 권한을 보고, 작업 일지
 t('점검 회사 직접 적기: 같은 이름이 있으면 그 회사를 쓰고 없으면 새로 올림, 자사 이름이면 자사', [strpos($rp12, 'function vendor_pick') !== false, strpos($rp12, 'WHERE LOWER(name)=?') !== false, strpos($rp12, "'점검 화면에서 직접 적음'") !== false, strpos(file_get_contents("$api/routes/reports.php"), "vendor_pick(\$in, \$me)") !== false], [true, true, true, true]);
 t('이번 요청으로 저장 칸은 늘리지 않음 (스키마 v40 그대로)', (int)SCHEMA_V, 40);
 
+echo "\n[프로그램 버전 (2026-12-11 \"버전정보를 수정할때마다 갱신\")]\n";
+require_once __DIR__ . '/version_lock.php';
+[$vok, $vwhy] = mrs_version_check(dirname(__DIR__, 2));
+t('mrs/ 파일을 고치면 버전 번호(sw.js 의 mrs-shell-v)를 올리고 기록(version_lock.json)을 남김' . ($vok ? '' : ' → ' . $vwhy), $vok, true);
+$ix = file_get_contents(dirname($api) . '/index.php');
+t('첫 화면이 버전(1.0.번호)과 갱신 일시(한국 시각)를 머리에 적어 줌, 화면은 그것을 읽어 왼쪽 아래와 로그인 칸에 보여 줌', [strpos($ix, 'name="mrs-version"') !== false, strpos($ix, "mrs-shell-v") !== false, strpos($ix, 'Asia/Seoul') !== false, strpos($js, 'const MRS_VER') !== false, strpos($js, 'MRS v${esc(MRS_VER.v)}') !== false, strpos($js, 'MRS v1.0 ·') === false], [true, true, true, true, true, true]);
+
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

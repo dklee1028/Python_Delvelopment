@@ -84,7 +84,7 @@ function render() {
     <aside class="side" id="side">
       <div class="brand"><img src="assets/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Management Report System</span></div></div>
       <nav class="nav" aria-label="주 메뉴">${navHtml()}</nav>
-      <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span>MRS v1.0 · ${esc(S.me.role_label)}</span></div>
+      <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span id="ver-line">MRS v${esc(MRS_VER.v)} · ${esc(S.me.role_label)}</span>${MRS_VER.d ? `<span class="ver-d" id="ver-date" title="프로그램을 마지막으로 고쳐 올린 시각">갱신 ${esc(MRS_VER.d)}</span>` : ""}</div>
     </aside>
     <div class="main">
       <header class="top">

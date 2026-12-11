@@ -52,6 +52,12 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('#install-btn'); await page.waitForTimeout(200);
     ok('누르면 바로 브라우저 설치 창을 띄우고, 설치 뒤에는 안내 버튼으로 바뀜', await page.evaluate(() => window.__prompted === true && document.querySelector('#install-btn').innerText.trim() === 'MRS 앱 열기 · 설치 안내' && !document.querySelector('.modal')));
 
+    section('메인 화면의 프로그램 버전 (2026-12-11 "버전정보를 수정할때마다 갱신")');
+    const vr = await page.evaluate(() => ({ line: (document.querySelector('#ver-line') || {}).innerText || '', date: (document.querySelector('#ver-date') || {}).innerText || '', shown: !!document.querySelector('#ver-date') && document.querySelector('#ver-date').getBoundingClientRect().height > 0 }));
+    ok('왼쪽 아래에 MRS v1.0.번호 · 역할, 그 아래에 갱신 일시가 보임', /^MRS v1\.0\.\d{3,} · /.test(vr.line.trim()) && /^갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(vr.date.trim()) && vr.shown, vr);
+    { const lp = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' }); await lp.route(/^https?:\/\/(?!127\.0\.0\.1)/, (x) => x.abort()); const pg = await lp.newPage(); await pg.goto(info.base); await pg.waitForSelector('#lg-ver');
+      ok('로그인 화면에도 같은 버전과 갱신 일시', /^MRS v1\.0\.\d{3,} · 갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test((await pg.innerText('#lg-ver')).trim()) && (await pg.innerText('#lg-ver')).includes(vr.line.trim().split(' · ')[0])); await lp.close(); }
+
     section('모든 화면이 오류 없이 열림');
     const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['overdue', '미해결'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],
       ['logs', '로그'], [`logs/${info.customer}`, 'UIA'], ['collect', '수집'], ['templates', '양식'], ['fwrules', '기준'], ['users', '사용자'], ['settings', '설정'], [`incident/${info.incident}`, '진행 기록']];
