@@ -15,11 +15,9 @@ has('앱 이름표(manifest) 연결', $html, 'manifest.webmanifest');
 $mf = json_decode(substr(page('manifest.webmanifest')[1], strpos(page('manifest.webmanifest')[1], '{')), true);
 has('설치 이름이 MRS', (string)($mf['short_name'] ?? ''), 'MRS');
 ok('설치 아이콘 192·512 가 있음', count(array_filter($mf['icons'] ?? [], function ($i) { return page($i['src'])[0] === 200; })) >= 2, $mf['icons'] ?? null);
-// 2026-12-11 "데스크탑앱 모양을 PMS랑 똑같이 하고 색깔톤만 다르게": 설치한 앱의 창 색·아이콘도 PMS 와 같은 방식
-eq('설치한 앱의 창 머리는 PMS 처럼 흰색, 바탕은 화면 바탕색', [strtolower((string)($mf['theme_color'] ?? '')), strtolower((string)($mf['background_color'] ?? '')), $mf['display'] ?? ''], ['#ffffff', '#f0f0f6', 'standalone']);
-ok('설치 아이콘: 192 · 512 · 휴대폰용(maskable) 세 가지, 모두 네모 꽉 찬 PNG (PMS 아이콘과 같은 모양)', count($mf['icons'] ?? []) === 3 && !array_filter($mf['icons'], function ($i) { $b = page($i['src'])[1]; $b = substr($b, strpos($b, "\r\n\r\n") + 4); $im = @getimagesizefromstring($b); [$w] = explode('x', $i['sizes']); if (!$im || $im[0] !== (int)$w || $im[1] !== (int)$w) return true; if (!function_exists('imagecreatefromstring')) return false; $g = imagecreatefromstring($b); $c = imagecolorsforindex($g, imagecolorat($g, 0, 0)); return $c['alpha'] !== 0 || $c['red'] + $c['green'] + $c['blue'] > 120; }), $mf['icons'] ?? null);
-has('첫 화면의 창 색도 흰색', $html, '<meta name="theme-color" content="#ffffff">');
-ok('로그인 화면의 흰 회사 로고가 있고 오프라인 목록에도 들어 있음', page('assets/img/logo_white.png')[0] === 200 && strpos(page('sw.js')[1], 'assets/img/logo_white.png') !== false);
+// 2026-12-11 "데스크탑앱 모양을 PMS랑 똑같이 하고 색깔톤만 다르게" → 사용자 선택 "설치 아이콘만": PMS 아이콘과 같은 모양(네모 꽉 찬 어두운 바탕), 색 톤은 보라
+ok('설치 아이콘: 192 · 512 · 휴대폰용 세 가지 모두 제 크기의 네모 꽉 찬 PNG 이고 모서리가 투명하지 않은 어두운 바탕 (PMS 아이콘과 같은 모양)', count($mf['icons'] ?? []) === 3 && !array_filter($mf['icons'], function ($i) { $b = page($i['src'])[1]; $b = substr($b, strpos($b, "\r\n\r\n") + 4); $im = @getimagesizefromstring($b); [$w] = explode('x', $i['sizes']); if (!$im || $im[0] !== (int)$w || $im[1] !== (int)$w) return true; if (!function_exists('imagecreatefromstring')) return false; $g = imagecreatefromstring($b); $c = imagecolorsforindex($g, imagecolorat($g, 0, 0)); return $c['alpha'] !== 0 || $c['red'] + $c['green'] + $c['blue'] > 120; }), $mf['icons'] ?? null);
+ok('아이콘 색 톤은 PMS(파랑)와 다른 보라: 오른쪽 위 빛이 파랑보다 붉은 기가 많음', (function () { if (!function_exists('imagecreatefromstring')) return true; $b = page('assets/icons/mrs-512.png')[1]; $g = imagecreatefromstring(substr($b, strpos($b, "\r\n\r\n") + 4)); $c = imagecolorsforindex($g, imagecolorat($g, 480, 20)); return $c['blue'] > 150 && $c['red'] > $c['green']; })());
 preg_match_all('#<script src="(assets/js/[a-z]+\.js)#', $html, $m);
 ok('화면 파일을 모두 부르고 모두 있음', count($m[1]) >= 17 && !array_filter($m[1], function ($s) { return page($s)[0] !== 200; }), $m[1]);
 $sw = page('sw.js')[1];
