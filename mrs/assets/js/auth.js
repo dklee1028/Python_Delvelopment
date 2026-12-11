@@ -8,11 +8,12 @@ function renderLogin() {
   <main class="login"><div class="orb a"></div><div class="orb b"></div>
     <form class="login-card" id="login-form">
       <div class="row"><img class="mrs" src="assets/icons/mrs-192.png" alt="MRS"><img class="logo right" src="assets/img/logo_color.png" alt="DATANEX"></div>
-      <h1>Management Report System</h1>
+      <h1>Maintenance Report System</h1>
       <p class="muted" style="margin:4px 0 18px">로그만 넣으면, 컨설턴트 수준의 보고서가 완성됩니다.</p>
       <label class="f" for="lg-u">아이디</label><input type="text" id="lg-u" name="username" autocomplete="username" required autofocus>
       <label class="f" for="lg-p">비밀번호</label><input type="password" id="lg-p" name="password" autocomplete="current-password" required>
       <button class="btn primary" style="width:100%;margin-top:20px;padding:12px">로그인</button>
+      <p class="small muted" id="lg-ver" style="margin:14px 0 0;text-align:center">MRS v${esc(MRS_VER.v)}${MRS_VER.d ? " · 갱신 " + esc(MRS_VER.d) : ""}</p>
     </form></main>`;
   $("#login-form").onsubmit = async (e) => {
     e.preventDefault(); const f = new FormData(e.target);

@@ -38,7 +38,27 @@ function navHtml() {
   }).join("");
 }
 let deferredInstall = null;
-addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; const b = $("#install-btn"); if (b) b.hidden = false; });
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; installBtnSync(); });
+addEventListener("appinstalled", () => { deferredInstall = null; installBtnSync(); });
+/* [내 PC에 MRS 설치] 버튼 (2026-12-11 고침, 사용자 "안된다": 이미 설치한 PC 에서도 버튼이 보이고 눌러도 알림 한 줄뿐이었음)
+   - 설치한 앱 창으로 열었으면 버튼을 감춥니다.
+   - 브라우저가 설치 창을 띄울 수 있으면(아직 설치 안 함) "내 PC에 MRS 설치" → 누르면 바로 설치 창.
+   - 그렇지 않으면(이미 설치했거나 브라우저가 막음) "MRS 앱 열기 · 설치 안내" → 누르면 여는 법·아이콘 바꾸는 법·다시 설치하는 법을 창으로 보여 줍니다. */
+const inApp = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: window-controls-overlay)").matches || navigator.standalone === true;
+function installBtnSync() {
+  const b = $("#install-btn"); if (!b) return;
+  b.style.display = inApp() ? "none" : "";
+  b.innerHTML = `${I.down} ${deferredInstall ? "내 PC에 MRS 설치" : "MRS 앱 열기 · 설치 안내"}`;
+}
+function installGuide() {
+  modal(`<h3>MRS 앱 열기 · 설치 안내</h3>
+    <p class="small muted" style="margin-top:0">이 브라우저에는 MRS 가 <b>이미 설치되어 있거나</b>, 브라우저가 설치 창을 바로 띄우지 못하는 상태입니다.</p>
+    <div class="inst-g"><b>1. 이미 설치했다면 — 앱으로 열기</b><p>주소창 오른쪽 끝의 <b>[앱에서 열기]</b>를 누르면 MRS 창이 따로 열립니다. 바탕화면·작업 표시줄(Mac 은 Dock·Launchpad)의 MRS 아이콘으로도 열 수 있습니다.</p></div>
+    <div class="inst-g"><b>2. 아이콘이 예전 그림이라면 — 새 아이콘 받기</b><p>① MRS 앱 창을 모두 닫았다가 다시 엽니다. ② 앱 창 오른쪽 위 <b>점 세 개(⋮)</b>를 누릅니다. ③ <b>[앱 업데이트 검토]</b>가 보이면 눌러서 확인합니다. 이 줄이 안 보이면 아래 3번처럼 지우고 다시 설치하면 바로 바뀝니다. 자료는 서버에 있어서 지워도 없어지지 않습니다.</p></div>
+    <div class="inst-g"><b>3. 지우고 다시 설치하기</b><p>① MRS 앱 창 오른쪽 위 <b>점 세 개(⋮) › [MRS 제거]</b>. ② 이 화면(브라우저)을 새로 고칩니다(F5). ③ 주소창 오른쪽 끝의 <b>설치 아이콘(모니터에 ↓)</b> 또는 위쪽 <b>[내 PC에 MRS 설치]</b>를 누릅니다.</p></div>
+    <div class="inst-g"><b>4. 처음 설치인데 버튼이 안 먹는다면</b><p>Chrome·Edge 의 <b>점 세 개(⋮) › 전송, 저장, 공유 › 페이지를 앱으로 설치</b>를 누릅니다. 주소가 <b>https://www.datanex.io.kr/mrs/</b> 인지도 확인하세요.</p></div>
+    <div class="actions"><button class="btn primary" data-close>확인</button></div>`);
+}
 addEventListener("hashchange", () => route());
 
 // 'MRS 오프라인 수집기' 파일(HTML 한 개)로 열었을 때: 서버 없이 수집함만 씁니다
@@ -62,16 +82,16 @@ function render() {
   <a class="skip" href="#" id="skip">본문으로 건너뛰기</a>
   <div class="shell">
     <aside class="side" id="side">
-      <div class="brand"><img src="assets/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Management Report System</span></div></div>
+      <div class="brand"><img src="assets/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Maintenance Report System</span></div></div>
       <nav class="nav" aria-label="주 메뉴">${navHtml()}</nav>
-      <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span>MRS v1.0 · ${esc(S.me.role_label)}</span></div>
+      <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span id="ver-line">MRS v${esc(MRS_VER.v)} · ${esc(S.me.role_label)}</span>${MRS_VER.d ? `<span class="ver-d" id="ver-date" title="프로그램을 마지막으로 고쳐 올린 시각">갱신 ${esc(MRS_VER.d)}</span>` : ""}</div>
     </aside>
     <div class="main">
       <header class="top">
         <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
         <h1 id="page-title">MRS</h1>
         <div class="right row">
-          ${S.standalone ? "" : `<button class="btn sm install" id="install-btn" ${deferredInstall ? "" : "hidden"}>${I.down} 내 PC에 MRS 설치</button>`}
+          ${S.standalone ? "" : `<button class="btn sm install" id="install-btn">${I.down} 내 PC에 MRS 설치</button>`}
           <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
           <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="av" aria-hidden="true">${esc([...(S.me.full_name || S.me.username || "?")][0])}</i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
           ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm ghost" id="mysign-btn" title="보고서·점검표 서명란에 넣을 내 서명을 미리 등록합니다">내 서명</button><button class="btn sm ghost" id="pw-btn">비밀번호</button><button class="btn sm ghost" id="logout-btn">로그아웃</button>'}
@@ -84,7 +104,8 @@ function render() {
   $("#logout-btn") && ($("#logout-btn").onclick = async () => { await api("auth/logout", { method: "POST" }); S.me = null; try { localStorage.removeItem("mrs-off-me"); } catch (_) {} render(); });
   $("#theme-btn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("mrs-theme", t); } catch (_) {} };
   $("#skip").onclick = (e) => { e.preventDefault(); $("#view").focus(); }; // 메뉴를 건너뛰고 본문으로 (주소 # 경로는 건드리지 않음)
-  $("#install-btn") && ($("#install-btn").onclick = async () => { if (!deferredInstall) return toast("브라우저 메뉴 › '앱 설치'를 이용하세요."); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $("#install-btn").hidden = true; });
+  $("#install-btn") && ($("#install-btn").onclick = async () => { if (!deferredInstall) return installGuide(); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; installBtnSync(); });
+  installBtnSync();
   $("#pw-btn") && ($("#pw-btn").onclick = changePassword);
   $("#mysign-btn") && ($("#mysign-btn").onclick = mySignDialog);
   route();

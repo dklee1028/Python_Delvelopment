@@ -1,6 +1,6 @@
 # /etc/systemd/system/mrs.service
 [Unit]
-Description=MRS - Management Report System (/mms)
+Description=MRS - Maintenance Report System (/mms)
 After=network.target mariadb.service
 
 [Service]

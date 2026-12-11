@@ -1,4 +1,4 @@
-/* MRS – Management Report System (vanilla JS SPA, hash routing) */
+/* MRS – Maintenance Report System (vanilla JS SPA, hash routing) */
 "use strict";
 
 // ───────────────────────── 기본 유틸 ─────────────────────────
@@ -120,7 +120,7 @@ function render() {
   $("#app").innerHTML = `
   <div class="shell">
     <aside class="side" id="side">
-      <div class="brand"><img src="static/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Management Report System</span></div></div>
+      <div class="brand"><img src="static/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Maintenance Report System</span></div></div>
       <nav class="nav">${ROUTES.filter((r) => can(r[3])).map((r) => `<a href="#/${r[0]}" data-r="${r[0]}">${r[2]}<span>${r[1]}</span></a>`).join("")}</nav>
       <div class="foot"><img src="static/img/datanex_color.png" alt="DATANEX">v1.0 · ${esc(S.me.role_label)}</div>
     </aside>
@@ -173,7 +173,7 @@ function renderLogin() {
   <div class="login"><div class="orb a"></div><div class="orb b"></div>
     <form class="login-card" id="login-form">
       <div class="row"><img class="mrs" src="static/icons/mrs-192.png" alt="MRS"><img class="logo right" src="static/img/datanex_color.png" alt="DATANEX"></div>
-      <h1>Management Report System</h1>
+      <h1>Maintenance Report System</h1>
       <p class="muted" style="margin:4px 0 18px">로그만 넣으면, 컨설턴트 수준의 보고서가 완성됩니다.</p>
       <label class="f">아이디</label><input type="text" name="username" autocomplete="username" required autofocus>
       <label class="f">비밀번호</label><input type="password" name="password" autocomplete="current-password" required>

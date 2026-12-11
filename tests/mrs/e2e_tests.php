@@ -15,6 +15,15 @@ has('앱 이름표(manifest) 연결', $html, 'manifest.webmanifest');
 $mf = json_decode(substr(page('manifest.webmanifest')[1], strpos(page('manifest.webmanifest')[1], '{')), true);
 has('설치 이름이 MRS', (string)($mf['short_name'] ?? ''), 'MRS');
 ok('설치 아이콘 192·512 가 있음', count(array_filter($mf['icons'] ?? [], function ($i) { return page($i['src'])[0] === 200; })) >= 2, $mf['icons'] ?? null);
+// 2026-12-11 "데스크탑앱 모양을 PMS랑 똑같이 하고 색깔톤만 다르게" → 사용자 선택 "설치 아이콘만": PMS 아이콘과 같은 모양(네모 꽉 찬 어두운 바탕), 색 톤은 보라
+ok('설치 아이콘: 192 · 512 · 휴대폰용 세 가지 모두 제 크기의 네모 꽉 찬 PNG 이고 모서리가 투명하지 않은 어두운 바탕 (PMS 아이콘과 같은 모양)', count($mf['icons'] ?? []) === 3 && !array_filter($mf['icons'], function ($i) { $b = page($i['src'])[1]; $b = substr($b, strpos($b, "\r\n\r\n") + 4); $im = @getimagesizefromstring($b); [$w] = explode('x', $i['sizes']); if (!$im || $im[0] !== (int)$w || $im[1] !== (int)$w) return true; if (!function_exists('imagecreatefromstring')) return false; $g = imagecreatefromstring($b); $c = imagecolorsforindex($g, imagecolorat($g, 0, 0)); return $c['alpha'] !== 0 || $c['red'] + $c['green'] + $c['blue'] > 120; }), $mf['icons'] ?? null);
+// 2026-12-11 "앱아이콘이 자동을 업데이트가 안되네": Chrome 144 부터는 아이콘 주소가 같으면 그림이 바뀌어도 설치한 앱 아이콘을 다시 받지 않음 → 아이콘을 바꿀 때마다 주소 뒤 ?v= 번호를 올림
+ok('설치 아이콘 주소에 판 번호(?v=)가 붙어 있고 세 아이콘이 같은 번호 (아이콘 그림을 바꾸면 이 번호를 올려야 이미 설치한 PC 에 새 아이콘이 제안됨)', count(array_unique(array_map(function ($i) { return preg_match('/\\.png\\?v=(\\d+)$/', $i['src'], $x) ? $x[1] : 'none' . $i['src']; }, $mf['icons'] ?? []))) === 1 && preg_match('/\\?v=[2-9]\\d*$/', $mf['icons'][0]['src'] ?? ''), $mf['icons'] ?? null);
+ok('아이콘 색 톤은 PMS(파랑)와 다른 보라: 오른쪽 위 빛이 파랑보다 붉은 기가 많음', (function () { if (!function_exists('imagecreatefromstring')) return true; $b = page('assets/icons/mrs-512.png')[1]; $g = imagecreatefromstring(substr($b, strpos($b, "\r\n\r\n") + 4)); $c = imagecolorsforindex($g, imagecolorat($g, 480, 20)); return $c['blue'] > 150 && $c['red'] > $c['green']; })());
+// 2026-12-11 "메인화면에 갱신된 프로그램 버전정보를 수정할때마다 갱신해줘"
+preg_match('/<meta name="mrs-version" content="1\\.0\\.(\\d+)\\|(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})">/', $html, $vm); preg_match('/mrs-shell-v(\\d+)/', page('sw.js')[1], $sm);
+ok('첫 화면의 버전 번호가 sw.js 의 번호와 같고(1.0.번호) 갱신 일시가 붙음', $vm && $sm && $vm[1] === $sm[1] && (int)$vm[1] >= 113, [$vm, $sm[1] ?? null]);
+ok('갱신 일시는 가장 늦게 바뀐 파일의 시각: 파일을 올리면 저절로 바뀜', (function () use ($vm) { global $E2E; $f = $E2E['dir'] . '/mrs/api/inc/util.php'; touch($f, strtotime('2031-03-04 05:06:00 Asia/Seoul')); clearstatcache(); $h = page('index.php')[1]; touch($f); return strpos($h, '|2031-03-04 05:06">') !== false; })());
 preg_match_all('#<script src="(assets/js/[a-z]+\.js)#', $html, $m);
 ok('화면 파일을 모두 부르고 모두 있음', count($m[1]) >= 17 && !array_filter($m[1], function ($s) { return page($s)[0] !== 200; }), $m[1]);
 $sw = page('sw.js')[1];

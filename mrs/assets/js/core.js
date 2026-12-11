@@ -1,6 +1,8 @@
 /* MRS 화면 · 기본 도구: 화면 요소 찾기, API 호출, 알림, 창(modal), 확인 창, 아이콘
    index.php 가 assets/js/ 의 파일을 정해진 순서로 부릅니다. 모든 파일이 이름(함수·상수)을 함께 씁니다. */
 "use strict";
+// 프로그램 버전과 갱신 일시: index.php 가 머리(meta)에 적어 줍니다 (1.0.<sw 캐시 번호>, 가장 늦게 바뀐 파일 시각). 파일 한 개로 연 수집기에는 없어서 1.0 만 보입니다
+const MRS_VER = (() => { const m = document.querySelector('meta[name="mrs-version"]'), [v, d] = (m ? m.content : "1.0|").split("|"); return { v: v || "1.0", d: d || "" }; })();
 
 // ───────────────────────── 기본 유틸 ─────────────────────────
 const $ = (s, el = document) => el.querySelector(s);

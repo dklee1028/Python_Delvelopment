@@ -1330,3 +1330,7 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .lc-res button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; color: var(--ink); cursor: pointer; font-size: var(--fs-base); } .lc-res button:hover, .lc-res button:focus { background: var(--soft); }
 .eq-prt { margin-left: 4px; padding: 0 6px; min-height: 24px; font-size: var(--fs-sm); } #mrs-print { pointer-events: none; }
 #ep-in { align-items: center; } #ep-in input { width: auto; flex: 0 1 auto; } #ep-in .f { margin: 0; }
+/* [MRS 앱 열기 · 설치 안내] 창 (2026-12-11) */
+.inst-g { border: 1px solid var(--line); border-radius: 3px; padding: 10px 12px; margin-top: 8px; } .inst-g > b { display: block; color: var(--ink); } .inst-g > p { margin: 4px 0 0; font-size: 13px; line-height: 1.6; }
+/* 왼쪽 아래 버전 줄 아래의 갱신 일시 (2026-12-11) */
+.side .foot .ver-d { display: block; text-align: center; margin-top: 2px; opacity: .8; font-variant-numeric: tabular-nums; }

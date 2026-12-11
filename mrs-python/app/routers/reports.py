@@ -365,7 +365,7 @@ def send(rid: int, body: SendIn, db: Session = Depends(get_db), me: User = Depen
         f"{html.escape(r.title)}</div><div style='height:4px;background:#1969A5'></div>"
         f"<div style='padding:20px;line-height:1.7'>{html.escape(msg).replace(chr(10), '<br>')}</div>"
         "<div style='padding:12px 20px;color:#6b7785;font-size:12px;border-top:1px solid #d5dee8'>"
-        f"첨부: {html.escape(', '.join(f.filename for f in files))}<br>MRS · Management Report System</div></div>"
+        f"첨부: {html.escape(', '.join(f.filename for f in files))}<br>MRS · Maintenance Report System</div></div>"
     )
     log = MailLog(report_id=r.id, recipients=to, cc=body.cc, subject=subject, status="sent", sent_by=me.id)
     try:
