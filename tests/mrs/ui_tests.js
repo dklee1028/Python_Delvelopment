@@ -605,6 +605,48 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('#ff-save'); await page.waitForTimeout(600);
     ok('PDF 양식도 채울 칸을 저장할 수 있음', (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), await toasts(page));
 
+    section('① 로그 값으로 고객 양식 채우기 (2026-12-11 "값은 로그나 성능로그등의 자료에서 감지하여 채울수 있도록")');
+    await go(page, '#/report/' + info.lvreport); await page.waitForSelector('#fx-card', { timeout: 8000 }).catch(() => {});
+    const lc = await page.evaluate(() => { const c = document.querySelector('#fx-card'); if (!c) return null; const v = (k) => (c.querySelector(`[data-fin="${k}"]`) || {}).value;
+      const lab = (k) => { const i = c.querySelector(`[data-fin="${k}"]`); return i ? i.parentElement.querySelector('label').innerText : ''; };
+      return { t: c.innerText.replace(/\s+/g, ' '), cpu: v('cpu_util'), lat: v('latency'), lcpu: lab('cpu_util'), llat: lab('latency'), net: (c.querySelector('textarea[data-fx]') || {}).value || '' }; });
+    ok('보고서 화면 [작성 시 입력]: 로그에서 읽은 칸에는 값과 [로그] 표시, 로그에 없는 칸은 빈칸에 표시 없음, Network 표에 로그 줄', !!lc && lc.cpu === '23% (최대 25%)' && /로그/.test(lc.lcpu) && lc.lat === '' && !/로그/.test(lc.llat) && /172\.16\.1\.81\/24/.test(lc.net) && /로그에서 읽은 값/.test(lc.t), lc);
+
+    section('③ 하드웨어 사양·LUN 현황 포함 항목 (2026-12-11 "진행해줘")');
+    await go(page, '#/report/' + info.lvreport); await page.waitForSelector('#inc-edit', { timeout: 8000 }).catch(() => {}); await page.click('#inc-edit').catch(() => {}); await page.waitForSelector('.inc-c[value="hw"]', { timeout: 8000 }).catch(() => {});
+    const hl = await page.evaluate(() => ['hw', 'lun'].map((k) => { const x = document.querySelector(`.inc-c[value="${k}"]`); return x ? [x.dataset.l, x.checked, x.disabled] : null; }));
+    ok('보고서 화면 포함 항목에 [하드웨어 사양]·[LUN 현황]이 보이고 로그에 있어 켜져 있음', JSON.stringify(hl) === JSON.stringify([['하드웨어 사양', true, false], ['LUN 현황', true, false]]), hl);
+    await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+
+    section('원본 모양 양식 그림 (2026-12-11 "그대로 만든거냐", "미리보기에는 원본 데이타가 없는 빈칸으로")');
+    await go(page, '#/templates'); await page.waitForSelector(`[data-big="${info.pdfform}"]`, { timeout: 8000 }).catch(() => {});
+    const oi = await page.evaluate((id) => { const b = document.querySelector(`[data-big="${id}"]`); const im = b && b.querySelector('.fth-orig img'); return im ? { src: im.getAttribute('src'), ok: im.complete && im.naturalWidth > 0 } : null; }, info.pdfform);
+    ok('양식 목록: PDF 양식 그림은 원본 모양(쪽 그림)으로 나옴', !!oi && /forms%2F|forms\/\d+\/page|page&n=1/.test(oi.src) && oi.ok, oi);
+    await page.click(`[data-big="${info.pdfform}"]`).catch(() => {}); await page.waitForSelector('#fpv-pages img', { timeout: 8000 }).catch(() => {});
+    const bi = await page.evaluate(() => ({ n: document.querySelectorAll('#fpv-pages img').length, t: (document.querySelector('.modal') || document.body).innerText }));
+    ok('크게 보기: 원본 모양 쪽 그림과 [빈 양식] 안내', bi.n >= 1 && /값 칸은 비워서/.test(bi.t), bi.n);
+    await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+
+    section('② 스캔·사진 양식도 원본 모양 그대로 (2026-12-11 "원본그림으로 하면 안되고")');
+    await go(page, '#/templates/' + info.visionform); await page.waitForSelector('.ffill .ff-vis', { timeout: 8000 }).catch(() => {});
+    const vf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const h = b.querySelector('.ff-vis'); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 300), h: h ? h.innerText.replace(/\s+/g, ' ') : '', on: (b.querySelector('input[name="ff-mode"][value="original"]') || {}).checked, re: !!b.querySelector('#ff-vis'), pp: !!b.querySelector('#ff-pv-pptx'), rows: b.querySelectorAll('.ff-t tbody tr').length }; });
+    ok('사진 양식 화면: AI 가 읽은 배치라고 알리고 읽지 못한 곳을 보여 줌, 원본 그대로 켜짐, PPT·엑셀·PDF 세 가지, 키가 없으면 [다시 읽기] 단추 없음', !!vf && vf.on && /AI 가 스캔·사진 1쪽을 보고 표·글·선의 자리를 읽어 만든 배치/.test(vf.h) && /원본 그림은 깔지 않습니다/.test(vf.h) && /1쪽 아래 손글씨 메모/.test(vf.h) && /사진 양식은 같은 모양의 PPT·엑셀·PDF 세 가지로 나옵니다/.test(vf.t) && vf.pp && !vf.re && vf.rows > 3, vf);
+
+    section('MRS 기존 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가", "둘다 양식선택에서 보이게")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    await page.setInputFiles('.modal #ff', { name: '고객양식.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await page.waitForTimeout(200);
+    const vc = await page.evaluate(() => ({ box: !document.querySelector('.modal #fv-box').hidden, on: document.querySelector('.modal #fv').checked, t: document.querySelector('.modal #fv-box').innerText.replace(/\s+/g, ' ') }));
+    await page.check('.modal #fr'); await page.waitForTimeout(150); const vh = await page.evaluate(() => document.querySelector('.modal #fv-box').hidden);
+    ok('양식 만들기 창: [원본 모양 그대로]는 그대로 두고 [MRS 기존 디자인 변형본도 추가]를 체크로 고름 (기본은 체크 안 함, 다시 그리기를 고르면 숨김)', vc.box && !vc.on && /MRS 기존 디자인 변형본도 추가/.test(vc.t) && /두 양식 모두 양식 선택에 보이고/.test(vc.t) && vh, vc);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.pdfform); await page.waitForSelector('#fe-var', { timeout: 8000 }).catch(() => {});
+    await page.click('#fe-var'); await page.waitForSelector('.fvar .ai-chat', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(400);
+    const vv = await page.evaluate(() => { const b = document.querySelector('.fvar'); return b ? { t: b.innerText.replace(/\s+/g, ' '), link: !!b.querySelector('a[href^="#/templates/"]'), hash: location.hash } : null; });
+    ok('[＋ 변형본 만들기]: 변형본 화면으로 가서 원본 모양 양식 링크와 AI 의견 칸(키가 없으면 그 까닭)을 보여 줌', !!vv && /MRS 디자인 변형본/.test(vv.t) && /AI 의견/.test(vv.t) && /AI 키가 없어/.test(vv.t) && vv.link && vv.hash !== '#/templates/' + info.pdfform, vv);
+    await go(page, '#/templates'); await page.waitForTimeout(500);
+    const vl = await page.evaluate(() => [...document.querySelectorAll('.fcard .fmeta')].map((x) => x.innerText.replace(/\s+/g, ' ')).filter((t) => /화면 PDF 양식/.test(t)));
+    ok('양식 목록에 원본 모양 양식과 변형본이 둘 다 보이고 [원본 모양]·[MRS 디자인 변형본] 표시', vl.some((t) => /원본 모양/.test(t) && !/변형본/.test(t)) && vl.some((t) => /화면 PDF 양식 \(MRS 디자인\)/.test(t) && /MRS 디자인 변형본/.test(t)), vl);
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));

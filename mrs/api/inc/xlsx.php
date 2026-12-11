@@ -332,6 +332,19 @@ function x_system($x, $ctx, $e) {
     if (!empty($e['parsed']['volumes_hidden'])) { $ws->set($r, 1, "※ 루트·제외 볼륨 {$e['parsed']['volumes_hidden']}개는 표에서 뺐습니다.", $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
     }
     };
+    $parts['hw'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
+    if (inc_on($ctx, 'hw') && ($t = lv_hw_table($e))) {
+        $r = x_section($x, $ws, $r, '하드웨어 사양 (sysconfig -a)');
+        $r = x_table($x, $ws, $r, $t);
+        if (($n = lv_hw_note($e)) !== '') { $ws->set($r, 1, $n, $x->st->get(['size' => 8, 'color' => C_GREY])); $r += 2; }
+    }
+    };
+    $parts['lun'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
+    if (inc_on($ctx, 'lun')) { // 엑셀은 LUN 전체 목록
+        [$t, $n] = lv_lun_table($e, 2000);
+        if ($t) { $r = x_section($x, $ws, $r, "LUN 현황 ({$n}개)"); $r = x_table($x, $ws, $r, $t); }
+    }
+    };
     $parts['util'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
     if (!empty($e['util']) && inc_on($ctx, 'util')) {
         [$n, $i] = util_tables($e['util'], 50);
@@ -358,7 +371,7 @@ function x_system($x, $ctx, $e) {
     }
     }
     };
-    foreach (inc_seq($ctx, ['disks', 'aggr', 'vol', 'util', 'findings']) as $k) $parts[$k](); // 고른 순서대로 (정하지 않았으면 지금까지의 순서)
+    foreach (inc_seq($ctx, ['hw', 'disks', 'aggr', 'vol', 'lun', 'util', 'findings']) as $k) $parts[$k](); // 고른 순서대로 (정하지 않았으면 지금까지의 순서)
     if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) {
         $r = x_section($x, $ws, $r, '점검 항목 결과');
         $rows = [['항목', '명령어', '확인 포인트', '결과', '확인 내용']];

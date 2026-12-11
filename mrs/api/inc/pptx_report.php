@@ -373,6 +373,21 @@ function p_service($s, $ctx, $y, $sw) {
     return $y;
 }
 /* 시스템 사용률 (CPU · 디스크 · 네트워크) — 정기·특별 공통, 로그의 sysstat/ifstat 출력 기준 */
+function p_hw($s, $ctx, $e, $y, $sw) {
+    if (!inc_on($ctx, 'hw') || !($t = lv_hw_table($e))) return $y;
+    $m = M_(); $W = $sw - 2 * $m;
+    $y = k_section($s, $m, $y, $W, "하드웨어 사양 (sysconfig -a) – System {$e['seq']}");
+    $y = k_table($s, $m, $y, $W, $t, ['col_w' => [1.3, 0.9, 0.8, 1.0, 0.9, 3.1], 'size' => 7, 'row_h' => cm(0.45), 'align' => ['l', 'c', 'c', 'r', 'r', 'l']]) + cm(0.1);
+    if (($n = lv_hw_note($e)) !== '') { k_text($s, $m, $y - cm(0.05), $W, cm(0.4), $n, 6.5, false, C_GREY); $y += cm(0.45); }
+    return $y + cm(0.1);
+}
+function p_lun($s, $ctx, $e, $y, $sw, $lim = 20) {
+    if (!inc_on($ctx, 'lun')) return $y;
+    [$t, $n] = lv_lun_table($e, $lim); if (!$t) return $y;
+    $m = M_(); $W = $sw - 2 * $m;
+    $y = k_section($s, $m, $y, $W, 'LUN 현황 ' . ($n > $lim ? "({$lim}/{$n}개)" : "({$n}개)") . " – System {$e['seq']}");
+    return k_table($s, $m, $y, $W, $t, ['col_w' => [1.0, 3.0, 0.8, 0.8, 1.7, 0.7], 'size' => 6.5, 'row_h' => cm(0.42), 'align' => ['l', 'l', 'r', 'c', 'l', 'c']]) + cm(0.25);
+}
 function p_util($s, $ctx, $e, $y, $sw, $lim = 8) {
     $u = $e['util'] ?? null; if (!$u) return $y;
     [$n, $i] = util_tables($u, $lim); if (!$n && !$i) return $y;
@@ -568,7 +583,9 @@ function build_inspection($ctx, $path) {
         if (!empty($ctx['inc_order'])) { // 고른 순서대로: 머리띠 → 번호 순서대로 구역
             $off = ['kpi' => false, 'aggr' => false, 'vol' => false, 'findings' => false];
             if ($SEC['system'] ?? false) { $c0 = $ctx; $c0['inc'] = $off + $ctx['inc']; flow_put($F, function ($s, $y) use ($c0, $e, $sw) { return p_system_detail($s, $c0, $e, $y, $sw, 8, 6, 6); }); }
-            foreach (inc_seq($ctx, ['kpi', 'disks', 'aggr', 'vol', 'findings', 'util']) as $k) {
+            foreach (inc_seq($ctx, ['kpi', 'hw', 'disks', 'aggr', 'vol', 'lun', 'findings', 'util']) as $k) {
+                if ($k === 'hw') { if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_hw($s, $ctx, $e, $y, $sw); }); continue; }
+                if ($k === 'lun') { if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_lun($s, $ctx, $e, $y, $sw); }); continue; }
                 if ($k === 'util') { if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); }); continue; }
                 if (!($SEC['system'] ?? false) || empty($ctx['inc'][$k])) continue;
                 if ($k === 'disks') { flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); }); continue; }
@@ -579,6 +596,8 @@ function build_inspection($ctx, $path) {
         if ($SEC['system'] ?? false) {
             flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_detail($s, $ctx, $e, $y, $sw, 8, 6, 6); });
             if (inc_on($ctx, 'disks')) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); });
+            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_hw($s, $ctx, $e, $y, $sw); });
+            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_lun($s, $ctx, $e, $y, $sw); });
         }
         if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); });
         }

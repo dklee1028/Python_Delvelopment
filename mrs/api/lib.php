@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '41';
+const SCHEMA_V = '42';
 
 function cfg() {
     static $c = false;
@@ -132,7 +132,7 @@ function schema_sql($driver) {
         verified INT NOT NULL DEFAULT 0, is_active INT NOT NULL DEFAULT 1, edited INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end"; // OS 버전 위험 목록
     // 고객 점검양식 (AI 재현 양식): spec = 양식 설계 JSON, history = 이전 설계 (되돌리기용, 최근 15개)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_form (id $pk, name VARCHAR(200) NOT NULL, customer_id INT, report_type VARCHAR(30) NOT NULL DEFAULT '', source_name VARCHAR(300), source_path VARCHAR(600),
-        source_text $T, spec $T, history $T, ai_analysis $T, fill_mode VARCHAR(10), fill_map $T, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
+        source_text $T, spec $T, history $T, ai_analysis $T, fill_mode VARCHAR(10), fill_map $T, variant_of INT, ai_note $T, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19))$end";
     // 고객별 양식 선택 기록 (가장 최근 줄이 지금 적용 중, form_id 가 비면 표준 양식으로 되돌림)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_form (id $pk, customer_id INT NOT NULL, report_type VARCHAR(30) NOT NULL DEFAULT '', form_id INT, note VARCHAR(300), selected_by INT, selected_at VARCHAR(19))$end";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_report_revision (id $pk, report_id INT NOT NULL, revision INT NOT NULL, reason TEXT, files TEXT, created_by INT, created_at VARCHAR(19))$end"; // 정정 전 판(파일) 기록
@@ -266,6 +266,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_report']['doc_mode'] = 'VARCHAR(10)';
     // v40 → v41: 원본 그대로 채우기 (mrs_form.fill_mode: original = 올린 양식 파일에 값만 넣음, rebuild = MRS 모양으로 다시 그림, 빈 값 = 원본 파일이 PPT·엑셀·워드면 original / fill_map = 채울 칸 표)
     $add['mrs_form'] += ['fill_mode' => 'VARCHAR(10)', 'fill_map' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
+    // v41 → v42: MRS 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가"). variant_of = 원본 모양 양식 번호, ai_note = 변형에 대한 AI 의견 JSON
+    $add['mrs_form'] += ['variant_of' => 'INT', 'ai_note' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)

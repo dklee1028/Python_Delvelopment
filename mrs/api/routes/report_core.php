@@ -64,6 +64,7 @@ function report_detail($rid) {
     $d['can_log_reset'] = can_log_reset(me(), $r);
     $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
     $fsp = $fm ? report_form_spec($r) : null; $fx = jd($r['form_extra'] ?? '', []); $feq = $fsp ? report_form_eqs($rid) : [];
+    if ($fsp) $fx = lv_effective($fsp, $fx, lv_report_eqs($r)); // 로그 값을 기본값으로 (화면에 '로그' 표시)
     $d['form_tables'] = $fsp ? fb_extra_tables($fsp, $fx, $feq) : []; $d['form_inputs'] = $fsp ? fb_inputs_out($fsp, $fx, $feq) : ['report' => [], 'eq' => []];
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);

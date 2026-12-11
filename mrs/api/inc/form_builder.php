@@ -189,13 +189,13 @@ function fb_extra_clean($in, $spec, $eqIds = null) {
 }
 /* 화면·AI 에 보여 줄 양식의 표 목록 (보고서별 줄을 더할 수 있는 표) */
 function fb_extra_tables($spec, $X, $eqs = []) { // $eqs = [['id'=>..,'label'=>..], ...] 장비별 반복 안의 표는 장비마다 한 칸
-    $o = []; $grp = fb_eq_groups($spec); $hd = '';
+    $o = []; $grp = fb_eq_groups($spec); $hd = ''; $at = array_flip((array)((((array)$X)['_auto'] ?? [])['t'] ?? [])); // 로그에서 읽어 채운 표
     foreach ($spec['sections'] as $i => $s) {
         if ($s['type'] === 'heading') $hd = trim($s['text'], " -\t");
         if ($s['type'] !== 'table' || !$s['columns']) continue;
         if (($s['title'] ?? '') === '') $s['title'] = $hd; // 제목 없는 표는 바로 위 큰 제목으로 부름
-        if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s)]; } continue; }
-        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s)];
+        if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s), 'auto' => isset($at[$k])]; } continue; }
+        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s), 'auto' => isset($at[(string)$i])];
     }
     return $o;
 }
@@ -233,11 +233,12 @@ function fb_inputs_out($spec, $X, $eqs = []) {
     $X = (array)$X; $ri = (array)($X['_in'] ?? []); $ei = (array)($X['_eq'] ?? []); $o = ['report' => [], 'eq' => []];
     foreach (fb_inputs($spec) as $d) {
         if ($d['scope'] === 'report') $o['report'][] = $d + ['value' => array_key_exists($d['key'], $ri) ? $ri[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $ri)];
-        else foreach ($eqs as $e) { $v = (array)($ei[(string)$e['id']] ?? []); $o['eq'][] = $d + ['eq_id' => (int)$e['id'], 'eq' => $e['label'], 'value' => array_key_exists($d['key'], $v) ? $v[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $v)]; }
+        else foreach ($eqs as $e) { $v = (array)($ei[(string)$e['id']] ?? []); $o['eq'][] = $d + ['eq_id' => (int)$e['id'], 'eq' => $e['label'], 'value' => array_key_exists($d['key'], $v) ? $v[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $v),
+            'auto' => in_array($d['key'], (array)(((array)((((array)($X['_auto'] ?? []))['eq']) ?? []))[(string)$e['id']] ?? []), true)]; } // auto = 로그에서 읽은 값
     }
     return $o;
 }
-function fb_in_val($d, $vals, $ctx) { if (array_key_exists($d['key'], $vals)) return (string)$vals[$d['key']]; if (($d['default'] ?? '') !== '') return $d['default']; return !empty($ctx['sample']) ? "‹{$d['label']}›" : ''; }
+function fb_in_val($d, $vals, $ctx) { if (array_key_exists($d['key'], $vals)) return (string)$vals[$d['key']]; if (($d['default'] ?? '') !== '') return $d['default']; return !empty($ctx['blank']) ? '' : (!empty($ctx['sample']) ? "‹{$d['label']}›" : ''); }
 function fb_values($ctx, $spec = null) {
     $v = tpl_values($ctx);
     if ($spec) { $ri = (array)(((array)($ctx['form_extra'] ?? []))['_in'] ?? []); foreach (fb_inputs($spec) as $d) if ($d['scope'] === 'report') $v['in.' . $d['key']] = fb_in_val($d, $ri, $ctx); }
@@ -251,6 +252,7 @@ function fb_eq_values($e, $spec = null, $ctx = []) {
         'eq.findings' => implode("\n", array_map(function ($f) { return '· ' . $f['title']; }, array_slice($e['analysis']['findings'] ?? [], 0, 5))) ?: (no_finding_row($e)[0] === 'Normal' ? '이상 없음' : NA_TEXT)]; // 로그로 판정했을 때만 '이상 없음'
     foreach (VISUAL_ITEMS as [$k]) $v["eq.vi_$k"] = $e['visual'][$k] ?? '';
     if ($spec) { $ei = (array)(((array)(((array)($ctx['form_extra'] ?? []))['_eq'] ?? []))[(string)($e['id'] ?? '')] ?? []); foreach (fb_inputs($spec) as $d) if ($d['scope'] === 'eq') $v['eq.in.' . $d['key']] = fb_in_val($d, $ei, $ctx); }
+    if (!empty($ctx['blank'])) foreach ($v as $k => $x) if (is_string($x)) $v[$k] = ''; // 빈 양식 미리보기
     return $v;
 }
 function fb_sub($s, $vals) { return preg_replace_callback('/\{\{\s*([\w.]+)\s*\}\}/', function ($m) use ($vals) { return (string)($vals[$m[1]] ?? ''); }, (string)$s); }
@@ -623,6 +625,20 @@ function fb_sample_ctx() {
             $mk(2, 'AFF A300', '7219XXXXXX02', 'normal', [])],
         'diagnosis' => "1. 전체 시스템은 정상 운영 중입니다.\n2. System 1 의 PSU 2 경고는 전원 케이블 점검을 권장합니다.", 'final_comment' => '다음 정기점검 때 PSU 상태를 다시 확인하겠습니다.',
         'plan' => [], 'plan_title' => '', 'scope' => []];
+}
+
+/* 빈 양식 미리보기용: 원본 모양은 그대로, 값 칸은 모두 빈칸 (2026-12-11 "미리보기에는 원본 데이타가 없는 빈칸으로") */
+function fb_blank_ctx() {
+    $c = fb_sample_ctx(); $c['sample'] = true; $c['blank'] = true;
+    $c['customer'] = array_map(function () { return ''; }, $c['customer']);
+    foreach (['no', 'title', 'date', 'made', 'type_label', 'subtype_label'] as $k) $c['report'][$k] = '';
+    $c['report']['overall_status'] = 'normal'; $c['report']['overall_label'] = '';
+    $c['engineer'] = ['name' => '', 'title' => '', 'phone' => '', 'email' => '', 'sign' => null];
+    $c['company']['sign'] = null;
+    $c['equipments'] = [['id' => 1, 'seq' => 1, 'label' => '', 'name' => '', 'vendor' => '', 'model' => '', 'serial' => '', 'os_version' => '', 'disk_info' => '', 'ha_type' => '', 'location' => '', 'visual' => [],
+        'parsed' => ['aggregates' => [], 'volumes' => [], 'disks' => [], 'os_mode' => '', 'system' => []], 'analysis' => ['score' => null, 'status' => 'normal', 'status_label' => '', 'findings' => []]]];
+    $c['diagnosis'] = ''; $c['final_comment'] = '';
+    return $c;
 }
 
 /* ---------- 받은 양식 파일 읽기 ---------- */
