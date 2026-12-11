@@ -575,6 +575,36 @@ const section = (t) => console.log('\n[' + t + ']');
       ok(`[${h}] 휴대폰 폭에서 오류 없고 옆으로 밀리지 않음`, m.errs.length === before && wide <= 2, m.errs.slice(before).join(' / ') || '넘침 ' + wide + 'px');
     }
 
+    section('고객 전용 양식: 원본 그대로 채우기 (2026-12-11 "양식대로 그대로 만들어")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    const fc = await page.evaluate(() => ({ o: document.querySelector('.modal #fo')?.checked, t: document.querySelector('.modal').innerText.replace(/\s+/g, ' '), ai: document.querySelector('.modal #fa-box')?.hidden }));
+    ok('양식 만들기 창: 기본이 [올린 양식 파일 그대로 쓰기], AI 재현 칸은 [다시 그리기]를 골라야 보임', fc.o === true && /올린 양식 파일 그대로 쓰기/.test(fc.t) && /MRS 모양으로 다시 그리기/.test(fc.t), fc);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.fillform); await page.waitForSelector('.ffill .ff-t', { timeout: 8000 }).catch(() => {});
+    const fp = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const rows = [...b.querySelectorAll('.ff-t tbody tr')].map((r) => [r.children[1].innerText.trim(), (r.querySelector('input[data-fv]') || {}).value || '']); return { t: b.innerText.replace(/\s+/g, ' '), on: b.querySelector('input[name="ff-mode"][value="original"]').checked, rows, rules: b.querySelectorAll('.ff-rule').length, pv: !!b.querySelector('#ff-pv') }; });
+    ok('양식 화면에 [원본 그대로 채우기]가 켜진 채로 보이고, 원본 글 옆에 넣을 값이 나옴 (견본고객사 → 고객명)', !!fp && fp.on && /켜짐/.test(fp.t) && fp.rows.some((r) => r[0] === '견본고객사' && r[1] === '{{customer_name}}') && fp.rules === 1 && fp.pv, fp);
+    await page.selectOption('.ffill select[data-fa="s1.t0.r0.c1"]', 'blank'); await page.click('#ff-save'); await page.waitForTimeout(600);
+    const fs2 = await page.evaluate(() => document.querySelector('.ffill select[data-fa="s1.t0.r0.c1"]').value);
+    ok('칸마다 [원본 글 그대로 · 값 넣기 · 빈칸으로]를 고르고 저장하면 그대로 남음', fs2 === 'blank' && (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), [fs2, await toasts(page)]);
+    await page.check('.ffill input[name="ff-mode"][value="rebuild"]'); await page.waitForTimeout(600);
+    ok('[MRS 모양으로 다시 그리기]로 바꾸면 꺼짐으로 표시', /꺼짐/.test(await text(page, '.ffill')) && !(await page.$('.ffill .ff-t')));
+    await page.check('.ffill input[name="ff-mode"][value="original"]'); await page.waitForTimeout(600);
+
+    section('PDF 양식도 그대로 (2026-12-11 "어떠한 형태의 고객양식을 넣어도 그대로 생성", "원본그림으로 하면 안되고")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    await page.setInputFiles('.modal #ff', { name: '고객양식.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await page.waitForTimeout(200);
+    const pc = await page.evaluate(() => ({ o: document.querySelector('.modal #fo').checked, dis: document.querySelector('.modal #fo').disabled, ai: document.querySelector('.modal #fa-box').hidden, t: document.querySelector('.modal').innerText.replace(/\s+/g, ' ') }));
+    ok('양식 만들기 창: PDF 를 넣어도 [올린 양식 파일 그대로 쓰기]가 그대로 골라져 있고, 그림으로 깔지 않는다고 알려 줌', pc.o === true && pc.dis === false && pc.ai === true && /PDF 는 표·글·선을 읽어 같은 모양의 PPT·엑셀·PDF 로 다시 만듭니다\(그림으로 깔지 않음\)/.test(pc.t), pc);
+    await page.setInputFiles('.modal #ff', { name: '사진양식.png', mimeType: 'image/png', buffer: Buffer.from('x') }); await page.waitForTimeout(200);
+    ok('사진 양식은 예전처럼 [다시 그리기]만 됨', await page.evaluate(() => document.querySelector('.modal #fo').disabled && document.querySelector('.modal #fr').checked));
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.pdfform); await page.waitForSelector('.ffill .ff-t', { timeout: 8000 }).catch(() => {});
+    const pf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const rows = [...b.querySelectorAll('.ff-t tbody tr')].map((r) => [r.children[0].innerText.trim(), r.children[1].innerText.trim(), (r.querySelector('input[data-fv]') || {}).value || '', (r.querySelector('.ff-say') || {}).innerText || '']); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 400), on: b.querySelector('input[name="ff-mode"][value="original"]').checked, rows, rules: [...b.querySelectorAll('.ff-rule select')].map((x) => x.value), pp: !!b.querySelector('#ff-pv-pptx'), px: !!b.querySelector('#ff-pv-xlsx') }; });
+    ok('PDF 양식 화면: [원본 그대로 채우기]가 켜져 있고 PPT·엑셀·PDF 세 가지로 나온다고 알려 주며 PPT·엑셀 미리보기 단추가 있음', !!pf && pf.on && /PDF 양식은 같은 모양의 PPT·엑셀·PDF 세 가지로 나옵니다/.test(pf.t) && pf.pp && pf.px, pf && pf.t);
+    ok('PDF 에서 읽은 칸 옆에 넣을 값이 보임 (모델·시리얼·작성 시 입력 칸), 목록 표는 점검 이력·AGGR·작성 시 입력 표', !!pf && pf.rows.some((r) => r[1] === 'PDMODEL-A' && r[2] === '{{eq1_model}}') && pf.rows.some((r) => r[1] === 'SN700001' && r[2] === '{{eq1_serial}}') && pf.rows.some((r) => r[1] === '1.7 GHz' && r[2] === '{{eq.in.cpu}}') && ['history', 'aggr', 'extra'].every((k) => pf.rules.includes(k)), pf && [pf.rows.slice(0, 6), pf.rules]);
+    await page.click('#ff-save'); await page.waitForTimeout(600);
+    ok('PDF 양식도 채울 칸을 저장할 수 있음', (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), await toasts(page));
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));

@@ -471,7 +471,7 @@ t('완전 삭제는 이름 확인·로그 삭제 권한을 보고, 작업 일지
     [strpos($cu12, "route('POST', 'equipment/(\\d+)/purge'") !== false, strpos($cu12, "!== trim((string)\$e['name'])) fail(") !== false, strpos($cu12, "in_array('log.delete', \$me['perms'], true)") !== false,
      strpos($cu12, 'DELETE FROM mrs_worklog WHERE') === false, strpos($cu12, 'DELETE FROM mrs_incident WHERE') === false, strpos($cu12, 'DELETE FROM mrs_worklog_equipment WHERE equipment_id=?') !== false], [true, true, true, true, true, true]);
 t('점검 회사 직접 적기: 같은 이름이 있으면 그 회사를 쓰고 없으면 새로 올림, 자사 이름이면 자사', [strpos($rp12, 'function vendor_pick') !== false, strpos($rp12, 'WHERE LOWER(name)=?') !== false, strpos($rp12, "'점검 화면에서 직접 적음'") !== false, strpos(file_get_contents("$api/routes/reports.php"), "vendor_pick(\$in, \$me)") !== false], [true, true, true, true]);
-t('이번 요청으로 저장 칸은 늘리지 않음 (스키마 v40 그대로)', (int)SCHEMA_V, 40);
+t('2026-12-10 요청 8가지는 저장 칸을 늘리지 않음 (그때 스키마 v40. v41 은 2026-12-11 원본 그대로 채우기의 두 칸뿐)', [(int)SCHEMA_V >= 40, (int)SCHEMA_V === 41 ? strpos(file_get_contents("$api/lib.php"), "\$add['mrs_form'] += ['fill_mode'") !== false : true], [true, true]);
 
 echo "\n[프로그램 버전 (2026-12-11 \"버전정보를 수정할때마다 갱신\")]\n";
 require_once __DIR__ . '/version_lock.php';
@@ -485,6 +485,57 @@ $nm = ''; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(
 t('프로그램 어디에도 예전 이름(Management Report System)이 남아 있지 않음', trim($nm), '');
 $mfn = json_decode(file_get_contents(dirname($api) . '/manifest.webmanifest'), true);
 t('앱 이름·창 제목·왼쪽 위·로그인·설치 화면이 모두 Maintenance Report System, 짧은 이름은 MRS 그대로', [$mfn['name'], $mfn['short_name'], strpos($ix, '<title>MRS · Maintenance Report System</title>') !== false, strpos($js, '<span>Maintenance Report System</span>') !== false, strpos($js, '<h1>Maintenance Report System</h1>') !== false, strpos(file_get_contents(dirname($api) . '/install.php'), 'Maintenance Report System · DATANEX') !== false], ['MRS - Maintenance Report System', 'MRS', true, true, true, true]);
+
+echo "\n[고객 전용 양식을 원본 모양 그대로 채우기 (2026-12-11 \"양식대로 그대로 만들어\")]\n";
+if (!function_exists('ff_fill')) require_once "$api/inc/form_fill.php";
+$ffs = file_get_contents("$api/inc/form_fill.php"); $frs = file_get_contents("$api/routes/forms.php"); $rss = file_get_contents("$api/inc/report_service.php"); $fjs = file_get_contents(dirname($api) . '/assets/js/forms.js');
+t('스키마 v41: 양식 표에 채우는 방식·채울 칸 칸 (새 설치·올리기·database.sql 모두)', [(int)SCHEMA_V >= 41, strpos(file_get_contents("$api/lib.php"), 'fill_mode VARCHAR(10), fill_map') !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'fill_mode VARCHAR(10), fill_map MEDIUMTEXT') !== false], [true, true, true]);
+t('원본 파일(PPT·엑셀·워드)이 있고 다시 그리기로 바꾸지 않았으면 원본 그대로 채움 (예전에 올린 양식도 파일이 남아 있으면 자동으로)', [ff_mode(['source_path' => '', 'fill_mode' => 'original']), FF_EXT, strpos($ffs, "(\$f['fill_mode'] ?? '') !== 'rebuild' ? 'original' : 'rebuild'") !== false], ['rebuild', ['pptx', 'xlsx', 'docx'], true]);
+t('보고서 생성: 원본 그대로 양식이면 올린 파일에 값을 넣고, 실패하면 알리고 MRS 모양으로 대신 만듦 (생성이 멈추지 않음)', [strpos($rss, "ff_mode(\$fm) === 'original'") !== false, strpos($rss, '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다') !== false, strpos($rss, 'fb_build_all') !== false], [true, true, true]);
+t('등록: PPT·엑셀·워드는 기본이 원본 그대로 (AI 호출 없음), 화면에서 방법을 고를 수 있음', [strpos($frs, "(\$_POST['fill'] ?? 'original') !== 'rebuild'") !== false, strpos($frs, '$useAi = !$fillOrig &&') !== false, strpos($fjs, '올린 양식 파일 그대로 쓰기') !== false, strpos($fjs, 'fd.append("fill", orig() ? "original" : "rebuild")') !== false], [true, true, true, true]);
+t('채울 칸 고치기는 양식 관리 권한, 보기는 보고서 보기 권한', [(bool)preg_match("#route\\('PUT', 'forms/\\(\\\\d\\+\\)/fill'.{0,200}need\\('template\\.manage'\\)#s", $frs), (bool)preg_match("#route\\('POST', 'forms/\\(\\\\d\\+\\)/fill/guess'.{0,200}need\\('template\\.manage'\\)#s", $frs)], [true, true]);
+$P = '<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="ko-KR" sz="900" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>견본</a:t></a:r></a:p>';
+t('글을 바꿔도 그 칸의 글자 모양(크기·굵기·색·정렬)을 물려받음', ff_p_set($P, 'a', '실제 <값> & 기호'), '<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="ko-KR" sz="900" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>실제 &lt;값&gt; &amp; 기호</a:t></a:r></a:p>');
+t('칸을 비워도 글자 크기를 남김 (빈 줄이 기본 크기로 커져 표 줄이 늘어나지 않게)', strpos(ff_p_make($P, 'a', ''), '<a:endParaRPr lang="ko-KR" sz="900" b="1"/>') !== false, true);
+t('이름표 뜻 찾기: 고객·날짜·모델·시리얼·OS, 값 줄(aggr1 52.3 TB)은 머리줄로 보지 않음', [ff_label('Customer'), ff_label('고객사'), ff_label('System S/N'), ff_label('ONTAP Ver'), ff_label('모델명')], ['customer', 'customer', 'serial', 'os', 'model']);
+$ck = ff_chk([['visual' => ['hdd' => '정상', 'psu' => '비정상']]]); $ck0 = ff_chk([['visual' => []]]);
+t('체크 칸 값: 정상이면 ■, 고르지 않았으면 □ (추정 금지)', [$ck['chk.hdd.ok'], $ck['chk.psu.ok'], $ck['chk.psu.bad'], $ck0['chk.hdd.ok'], $ck0['chk.hdd.bad']], ['■', '□', '■', '□', '□']);
+t('채울 칸 표는 정해진 꼴만 받음 (엉뚱한 자리 이름·목록 종류는 버림)', [array_keys(ff_clean(['cells' => ['s1.p3' => 'a', '../x' => 'b', 'x2.B7' => false, 'd.t0.r1.c2' => '']])['cells']), count(ff_clean(['rows' => [['tbl' => 's1.t0', 'row' => 1, 'end' => 2, 'list' => 'aggr', 'cells' => ['0' => '{{row.name}}']], ['tbl' => 's1.t0', 'row' => 1, 'list' => '없는것'], ['tbl' => '/etc', 'row' => 1, 'list' => 'vol']]])['rows'])], [['s1.p3', 'x2.B7', 'd.t0.r1.c2'], 1]);
+t('깨진 XML 이 되면 그 부분은 원본 그대로 둠 (파일이 안 열리는 일 방지)', [ff_xml_ok('<a><b/></a>'), ff_xml_ok('<a><b></a>'), strpos($ffs, '값을 넣지 못해 원본 그대로 두었습니다') !== false], [true, false, true]);
+
+echo "\n[PDF 등 어떤 양식이든 구조를 읽어 PPT·엑셀·PDF 로 다시 만드는 엔진 (2026-12-11 \"어떠한 형태의 고객양식을 넣어도 그대로 생성\", \"원본그림으로 하면 안되고\", \"엔진화\")]\n";
+foreach (['pdf', 'xlsx', 'pdf_read', 'layout_form', 'custom_template'] as $f) require_once "$api/inc/$f.php";
+$lfs = file_get_contents("$api/inc/layout_form.php"); $prs = file_get_contents("$api/inc/pdf_read.php"); $ffs = file_get_contents("$api/inc/form_fill.php"); $frs = file_get_contents("$api/routes/forms.php"); $rss = file_get_contents("$api/inc/report_service.php"); $fjs = file_get_contents(dirname($api) . '/assets/js/forms.js');
+t('엔진 파일 두 개가 서버에 들어 있음 (PDF 읽기 · 배치 양식)', [(bool)preg_match("/'form_fill',\s*'pdf_read',\s*'layout_form'/", file_get_contents("$api/index.php")), function_exists('lf_from_pdf') && function_exists('lf_fill') && function_exists('lf_pdf') && function_exists('lf_pptx') && function_exists('lf_xlsx')], [true, true]);
+t('순수 PHP 로만 동작 (운영 호스팅에 LibreOffice·poppler·python 없음: 외부 프로그램을 부르지 않음)', (bool)preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', $lfs . $prs), false);
+$cell = function ($r, $c, $t, $bg = '', $b = 0) { return ['r' => $r, 'c' => $c, 'rs' => 1, 'cs' => 1, 'tx' => $t, 'bd' => [1, 1, 1, 1], 'sz' => 9, 'b' => $b, 'co' => '000000', 'al' => 'c', 'va' => 'm', 'lh' => 0, 'pad' => 5, 'bg' => $bg]; };
+$L0 = ['v' => LF_V, 'lh' => 1.5, 'imgs' => [], 'pages' => [['w' => 595.32, 'h' => 841.92, 'items' => [['t' => 'txt', 'x' => 60, 'y' => 60, 'w' => 200, 'h' => 15, 'tx' => '견본 양식 제목', 'sz' => 12, 'b' => 1, 'co' => '1F4E79', 'al' => 'l'],
+    ['t' => 'tbl', 'x' => [60, 200, 400], 'y' => [100, 118, 136], 'bc' => '000000', 'bw' => 0.5, 'cells' => [$cell(0, 0, '모델명', 'F2F2F2', 1), $cell(0, 1, 'FAS9999'), $cell(1, 0, '시리얼 넘버', 'F2F2F2', 1), $cell(1, 1, 'SN12345')]]]]]];
+$tmp = sys_get_temp_dir() . '/mrs_lf_' . bin2hex(random_bytes(4)); @mkdir($tmp); lf_pdf($L0, "$tmp/a.pdf"); $pb = (string)file_get_contents("$tmp/a.pdf"); $L1 = lf_from_pdf($pb, $tmp); $tb = null; $tx = [];
+foreach ($L1['pages'][0]['items'] as $it) { if ($it['t'] === 'tbl') $tb = $it; if ($it['t'] === 'txt') $tx[] = $it['tx']; }
+t('PDF 를 읽어 글과 표(칸·줄)를 그대로 되찾음: 선으로 그린 2×2 표, 칸 글, 이름표 칸의 바탕색·굵기', [count($L1['pages']), $tx, $tb ? count($tb['x']) . 'x' . count($tb['y']) : null, $tb ? array_column($tb['cells'], 'tx') : null, $tb ? $tb['cells'][0]['bg'] : null, $tb ? [$tb['cells'][0]['b'], $tb['cells'][1]['b']] : null], [1, ['견본 양식 제목'], '3x3', ['모델명', 'FAS9999', '시리얼 넘버', 'SN12345'], 'F2F2F2', [1, 0]]);
+t('읽은 표의 자리(pt)가 원본과 1pt 안에서 같음', $tb ? [abs($tb['x'][0] - 60) < 1, abs($tb['x'][1] - 200) < 1, abs($tb['x'][2] - 400) < 1, abs($tb['y'][0] - 100) < 1, abs($tb['y'][2] - 136) < 1] : null, [true, true, true, true, true]);
+t('"원본그림으로 하면 안되고": 만든 PDF 에 그림 개체가 없고 글자는 진짜 글자', [strpos($pb, '/Subtype /Image') !== false || strpos($pb, '/Subtype/Image') !== false, strncmp($pb, '%PDF', 4) === 0], [false, true]);
+lf_pptx($L1, "$tmp/a.pptx", 't'); lf_xlsx($L1, "$tmp/a.xlsx", 't'); $zr = function ($f, $n) { $z = new ZipArchive(); $x = ''; if ($z->open($f) === true) { $x = (string)$z->getFromName($n); $z->close(); } return $x; };
+$sl = $zr("$tmp/a.pptx", 'ppt/slides/slide1.xml'); $sh = $zr("$tmp/a.xlsx", 'xl/worksheets/sheet1.xml') . $zr("$tmp/a.xlsx", 'xl/sharedStrings.xml');
+t('PPT 는 진짜 표(a:tbl, 2줄 2칸)와 글 상자로, 그림 없이', [substr_count($sl, '<a:tbl>'), substr_count($sl, '<a:tr '), substr_count($sl, '<a:gridCol '), strpos($sl, '<p:pic>') !== false, strpos($sl, 'FAS9999') !== false, strpos($sl, 'F2F2F2') !== false], [1, 2, 2, false, true, true]);
+t('엑셀은 칸에 값이 들어간 시트로 (쪽마다 시트 하나)', [strpos($sh, 'FAS9999') !== false, strpos($sh, '시리얼 넘버') !== false, strpos($sh, '<drawing') !== false], [true, true, false]);
+$bl = lf_blocks($L1); $ids = []; foreach ($bl as $b) if ($b['kind'] !== 'p') foreach ($b['rows'] as $row) foreach ($row['cells'] as $c) $ids[$c['text']] = $c['id'];
+$gm = lf_guess($L1, '', 'regular');
+t('칸 이름은 g쪽.t표.r줄.c칸, 이름표 옆 값 칸을 규칙으로 찾음 (모델명 → 모델, 시리얼 넘버 → 시리얼)', [$ids['FAS9999'] ?? null, $gm['cells'][$ids['FAS9999'] ?? ''] ?? null, $gm['cells'][$ids['SN12345'] ?? ''] ?? null], ['g1.t0.r0.c1', '{{eq1_model}}', '{{eq1_serial}}']);
+$er = error_reporting(E_ALL & ~E_WARNING); [$L2] = lf_fill($L1, ff_clean($gm), fb_sample_ctx(), null); error_reporting($er); /* 이 시험은 DB 없이 돌아서 설정 값을 읽는 곳의 경고는 끔 */ $t2 = []; foreach ($L2['pages'][0]['items'] as $it) if ($it['t'] === 'tbl') $t2 = array_column($it['cells'], 'tx');
+t('채우면 견본 값 자리에만 실제 값이 들어가고 이름표·고정 글은 그대로', [$t2[0] ?? null, $t2[2] ?? null, in_array('FAS9999', $t2, true), in_array('SN12345', $t2, true), ($t2[1] ?? '') !== ''], ['모델명', '시리얼 넘버', false, false, true]);
+array_map('unlink', glob("$tmp/*")); @rmdir($tmp);
+t('채울 칸 표: PDF 양식의 칸 이름(g1.t0.r1.c2)도 받고, 엉뚱한 이름은 버림', array_keys(ff_clean(['cells' => ['g1.t0.r1.c2' => 'a', 'g2.p3' => 'b', 'g1/../x' => 'c', 'gx.t0' => 'd']])['cells']), ['g1.t0.r1.c2', 'g2.p3']);
+t('쪽 묶음·견본 값은 정해진 꼴만 저장 (시리얼은 영문·숫자만, 키는 영문 소문자)', [lf_serial(' sn-70 00/01 '), lf_clean(['pg' => ['s' => 3, 'n' => 2, 'drop' => [5, 5, 6]], 'seed' => ['sn-1' => ['in' => ['cpu' => '1.7 GHz', 'BAD KEY' => 'x'], 'x' => ['LUN 현황' => [['a', 'b']]]], '' => ['in' => []]], 'junk' => 1])], ['SN700001', ['pg' => ['s' => 3, 'n' => 2, 'drop' => [5, 6]], 'seed' => ['SN1' => ['in' => ['cpu' => '1.7 GHz'], 'x' => ['LUN 현황' => [['a', 'b']]]]]]]);
+t('목록 종류에 점검 이력·작성 시 입력 표가 있음', [isset(FF_LISTS['history']), isset(FF_LISTS['extra']), isset(FF_ROW_KEYS['history']['row.date']), isset(FF_ROW_KEYS['extra']['row.c1'])], [true, true, true, true]);
+$hd = ['analysis' => ['health' => ['domains' => [['key' => 'hw', 'status' => 'warning'], ['key' => 'disk', 'status' => 'normal']]]]];
+t('점검 사항 칸: 육안 점검에서 고른 값이 먼저, 없으면 로그 판정, 둘 다 없으면 빈칸 (추정 금지)', [ff_state($hd + ['visual' => ['psu' => '비정상']], 'psu', 'hw', '정상'), ff_state($hd + ['visual' => ['psu' => '정상']], 'psu', 'hw', '정상'), ff_state($hd, 'psu', 'hw', '정상'), ff_state($hd, 'hdd', 'disk', '정상'), ff_state(['analysis' => []], 'psu', 'hw', '정상'), ff_state($hd, '', 'ha', '정상')], ['비정상', '정상', '주의', '정상', '', '']);
+t('용량 꼴: 양식이 숫자만(3174) 또는 붙여서(700GB) 쓰면 그 꼴로, 모르면 빈칸', [ff_size('t', 3173.6)['t_gbi'], ff_size('t', 700)['t_gbc'], ff_size('t', '')['t_gbi'], ff_size('t', null)['t_gbc']], ['3174', '700GB', '', '']);
+t('등록: 글자 정보가 있는 PDF 는 기본이 원본 그대로, 양식의 지난 점검 이력을 대장에 넣음 (같은 날짜는 건너뜀), 스캔 PDF 는 예전 방식으로', [strpos($frs, "\$ext === 'pdf' && lf_can(") !== false, strpos($frs, 'lf_history_import($cid, lf_history_rows(') !== false, strpos($lfs, "inspect_date=? AND src<>'wait'") !== false, strpos($frs, '글자 정보가 없는 PDF(스캔)') !== false], [true, true, true, true]);
+t('보고서 생성: PDF 양식은 양식 모양의 PPT·엑셀·PDF 세 파일, 실패하면 알리고 MRS 모양으로 대신 만듦', [strpos($rss, 'lf_build(') !== false, strpos($lfs, "['pptx' => 'lf_pptx', 'xlsx' => 'lf_xlsx', 'pdf' => 'lf_pdf']") !== false, strpos($rss, '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다') !== false], [true, true, true]);
+t('화면에서 채울 칸을 저장해도 쪽 묶음·견본 값은 저장된 것을 그대로 둠', strpos($frs, "\$in['map']['lf'] = (array)((jd(\$f['fill_map'] ?? '', []))['lf'] ?? [])") !== false, true);
+t('화면: PDF 도 [올린 양식 파일 그대로] 대상, PDF 양식은 PPT·엑셀 미리보기 단추, 등록 알림에 이력·입력 칸 수', [strpos($fjs, '(pptx|xlsx|docx|pdf)$/i.test(file.name)) && !!file') !== false, strpos($fjs, 'id="ff-pv-pptx"') !== false && strpos($fjs, 'id="ff-pv-xlsx"') !== false, strpos($fjs, '줄을 점검 이력 대장에 넣었습니다') !== false, strpos($fjs, '그림으로 깔지 않음') !== false], [true, true, true, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

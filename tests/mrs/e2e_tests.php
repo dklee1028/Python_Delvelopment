@@ -758,7 +758,7 @@ ok('확정한 보고서가 쓴 양식은 못 지움', del("templates/$tplId")[0]
 
 $r = call('POST', 'forms', ['name' => '고객A 점검 양식(설계)', 'customer_id' => $cA, 'report_type' => 'regular'], 'admin', []); $fmId = (int)($r[1]['id'] ?? 0);
 ok('고객 양식 설계를 새로 만듦(샘플 없이 기본 설계)', $r[0] === 200 && $fmId && !empty($r[1]['spec']['sections'] ?? $r[1]['spec']), [$r[0], detail($r)]);
-$r = upload('forms', ['name' => '샘플에서 만든 양식', 'customer_id' => $cA, 'use_ai' => '0'], 'sample.xlsx', $mkX(['시험고객A 정기 점검서', '1. 점검 개요', '2. 디스크 상태', '3. 종합 의견']), 'admin', 'file'); $fm2 = (int)($r[1]['id'] ?? 0);
+$r = upload('forms', ['name' => '샘플에서 만든 양식', 'customer_id' => $cA, 'use_ai' => '0', 'fill' => 'rebuild'], 'sample.xlsx', $mkX(['시험고객A 정기 점검서', '1. 점검 개요', '2. 디스크 상태', '3. 종합 의견']), 'admin', 'file'); $fm2 = (int)($r[1]['id'] ?? 0);
 ok('샘플 파일을 올려 양식을 만듦(AI 키 없으면 규칙으로, 경고 표시)', $r[0] === 200 && $fm2 && ($r[1]['warning'] ?? '') !== '', [$r[0], detail($r), $r[1]['warning'] ?? null]);
 ok('샘플 속 고객 이름은 치환자로 바뀌어 보관(AI 로 고객명을 보내지 않음)', mb_strpos((string)$pdo->query("SELECT source_text FROM mrs_form WHERE id=$fm2")->fetchColumn(), '{{customer_name}}') !== false && mb_strpos((string)$pdo->query("SELECT source_text FROM mrs_form WHERE id=$fm2")->fetchColumn(), '시험고객A') === false);
 ok('AI 키가 없으면 깊은 AI 분석은 안내와 함께 멈춤', post("forms/$fm2/ai-deep", ['step' => 'analyze'])[0] === 400);
@@ -1295,6 +1295,123 @@ ok('보관함: 장비 줄마다 지원 기록 출력 (일·월·년·기간)', s
 ok('출력: 기록 조회·통계·지원 건 목록·지원 건 상세·미해결에 출력 버튼', strpos($wjs, 'id="wf-print"') !== false && strpos($wjs, 'id="ws-print"') !== false && strpos($ijs, 'id="inc-print"') !== false && strpos($ijs, 'id="in-print"') !== false && strpos($ijs, 'id="od-print"') !== false && strpos($core, 'function mrsPrint(') !== false && strpos($core, '내부용') !== false);
 $d1 = date('Y-m-d'); $pr = get("worklog?equipment_id=$qa2&from=$d1&to=$d1&per=200", 'eng1')[1]; $pr0 = get("worklog?equipment_id=$qa2&from=2001-01-01&to=2001-12-31&per=200", 'eng1')[1];
 ok('장비 지원 기록은 기간으로 좁혀 읽음 (오늘 것은 나오고 옛 기간은 0건)', $pr['total'] >= 1 && in_array($WP, array_column($pr['rows'], 'id'), true) && $pr0['total'] === 0, [$pr['total'], $pr0['total']]);
+
+section('고객 전용 양식을 원본 모양 그대로 채우기 (2026-12-11 "기본적인 양식만 계속 만들어 내는데 양식대로 그대로 만들어")');
+$r = post('customers', ['name' => '원본고객', 'address' => '서울 원본로 9', 'site' => '본사 전산실']); $cO = (int)$r[1]['id'];
+$eO1 = (int)$mkEq($cO, 'OA')[1]['id']; $eO2 = (int)$mkEq($cO, 'OB')[1]['id'];
+foreach ([[$eO1, 'OA'], [$eO2, 'OB']] as [$e, $n]) upload("customers/$cO/logs", ['equipment_id' => $e], "$n.txt", fx_log(['name' => $n, 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = upload('forms', ['name' => '원본 PPT 양식', 'customer_id' => $cO, 'report_type' => 'regular'], 'form.pptx', fx_form_pptx(), 'admin', 'file'); $fP = (int)($r[1]['id'] ?? 0);
+ok('PPT 양식을 올리면 AI 없이 바로 [원본 그대로 채우기]로 등록됨 (오류·경고 없음)', $r[0] === 200 && $fP && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['warning'] ?? '') === '' && ($r[1]['fill']['cells'] ?? 0) >= 10 && ($r[1]['fill']['rows'] ?? 0) === 1, [$r[0], detail($r), $r[1]['fill'] ?? null, $r[1]['warning'] ?? null]);
+$F = get("forms/$fP/fill", 'eng1'); $fm = []; foreach ($F[1]['blocks'] ?? [] as $b) foreach ($b['kind'] === 'p' ? [$b] : array_merge(...array_column($b['rows'], 'cells')) as $c) if (array_key_exists('map', $c)) $fm[$c['text']] = $c['map'];
+ok('채울 칸을 규칙으로 찾음: 견본 고객명·날짜·모델·S/N·OS 버전 자리에 그 값이 들어가게', $F[0] === 200 && ($fm['견본고객사'] ?? '') === '{{customer_name}}' && ($fm['2026-01-28'] ?? '') === '{{inspection_date}}' && ($fm['NetApp FAS2240'] ?? '') === '{{eq1_model}}' && ($fm['941426000232'] ?? '') === '{{eq1_serial}}' && ($fm['8.1.3 7-Mode'] ?? '') === '{{eq1_os}}', $fm);
+ok('목록 표(Aggregate)의 견본 줄은 실제 목록으로 바꾸게, 의견 자리에는 진단 의견이 들어가게 찾음', ($F[1]['rows'][0]['list'] ?? '') === 'aggr' && $F[1]['rows'][0]['row'] === 1 && $F[1]['rows'][0]['end'] === 2 && mb_strpos((string)($fm['[종합 판정: 견본판정문구]'] ?? ''), '{{diagnosis}}') !== false, [$F[1]['rows'] ?? null]);
+ok('양식고정문구처럼 값과 상관없는 글은 건드리지 않음(채울 칸에 없음)', !isset($fm['양식고정문구 XK-77 (본 문서는 대외비입니다)']) && !isset($fm['스토리지 서비스 보고서']));
+$pv = call('GET', "forms/$fP/fill/preview", null, 'admin'); ok('예시 값으로 채운 원본 양식을 바로 받아 볼 수 있음', $pv[0] === 200 && is_string($pv[1]) && strncmp($pv[1], 'PK', 2) === 0 && mb_strpos(zip_text($pv[1]), '양식고정문구 XK-77') !== false && mb_strpos(zip_text($pv[1]), '견본고객사') === false, [$pv[0], is_array($pv[1]) ? $pv[1] : strlen((string)$pv[1])]);
+post("customers/$cO/forms", ['report_type' => 'regular', 'form_id' => $fP]);
+$r = post('reports', ['customer_id' => $cO, 'report_type' => 'regular', 'equipment_ids' => [$eO1, $eO2]], 'eng1'); $RO = (int)($r[1]['id'] ?? 0);
+$g = $mkDocs($RO, [$eO1, $eO2]); $ff = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; }));
+ok('보고서를 만들면 고객 전용 양식 파일이 원본과 같은 형식(PPT) 하나로 나오고, 표준 PPT·엑셀·PDF 도 함께 나옴', $g[0] === 200 && count($ff) === 1 && $ff[0]['format'] === 'pptx' && count(array_filter($g[1]['files'], function ($x) { return $x['kind'] === 'standard'; })) === 3, [$g[0], detail($g), array_map(function ($x) { return $x['kind'] . ':' . $x['format']; }, $g[1]['files'] ?? [])]);
+$ob = $ff ? file_bytes($RO, $ff[0]['id'], 'eng1') : ''; $ot = squash(zip_text($ob)); $s1 = (string)zip_part($ob, 'ppt/slides/slide1.xml'); $names = zip_names($ob);
+ok('원본의 고정 글·그림 파일은 그대로 남음 (모양을 새로 그리지 않음)', mb_strpos($ot, '양식고정문구 XK-77 (본 문서는 대외비입니다)') !== false && zip_part($ob, 'ppt/media/logo_keep.bin') === 'LOGO-BYTES-고객로고-그대로' && strpos($s1, 'srgbClr val="1F4E79"') !== false, mb_substr($ot, 0, 200));
+ok('견본 값은 사라지고 실제 값이 들어감: 고객명·점검일·모델·S/N(로그)·OS 버전(로그)', mb_strpos($ot, '견본고객사') === false && mb_strpos($ot, 'NetApp FAS2240') === false && mb_strpos($ot, '941426000232') === false && mb_strpos($ot, 'Customer 원본고객') !== false && mb_strpos($ot, 'Model FAS2720') !== false && mb_strpos($ot, '952200000111 / 952200000222') !== false && mb_strpos($ot, 'ONTAP Ver 9.13.1P10') !== false && mb_strpos($ot, 'Location 본사 전산실') !== false, mb_substr($ot, 0, 400));
+ok('목록 표: 견본 2줄 대신 로그의 Aggregate 3줄 (줄 수가 달라도 줄을 늘림)', mb_strpos($ot, 'sampleaggr') === false && mb_strpos($ot, 'OA-01 aggr0_OA_01 3.1 TB 2.9 TB 95% 154 GB') !== false && mb_strpos($ot, 'OA-01 aggr1 100.0 TB 60.0 TB 60% 40.0 TB') !== false && substr_count($s1, '<a:tr ') === 3 + 4 + 2 + 2, [substr_count($s1, '<a:tr '), mb_substr($ot, 200, 300)]);
+ok('장비 칸이 한 벌인 양식에 장비 2대: 그 장을 장비마다 복사 (둘째 장에는 둘째 장비 값)', in_array('ppt/slides/slide2.xml', $names, true) && mb_strpos(squash(zip_text(fx_zip(['a.xml' => (string)zip_part($ob, 'ppt/slides/slide2.xml')]))), 'OB-01 aggr0_OB_01') !== false && mb_strpos($s1, 'aggr0_OB_01') === false && substr_count((string)zip_part($ob, 'ppt/presentation.xml'), '<p:sldId ') === count(preg_grep('#^ppt/slides/slide\d+\.xml$#', $names)), $names);
+ok('진단 의견이 의견 칸에 들어가고(첫 줄은 양식의 판정 줄 모양), 견본 의견은 사라짐', mb_strpos($ot, '종합 판정:') !== false && mb_strpos($ot, '견본판정문구') === false && mb_strpos($ot, '견본의견') === false && (bool)preg_match('#srgbClr val="C00000"/></a:solidFill></a:rPr><a:t>[^<]*종합 판정#u', $s1), mb_substr($ot, 300, 300));
+ok('의견이 칸보다 길면 넘친 줄은 맨 뒤에 이어지는 장으로 (겹쳐 쓰지 않음)', mb_strpos($ot, '(의견이 길어 마지막 장에 이어집니다)') !== false && mb_strpos($ot, '의견 (앞 장에서 이어짐)') !== false && count(preg_grep('#^ppt/slides/slide\d+\.xml$#', $names)) >= 3, $names);
+$ys = (function () use ($s1) { preg_match_all('#<a:off x="\d+" y="(\d+)"/>#', $s1, $m); return array_map('intval', $m[1]); })();
+ok('아래 도형은 늘어난 표만큼 아래로 밀림 (4줄이 된 표 바로 아래 제목이 표 끝 + 원래 간격, 위쪽은 그대로)', count($ys) >= 8 && $ys[0] === 300000 && $ys[5] - $ys[4] === 4 * 250000 + 60000 && $ys[6] - $ys[5] === 360000, $ys);
+ok('육안 점검을 아직 안 했으면 □ 그대로 (추정해서 체크하지 않음)', mb_strpos($ot, 'HDD / Spare Disk □ 정상 □ 비정상') !== false);
+ok('만든 파일은 깨지지 않은 XML', (function () use ($ob, $names) { foreach ($names as $n) if (preg_match('/\.(xml|rels)$/', $n)) { $d = new DOMDocument(); if (!@$d->loadXML((string)zip_part($ob, $n))) return false; } return true; })());
+$vO = $visAll([$eO1, $eO2], [$eO1 => ['psu' => '비정상']]); $r = put("reports/$RO/finalize", ['visual_inspection' => $vO, 'final_comment' => '원본 양식 최종 의견'], 'eng1');
+$ff2 = array_values(array_filter(get("reports/$RO", 'eng1')[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; })); $ob2 = $ff2 ? file_bytes($RO, $ff2[0]['id'], 'eng1') : ''; $t1 = squash(zip_text(fx_zip(['a.xml' => (string)zip_part($ob2, 'ppt/slides/slide1.xml')]))); $t2 = squash(zip_text(fx_zip(['a.xml' => (string)zip_part($ob2, 'ppt/slides/slide2.xml')])));
+ok('최종 확정하면 육안 점검 결과가 양식의 □ 칸에 체크됨 (장비별: 첫 장비 전원 비정상, 둘째 장비 정상)', $r[0] === 200 && mb_strpos($t1, 'HDD / Spare Disk ■ 정상 □ 비정상 Power Supply □ 정상 ■ 비정상') !== false && mb_strpos($t2, 'Power Supply ■ 정상 □ 비정상') !== false, [detail($r), mb_substr($t1, 150, 250)]);
+ok('최종 Comment 도 의견 칸 뒤에 이어 들어감', mb_strpos(squash(zip_text($ob2)), '원본 양식 최종 의견') !== false);
+// 채울 칸 고치기 · 방식 바꾸기
+$m = ['cells' => [], 'rows' => $F[1]['rows'], 'inputs' => []]; foreach ($F[1]['blocks'] as $b) foreach ($b['kind'] === 'p' ? [$b] : array_merge(...array_column($b['rows'], 'cells')) as $c) { if (array_key_exists('map', $c)) $m['cells'][$c['id']] = $c['map']; if ($c['text'] === '견본전산실') $m['cells'][$c['id']] = '{{in.room}}'; if ($c['text'] === '스토리지 서비스 보고서') $m['cells'][$c['id']] = '{{customer_name}} 스토리지 보고서'; }
+eq('엔지니어는 채울 칸을 못 고침(양식 관리 권한)', put("forms/$fP/fill", ['map' => $m], 'eng1')[0], 403);
+$r = put("forms/$fP/fill", ['map' => $m]); $sp = get("forms/$fP")[1]['spec'];
+ok('채울 칸을 고쳐 저장: 글자와 값을 섞어 쓸 수 있고, {{in.키}} 는 작성 시 입력 칸으로 등록됨', $r[0] === 200 && in_array('room', array_column($sp['inputs'] ?? [], 'key'), true), [detail($r), $sp['inputs'] ?? null]);
+$pv = call('GET', "forms/$fP/fill/preview", null, 'admin'); ok('고친 칸이 결과에 반영됨', is_string($pv[1]) && (bool)preg_match('/\S+ 스토리지 보고서/u', squash(zip_text($pv[1]))) && mb_strpos(zip_text($pv[1]), '스토리지 서비스 보고서') === false);
+$r = post("forms/$fP/fill/guess", []); ok('[규칙으로 다시 찾기]는 처음 찾은 대로 되돌림', $r[0] === 200 && $r[1]['stats']['cells'] === $F[1]['stats']['cells'] && $r[1]['stats']['rows'] === 1, $r[1]['stats'] ?? detail($r));
+$r = post("forms/$fP/copy", []); $fPc = (int)($r[1]['id'] ?? 0); $pv = call('GET', "forms/$fPc/fill/preview", null, 'admin');
+ok('양식을 복사하면 원본 파일과 채울 칸도 같이 복사됨', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && is_string($pv[1]) && strncmp($pv[1], 'PK', 2) === 0, [detail($r), $r[1]['fill_mode'] ?? null]); del("forms/$fPc");
+$r = put("forms/$fP/fill", ['mode' => 'rebuild']); $rb = post('reports', ['customer_id' => $cO, 'report_type' => 'regular', 'equipment_ids' => [$eO1]], 'eng1'); $RO2 = (int)$rb[1]['id']; $g = $mkDocs($RO2, [$eO1]);
+ok('[MRS 모양으로 다시 그리기]로 바꾸면 예전처럼 MRS 가 그린 PPT·엑셀·PDF 가 나옴', $r[0] === 200 && $r[1]['mode'] === 'rebuild' && count(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; })) === 3, array_map(function ($x) { return $x['kind'] . ':' . $x['format']; }, $g[1]['files'] ?? []));
+ok('다시 [원본 그대로]로 되돌릴 수 있음', put("forms/$fP/fill", ['mode' => 'original'])[1]['mode'] === 'original'); del("reports/$RO2");
+// 워드 · 엑셀 양식
+$r = upload('forms', ['name' => '원본 워드 양식', 'customer_id' => $cO, 'report_type' => 'special'], 'form.docx', fx_form_docx(), 'admin', 'file'); $fD = (int)($r[1]['id'] ?? 0);
+ok('워드 양식도 원본 그대로 채우기로 등록', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['fill']['cells'] ?? 0) >= 4, [detail($r), $r[1]['fill'] ?? null]);
+post("customers/$cO/forms", ['report_type' => 'special', 'form_id' => $fD]); $RD = (int)post('reports', ['customer_id' => $cO, 'report_type' => 'special', 'equipment_ids' => [$eO1]], 'eng1')[1]['id']; $g = $mkDocs($RD, [$eO1]);
+$fd = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; })); $dt = $fd ? squash(zip_text(file_bytes($RD, $fd[0]['id'], 'eng1'))) : '';
+ok('워드 양식 결과: 워드 파일 그대로, 고정 글 유지, 고객명·날짜(년 월 일 꼴)·모델·S/N 이 들어가고 문제점 표는 진단 결과로', count($fd) === 1 && $fd[0]['format'] === 'docx' && mb_strpos($dt, '워드고정문구 WD-55') !== false && mb_strpos($dt, '고객사 원본고객') !== false && mb_strpos($dt, '2026년 12월 01일') !== false && mb_strpos($dt, '모델명 FAS2720') !== false && mb_strpos($dt, '견본문제점') === false && mb_strpos($dt, '견본고객사') === false, mb_substr($dt, 0, 300));
+$r = upload('forms', ['name' => '원본 엑셀 양식', 'customer_id' => $cO, 'report_type' => 'special'], 'form.xlsx', fx_form_xlsx(), 'admin', 'file'); $fX = (int)($r[1]['id'] ?? 0);
+ok('엑셀 양식도 원본 그대로 채우기로 등록 (목록 표의 견본 2줄을 한 묶음으로 찾음)', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['fill']['rows'] ?? 0) === 1, [detail($r), $r[1]['fill'] ?? null]);
+post("customers/$cO/forms", ['report_type' => 'special', 'form_id' => $fX]); $RX = (int)post('reports', ['customer_id' => $cO, 'report_type' => 'special', 'equipment_ids' => [$eO1]], 'eng1')[1]['id']; $g = $mkDocs($RX, [$eO1]);
+$fx = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; })); $xb = $fx ? file_bytes($RX, $fx[0]['id'], 'eng1') : ''; $xs = (string)zip_part($xb, 'xl/worksheets/sheet1.xml'); $xt = squash(html_entity_decode(strip_tags(str_replace(['</c>', '</row>'], ' ', $xs))));
+ok('엑셀 양식 결과: 엑셀 파일 그대로, 값이 들어가고, 목록이 견본 2줄에서 3줄로 늘어난 만큼 아래 고정 글의 줄 번호가 밀림(10 → 11)', count($fx) === 1 && $fx[0]['format'] === 'xlsx' && mb_strpos($xt, '원본고객') !== false && mb_strpos($xt, 'aggr0_OA_01 3.1 TB 2.9 TB 154 GB 95%') !== false && (bool)preg_match('#<row r="(\d+)"[^>]*>\s*<c r="A\1"[^>]*t="s"#', substr($xs, (int)strrpos($xs, '<row ')), $mm) && (int)$mm[1] === 11, [mb_substr($xt, 0, 200), $mm ?? null]);
+$pv = [200, $xb];
+ok('엑셀: 바뀐 칸의 견본 글이 파일 안 어디에도 남지 않음 (다른 고객 견본이 새지 않게)', is_string($pv[1]) && mb_strpos(zip_text($pv[1]), '견본고객사') === false && mb_strpos(zip_text($pv[1]), 'sampleaggr') === false && mb_strpos(zip_text($pv[1]), '엑셀고정문구 XL-33') !== false);
+$r = upload('forms', ['name' => '원본 없이 다시 그리기', 'customer_id' => $cO, 'use_ai' => '0', 'fill' => 'rebuild'], 'form.pptx', fx_form_pptx(), 'admin', 'file');
+ok('등록할 때 [MRS 모양으로 다시 그리기]를 고르면 예전 방식으로 등록됨', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'rebuild' && empty($r[1]['fill']), [detail($r), $r[1]['fill_mode'] ?? null]); del('forms/' . (int)$r[1]['id']);
+ok('원본 파일이 없는 양식(기본 설계)은 원본 그대로 채우기를 켤 수 없음', put("forms/$fmId/fill", ['mode' => 'original'])[0] === 400 && get("forms/$fmId")[1]['fill_mode'] === 'rebuild');
+section('PDF 양식도 그대로: 구조를 읽어 PPT·엑셀·PDF 로 다시 만듦 (2026-12-11 "어떠한 형태의 고객양식을 넣어도 그대로 생성", "원본그림으로 하면 안되고", "MRS 고객양식등록에 내장되게 엔진화")');
+$r = post('customers', ['name' => '견본고객사', 'address' => '서울 피디에프로 3', 'site' => '본사 전산실']); $cF = (int)$r[1]['id']; $sl = get("customers/$cF/sites")[1]; $sF = (int)(($sl['sites'] ?? $sl)[0]['id'] ?? 0);
+$eF1 = (int)$mkEq($cF, 'PA', ['serial' => 'SN700001'])[1]['id']; $eF2 = (int)$mkEq($cF, 'PB', ['serial' => 'SN-OTHER-9'])[1]['id'];
+foreach ([[$eF1, 'PA'], [$eF2, 'PB']] as [$e, $n]) upload("customers/$cF/logs", ['equipment_id' => $e], "$n.txt", fx_log(['name' => $n, 'date' => 'Tue Dec  1 10:00:00 2026']));
+$fxPdf = fx_form_pdf(); $t0 = microtime(true);
+$r = upload('forms', ['name' => 'PDF 고객 양식', 'customer_id' => $cF, 'report_type' => 'regular'], 'form.pdf', $fxPdf, 'admin', 'file'); $fF = (int)($r[1]['id'] ?? 0);
+ok('PDF 양식을 올리면 AI 없이 바로 [원본 그대로]로 등록됨 (오류·경고 없음, 5초 안)', $r[0] === 200 && $fF && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['warning'] ?? '') === '' && ($r[1]['fill']['pages'] ?? 0) === 4 && microtime(true) - $t0 < 5, [$r[0], detail($r), $r[1]['fill'] ?? null, $r[1]['warning'] ?? null]);
+$F = get("forms/$fF/fill", 'eng1'); $fm = []; foreach ($F[1]['blocks'] ?? [] as $b) foreach ($b['kind'] === 'p' ? [$b] : array_merge(...array_column($b['rows'], 'cells')) as $c) if (array_key_exists('map', $c)) $fm[$c['text']] = $c['map'];
+ok('PDF 의 표·칸을 읽어 채울 칸을 찾음: 모델명·호스트 네임·시리얼·OS 버전 (첫 장비 쪽을 본으로)', $F[0] === 200 && ($F[1]['ext'] ?? '') === 'pdf' && ($fm['PDMODEL-A'] ?? '') === '{{eq1_model}}' && ($fm['pdhost-01'] ?? '') === '{{eq1_name}}' && ($fm['SN700001'] ?? '') === '{{eq1_serial}}' && ($fm['9.1P1'] ?? '') === '{{eq1_os}}' && !isset($fm['PDMODEL-B']), $fm);
+ok('점검 사항 칸(전압·온도·파워서플라이·디스크 상태)은 상태 값 자리로 찾음', count(array_filter($fm, function ($v) { return is_string($v) && (bool)preg_match('/^\{\{eq1_st\.(volt|temp|psu|disk)\}\}$/', $v); })) >= 1 && in_array('{{eq1_st.psu}}', array_map(function ($c) { return $c['map'] ?? null; }, array_merge(...array_map(function ($b) { return $b['kind'] === 'p' ? [] : array_merge(...array_column($b['rows'], 'cells')); }, $F[1]['blocks']))), true));
+ok('로그에 없는 칸(CPU·Memory)은 보고서 작성 때 장비별로 적는 칸으로, 장비별 의견 칸은 그 장비의 진단 내용으로', ($fm['1.7 GHz'] ?? '') === '{{eq.in.cpu}}' && ($fm['64 GB'] ?? '') === '{{eq.in.memory}}' && ($fm['견본의견: 특이 사항 없음'] ?? '') === '{{eq.findings}}' && ($r[1]['fill']['inputs'] ?? 0) === 2, [$fm, $F[1]['inputs'] ?? null]);
+$kinds = array_column($F[1]['rows'] ?? [], 'list');
+ok('목록 표를 종류별로 찾음: 점검 이력·AGGR 목록·작성 시 입력 표(LUN 현황)', in_array('history', $kinds, true) && in_array('aggr', $kinds, true) && in_array('extra', $kinds, true) && isset($F[1]['lists']['history'], $F[1]['row_keys']['history']['row.date']), $F[1]['rows'] ?? null);
+// 점검 이력: 양식에 적힌 지난 줄을 대장으로
+$sl = get("customers/$cF/sites")[1]; $sF = (int)(($sl['sites'] ?? $sl)[0]['id'] ?? 0); $hF = get("sites/$sF/history")[1]['rows'] ?? []; // 대장(사이트)이 없던 고객이면 등록할 때 '기본' 대장이 생김
+ok('"점검이력도 스캔하여 과거데이타 입력되게": 양식에 적힌 지난 점검 3줄이 그 고객의 점검 이력 대장에 들어감 (날짜·작업자·내용)', ($r[1]['fill']['history'] ?? 0) === 3 && count($hF) === 3 && in_array('김견본', array_column($hF, 'engineer'), true) && in_array('견본 정기점검 다', array_column($hF, 'note'), true), [$r[1]['fill'] ?? null, $hF]);
+$r2 = upload('forms', ['name' => 'PDF 고객 양식 다시', 'customer_id' => $cF, 'report_type' => 'special'], 'form.pdf', $fxPdf, 'admin', 'file');
+ok('같은 양식을 또 올려도 이력이 두 번 들어가지 않음', $r2[0] === 200 && ($r2[1]['fill']['history'] ?? -1) === 0 && count(get("sites/$sF/history")[1]['rows'] ?? []) === 3, $r2[1]['fill'] ?? detail($r2)); del('forms/' . (int)($r2[1]['id'] ?? 0));
+$r = post("sites/$sF/history", ['date' => date('Y-m-d', strtotime('-40 days')), 'kind' => '정기점검', 'engineer' => '추가작업자', 'target' => '스토리지', 'note' => '직접 추가한 점검'], 'eng1');
+ok('"추가로 입력하든지 수정하든지": 대장에 줄을 더하고 고칠 수 있음', $r[0] === 200 && put('history/' . (int)$hF[0]['id'], ['date' => $hF[0]['date'], 'kind' => $hF[0]['kind'], 'engineer' => '고친작업자', 'target' => '스토리지', 'note' => $hF[0]['note']], 'eng1')[0] === 200, detail($r));
+// 미리보기
+$pv = call('GET', "forms/$fF/fill/preview", null, 'admin'); $pt = pdf_words($pv[1]);
+ok('예시 값으로 채운 PDF 를 바로 받아 볼 수 있음 (고정 글은 그대로, 견본 값은 사라짐)', $pv[0] === 200 && mb_strpos($pt, '양식고정문구 PD-55 점검 보고서') !== false && mb_strpos($pt, 'PDMODEL-A') === false && mb_strpos($pt, 'sampleaggr') === false, [$pv[0], mb_substr($pt, 0, 300)]);
+$pp = call('GET', "forms/$fF/fill/preview?fmt=pptx", null, 'admin'); $px = call('GET', "forms/$fF/fill/preview?fmt=xlsx", null, 'admin');
+ok('PDF 양식의 미리보기를 PPT·엑셀로도 받을 수 있음', is_string($pp[1]) && is_string($px[1]) && in_array('ppt/slides/slide4.xml', zip_names($pp[1]), true) && in_array('xl/worksheets/sheet4.xml', zip_names($px[1]), true), [$pp[0], $px[0]]);
+// 보고서
+post("customers/$cF/forms", ['report_type' => 'regular', 'form_id' => $fF]);
+$r = post('reports', ['customer_id' => $cF, 'report_type' => 'regular', 'equipment_ids' => [$eF1, $eF2]], 'eng1'); $RF = (int)($r[1]['id'] ?? 0); $xF = get("reports/$RF", 'eng1')[1]; $fi = [];
+foreach ($xF['form_inputs']['eq'] ?? [] as $i) $fi[$i['key'] . '@' . $i['eq_id']] = $i['value'];
+ok('견본 값은 시리얼이 같은 장비에만 처음 값으로 들어가고, 다른 장비는 빈칸 (추정하지 않음)', ($fi["cpu@$eF1"] ?? null) === '1.7 GHz' && ($fi["memory@$eF1"] ?? null) === '64 GB' && ($fi["cpu@$eF2"] ?? null) === '' && ($fi["memory@$eF2"] ?? null) === '', $fi);
+$g = $mkDocs($RF, [$eF1, $eF2]); $ff = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; })); $fmts = array_column($ff, 'format'); sort($fmts);
+ok('"PPT,엑셀,PDF 속성을 반영하여 생성": 양식 모양의 PPT·엑셀·PDF 세 파일이 나오고, 표준 3종도 함께 나옴 (경고 없음)', $g[0] === 200 && $fmts === ['pdf', 'pptx', 'xlsx'] && count(array_filter($g[1]['files'], function ($x) { return $x['kind'] === 'standard'; })) === 3 && empty($g[1]['warnings']), [$g[0], detail($g), $fmts, $g[1]['warnings'] ?? null]);
+$byF = []; foreach ($ff as $x) $byF[$x['format']] = file_bytes($RF, $x['id'], 'eng1'); $wt = pdf_words($byF['pdf'] ?? ''); $pg = preg_split('/<쪽\d+>/u', $wt); // $pg[1] = 1쪽
+ok('PDF 결과: 원본의 고정 글·쪽 틀은 그대로, 고객명은 실제 고객명으로', mb_strpos($wt, '정기점검 보고서') !== false && mb_strpos($wt, '[견본고객사]') !== false && substr_count($wt, '양식고정문구 PD-55 점검 보고서') >= 4, mb_substr($wt, 0, 200));
+ok('장비 쪽이 장비 수만큼 되풀이되고 값은 로그에서 (모델·호스트·시리얼·OS·AGGR 목록), 견본 값은 남지 않음', count($pg) >= 6 && mb_strpos($pg[3], 'FAS2720') !== false && mb_strpos($pg[3], 'aggr0_PA_01') !== false && mb_strpos($pg[4], 'aggr0_PB_01') !== false && mb_strpos($pg[3], 'aggr0_PB_01') === false && mb_strpos($pg[3], '952200000111') !== false && mb_strpos($wt, 'PDMODEL') === false && mb_strpos($wt, 'pdhost') === false && mb_strpos($wt, 'sampleaggr') === false && mb_strpos($wt, '9.1P1') === false, [count($pg), mb_substr($pg[3] ?? '', 0, 400)]);
+ok('작성 시 입력 칸·표: 시리얼이 같은 첫 장비 쪽에만 견본 값(CPU·LUN 표), 둘째 장비 쪽은 빈칸', mb_strpos($pg[3], '1.7 GHz') !== false && mb_strpos($pg[3], '/vol/pd_a/lun1') !== false && mb_strpos($pg[4], '1.7 GHz') === false && mb_strpos($pg[4], '/vol/pd') === false && mb_strpos($wt, '2.1 GHz') === false && mb_strpos($wt, '/vol/pd_b') === false, mb_substr($pg[4] ?? '', 0, 400));
+ok('점검 이력 쪽: 대장의 지난 줄(고친 작업자·직접 추가한 줄 포함) 뒤에 이번 점검 줄이 붙음', mb_strpos($pg[2], '고친작업자') !== false && mb_strpos($pg[2], '추가작업자') !== false && mb_strpos($pg[2], '직접 추가한 점검') !== false && mb_strpos($pg[2], '견본 정기점검 다') !== false && mb_strpos($pg[2], (string)$xF['inspection_date']) !== false && mb_strpos($pg[2], '확인자') !== false, $pg[2] ?? '');
+ok('장비별 의견 칸에는 견본 의견 대신 그 장비의 진단 내용, 종합 진단은 맨 뒤 [종합 의견] 쪽에', mb_strpos($wt, '견본의견') === false && mb_strpos((string)end($pg), '종합 의견') !== false && mb_strpos((string)end($pg), '종합 판정') !== false, mb_substr((string)end($pg), 0, 300));
+ok('"원본그림으로 하면 안되고": PDF 는 그림을 깔지 않고 글자·선으로 그림 (그림 개체 없음, 글자를 읽을 수 있음)', strpos($byF['pdf'], '/Subtype /Image') === false && strpos($byF['pdf'], '/Subtype/Image') === false && mb_strlen($wt) > 500);
+$pn = zip_names($byF['pptx'] ?? ''); $ps = (string)zip_part($byF['pptx'] ?? '', 'ppt/slides/slide3.xml'); $pT = squash(zip_text($byF['pptx'] ?? ''));
+ok('PPT 결과: 쪽마다 한 장, 표는 진짜 표(고칠 수 있는 칸), 바탕 그림 없음, 값이 들어 있음', count(preg_grep('#^ppt/slides/slide\d+\.xml$#', $pn)) === count($pg) - 1 && substr_count($ps, '<a:tbl>') === 5 && strpos($ps, '<p:pic>') === false && !preg_grep('#^ppt/media/#', $pn) && mb_strpos($pT, 'aggr0_PA_01') !== false && mb_strpos($pT, 'PDMODEL') === false && strpos($ps, 'C6D9F1') !== false, [count($pn), substr_count($ps, '<a:tbl>')]);
+$xn = zip_names($byF['xlsx'] ?? ''); $xT = squash(zip_text($byF['xlsx'] ?? '')); $x3 = (string)zip_part($byF['xlsx'] ?? '', 'xl/worksheets/sheet3.xml');
+ok('엑셀 결과: 쪽마다 시트 하나, 칸 병합·값이 들어 있고 그림 없음', count(preg_grep('#^xl/worksheets/sheet\d+\.xml$#', $xn)) === count($pg) - 1 && strpos($x3, '<mergeCell ') !== false && mb_strpos($xT, 'aggr0_PA_01') !== false && mb_strpos($xT, '양식고정문구 PD-55') !== false && mb_strpos($xT, 'PDMODEL') === false && !preg_grep('#^xl/(media|drawings)/#', $xn), [count($xn), mb_substr($xT, 0, 200)]);
+ok('만든 PPT·엑셀은 깨지지 않은 XML', (function () use ($byF) { foreach (['pptx', 'xlsx'] as $k) foreach (zip_names($byF[$k]) as $n) if (preg_match('/\.(xml|rels)$/', $n)) { $d = new DOMDocument(); if (!@$d->loadXML((string)zip_part($byF[$k], $n))) return false; } return true; })());
+$stRow = function ($t) { return preg_match('/파워서플라이 (\S+) 디스크 상태 (\S+)/u', $t, $m) ? [$m[1], $m[2]] : null; };
+$vF = $visAll([$eF1, $eF2], [$eF1 => ['psu' => '비정상']]); $r = put("reports/$RF/finalize", ['visual_inspection' => $vF, 'final_comment' => 'PDF 양식 최종 의견'], 'eng1');
+$ff2 = array_values(array_filter(get("reports/$RF", 'eng1')[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form' && $x['format'] === 'pdf'; })); $w2 = pdf_words($ff2 ? file_bytes($RF, $ff2[0]['id'], 'eng1') : ''); $pg2 = preg_split('/<쪽\d+>/u', $w2);
+ok('최종 확정하면 육안 점검에서 고른 값이 점검 사항 칸에 (첫 장비 파워서플라이 비정상, 둘째 장비 정상), 최종 Comment 는 종합 의견 쪽에', $r[0] === 200 && $stRow($pg2[3] ?? '') === ['비정상', '정상'] && $stRow($pg2[4] ?? '') === ['정상', '정상'] && mb_strpos((string)end($pg2), 'PDF 양식 최종 의견') !== false, [detail($r), $stRow($pg2[3] ?? ''), $stRow($pg2[4] ?? '')]);
+// 채울 칸 고치기
+$m = ['cells' => [], 'rows' => $F[1]['rows'], 'inputs' => (array)$F[1]['inputs']]; foreach ($F[1]['blocks'] as $b) foreach ($b['kind'] === 'p' ? [$b] : array_merge(...array_column($b['rows'], 'cells')) as $c) if (array_key_exists('map', $c)) $m['cells'][$c['id']] = $c['map'];
+$r = put("forms/$fF/fill", ['map' => $m]); $pv = call('GET', "forms/$fF/fill/preview", null, 'admin'); $pt2 = pdf_words($pv[1]);
+ok('채울 칸을 화면에서 저장해도 장비별 쪽 묶음·견본 값 정보가 지워지지 않음 (미리보기가 전과 같음)', $r[0] === 200 && $r[1]['stats']['rows'] === count($F[1]['rows']) && $pt2 === $pt, [detail($r), mb_substr($pt2, 0, 200)]);
+$r = post("forms/$fF/fill/guess", []); ok('[규칙으로 다시 찾기]도 PDF 양식에서 됨', $r[0] === 200 && $r[1]['stats']['cells'] === $F[1]['stats']['cells'] && $r[1]['stats']['rows'] === $F[1]['stats']['rows'], $r[1]['stats'] ?? detail($r));
+$r = put("forms/$fF/fill", ['mode' => 'rebuild']); ok('PDF 양식도 [MRS 모양으로 다시 그리기]로 바꿨다가 되돌릴 수 있음', $r[0] === 200 && $r[1]['mode'] === 'rebuild' && put("forms/$fF/fill", ['mode' => 'original'])[1]['mode'] === 'original');
+$r = upload('forms', ['name' => '스캔 PDF 양식', 'customer_id' => $cF, 'use_ai' => '0'], 'scan.pdf', fx_scan_pdf(), 'admin', 'file');
+ok('글자 정보가 없는 PDF(스캔본)는 오류 없이 예전 방식(다시 그리기)으로 등록되고 그렇게 알려 줌', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'rebuild' && mb_strpos((string)($r[1]['warning'] ?? ''), '스캔') !== false, [$r[0], detail($r), $r[1]['fill_mode'] ?? null, $r[1]['warning'] ?? null]);
+ok('PHP 만으로 동작 (외부 프로그램을 부르지 않음: 운영 호스팅에 LibreOffice·poppler 없음)', !preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/layout_form.php') . (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/pdf_read.php')));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (양식 등록·생성 과정)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined array key');
 
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

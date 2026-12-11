@@ -320,15 +320,17 @@ function history_sync_report($r) {
 function history_backfill() { foreach (all("SELECT * FROM mrs_report r WHERE r.status IN ('completed','sent') AND r.report_type IN ('regular','special','custom') AND NOT EXISTS (SELECT 1 FROM mrs_inspect_history h WHERE h.report_id=r.id)") as $r) history_sync_report($r); }
 /* 문서에 넣는 이력 표: 최근 3년 + (점검 보고서면) 이번 점검 줄을 맨 아래에. 돌려주는 값: ['rows' => [[No, 점검일, 구분, 대상, 점검자, 결과, 주요 내용], ...], 'cur' => 이번 점검 줄 번호|null, 'from' => 시작일] */
 function history_table($sid, $until, $cur = null, $skipReport = 0) {
-    $from = history_from($until); $rows = []; $ci = null;
+    $from = history_from($until); $rows = []; $ci = null; $raw = [];
     foreach ($sid ? history_list($sid, $from) : [] as $h) {
         if ($skipReport && $h['report_id'] === (int)$skipReport) continue;
         if ((string)$until !== '' && $h['date'] !== '' && $h['date'] > substr((string)$until, 0, 10)) continue; // 이 문서의 점검일 뒤 이력은 넣지 않음
+        $raw[] = $h;
         $rows[] = [$h['date'], $h['kind'], $h['engineer'], $h['result_label'], $h['note'] !== '' ? $h['note'] : $h['summary']];
     }
+    if ($cur) $raw[] = ['date' => (string)$cur['inspect_date'], 'kind' => (string)$cur['kind'], 'target' => (string)($cur['target'] ?? ''), 'engineer' => (string)$cur['engineer'], 'result_label' => HISTORY_RESULT[$cur['result']] ?? '', 'summary' => (string)$cur['summary'], 'note' => (string)($cur['note'] ?? ''), 'cur' => true];
     if ($cur) { $rows[] = [$cur['inspect_date'], $cur['kind'], $cur['engineer'], HISTORY_RESULT[$cur['result']] ?? '', $cur['note'] ?? $cur['summary']]; $ci = count($rows) - 1; }
     foreach ($rows as $i => &$x) array_unshift($x, (string)($i + 1)); unset($x);
-    return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD];
+    return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD, 'raw' => $raw]; // raw = 고객 양식의 점검 이력 표가 쓰는 줄 (열을 양식에 맞춰 고름)
 }
 /* 확정 전 보고서의 '이번 점검' 줄 주요 내용: 이력 표에 src=wait 줄로 적어 두고(목록에는 안 보임), 최종 확정 때 정식 이력(auto)이 됩니다 */
 function history_note_set($r, $note) {

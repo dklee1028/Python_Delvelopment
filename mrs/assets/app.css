@@ -1334,3 +1334,13 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .inst-g { border: 1px solid var(--line); border-radius: 3px; padding: 10px 12px; margin-top: 8px; } .inst-g > b { display: block; color: var(--ink); } .inst-g > p { margin: 4px 0 0; font-size: 13px; line-height: 1.6; }
 /* 왼쪽 아래 버전 줄 아래의 갱신 일시 (2026-12-11) */
 .side .foot .ver-d { display: block; text-align: center; margin-top: 2px; opacity: .8; font-variant-numeric: tabular-nums; }
+
+/* 원본 그대로 채우기 (2026-12-11) */
+.ffill select,.ffill input[type=text]{width:100%}
+.ff-rule{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px}
+.ff-rule select{width:auto}
+.ff-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin-top:8px}
+.ff-cols label{display:flex;flex-direction:column;gap:2px}
+.ff-t td{vertical-align:top}
+.ff-src{white-space:pre-line;max-width:320px;overflow-wrap:anywhere}
+.file-ico.docx { background: #2b579a; }

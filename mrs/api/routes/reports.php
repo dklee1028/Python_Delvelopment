@@ -130,6 +130,8 @@ function report_apply($rid, $in, $isNew) {
                 if ($rows) $px[(string)$si] = ['title' => (string)($sec['title'] ?? ''), 'rows' => array_slice($rows, -100)];
             }
             if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)$px); } }
+        // 지난 보고서가 없는 첫 보고서: 양식 견본에 적혀 있던 값(같은 시리얼 장비)을 [작성 시 입력]의 첫 값으로. 엔지니어가 이번 값으로 고칩니다
+        if (!empty($d['form_id']) && empty($d['form_extra']) && $eids && ($fm0 = one("SELECT * FROM mrs_form WHERE id=?", [$d['form_id']])) && ($sx = lf_seed_extra(ff_clean(jd($fm0['fill_map'] ?? '', [])), fb_clean(jd($fm0['spec'], [])), all("SELECT id, serial FROM mrs_equipment WHERE id IN (" . implode(',', array_map('intval', $eids)) . ")")))) { $sx['_from'] = '양식 견본'; $d['form_extra'] = je((object)$sx); }
     }
     // 고객 서명 확인: 새 보고서는 고객 '보고 방식' 기본값, 화면에서 이번 한 건만 켜고 끌 수 있음 (서명이 끝난 보고서는 바꿀 수 없음)
     if (array_key_exists('sign_required', $in)) $d['sign_required'] = b($in['sign_required']) ? 1 : 0; elseif ($isNew) $d['sign_required'] = sign_needed_for($cust, $type) ? 1 : 0; // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)
