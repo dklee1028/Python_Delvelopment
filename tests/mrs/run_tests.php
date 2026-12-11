@@ -504,7 +504,7 @@ t('채울 칸 표는 정해진 꼴만 받음 (엉뚱한 자리 이름·목록 �
 t('깨진 XML 이 되면 그 부분은 원본 그대로 둠 (파일이 안 열리는 일 방지)', [ff_xml_ok('<a><b/></a>'), ff_xml_ok('<a><b></a>'), strpos($ffs, '값을 넣지 못해 원본 그대로 두었습니다') !== false], [true, false, true]);
 
 echo "\n[PDF 등 어떤 양식이든 구조를 읽어 PPT·엑셀·PDF 로 다시 만드는 엔진 (2026-12-11 \"어떠한 형태의 고객양식을 넣어도 그대로 생성\", \"원본그림으로 하면 안되고\", \"엔진화\")]\n";
-foreach (['pdf', 'xlsx', 'pdf_read', 'layout_form', 'log_values', 'custom_template'] as $f) require_once "$api/inc/$f.php";
+foreach (['pdf', 'xlsx', 'pdf_read', 'layout_form', 'log_values', 'vision_form', 'custom_template'] as $f) require_once "$api/inc/$f.php";
 $lfs = file_get_contents("$api/inc/layout_form.php"); $prs = file_get_contents("$api/inc/pdf_read.php"); $ffs = file_get_contents("$api/inc/form_fill.php"); $frs = file_get_contents("$api/routes/forms.php"); $rss = file_get_contents("$api/inc/report_service.php"); $fjs = file_get_contents(dirname($api) . '/assets/js/forms.js');
 t('엔진 파일 두 개가 서버에 들어 있음 (PDF 읽기 · 배치 양식)', [(bool)preg_match("/'form_fill',\s*'pdf_read',\s*'layout_form'/", file_get_contents("$api/index.php")), function_exists('lf_from_pdf') && function_exists('lf_fill') && function_exists('lf_pdf') && function_exists('lf_pptx') && function_exists('lf_xlsx')], [true, true]);
 t('순수 PHP 로만 동작 (운영 호스팅에 LibreOffice·poppler·python 없음: 외부 프로그램을 부르지 않음)', (bool)preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', $lfs . $prs), false);
@@ -532,10 +532,10 @@ t('목록 종류에 점검 이력·작성 시 입력 표가 있음', [isset(FF_L
 $hd = ['analysis' => ['health' => ['domains' => [['key' => 'hw', 'status' => 'warning'], ['key' => 'disk', 'status' => 'normal']]]]];
 t('점검 사항 칸: 육안 점검에서 고른 값이 먼저, 없으면 로그 판정, 둘 다 없으면 빈칸 (추정 금지)', [ff_state($hd + ['visual' => ['psu' => '비정상']], 'psu', 'hw', '정상'), ff_state($hd + ['visual' => ['psu' => '정상']], 'psu', 'hw', '정상'), ff_state($hd, 'psu', 'hw', '정상'), ff_state($hd, 'hdd', 'disk', '정상'), ff_state(['analysis' => []], 'psu', 'hw', '정상'), ff_state($hd, '', 'ha', '정상')], ['비정상', '정상', '주의', '정상', '', '']);
 t('용량 꼴: 양식이 숫자만(3174) 또는 붙여서(700GB) 쓰면 그 꼴로, 모르면 빈칸', [ff_size('t', 3173.6)['t_gbi'], ff_size('t', 700)['t_gbc'], ff_size('t', '')['t_gbi'], ff_size('t', null)['t_gbc']], ['3174', '700GB', '', '']);
-t('등록: 글자 정보가 있는 PDF 는 기본이 원본 그대로, 양식의 지난 점검 이력을 대장에 넣음 (같은 날짜는 건너뜀), 스캔 PDF 는 예전 방식으로', [strpos($frs, "\$ext === 'pdf' && lf_can(") !== false, strpos($frs, 'lf_history_import($cid, lf_history_rows(') !== false, strpos($lfs, "inspect_date=? AND src<>'wait'") !== false, strpos($frs, '글자 정보가 없는 PDF(스캔)') !== false], [true, true, true, true]);
+t('등록: 글자 정보가 있는 PDF 는 기본이 원본 그대로, 양식의 지난 점검 이력을 대장에 넣음 (같은 날짜는 건너뜀), 스캔 PDF 는 예전 방식으로', [strpos($frs, "in_array(\$ext, LF_EXT, true) && lf_can(") !== false, strpos($frs, 'lf_history_import($cid, lf_history_rows(') !== false, strpos($lfs, "inspect_date=? AND src<>'wait'") !== false, strpos($frs, '글자 정보가 없는 PDF(스캔)') !== false], [true, true, true, true]);
 t('보고서 생성: PDF 양식은 양식 모양의 PPT·엑셀·PDF 세 파일, 실패하면 알리고 MRS 모양으로 대신 만듦', [strpos($rss, 'lf_build(') !== false, strpos($lfs, "['pptx' => 'lf_pptx', 'xlsx' => 'lf_xlsx', 'pdf' => 'lf_pdf']") !== false, strpos($rss, '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다') !== false], [true, true, true]);
 t('화면에서 채울 칸을 저장해도 쪽 묶음·견본 값은 저장된 것을 그대로 둠', strpos($frs, "\$in['map']['lf'] = (array)((jd(\$f['fill_map'] ?? '', []))['lf'] ?? [])") !== false, true);
-t('화면: PDF 도 [올린 양식 파일 그대로] 대상, PDF 양식은 PPT·엑셀 미리보기 단추, 등록 알림에 이력·입력 칸 수', [strpos($fjs, '(pptx|xlsx|docx|pdf)$/i.test(file.name)) && !!file') !== false, strpos($fjs, 'id="ff-pv-pptx"') !== false && strpos($fjs, 'id="ff-pv-xlsx"') !== false, strpos($fjs, '줄을 점검 이력 대장에 넣었습니다') !== false, strpos($fjs, '그림으로 깔지 않음') !== false], [true, true, true, true]);
+t('화면: PDF 도 [올린 양식 파일 그대로] 대상, PDF 양식은 PPT·엑셀 미리보기 단추, 등록 알림에 이력·입력 칸 수', [strpos($fjs, '/\\.(pptx|xlsx|docx|pdf)$/i; // 사진은') !== false && strpos($fjs, '(!file || OK.test(file.name)) && !!file') !== false, strpos($fjs, 'id="ff-pv-pptx"') !== false && strpos($fjs, 'id="ff-pv-xlsx"') !== false, strpos($fjs, '줄을 점검 이력 대장에 넣었습니다') !== false, strpos($fjs, '그림으로 깔지 않음') !== false], [true, true, true, true]);
 
 echo "\n[① 로그 값으로 고객 양식 채우기: CPU·Network·성능 (2026-12-11 \"값은 로그나 성능로그등의 자료에서 감지하여 채울수 있도록\", \"진행해줘\")]\n";
 t('칸 이름 → 로그 값: CPU 는 사양(클럭), CPU 사용률·디스크 사용률·Latency(ms)·IOPS·처리량은 사용률·성능, 모르는 이름은 없음', [lv_key('CPU'), lv_key('CPU 사용률'), lv_key('Disk Util'), lv_key('Latency(ms)'), lv_key('IOPS'), lv_key('처리량'), lv_key('Network 사용률'), lv_key('고객 확인')], ['cpu', 'cpu_util', 'disk_util', 'latency', 'iops', 'throughput', 'net_util', null]);
@@ -564,6 +564,28 @@ t('[작성 시 입력]의 값: 로그 값이 기본값, 지난 보고서·양식
 $sv = lv_save_clean(['_eq' => (object)['5' => ['cpu_util' => '20% (최대 30%)', 'memo' => '새 비고']], '1@5' => ['rows' => [['e0a', '192.168.10.5/24']]]], [], lv_effective($spL, [], $eqL), $spL);
 t('[입력 저장]: 로그 값과 같은 칸·표는 저장하지 않아 다음에 로그가 바뀌면 따라감, 적은 칸(비고)은 저장', [array_keys((array)$sv['_eq']->{'5'}), isset($sv['1@5'])], [['memo'], false]);
 t('파서 판(PARSE_V)을 올려 예전에 올린 로그도 다시 읽음 (로그 값 lv)', [PARSE_V >= 11, isset(parse_text("x::> version\nNetApp Release 9.1\n")['lv'])], [true, true]);
+
+echo "\n[② 스캔·사진 양식을 AI 로 읽어 원본 모양 배치로]\n";
+$vp = vf_page(['items' => [
+    ['t' => 'txt', 'x' => 100, 'y' => 50, 'w' => 500, 'h' => 30, 'tx' => '점검 보고서', 'sz' => 34, 'b' => true, 'co' => '#1f4e79', 'al' => 'c'],
+    ['t' => 'txt', 'x' => 'x', 'y' => 10, 'tx' => '자리 없음'], ['t' => 'txt', 'x' => 10, 'y' => 10, 'tx' => ''],
+    ['t' => 'tbl', 'x' => [100, 500, 900, 500.5], 'y' => [200, 250, 300], 'cells' => [['r' => 0, 'c' => 0, 'cs' => 9, 'tx' => '머리', 'bg' => 'zz'], ['r' => 0, 'c' => 1, 'tx' => '겹침'], ['r' => 5, 'c' => 0, 'tx' => '밖'], ['r' => 1, 'c' => 1, 'tx' => '값']]],
+    ['t' => 'line', 'x0' => 0, 'y0' => 500, 'x1' => 1200, 'y1' => 500, 'w' => 9], ['t' => 'rect', 'x' => 0, 'y' => 0, 'w' => 50, 'h' => 50, 'fill' => 'FFFFFF'],
+    ['t' => 'logo', 'x' => 0, 'y' => 0, 'w' => 1000, 'h' => 900], ['t' => 'logo', 'x' => 800, 'y' => 10, 'w' => 100, 'h' => 50, 'sig' => true], ['t' => 'logo', 'x' => 800, 'y' => 10, 'w' => 100, 'h' => 50], ['t' => 'chart']]], 595.28, 841.89, function ($x, $y, $w, $h) { return "L$x"; });
+$vt = array_values(array_filter($vp['items'], function ($i) { return $i['t'] === 'tbl'; }))[0] ?? null; $vx = array_values(array_filter($vp['items'], function ($i) { return $i['t'] === 'txt'; }));
+t('AI 가 읽은 자리(0~1000)를 pt 로: 글 x·y·크기, 색 코드 정리, 자리나 글이 없는 글은 버림', [count($vx), round($vx[0]['x'], 1), round($vx[0]['y'], 1), $vx[0]['sz'], $vx[0]['co'], $vx[0]['b'], $vx[0]['al']], [1, 59.5, 42.1, 20.24, '1F4E79', 1, 'c']);
+t('표: 선 자리는 정렬·붙은 선 합침, 넘치는 병합은 표 안으로, 겹치는 칸·표 밖 칸은 버리고 빈 자리는 빈 칸으로 채움', [count($vt['x']), $vt['cells'][0]['cs'], $vt['cells'][0]['tx'], $vt['cells'][0]['bg'], count($vt['cells']), implode(',', array_column($vt['cells'], 'tx'))], [3, 2, '머리', '', 3, '머리,,값']);
+t('선 굵기는 3pt 까지, 흰 네모는 버림, 쪽 대부분을 덮는 그림(원본을 통째로 까는 것)과 서명은 버리고 로고만 잘라 넣음', [array_column(array_filter($vp['items'], function ($i) { return $i['t'] === 'line'; }), 'w'), count(array_filter($vp['items'], function ($i) { return $i['t'] === 'rect'; })), array_column(array_values(array_filter($vp['items'], function ($i) { return $i['t'] === 'img'; })), 'src')], [[3.0], 0, ['L800']]);
+$vL = vf_build([['w' => 595.28, 'h' => 841.89, 'img' => null]], [['items' => [['t' => 'tbl', 'x' => [100, 500, 900], 'y' => [100, 150], 'cells' => [['r' => 0, 'c' => 0, 'tx' => '고객사'], ['r' => 0, 'c' => 1, 'tx' => '견본']]]]], '_unread' => ['2쪽 메모', '', 3]], sys_get_temp_dir());
+t('배치로 정리(lf_tidy): 표 번호가 붙고, 읽지 못한 곳은 글만 남김, AI 로 읽었다는 표시', [$vL['pages'][0]['items'][0]['id'] ?? null, $vL['unread'], $vL['vision'], lf_blocks($vL)[0]['id'] ?? null], ['t0', ['2쪽 메모'], 1, 'g1.t0']);
+t('AI 가 표·글을 하나도 못 찾으면 오류로 알림 (빈 양식을 만들지 않음)', (function () { try { vf_build([['w' => 595, 'h' => 842, 'img' => null]], [['items' => []]], sys_get_temp_dir()); return 'no'; } catch (Exception $e) { return $e->getMessage(); } })(), 'AI 가 양식에서 표·글을 찾지 못했습니다.');
+t('AI 답에서 JSON 만 꺼냄 (앞뒤 설명은 무시), 형식이 틀리면 오류', [count(vf_json("읽었습니다:\n{\"pages\":[{\"items\":[]}]}\n끝")['pages']), (function () { try { vf_json('{"pages":'); return 'no'; } catch (Exception $e) { return 'err'; } })()], [1, 'err']);
+$vd = sys_get_temp_dir() . '/vf_' . bin2hex(random_bytes(3)); @mkdir($vd); $im = imagecreatetruecolor(1000, 2000); imagefill($im, 0, 0, imagecolorallocate($im, 255, 255, 255)); imagefilledrectangle($im, 800, 20, 950, 120, imagecolorallocate($im, 255, 0, 0)); imagepng($im, "$vd/f.png"); imagedestroy($im);
+$vg = vf_pages("$vd/f.png", 'png'); $vi = []; $vc = vf_cropper($vg[0]['img'], "$vd/f.png.lf", 0, $vi); $key = $vc(800, 10, 150, 50); $ci = $key ? imagecreatefrompng("$vd/f.png.lf/" . $vi[$key]['f']) : null;
+t('사진 쪽 크기: 세로 사진은 A4 세로 너비(595pt)에 비율대로, 로고 자리는 원본 사진에서 잘라 PNG 로 (빨간 로고)', [$vg[0]['w'], $vg[0]['h'], $vi[$key]['w'] ?? 0, $vi[$key]['h'] ?? 0, $ci ? imagecolorat($ci, 10, 30) : null], [595.28, 1190.56, 150, 100, 0xFF0000]);
+$vb = vf_img_block('png', str_repeat('x', 10)); t('AI 로 보내는 그림 블록 형식 (작은 그림은 그대로)', [$vb['type'], $vb['source']['media_type']], ['image', 'image/png']);
+file_put_contents("$vd/f.png.lf/vision.json", json_encode($vL)); t('AI 로 읽어 둔 배치가 있으면 사진도 배치 양식(lf_can), 없으면 아님', [lf_can("$vd/f.png"), vf_can_read("$vd/f.png", 'png'), lf_layout("$vd/f.png")['vision'] ?? 0, (function () use ($vd) { @copy("$vd/f.png", "$vd/g.png"); return lf_can("$vd/g.png"); })()], [true, true, 1, false]);
+t('배치 양식 형식 목록에 사진이 들어감 (보고서·미리보기·채울 칸 찾기가 같은 길로)', [LF_EXT, in_array('png', VF_EXT, true)], [['pdf', 'png', 'jpg', 'jpeg'], true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

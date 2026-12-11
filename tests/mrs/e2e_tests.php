@@ -1434,5 +1434,46 @@ $g = $mkDocs($RL, [$eL]); $fl = array_values(array_filter($g[1]['files'] ?? [], 
 ok('만든 양식 PDF 에 로그 값과 고친 값이 들어가고 견본 값은 남지 않음', $g[0] === 200 && mb_strpos($wl, '30% (엔지니어 확인)') !== false && mb_strpos($wl, '172.16.1.81/24') !== false && mb_strpos($wl, 'UP(8Gb)') !== false && mb_strpos($wl, '8 / 16 Mb/s') !== false && mb_strpos($wl, '9.9.9.9') === false && mb_strpos($wl, '9999') === false && mb_strpos($wl, '99%') === false, [detail($g), mb_substr($wl, 0, 600)]);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (로그 값 채우기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('② 스캔·사진 양식도 원본 모양 그대로: AI 가 표·글·선의 자리를 읽어 배치로 (2026-12-11 "진행해줘", "원본그림으로 하면 안되고")');
+$r = post('customers', ['name' => '사진양식고객', 'address' => '서울 사진로 2']); $cV = (int)$r[1]['id']; $eV = (int)$mkEq($cV, 'VS', ['serial' => 'SN-VS-1'])[1]['id'];
+upload("customers/$cV/logs", ['equipment_id' => $eV], 'VS.txt', fx_log(['name' => 'VS', 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log('VS'));
+ai_reqs(); $r = upload('forms', ['name' => '사진 양식 (키 없음)', 'customer_id' => $cV], 'photo.png', fx_scan_png(), 'admin', 'file');
+ok('AI 키가 없으면 사진 양식은 예전처럼 [다시 그리기]로 등록하고 왜 그런지 알려 줌, AI 로 아무것도 보내지 않음', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'rebuild' && mb_strpos((string)($r[1]['warning'] ?? ''), 'AI 키가 없어 스캔·사진 양식을 원본 모양으로 읽지 못했습니다') !== false && !ai_reqs(), [detail($r), $r[1]['warning'] ?? null]);
+$fK = (int)($r[1]['id'] ?? 0); $F = get("forms/$fK/fill")[1]; ok('키가 없을 때 양식 화면: [AI 로 읽기]를 내놓지 않음', ($F['can'] ?? true) === false && ($F['vision_can'] ?? true) === false && array_key_exists('vision', $F) && $F['vision'] === null, $F);
+ai_on(); ai_reply(fx_vision_json());
+$r = upload('forms', ['name' => '사진 양식', 'customer_id' => $cV, 'report_type' => 'regular'], 'photo.png', fx_scan_png(), 'admin', 'file'); $fV = (int)($r[1]['id'] ?? 0); $q = ai_reqs();
+ok('AI 키가 있으면 사진 양식도 [원본 그대로]로 등록: AI 가 읽은 표·글로 채울 칸을 찾고 읽지 못한 곳을 알려 줌', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['fill']['vision'] ?? 0) === 1 && ($r[1]['fill']['pages'] ?? 0) === 1 && ($r[1]['fill']['unread'] ?? []) === ['1쪽 아래 손글씨 메모'] && ($r[1]['fill']['inputs'] ?? 0) >= 7 && ($r[1]['fill']['rows'] ?? 0) === 1, [detail($r), $r[1]['fill'] ?? null]);
+ok('AI 로는 사진 한 장과 설명만 보냄 (사진 그대로, 한 번)', count($q) === 1 && $q[0]['kinds'] === ['image:image/png', 'text'] && $q[0]['key'] === 'sk-ant-' && $q[0]['path'] === '/v1/messages', $q);
+$F = get("forms/$fV/fill")[1]; $cells = []; foreach ($F['blocks'] as $b) foreach ($b['kind'] === 'p' ? [$b] : array_merge(...array_column($b['rows'], 'cells')) as $c) if (isset($c['map']) && is_string($c['map'])) $cells[$c['text']] = $c['map'];
+ok('양식 화면: AI 가 읽은 배치라고 알리고(1쪽, 읽지 못한 곳), [AI 로 다시 읽기] 가능, PPT·엑셀·PDF 세 가지로 나옴', ($F['vision']['pages'] ?? 0) === 1 && ($F['vision']['unread'] ?? []) === ['1쪽 아래 손글씨 메모'] && !empty($F['vision_can']) && !empty($F['lf']) && $F['mode'] === 'original', [$F['vision'] ?? null, $F['vision_can'] ?? null, $F['lf'] ?? null]);
+ok('사진에서 읽은 칸 옆에 넣을 값: 모델·시리얼은 장비 값, CPU·사용률·지연은 장비별 작성 시 입력 칸(로그 값이 기본), 한 쪽짜리 양식도 장비 한 대분 쪽으로 봄', ($cells['VISMODEL-X'] ?? '') === '{{eq1_model}}' && ($cells['SNVIS001'] ?? '') === '{{eq1_serial}}' && ($cells['9.9 GHz'] ?? '') === '{{eq.in.cpu}}' && ($cells['99%'] ?? '') === '{{eq.in.cpu_util}}' && ($cells['9 ms'] ?? '') === '{{eq.in.latency}}' && in_array('extra', array_column($F['rows'], 'list'), true), [$cells, array_column($F['rows'], 'list')]);
+$vjf = glob($E2E['dir'] . '/mrs/data/forms/*.png.lf/vision.json'); $vj = json_decode((string)@file_get_contents($vjf[0] ?? ''), true) ?: [];
+$imgs = array_values(array_filter($vj['pages'][0]['items'] ?? [], function ($it) { return $it['t'] === 'img'; })); $types = array_count_values(array_column($vj['pages'][0]['items'] ?? [], 't'));
+ok('원본 사진을 바탕으로 깔지 않음: 쪽 전체 그림·서명은 버리고, 로고만 그 자리를 잘라 넣음 (표 3개는 진짜 표)', count($imgs) === 1 && $imgs[0]['w'] < 100 && ($types['tbl'] ?? 0) === 3 && ($types['line'] ?? 0) === 1 && count($vjf) === 1 && is_file(dirname($vjf[0]) . '/' . ($vj['imgs'][$imgs[0]['src'] ?? '']['f'] ?? 'none')), [$imgs, $types]);
+$pv = call('GET', "forms/$fV/fill/preview", null, 'admin'); $pw = pdf_words($pv[1]); $pp = call('GET', "forms/$fV/fill/preview?fmt=pptx", null, 'admin');
+ok('예시 값으로 받기: 사진 양식도 PDF(기본)·PPT 로 받아 볼 수 있음, 제목·표 글이 글자로 들어감', $pv[0] === 200 && mb_strpos($pw, '사진양식 점검 보고서') !== false && mb_strpos($pw, '1. 장비 스펙') !== false && $pp[0] === 200 && in_array('ppt/presentation.xml', zip_names($pp[1]), true), [$pv[0], mb_substr($pw, 0, 200), $pp[0]]);
+post("customers/$cV/forms", ['report_type' => 'regular', 'form_id' => $fV]);
+$r = post('reports', ['customer_id' => $cV, 'report_type' => 'regular', 'equipment_ids' => [$eV]], 'eng1'); $RV = (int)($r[1]['id'] ?? 0);
+ai_off(); $g = $mkDocs($RV, [$eV]); ai_on(); /* 진단 조언은 규칙으로 (가짜 AI 의 답이 의견에 섞이지 않게) */ $ff = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form'; })); $fp = array_values(array_filter($ff, function ($x) { return $x['format'] === 'pdf'; }));
+$wv = pdf_words($fp ? file_bytes($RV, $fp[0]['id'], 'eng1') : '');
+ok('보고서: 사진 양식 모양 그대로 PPT·엑셀·PDF 세 가지가 만들어지고, 로그 값(IP·FC 링크·CPU 사용률)이 들어가며 견본 값은 남지 않음', $g[0] === 200 && count($ff) === 3 && mb_strpos($wv, '사진양식 점검 보고서') !== false && mb_strpos($wv, 'VS-01') !== false && mb_strpos($wv, 'UP(8Gb)') !== false && mb_strpos($wv, '23% (최대 25%)') !== false && mb_strpos($wv, '9.9.9.9') === false && mb_strpos($wv, '9999') === false && mb_strpos($wv, 'VISMODEL-X') === false, [detail($g), array_column($ff, 'format'), mb_substr($wv, 0, 500)]);
+ai_reply(fx_vision_json('스캔양식 점검 보고서', [])); ai_reqs();
+$r = upload('forms', ['name' => '스캔 PDF 양식(AI)', 'customer_id' => $cV], 'scan.pdf', fx_scan_jpg_pdf(), 'admin', 'file'); $fS = (int)($r[1]['id'] ?? 0); $q = ai_reqs();
+ok('스캔 PDF(글 정보 없음)도 AI 가 읽어 [원본 그대로]: 쪽의 스캔 그림만 꺼내 보냄 (PDF 통째가 아님)', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['fill']['vision'] ?? 0) === 1 && count($q) === 1 && $q[0]['kinds'] === ['image:image/jpeg', 'text'], [detail($r), $r[1]['fill'] ?? null, $q]);
+$pv = call('GET', "forms/$fS/fill/preview", null, 'admin'); ok('스캔 PDF 양식 예시 PDF: 읽은 글이 글자로 들어감 (크기는 원본 쪽 크기 A4)', $pv[0] === 200 && mb_strpos(pdf_words($pv[1]), '스캔양식 점검 보고서') !== false, $pv[0]);
+ai_none(); $r = post("forms/$fV/vision", []);
+ok('[AI 로 다시 읽기]가 실패하면 알려 주고, 전에 읽은 배치·로고는 그대로 둠', $r[0] >= 400 && mb_strpos(detail($r), 'AI 로 양식을 읽지 못했습니다') !== false && mb_strpos(pdf_words(call('GET', "forms/$fV/fill/preview", null, 'admin')[1]), '사진양식 점검 보고서') !== false, detail($r));
+ai_reply(fx_vision_json('다시 읽은 점검 보고서', [])); $r = post("forms/$fV/vision", []);
+ok('[AI 로 다시 읽기]: 새로 읽은 배치로 바뀌고 채울 칸도 다시 찾음', $r[0] === 200 && ($r[1]['vision']['unread'] ?? null) === [] && $r[1]['mode'] === 'original' && mb_strpos(pdf_words(call('GET', "forms/$fV/fill/preview", null, 'admin')[1]), '다시 읽은 점검 보고서') !== false, detail($r));
+$r = post("forms/$fF/vision", []); ok('글 정보가 있는 PDF·PPT 는 AI 로 읽지 않음 (규칙으로 읽은 것을 그대로)', $r[0] === 400 && ($F2 = get("forms/$fF/fill")[1]) && empty($F2['vision_can']) && $F2['vision'] === null, detail($r));
+ai_reqs(); $r = upload('forms', ['name' => 'PDF 양식(키 있음)', 'customer_id' => $cV], 'text.pdf', fx_form_pdf_lv(), 'admin', 'file');
+ok('키가 있어도 글 정보가 있는 PDF 는 AI 로 보내지 않고 바로 등록', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && empty($r[1]['fill']['vision']) && !ai_reqs(), detail($r));
+$r = post('customers', ['name' => 'AI끔고객', 'address' => '서울', 'ai_off' => 1]); $cO = (int)$r[1]['id']; $pdo->exec("UPDATE mrs_customer SET ai_off=1 WHERE id=$cO");
+ai_reply(fx_vision_json()); $r = upload('forms', ['name' => 'AI 끈 고객 사진 양식', 'customer_id' => $cO], 'photo.png', fx_scan_png(), 'admin', 'file');
+ok('AI 사용을 끈 고객의 사진 양식은 AI 로 보내지 않고 [다시 그리기]로 등록하며 그렇게 알려 줌', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'rebuild' && mb_strpos((string)($r[1]['warning'] ?? ''), 'AI 사용이 꺼져') !== false && !ai_reqs(), [detail($r), $r[1]['warning'] ?? null]);
+ai_off(); ai_none();
+hasnt('서버 기록에 PHP 경고·오류가 없음 (스캔·사진 양식)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+ok('PHP 만으로 동작 (AI 읽기 모듈도 외부 프로그램을 부르지 않음)', !preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/vision_form.php')));
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();

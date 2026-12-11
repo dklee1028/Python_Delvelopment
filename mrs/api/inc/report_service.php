@@ -248,10 +248,10 @@ function generate_files($r, $final) {
         $full['form_extra'] = jd($r['form_extra'] ?? '', []); $fspec = fb_clean(jd($fm['spec'], [])); $fstem = $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'); $orig = false;
         if (ff_mode($fm) === 'original') { // 원본 그대로 채우기: 올린 양식 파일을 복사해 값만 넣음 (파일 형식은 원본과 같음)
             [$src, $ext] = ff_src($fm);
-            try { $fmap = ff_map($fm); if ($ext === 'pdf') $fspec = fb_clean(jd((string)val("SELECT spec FROM mrs_form WHERE id=?", [$fm['id']]), []));
+            try { $fmap = ff_map($fm); if (in_array($ext, LF_EXT, true)) $fspec = fb_clean(jd((string)val("SELECT spec FROM mrs_form WHERE id=?", [$fm['id']]), []));
                 $full['form_extra'] = lv_effective($fspec, jd($r['form_extra'] ?? '', []), lv_ctx_eqs($full)); // 작성 시 입력 칸·표: 엔지니어가 고친 값 > 로그 값 > 이어받은 값
                 if (empty($full['history']) && array_filter($fmap['rows'], function ($x) { return $x['list'] === 'history'; })) $full['history'] = history_for_report($r, $full); // 양식의 점검 이력 표: 포함 항목을 꺼 두었어도 이력 대장에서 가져옴
-                if ($ext === 'pdf') { [$fmade, $fwarn] = lf_build($src, $fmap, $full, $dir, $fstem, $fspec); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); } // PDF 양식: 읽어 둔 구조대로 PPT·엑셀·PDF 를 새로 그림
+                if (in_array($ext, LF_EXT, true)) { [$fmade, $fwarn] = lf_build($src, $fmap, $full, $dir, $fstem, $fspec); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); } // PDF 양식: 읽어 둔 구조대로 PPT·엑셀·PDF 를 새로 그림
                 else { $warn = array_merge($warn, ff_fill($src, $ext, $fmap, $full, "$dir/$fstem.$ext", $fspec)); $made[] = [$ext, 'form', "$fstem.$ext"]; }
                 $orig = true; }
             catch (Throwable $e) { error_log('MRS 원본 양식 채우기: ' . $e->getMessage()); @unlink("$dir/$fstem.$ext"); $made = array_values(array_filter($made, function ($x) { return $x[1] !== 'form'; })); $warn[] = '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다: ' . $e->getMessage(); }

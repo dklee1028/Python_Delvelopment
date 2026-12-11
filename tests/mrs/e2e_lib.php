@@ -17,8 +17,13 @@ function e2e_start() {
         if (preg_match('#^/(data|config\.php)#', $rel)) continue; // 개발 중 생긴 설정·자료는 가져가지 않음
         if ($f->isDir()) @mkdir("$dir/mrs$rel", 0700, true); else copy($f->getPathname(), "$dir/mrs$rel");
     }
+    // 가짜 Claude API (e2e_ai.php). 키를 넣은 시험에서만 쓰임 — 진짜 Anthropic 으로는 아무것도 보내지 않음
+    $sock = stream_socket_server('tcp://127.0.0.1:0'); $aport = (int)substr(strrchr(stream_socket_get_name($sock, false), ':'), 1); fclose($sock);
+    $E2E['aidir'] = "$dir/ai"; mkdir($E2E['aidir'], 0700, true);
+    $E2E['ai'] = proc_open([PHP_BINARY, '-S', "127.0.0.1:$aport", __DIR__ . '/e2e_ai.php'], [['pipe', 'r'], ['file', "$dir/ai.log", 'w'], ['file', "$dir/ai.log", 'a']], $apipes, $dir, ['AI_MOCK_DIR' => $E2E['aidir']] + getenv());
+    for ($i = 0; $i < 50; $i++) { usleep(100000); if (@fsockopen('127.0.0.1', $aport, $en, $es, 0.2)) break; }
     $sock = stream_socket_server('tcp://127.0.0.1:0'); $port = (int)substr(strrchr(stream_socket_get_name($sock, false), ':'), 1); fclose($sock);
-    $E2E['proc'] = proc_open([PHP_BINARY, '-d', 'upload_max_filesize=64M', '-d', 'post_max_size=80M', '-S', "127.0.0.1:$port", '-t', $dir], [['pipe', 'r'], ['file', "$dir/server.log", 'w'], ['file', "$dir/server.log", 'a']], $pipes, $dir, ['PHP_CLI_SERVER_WORKERS' => '1'] + getenv());
+    $E2E['proc'] = proc_open([PHP_BINARY, '-d', 'upload_max_filesize=64M', '-d', 'post_max_size=80M', '-S', "127.0.0.1:$port", '-t', $dir], [['pipe', 'r'], ['file', "$dir/server.log", 'w'], ['file', "$dir/server.log", 'a']], $pipes, $dir, ['PHP_CLI_SERVER_WORKERS' => '1', 'MRS_ANTHROPIC_URL' => "http://127.0.0.1:$aport"] + getenv());
     $E2E['dir'] = $dir; $E2E['base'] = "http://127.0.0.1:$port/mrs/";
     for ($i = 0; $i < 50; $i++) { usleep(100000); if (@fsockopen('127.0.0.1', $port, $en, $es, 0.2)) break; }
     register_shutdown_function('e2e_stop');
@@ -28,6 +33,13 @@ function e2e_start() {
     $html = (string)curl_exec($ch); curl_close($ch);
     if (!is_file("$dir/mrs/config.php")) { echo "설치 실패\n" . strip_tags($html) . "\n"; exit(2); }
 }
+/* 가짜 Claude API 의 답을 정함: 글 하나면 매번 그 답, 목록이면 차례로 한 번씩 */
+function ai_reply($texts) { global $E2E; foreach (glob($E2E['aidir'] . '/reply*.txt') ?: [] as $f) unlink($f); if (is_string($texts)) { file_put_contents($E2E['aidir'] . '/reply.txt', $texts); return; } foreach (array_values($texts) as $i => $t) file_put_contents(sprintf('%s/reply%03d.txt', $E2E['aidir'], $i + 1), $t); }
+function ai_none() { global $E2E; foreach (glob($E2E['aidir'] . '/reply*.txt') ?: [] as $f) unlink($f); }
+/* 가짜 Claude API 가 받은 요청들 [['kinds' => ['image:image/png', 'text'], 'key', 'system']] 을 읽고 비움 */
+function ai_reqs() { global $E2E; $f = $E2E['aidir'] . '/req.jsonl'; $o = array_map(function ($l) { return json_decode($l, true); }, array_filter(explode("\n", (string)@file_get_contents($f)))); @unlink($f); return $o; }
+function ai_on() { return put('settings', ['values' => ['anthropic_key' => 'sk-ant-test0000000000000000000000000']]); }
+function ai_off() { return put('settings', ['values' => [], 'clear' => ['anthropic_key']]); }
 /* 가짜 메일 서버를 띄우고 MRS 가 그리로 보내게 설정합니다. 받은 메일은 mails() 로 읽습니다 */
 function mail_on() {
     global $E2E;
@@ -54,6 +66,7 @@ function mails() {
 function e2e_stop() {
     global $E2E; if (!$E2E['proc']) return;
     if (!empty($E2E['smtp'])) { @proc_terminate($E2E['smtp']); @proc_close($E2E['smtp']); $E2E['smtp'] = null; }
+    if (!empty($E2E['ai'])) { @proc_terminate($E2E['ai']); @proc_close($E2E['ai']); $E2E['ai'] = null; }
     @proc_terminate($E2E['proc']); @proc_close($E2E['proc']); $E2E['proc'] = null;
     if (getenv('E2E_KEEP')) { echo "임시 사이트를 남겼습니다: {$E2E['dir']}\n"; return; }
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($E2E['dir'], FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
@@ -230,6 +243,39 @@ function fx_lv_log($n, $o = []) {
         . "{$P}lun mapped show\nVserver    Path                                      Igroup   LUN ID  Protocol\n---------- ----------------------------------------  -------  ------  --------\nsvm1       /vol/lvdata/lunA                          APPGRP        0  fcp\n\n";
     $t .= "{$P}system license show\nSerial Number: 1-80-000008\nOwner: $n\nPackage           Type     Description           Expiration\n----------------- -------- --------------------- -------------------\nNFS               license  NFS License           -\nFCP               license  FCP License           -\n\n{$P}cluster ha show\nHigh Availability Configured: true\n\n";
     return str_replace("\n", "\r\n", $t);
+}
+/* ② 스캔·사진 양식 시험: 종이 양식을 찍은 사진(PNG, 오른쪽 위에 파란 로고), 그 사진을 JPEG 로 담은 스캔 PDF(글 정보 없음) */
+function fx_scan_png($w = 1190, $h = 1684) {
+    $im = imagecreatetruecolor($w, $h); imagefill($im, 0, 0, imagecolorallocate($im, 255, 255, 255)); $k = imagecolorallocate($im, 0, 0, 0);
+    imagefilledrectangle($im, (int)($w * 0.8), (int)($h * 0.02), (int)($w * 0.95), (int)($h * 0.07), imagecolorallocate($im, 31, 78, 121)); // 로고 자리
+    foreach ([100, 130, 160, 190, 220, 250, 280, 310, 340] as $y) imageline($im, (int)($w * 0.06), (int)($h * $y / 1000), (int)($w * 0.94), (int)($h * $y / 1000), $k);
+    ob_start(); imagepng($im); $b = ob_get_clean(); imagedestroy($im); return $b;
+}
+function fx_scan_jpg_pdf() {
+    $im = imagecreatefromstring(fx_scan_png(1190, 1684)); ob_start(); imagejpeg($im, null, 80); $j = ob_get_clean(); imagedestroy($im);
+    $o = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>"];
+    $c = "q 595.28 0 0 841.89 0 0 cm /Im0 Do Q"; $o[] = "<< /Length " . strlen($c) . " >>\nstream\n$c\nendstream";
+    $o[] = "<< /Type /XObject /Subtype /Image /Width 1190 /Height 1684 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($j) . " >>\nstream\n$j\nendstream";
+    $pdf = "%PDF-1.4\n"; $off = [];
+    foreach ($o as $i => $x) { $off[] = strlen($pdf); $pdf .= ($i + 1) . " 0 obj\n$x\nendobj\n"; }
+    $xr = strlen($pdf); $pdf .= "xref\n0 " . (count($o) + 1) . "\n0000000000 65535 f \n"; foreach ($off as $q) $pdf .= sprintf("%010d 00000 n \n", $q);
+    return $pdf . "trailer\n<< /Size " . (count($o) + 1) . " /Root 1 0 R >>\nstartxref\n$xr\n%%EOF\n";
+}
+/* 가짜 Claude 가 돌려줄 '읽은 양식' (쪽 너비·높이 0~1000): 제목, 장비 스펙·성능·Network 표, 로고, 서명(버려야 함), 쪽 전체 그림(버려야 함) */
+function fx_vision_json($title = '사진양식 점검 보고서', $unread = ['1쪽 아래 손글씨 메모']) {
+    $T = function ($r, $t) { return ['r' => $r, 'c' => 0, 'cs' => 4, 'tx' => $t, 'b' => true, 'bg' => 'C6D9F1', 'al' => 'l', 'sz' => 15]; };
+    $row = function ($r, $a) { $o = []; foreach ($a as $c => $t) $o[] = ['r' => $r, 'c' => $c, 'tx' => $t, 'b' => $c % 2 === 0, 'bg' => $c % 2 === 0 ? 'F2F2F2' : '', 'al' => $c % 2 === 0 ? 'l' : 'c']; return $o; };
+    $X = [60, 220, 490, 640, 940];
+    $items = [['t' => 'txt', 'x' => 100, 'y' => 30, 'w' => 600, 'h' => 40, 'tx' => $title, 'sz' => 40, 'b' => true, 'co' => '1F4E79', 'al' => 'c'],
+        ['t' => 'logo', 'x' => 800, 'y' => 20, 'w' => 150, 'h' => 50],
+        ['t' => 'tbl', 'x' => $X, 'y' => [100, 130, 160, 190, 220], 'bc' => '000000', 'cells' => array_merge([$T(0, '1. 장비 스펙')], $row(1, ['모델명', 'VISMODEL-X', 'CPU', '9.9 GHz']), $row(2, ['시리얼 넘버', 'SNVIS001', 'Memory', '999 MB']), $row(3, ['OS 버전', '9.0', 'NVRAM', '1 MB']))],
+        ['t' => 'tbl', 'x' => $X, 'y' => [250, 280, 310, 340], 'cells' => array_merge([$T(0, '2. 성능')], $row(1, ['CPU 사용률', '99%', '디스크 사용률', '98%']), $row(2, ['Latency', '9 ms', 'IOPS', '9999']))],
+        ['t' => 'tbl', 'x' => [60, 200, 490, 640, 940], 'y' => [370, 400, 430, 460, 490], 'cells' => array_merge([$T(0, '3. Network 구성 · FC 구성')], [['r' => 1, 'c' => 0, 'tx' => 'Port', 'b' => true, 'bg' => 'D9D9D9'], ['r' => 1, 'c' => 1, 'tx' => 'IP', 'b' => true, 'bg' => 'D9D9D9'], ['r' => 1, 'c' => 2, 'tx' => 'Port', 'b' => true, 'bg' => 'D9D9D9'], ['r' => 1, 'c' => 3, 'tx' => 'Link상태', 'b' => true, 'bg' => 'D9D9D9']], [['r' => 2, 'c' => 0, 'tx' => 'e9z'], ['r' => 2, 'c' => 1, 'tx' => '9.9.9.9/24'], ['r' => 2, 'c' => 2, 'tx' => '9z'], ['r' => 2, 'c' => 3, 'tx' => 'UP(1Gb)'], ['r' => 3, 'c' => 0, 'tx' => 'e9y'], ['r' => 3, 'c' => 1, 'tx' => '9.9.9.8/24']])],
+        ['t' => 'line', 'x0' => 60, 'y0' => 950, 'x1' => 940, 'y1' => 950, 'co' => '000000', 'w' => 1],
+        ['t' => 'txt', 'x' => 60, 'y' => 960, 'w' => 300, 'h' => 15, 'tx' => '견본점검회사', 'sz' => 15, 'al' => 'l'],
+        ['t' => 'logo', 'x' => 700, 'y' => 880, 'w' => 120, 'h' => 50, 'sig' => true],
+        ['t' => 'img', 'x' => 0, 'y' => 0, 'w' => 1000, 'h' => 1000]];
+    return "다음과 같이 읽었습니다.\n" . json_encode(['pages' => [['items' => $items]], 'unread' => $unread], JSON_UNESCAPED_UNICODE);
 }
 /* 로그 값 칸·표가 있는 PDF 양식 (표지 + 장비 쪽 하나): 사양·사용률 칸, Network 구성·FC 구성 표, 노드별 사용률 표 */
 function fx_form_pdf_lv() {

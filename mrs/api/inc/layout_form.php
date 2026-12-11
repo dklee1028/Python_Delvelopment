@@ -12,6 +12,7 @@
    'fix' => 1 은 쪽마다 되풀이되는 머리말·바닥글·테두리 (내용이 밀려도 제자리) */
 
 const LF_V = 3;
+const LF_EXT = ['pdf', 'png', 'jpg', 'jpeg']; // 배치 엔진으로 그리는 양식 (PDF, 그리고 AI 로 읽은 스캔·사진)
 
 function lf_cluster($vals, $tol) { sort($vals); $out = []; $g = []; foreach ($vals as $v) { if ($g && $v - end($g) > $tol) { $out[] = array_sum($g) / count($g); $g = []; } $g[] = $v; } if ($g) $out[] = array_sum($g) / count($g); return $out; }
 function lf_near($v, $list, $tol) { $b = -1; $bd = $tol; foreach ($list as $i => $x) { $d = abs($x - $v); if ($d <= $bd) { $bd = $d; $b = $i; } } return $b; }
@@ -349,7 +350,7 @@ function lf_guess($L, $cust = '', $type = '') {
     ksort($start); $Bn = $start ? max(array_keys($start)) : 0; $lf = []; $groups = [];
     if ($Bn >= 2 && count($start) === $Bn) { $ok = true; for ($n = 2; $n <= $Bn; $n++) if ($start[$n] <= $start[$n - 1]) $ok = false; // 묶음마다 쪽 수가 달라도 됨 (표가 길어 한 쪽 더 쓴 장비)
         if ($ok) for ($n = 1; $n <= $Bn; $n++) $groups[$n] = range($start[$n], $n < $Bn ? $start[$n + 1] - 1 : min($np, max($start[$n], $start[$n] + ($start[2] - $start[1]) - 1, $np))); }
-    elseif ($Bn === 1 && $start[1] > 1) $groups[1] = range($start[1], $np);
+    elseif ($Bn === 1 && ($start[1] > 1 || $np === 1)) $groups[1] = range($start[1], $np); // 한 쪽짜리 양식(사진 한 장 등)도 그 쪽이 장비 한 대분: 장비마다 되풀이, 못 채운 칸·표는 작성 시 입력
     $text = []; foreach ($B as $b) if ($b['kind'] === 'tbl') foreach ($b['rows'] as $row) foreach ($row['cells'] as $c) $text[$c['id']] = $c['text'];
     if ($groups) {
         // 로그 값 칸(CPU·Memory 등)은 장비별 작성 시 입력 칸으로 둠: 로그 값이 기본값이 되고 엔지니어가 고칠 수 있음 (lv_effective)
@@ -409,6 +410,8 @@ function lf_spec_merge($spec, $map) {
 }
 /* 이 PDF 를 배치 엔진이 읽을 수 있는지 (스캔본처럼 못 읽는 파일은 표시해 두고 다시 시도하지 않음) */
 function lf_can($src) {
+    if (vf_has($src)) return true;
+    if (in_array(strtolower(pathinfo($src, PATHINFO_EXTENSION)), VF_EXT, true)) return false;
     $no = $src . '.lf/none'; if (is_file($no) && filemtime($no) >= filemtime($src) && trim((string)@file_get_contents($no)) === (string)LF_V) return false;
     try { lf_layout($src); return true; } catch (Throwable $e) { if (!is_dir($src . '.lf')) @mkdir($src . '.lf', 0755, true); @file_put_contents($no, (string)LF_V); return false; }
 }
@@ -550,6 +553,8 @@ function lf_fill($L, $map, $ctx, $spec = null) {
 /* 양식 원본(PDF)의 배치. 한 번 읽으면 옆 폴더(원본이름.lf)에 적어 두고 다시 씀 */
 function lf_layout($src) {
     $dir = $src . '.lf'; $jf = "$dir/layout.json";
+    if (is_file("$dir/vision.json")) { $L = json_decode((string)file_get_contents("$dir/vision.json"), true); if (is_array($L) && !empty($L['pages'])) { $L['dir'] = $dir; return $L; } } // 스캔·사진 양식: AI 가 읽어 둔 배치 (vision_form.php)
+    if (in_array(strtolower(pathinfo($src, PATHINFO_EXTENSION)), VF_EXT, true)) throw new Exception('사진 양식은 AI 로 읽어야 원본 모양으로 쓸 수 있습니다.');
     if (is_file($jf) && filemtime($jf) >= filemtime($src)) { $L = json_decode((string)file_get_contents($jf), true); if (is_array($L) && ($L['v'] ?? 0) === LF_V) { $L['dir'] = $dir; return $L; } }
     if (!is_dir($dir)) @mkdir($dir, 0755, true); $L = lf_from_pdf((string)file_get_contents($src), $dir);
     @file_put_contents($jf, json_encode($L, JSON_UNESCAPED_UNICODE)); $L['dir'] = $dir; return $L;

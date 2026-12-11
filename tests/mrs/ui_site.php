@@ -21,5 +21,7 @@ $cl = (int)post('customers', ['name' => '화면로그값고객', 'address' => '�
 upload("customers/$cl/logs", ['equipment_id' => $el], 'UIL.txt', fx_log(['name' => 'UIL', 'date' => '']) . fx_lv_log('UIL'));
 $fl = (int)(upload('forms', ['name' => '화면 로그값 양식', 'customer_id' => $cl, 'report_type' => 'regular'], 'lv.pdf', fx_form_pdf_lv(), 'admin', 'file')[1]['id'] ?? 0); post("customers/$cl/forms", ['report_type' => 'regular', 'form_id' => $fl]);
 $rl = (int)(post('reports', ['customer_id' => $cl, 'report_type' => 'regular', 'equipment_ids' => [$el]], 'admin')[1]['id'] ?? 0);
-echo json_encode(['base' => $E2E['base'], 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
+// ② 스캔·사진 양식 화면 시험용 (2026-12-11): 가짜 Claude 가 읽은 사진 양식. 다른 화면 시험이 달라지지 않게 키는 바로 지움
+ai_on(); ai_reply(fx_vision_json()); $fv = (int)(upload('forms', ['name' => '화면 사진 양식', 'report_type' => 'special'], 'photo.png', fx_scan_png(), 'admin', 'file')[1]['id'] ?? 0); ai_off(); ai_none();
+echo json_encode(['base' => $E2E['base'], 'visionform' => $fv, 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

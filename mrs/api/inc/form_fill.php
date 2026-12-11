@@ -251,7 +251,7 @@ function ff_xl_rows($S, $a, $b, $new) {
 /* ───────── 읽기: 글마다 번호 붙이기 ─────────
    blocks: ['kind' => 'p', 'id', 'loc', 'text', 'grp'] / ['kind' => 'tbl', 'id', 'loc', 'grid' => 엑셀 시트?, 'rows' => [['r' => 줄, 'cells' => [['id', 'k' => 칸, 'text', 'skip']]]]] */
 function ff_scan($path, $ext) {
-    if ($ext === 'pdf') return lf_blocks(lf_layout($path)); // PDF 양식: 배치 엔진이 읽은 표·글
+    if (in_array($ext, LF_EXT, true)) return lf_blocks(lf_layout($path)); // PDF·스캔·사진 양식: 배치 엔진이 읽은 표·글
     $z = new ZipArchive(); if ($z->open($path) !== true) throw new Exception('양식 파일을 열 수 없습니다.');
     $blocks = []; $ss = $ext === 'xlsx' ? ff_xl_strings($z) : [];
     foreach (ff_parts($z, $ext) as [$pfx, $name, $loc]) {
@@ -365,12 +365,13 @@ function ff_guess($blocks, $cust = '', $type = '') {
             $R = $b['rows']; $used = []; $nr = count($R);
             // 1) 목록 표: 머리줄 아래 견본 줄들을 로그 값 줄로 바꿈
             for ($ri = 0; $ri < $nr && !$plan; $ri++) {
-                if (!$b['grid'] && $ri > 1) break; if (isset($used[$ri]) || $ri + 1 >= $nr) continue;
+                $deep = !$b['grid'] && $ri > 1; if (isset($used[$ri]) || $ri + 1 >= $nr) continue;
                 $hk = array_column(array_filter($R[$ri]['cells'], function ($c) { return empty($c['skip']) && $c['text'] !== ''; }), 'k'); if (count($hk) < 2) continue;
                 if ($b['grid'] && $R[$ri + 1]['r'] !== $R[$ri]['r'] + 1) continue;
                 $numy = function ($row) { $f = array_filter($row['cells'], function ($c) { return $c['text'] !== '' && empty($c['skip']); }); return $f && 2 * count(array_filter($f, function ($c) { return (bool)preg_match('/\d/', $c['text']); })) >= count($f); }; // 칸의 절반 이상에 숫자가 있으면 머리줄이 아니라 값 줄 (aggr1 | 52.3 TB …)
                 if ($numy($R[$ri])) continue;
                 $smp = array_column($R[$ri + 1]['cells'], 'text', 'k'); $L = ff_list_kind($R[$ri]['cells'], $smp); if (!$L) continue;
+                if ($deep && ($L[0] !== 'logtbl' || !in_array(lv_table_kind('', $L[2]), ['net', 'fc', 'netfc', 'lun'], true))) continue; // 표 가운데의 머리줄은 로그에서 읽는 표(Network 구성·FC 등)만 (2026-12-11 ② 한 쪽짜리 스캔 양식)
                 $filled = function ($row) use ($hk) { return array_filter($row['cells'], function ($c) { return $c['text'] !== '' && empty($c['skip']); }); };
                 $blank = !$filled($R[$ri + 1]); $end = $ri + 1;
                 for ($j = $ri + 2; $j < $nr; $j++) {
@@ -727,7 +728,7 @@ function ff_fill_sheet($xml, $ss, $pfx, $map, $vals, $ctx) {
 }
 /* 원본 $src 를 복사해 $out 에 채움. 돌려주는 값: 화면에 알릴 경고 */
 function ff_fill($src, $ext, $map, $ctx, $out, $spec = null) {
-    if ($ext === 'pdf') { [$L, $w] = lf_fill(lf_layout($src), $map, $ctx, $spec); lf_pdf($L, $out); return $w; } // PDF 양식의 미리보기 (보고서는 lf_build 가 PPT·엑셀·PDF 를 함께 만듦)
+    if (in_array($ext, LF_EXT, true)) { [$L, $w] = lf_fill(lf_layout($src), $map, $ctx, $spec); lf_pdf($L, $out); return $w; } // PDF 양식의 미리보기 (보고서는 lf_build 가 PPT·엑셀·PDF 를 함께 만듦)
     if (!in_array($ext, FF_EXT, true)) throw new Exception('원본 그대로 채울 수 없는 파일 형식입니다.');
     if (!@copy($src, $out)) throw new Exception('양식 파일을 복사할 수 없습니다.');
     $z = new ZipArchive(); if ($z->open($out) !== true) { @unlink($out); throw new Exception('양식 파일을 열 수 없습니다.'); }
@@ -793,17 +794,17 @@ function ff_pptx_add_slides($z, $copies, $put) {
 }
 
 /* ───────── 양식(mrs_form)과 잇기 ───────── */
-function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '') return null; $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $full = data_dir() . '/' . $p; if (!is_file($full)) return null; if ($ext === 'pdf') return lf_can($full) ? [$full, $ext] : null; /* 글 정보가 있는 PDF 만 (스캔본은 못 읽음) */ return in_array($ext, FF_EXT, true) ? [$full, $ext] : null; }
+function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '') return null; $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $full = data_dir() . '/' . $p; if (!is_file($full)) return null; if (in_array($ext, LF_EXT, true)) return lf_can($full) ? [$full, $ext] : null; /* 글 정보가 있는 PDF, AI 로 읽어 둔 스캔·사진 */ return in_array($ext, FF_EXT, true) ? [$full, $ext] : null; }
 /* 이 양식으로 보고서를 어떻게 만드는지: original = 원본 파일 그대로 채우기, rebuild = MRS 모양으로 다시 그리기. 원본(PPT·엑셀·워드)이 있으면 기본은 original */
 function ff_mode($f) { return ff_src($f) && ($f['fill_mode'] ?? '') !== 'rebuild' ? 'original' : 'rebuild'; }
 /* 원본 파일에서 채울 칸을 규칙으로 찾음 (PDF 는 배치 엔진) */
-function ff_guess_src($s, $cust, $type) { return $s[1] === 'pdf' ? lf_guess(lf_layout($s[0]), $cust, $type) : ff_guess(ff_scan($s[0], $s[1]), $cust, $type); }
+function ff_guess_src($s, $cust, $type) { return in_array($s[1], LF_EXT, true) ? lf_guess(lf_layout($s[0]), $cust, $type) : ff_guess(ff_scan($s[0], $s[1]), $cust, $type); }
 /* 채울 칸 표. 아직 없으면 규칙으로 찾아 저장해 둠 */
 function ff_map($f) {
     $m = jd($f['fill_map'] ?? '', null); if (is_array($m) && isset($m['cells'])) return ff_clean($m);
     $s = ff_src($f); if (!$s) return ff_clean([]);
     $m = ff_guess_src($s, $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)($f['report_type'] ?? ''));
-    $d = ['fill_map' => je(ff_clean($m))]; if ($s[1] === 'pdf') $d['spec'] = je(lf_spec_merge(fb_clean(jd($f['spec'], [])), $m)); // PDF 양식: 입력 칸·입력 표를 설계에 더해 보고서 화면에 보이게
+    $d = ['fill_map' => je(ff_clean($m))]; if (in_array($s[1], LF_EXT, true)) $d['spec'] = je(lf_spec_merge(fb_clean(jd($f['spec'], [])), $m)); // PDF 양식: 입력 칸·입력 표를 설계에 더해 보고서 화면에 보이게
     upd('mrs_form', $d, $f['id']);
     return ff_clean($m);
 }
@@ -833,7 +834,11 @@ const FF_ROW_KEYS = ['aggr' => ['row.node' => '노드', 'row.name' => 'Aggregate
     'extra' => ['row.c1' => '1번째 열', 'row.c2' => '2번째 열', 'row.c3' => '3번째 열', 'row.c4' => '4번째 열', 'row.c5' => '5번째 열', 'row.c6' => '6번째 열']];
 /* 화면에 보낼 것: 원본의 글과 넣을 값 */
 function ff_out($f) {
-    $s = ff_src($f); $o = ['mode' => ff_mode($f), 'can' => (bool)$s, 'ext' => $s ? $s[1] : strtolower(pathinfo((string)($f['source_path'] ?? ''), PATHINFO_EXTENSION)), 'blocks' => [], 'rows' => [], 'inputs' => (object)[], 'keys' => ff_keys(), 'lists' => FF_LISTS, 'row_keys' => FF_ROW_KEYS, 'stats' => ['cells' => 0, 'rows' => 0, 'eq_blocks' => 0]];
+    $s = ff_src($f); $ext = $s ? $s[1] : strtolower(pathinfo((string)($f['source_path'] ?? ''), PATHINFO_EXTENSION)); $full = ($f['source_path'] ?? '') !== '' ? data_dir() . '/' . $f['source_path'] : '';
+    $vis = $full !== '' && vf_has($full) ? json_decode((string)@file_get_contents($full . '.lf/vision.json'), true) : null;
+    $o = ['mode' => ff_mode($f), 'can' => (bool)$s, 'ext' => $ext, 'lf' => in_array($ext, LF_EXT, true), // lf = 같은 모양의 PPT·엑셀·PDF 세 가지로 다시 그리는 양식
+        'vision' => is_array($vis) ? ['unread' => $vis['unread'] ?? [], 'at' => substr((string)($vis['at'] ?? ''), 0, 16), 'pages' => count($vis['pages'] ?? [])] : null, // AI 가 스캔·사진을 읽어 만든 배치
+        'vision_can' => $full !== '' && is_file($full) && vf_can_read($full, $ext) && function_exists('form_ai_allowed') && form_ai_allowed($f['customer_id'] ?? null), 'blocks' => [], 'rows' => [], 'inputs' => (object)[], 'keys' => ff_keys(), 'lists' => FF_LISTS, 'row_keys' => FF_ROW_KEYS, 'stats' => ['cells' => 0, 'rows' => 0, 'eq_blocks' => 0]];
     if (!$s) return $o;
     $map = ff_map($f); $cut = function ($t) { return mb_strlen($t) > 160 ? mb_substr($t, 0, 160) . '…' : $t; };
     foreach (ff_scan($s[0], $s[1]) as $b) {
