@@ -67,7 +67,7 @@ button{margin-top:22px;width:100%;padding:12px;border:0;border-radius:6px;backgr
 .err{background:#fdecec;color:#a4262c;padding:12px;border-radius:7px;font-size:14px;margin-top:14px}.okb{background:#e8f6ee;color:#17663a;padding:14px;border-radius:7px;font-size:14px;line-height:1.8}
 a{color:#1969a5;font-weight:700} small{color:#8493a3}
 </style></head><body><div class="box">
-<div class="top"><img src="assets/icons/mrs-192.png" alt=""><div><h1>MRS 보고서 시스템 설치</h1><small>Management Report System · DATANEX</small></div></div>
+<div class="top"><img src="assets/icons/mrs-192.png" alt=""><div><h1>MRS 유지보수 보고서 시스템 설치</h1><small>Maintenance Report System · DATANEX</small></div></div>
 <?php if ($done): ?>
   <div class="okb" style="margin-top:20px"><b>설치가 완료되었습니다.</b><br>1. 보안을 위해 서버에서 <b>install.php 파일을 삭제</b>하세요.<br>2. <a href="./">MRS 로그인 화면으로 이동</a>해 방금 만든 관리자 계정으로 로그인하세요.<br>
   3. [시스템 설정]에서 SMTP 계정과 Anthropic API 키를 입력하세요.<br>4. <?= h($legacyInfo) ?></div>

@@ -1,4 +1,4 @@
-# MRS · Management Report System
+# MRS · Maintenance Report System
 
 DATANEX 엔지니어가 **고객 선택 → 보고서 종류 선택 → 로그 끌어다 놓기**만 하면, 로그를 분석해 컨설턴트 수준의 **PPT + 엑셀 보고서**를 만들고 고객 담당자에게 메일로 보내는 시스템입니다.
 서비스 주소: `https://www.datanex.io.kr/mms`

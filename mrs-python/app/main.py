@@ -21,7 +21,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 
 
 def create_mrs() -> FastAPI:
-    mrs = FastAPI(title="MRS - Management Report System", version=__version__, docs_url="/api/docs",
+    mrs = FastAPI(title="MRS - Maintenance Report System", version=__version__, docs_url="/api/docs",
                   openapi_url="/api/openapi.json")
     for r in (auth_users.router, customers.router, logs.router, templates.router, reports.router, settings_router.router):
         mrs.include_router(r)
@@ -34,7 +34,7 @@ def create_mrs() -> FastAPI:
     def manifest():
         base = settings.base_path + "/"
         return JSONResponse({
-            "name": "MRS - Management Report System",
+            "name": "MRS - Maintenance Report System",
             "short_name": "MRS",
             "description": "DATANEX 고객 보고서 자동 생성 시스템",
             "start_url": base,

@@ -261,6 +261,6 @@ def build(ctx: dict, path: str) -> None:
     for e in ctx["equipments"]:
         _system_sheet(wb, ctx, e)
     _visual_sheet(wb, ctx)
-    wb.properties.creator = "MRS (Management Report System)"
+    wb.properties.creator = "MRS (Maintenance Report System)"
     wb.properties.title = ctx["report"]["title"]
     wb.save(path)

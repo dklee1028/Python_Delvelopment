@@ -19,9 +19,9 @@ $vd = (new DateTime('@' . $vt))->setTimezone(new DateTimeZone('Asia/Seoul'))->fo
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<title>MRS · Management Report System</title>
+<title>MRS · Maintenance Report System</title>
 <meta name="mrs-version" content="1.0<?= $vn ? ".$vn" : "" ?>|<?= $vd ?>">
-<meta name="description" content="DATANEX 고객 보고서 자동 생성 시스템">
+<meta name="description" content="DATANEX 유지보수 보고서 자동 생성 시스템">
 <meta name="theme-color" content="#1969A5">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/icons/mrs-32.png?v=2" type="image/png">

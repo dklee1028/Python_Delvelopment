@@ -1,4 +1,4 @@
--- MRS (Management Report System) 테이블 생성 스크립트 - MariaDB 10.5+
+-- MRS (Maintenance Report System) 테이블 생성 스크립트 - MariaDB 10.5+
 -- 기존 DB 에 mrs_ 접두어 테이블만 추가합니다. 기존 테이블은 변경하지 않습니다.
 -- (애플리케이션 최초 기동 시에도 없는 테이블만 자동 생성되므로, DBA 사전 검토/수동 적용용입니다.)
 

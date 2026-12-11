@@ -58,6 +58,11 @@ const section = (t) => console.log('\n[' + t + ']');
     { const lp = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' }); await lp.route(/^https?:\/\/(?!127\.0\.0\.1)/, (x) => x.abort()); const pg = await lp.newPage(); await pg.goto(info.base); await pg.waitForSelector('#lg-ver');
       ok('로그인 화면에도 같은 버전과 갱신 일시', /^MRS v1\.0\.\d{3,} · 갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test((await pg.innerText('#lg-ver')).trim()) && (await pg.innerText('#lg-ver')).includes(vr.line.trim().split(' · ')[0])); await lp.close(); }
 
+    section('이름: Maintenance Report System (2026-12-11 "유지보수 리포트 시스템 이라면 달라야", "바꿔줘")');
+    ok('창 제목과 왼쪽 위 이름이 Maintenance Report System', (await page.title()) === 'MRS · Maintenance Report System' && (await page.innerText('.brand')).replace(/\s+/g, ' ').trim() === 'MRS Maintenance Report System' && !/Management Report/.test(await page.content()), await page.innerText('.brand'));
+    { const lp = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' }); await lp.route(/^https?:\/\/(?!127\.0\.0\.1)/, (x) => x.abort()); const pg = await lp.newPage(); await pg.goto(info.base); await pg.waitForSelector('#login-form');
+      ok('로그인 화면의 큰 이름도 Maintenance Report System', (await pg.innerText('#login-form h1')).trim() === 'Maintenance Report System'); await lp.close(); }
+
     section('모든 화면이 오류 없이 열림');
     const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['overdue', '미해결'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],
       ['logs', '로그'], [`logs/${info.customer}`, 'UIA'], ['collect', '수집'], ['templates', '양식'], ['fwrules', '기준'], ['users', '사용자'], ['settings', '설정'], [`incident/${info.incident}`, '진행 기록']];
