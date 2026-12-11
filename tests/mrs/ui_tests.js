@@ -40,6 +40,18 @@ const section = (t) => console.log('\n[' + t + ']');
     const groups = await page.$$eval('.ng-h', (h) => h.map((x) => x.innerText.trim()));
     ok('메뉴 대분류: 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
 
+    section('설치 버튼 (2026-12-11 "안된다": 이미 설치한 PC 에서 눌러도 알림 한 줄뿐이던 것)');
+    const ib = await page.evaluate(() => { const b = document.querySelector('#install-btn'); return { shown: getComputedStyle(b).display !== 'none', t: b.innerText.trim() }; });
+    ok('브라우저가 설치 창을 띄울 수 없을 때(이미 설치 등) 버튼 이름이 "MRS 앱 열기 · 설치 안내"', ib.shown && ib.t === 'MRS 앱 열기 · 설치 안내', ib);
+    await page.click('#install-btn'); await page.waitForTimeout(300);
+    const ig = await page.evaluate(() => { const m = document.querySelector('.modal'); return m ? m.innerText.replace(/\s+/g, ' ') : ''; });
+    ok('누르면 안내 창: 앱에서 열기 · 새 아이콘 받기(앱 업데이트 검토) · 지우고 다시 설치 · 처음 설치', /앱에서 열기/.test(ig) && /앱 업데이트 검토/.test(ig) && /MRS 제거/.test(ig) && /페이지를 앱으로 설치/.test(ig) && /지워도 없어지지 않습니다/.test(ig), ig.slice(0, 200));
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await page.evaluate(() => { const e = new Event('beforeinstallprompt'); e.prompt = () => { window.__prompted = true; }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); }); await page.waitForTimeout(100);
+    ok('설치할 수 있을 때는 버튼 이름이 "내 PC에 MRS 설치"', (await page.innerText('#install-btn')).trim() === '내 PC에 MRS 설치');
+    await page.click('#install-btn'); await page.waitForTimeout(200);
+    ok('누르면 바로 브라우저 설치 창을 띄우고, 설치 뒤에는 안내 버튼으로 바뀜', await page.evaluate(() => window.__prompted === true && document.querySelector('#install-btn').innerText.trim() === 'MRS 앱 열기 · 설치 안내' && !document.querySelector('.modal')));
+
     section('모든 화면이 오류 없이 열림');
     const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['overdue', '미해결'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],
       ['logs', '로그'], [`logs/${info.customer}`, 'UIA'], ['collect', '수집'], ['templates', '양식'], ['fwrules', '기준'], ['users', '사용자'], ['settings', '설정'], [`incident/${info.incident}`, '진행 기록']];
