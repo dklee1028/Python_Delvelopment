@@ -129,9 +129,9 @@ function report_apply($rid, $in, $isNew) {
                 $rows = fb_history_merge($sec['columns'], fb_extra_rows($px, (string)$si, $sec), $pv['inspection_date'], engineer_of($pv)['name'], fb_history_what($pv['inspection_date'], REPORT_TYPES[$pv['report_type']] ?? ''));
                 if ($rows) $px[(string)$si] = ['title' => (string)($sec['title'] ?? ''), 'rows' => array_slice($rows, -100)];
             }
-            if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)$px); } }
+            if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)lv_seed_marks($px)); } } // 이어받은 값 표시: 로그 값이 있으면 로그 값이 앞섬
         // 지난 보고서가 없는 첫 보고서: 양식 견본에 적혀 있던 값(같은 시리얼 장비)을 [작성 시 입력]의 첫 값으로. 엔지니어가 이번 값으로 고칩니다
-        if (!empty($d['form_id']) && empty($d['form_extra']) && $eids && ($fm0 = one("SELECT * FROM mrs_form WHERE id=?", [$d['form_id']])) && ($sx = lf_seed_extra(ff_clean(jd($fm0['fill_map'] ?? '', [])), fb_clean(jd($fm0['spec'], [])), all("SELECT id, serial FROM mrs_equipment WHERE id IN (" . implode(',', array_map('intval', $eids)) . ")")))) { $sx['_from'] = '양식 견본'; $d['form_extra'] = je((object)$sx); }
+        if (!empty($d['form_id']) && empty($d['form_extra']) && $eids && ($fm0 = one("SELECT * FROM mrs_form WHERE id=?", [$d['form_id']])) && ($sx = lf_seed_extra(ff_clean(jd($fm0['fill_map'] ?? '', [])), fb_clean(jd($fm0['spec'], [])), all("SELECT id, serial FROM mrs_equipment WHERE id IN (" . implode(',', array_map('intval', $eids)) . ")")))) { $sx['_from'] = '양식 견본'; $d['form_extra'] = je((object)lv_seed_marks($sx)); }
     }
     // 고객 서명 확인: 새 보고서는 고객 '보고 방식' 기본값, 화면에서 이번 한 건만 켜고 끌 수 있음 (서명이 끝난 보고서는 바꿀 수 없음)
     if (array_key_exists('sign_required', $in)) $d['sign_required'] = b($in['sign_required']) ? 1 : 0; elseif ($isNew) $d['sign_required'] = sign_needed_for($cust, $type) ? 1 : 0; // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)
@@ -199,10 +199,11 @@ function report_form_spec($r) { if (empty($r['form_id'])) return null; $f = one(
 route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
     $eqs = report_form_eqs($id); $x = fb_extra_clean((array)($in['extra'] ?? []), $sp, array_column($eqs, 'id'));
+    $lvq = lv_report_eqs($r); $x = lv_save_clean($x, jd($r['form_extra'] ?? '', []), lv_effective($sp, [], $lvq), $sp); // 로그 값과 같은 칸·표는 저장하지 않음 (로그를 따라감)
     if (strlen(je((object)$x)) > 60000) fail('양식에 넣은 내용이 너무 깁니다. 표의 줄 수를 줄여 주세요.');
     upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
     audit('report.form_extra', $r['report_no'], array_sum(array_map(function ($v) { return isset($v['rows']) ? count($v['rows']) : 0; }, array_filter($x, 'is_array'))) . '줄');
-    out(['form_tables' => fb_extra_tables($sp, $x, $eqs), 'form_inputs' => fb_inputs_out($sp, $x, $eqs)]);
+    $xe = lv_effective($sp, $x, $lvq); out(['form_tables' => fb_extra_tables($sp, $xe, $eqs), 'form_inputs' => fb_inputs_out($sp, $xe, $eqs)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);

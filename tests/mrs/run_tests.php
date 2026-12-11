@@ -4,7 +4,7 @@
    규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
 $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service', 'done_report'] as $f) require_once "$api/inc/$f.php";
+foreach (['catalog', 'parser', 'log_values', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service', 'done_report'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
 /* 서버 길은 api/index.php + api/routes/*.php, 화면은 assets/js/*.js 로 나뉘어 있어 글자 확인은 모두 이어 붙인 것으로 합니다 */
 function api_route_files($api) { return preg_match('/foreach \(\[([^\]]+)\] as \$rf\)/', file_get_contents("$api/index.php"), $m) ? array_map(function ($x) { return trim($x, " '"); }, explode(',', $m[1])) : []; }
@@ -504,7 +504,7 @@ t('채울 칸 표는 정해진 꼴만 받음 (엉뚱한 자리 이름·목록 �
 t('깨진 XML 이 되면 그 부분은 원본 그대로 둠 (파일이 안 열리는 일 방지)', [ff_xml_ok('<a><b/></a>'), ff_xml_ok('<a><b></a>'), strpos($ffs, '값을 넣지 못해 원본 그대로 두었습니다') !== false], [true, false, true]);
 
 echo "\n[PDF 등 어떤 양식이든 구조를 읽어 PPT·엑셀·PDF 로 다시 만드는 엔진 (2026-12-11 \"어떠한 형태의 고객양식을 넣어도 그대로 생성\", \"원본그림으로 하면 안되고\", \"엔진화\")]\n";
-foreach (['pdf', 'xlsx', 'pdf_read', 'layout_form', 'custom_template'] as $f) require_once "$api/inc/$f.php";
+foreach (['pdf', 'xlsx', 'pdf_read', 'layout_form', 'log_values', 'custom_template'] as $f) require_once "$api/inc/$f.php";
 $lfs = file_get_contents("$api/inc/layout_form.php"); $prs = file_get_contents("$api/inc/pdf_read.php"); $ffs = file_get_contents("$api/inc/form_fill.php"); $frs = file_get_contents("$api/routes/forms.php"); $rss = file_get_contents("$api/inc/report_service.php"); $fjs = file_get_contents(dirname($api) . '/assets/js/forms.js');
 t('엔진 파일 두 개가 서버에 들어 있음 (PDF 읽기 · 배치 양식)', [(bool)preg_match("/'form_fill',\s*'pdf_read',\s*'layout_form'/", file_get_contents("$api/index.php")), function_exists('lf_from_pdf') && function_exists('lf_fill') && function_exists('lf_pdf') && function_exists('lf_pptx') && function_exists('lf_xlsx')], [true, true]);
 t('순수 PHP 로만 동작 (운영 호스팅에 LibreOffice·poppler·python 없음: 외부 프로그램을 부르지 않음)', (bool)preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', $lfs . $prs), false);
@@ -536,6 +536,34 @@ t('등록: 글자 정보가 있는 PDF 는 기본이 원본 그대로, 양식의
 t('보고서 생성: PDF 양식은 양식 모양의 PPT·엑셀·PDF 세 파일, 실패하면 알리고 MRS 모양으로 대신 만듦', [strpos($rss, 'lf_build(') !== false, strpos($lfs, "['pptx' => 'lf_pptx', 'xlsx' => 'lf_xlsx', 'pdf' => 'lf_pdf']") !== false, strpos($rss, '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다') !== false], [true, true, true]);
 t('화면에서 채울 칸을 저장해도 쪽 묶음·견본 값은 저장된 것을 그대로 둠', strpos($frs, "\$in['map']['lf'] = (array)((jd(\$f['fill_map'] ?? '', []))['lf'] ?? [])") !== false, true);
 t('화면: PDF 도 [올린 양식 파일 그대로] 대상, PDF 양식은 PPT·엑셀 미리보기 단추, 등록 알림에 이력·입력 칸 수', [strpos($fjs, '(pptx|xlsx|docx|pdf)$/i.test(file.name)) && !!file') !== false, strpos($fjs, 'id="ff-pv-pptx"') !== false && strpos($fjs, 'id="ff-pv-xlsx"') !== false, strpos($fjs, '줄을 점검 이력 대장에 넣었습니다') !== false, strpos($fjs, '그림으로 깔지 않음') !== false], [true, true, true, true]);
+
+echo "\n[① 로그 값으로 고객 양식 채우기: CPU·Network·성능 (2026-12-11 \"값은 로그나 성능로그등의 자료에서 감지하여 채울수 있도록\", \"진행해줘\")]\n";
+t('칸 이름 → 로그 값: CPU 는 사양(클럭), CPU 사용률·디스크 사용률·Latency(ms)·IOPS·처리량은 사용률·성능, 모르는 이름은 없음', [lv_key('CPU'), lv_key('CPU 사용률'), lv_key('Disk Util'), lv_key('Latency(ms)'), lv_key('IOPS'), lv_key('처리량'), lv_key('Network 사용률'), lv_key('고객 확인')], ['cpu', 'cpu_util', 'disk_util', 'latency', 'iops', 'throughput', 'net_util', null]);
+$m7 = "fas1> ifconfig -a\ne0a: flags=0x2f4c867<UP,BROADCAST,RUNNING,MULTICAST,TCPCKSUM> mtu 1500\n\tinet 192.168.10.5 netmask 0xffffff00 broadcast 192.168.10.255\n\tpartner inet 192.168.10.6 (not in use)\ne0b: flags=0x2f4c866<BROADCAST,RUNNING> mtu 1500\nlo: flags=0x1948049<UP,LOOPBACK,RUNNING,MULTICAST,TCPCKSUM> mtu 8160\n\tinet 127.0.0.1 netmask 0xff000000 broadcast 127.0.0.1\nfas1> fcp show adapter\nSlot:                    0c\nDescription:             Fibre Channel Target Adapter 0c\nStatus:                  ONLINE\nLink Data Rate:          4 Gbit\n";
+$lv7 = lv_parse($m7);
+t('7-Mode ifconfig -a: 포트·IP/마스크(0xffffff00 → /24), partner·loopback 은 뺌 / fcp show adapter: 포트·상태·속도', [array_column($lv7['lifs'], 'ip'), $lv7['lifs'][0]['port'] ?? null, $lv7['lifs'][0]['node'] ?? null, $lv7['fc'][0]['port'] ?? null, $lv7['fc'][0]['st'] ?? null, $lv7['fc'][0]['speed'] ?? null], [['192.168.10.5/24'], 'e0a', 'fas1', '0c', 'ONLINE', '4']);
+$e7 = ['parsed' => ['lv' => $lv7]]; t('Network 구성·FC 구성이 한 표에 나란한 양식: 두 번째 Port 부터 FC 줄로 (UP(4Gb))', lv_rows($e7, 'Network 구성 · FC 구성', ['Port', 'IP', 'Port', 'Link상태']), [['e0a', '192.168.10.5/24', '0c', 'UP(4Gb)']]);
+t('표 종류를 머리글로 정함: Port·IP = 네트워크, Port·Link = FC, LUN 명·용량 = LUN, 노드·CPU·Disk = 사용률, 그 밖은 없음', [lv_table_kind('', ['Port', 'IP']), lv_table_kind('', ['Port', 'Link상태']), lv_table_kind('', ['LUN 명', '용량']), lv_table_kind('', ['노드', 'CPU', 'Disk']), lv_table_kind('', ['일자', '작업자'])], ['net', 'fc', 'lun', 'util', null]);
+$pf = ['metrics' => [['group' => 'latency', 'counter' => 'avg_latency', 'object' => 'volume', 'unit' => 'us', 'avg' => 1250, 'p95' => 3000, 'max' => 5000], ['group' => 'ops', 'counter' => 'total_ops', 'object' => 'system', 'unit' => '/s', 'avg' => 15320.4, 'p95' => 1, 'max' => 2], ['group' => 'cpu', 'counter' => 'cpu_busy', 'object' => 'system', 'unit' => '%', 'avg' => 41.5, 'p95' => 60, 'max' => 77]]];
+$ev = lv_eq(['parsed' => [], 'perf_lv' => $pf]);
+t('성능 파일(성능 아카이브)에서: 지연시간(µs → ms)·IOPS·CPU 사용률, sysstat 이 없을 때', [$ev['latency'], $ev['iops'], $ev['cpu_util'], $ev['throughput']], ['1.25 ms', '15,320', '41.5% (최대 77%)', '']);
+t('로그도 성능 파일도 없으면 모두 빈칸 (추정 금지)', array_filter(lv_eq(['parsed' => []])), []);
+$gl = ['v' => LF_V, 'lh' => 1.5, 'imgs' => [], 'pages' => [['w' => 595, 'h' => 842, 'items' => [['t' => 'tbl', 'id' => 't0', 'x' => [40, 140, 240, 340, 440], 'y' => [60, 76], 'bc' => '000000', 'bw' => 0.5, 'cells' => [
+    $cell(0, 0, '모델명', 'F2F2F2', 1), $cell(0, 1, 'FASX'), $cell(0, 2, 'CPU 사용률', 'F2F2F2', 1), $cell(0, 3, '50%')]], ['t' => 'tbl', 'id' => 't1', 'x' => [40, 140, 240, 340, 440], 'y' => [100, 116, 132, 148], 'bc' => '000000', 'bw' => 0.5, 'cells' => [$cell(0, 0, 'Port', 'D9D9D9', 1), $cell(0, 1, 'IP', 'D9D9D9', 1), $cell(0, 2, 'Port', 'D9D9D9', 1), $cell(0, 3, 'Link상태', 'D9D9D9', 1),
+    $cell(1, 0, 'e0z'), $cell(1, 1, '1.1.1.1/24'), $cell(1, 2, '9z'), $cell(1, 3, 'UP(1Gb)'), $cell(2, 0, 'e0y'), $cell(2, 1, '1.1.1.2/24'), $cell(2, 2, ''), $cell(2, 3, '')]]]]]];
+$gg = ff_guess(lf_blocks($gl), '', 'regular'); $lt = array_values(array_filter($gg['rows'], function ($r) { return $r['list'] === 'logtbl'; }));
+t('원본 그대로 채우기(PPT·엑셀·워드)에서도: CPU 사용률 칸은 로그 값 자리, Port·IP·Link 표는 로그에서 읽는 표', [in_array('{{eq1_lv.cpu_util}}', $gg['cells'], true), count($lt), $lt[0]['cols'] ?? null, count(array_filter(ff_clean($gg)['rows'], function ($r) { return !empty($r['cols']); }))], [true, 1, ['Port', 'IP', 'Port', 'Link상태'], 1]);
+$ctxL = ['equipments' => [['seq' => 1, 'id' => 5, 'parsed' => ['lv' => $lv7]]]];
+t('로그에서 읽는 표의 줄: 머리글 순서대로 (견본 줄은 버림)', array_map('array_values', ff_list_rows($lt[0] ?? ['list' => 'logtbl', 'cols' => []], $ctxL)), [['e0a', '192.168.10.5/24', '0c', 'UP(4Gb)', '1']]);
+$spL = ['inputs' => [['key' => 'cpu_util', 'label' => 'CPU 사용률', 'scope' => 'eq'], ['key' => 'memo', 'label' => '비고', 'scope' => 'eq']], 'sections' => [['type' => 'eq_start'], ['type' => 'table', 'title' => 'Network 구성', 'columns' => ['Port', 'IP'], 'rows' => []], ['type' => 'eq_end']]];
+$eqL = ['5' => ['parsed' => ['lv' => $lv7, 'util' => ['nodes' => [['node' => 'fas1', 'cpu_avg' => 20, 'cpu_max' => 30, 'disk_avg' => null, 'disk_max' => null, 'net_in_mbps' => null, 'net_out_mbps' => null]], 'ifaces' => [], 'cluster' => null]]]];
+$a1 = lv_effective($spL, [], $eqL); $a2 = lv_effective($spL, lv_seed_marks(['_eq' => ['5' => ['cpu_util' => '지난달 10%', 'memo' => '지난 비고']], '1@5' => ['title' => 'Network 구성', 'rows' => [['e9', '9.9.9.9']]]]), $eqL);
+$a3 = lv_effective($spL, ['_eq' => ['5' => ['cpu_util' => '엔지니어 25%']], '1@5' => ['title' => 'Network 구성', 'rows' => [['e8', '8.8.8.8']]]], $eqL);
+t('[작성 시 입력]의 값: 로그 값이 기본값, 지난 보고서·양식 견본에서 이어받은 값보다 로그가 앞섬, 엔지니어가 고친 값이 가장 앞섬, 로그와 상관없는 칸(비고)은 이어받은 값 그대로',
+    [$a1['_eq']['5']['cpu_util'], $a1['1@5']['rows'], $a2['_eq']['5']['cpu_util'], $a2['_eq']['5']['memo'], $a2['1@5']['rows'], $a3['_eq']['5']['cpu_util'], $a3['1@5']['rows'], $a1['_auto']['eq']['5']], ['20% (최대 30%)', [['e0a', '192.168.10.5/24']], '20% (최대 30%)', '지난 비고', [['e0a', '192.168.10.5/24']], '엔지니어 25%', [['e8', '8.8.8.8']], ['cpu_util']]);
+$sv = lv_save_clean(['_eq' => (object)['5' => ['cpu_util' => '20% (최대 30%)', 'memo' => '새 비고']], '1@5' => ['rows' => [['e0a', '192.168.10.5/24']]]], [], lv_effective($spL, [], $eqL), $spL);
+t('[입력 저장]: 로그 값과 같은 칸·표는 저장하지 않아 다음에 로그가 바뀌면 따라감, 적은 칸(비고)은 저장', [array_keys((array)$sv['_eq']->{'5'}), isset($sv['1@5'])], [['memo'], false]);
+t('파서 판(PARSE_V)을 올려 예전에 올린 로그도 다시 읽음 (로그 값 lv)', [PARSE_V >= 11, isset(parse_text("x::> version\nNetApp Release 9.1\n")['lv'])], [true, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

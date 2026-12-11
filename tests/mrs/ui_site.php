@@ -16,5 +16,10 @@ post('users', ['username' => 'eng1', 'full_name' => '김엔지', 'password' => E
 post('incidents/' . (int)$o['incident_id'] . '/notes', ['body' => '엔지니어가 먼저 단 의견'], 'eng1')[0] === 200 or fwrite(STDERR, "의견 넣기 실패\n"); // 화면 시험은 admin 으로 보므로 admin 에게는 읽지 않은 의견
 $ff = (int)(upload('forms', ['name' => '화면 원본 양식', 'customer_id' => $c, 'report_type' => 'regular'], 'form.pptx', fx_form_pptx(), 'admin', 'file')[1]['id'] ?? 0); // 원본 그대로 채우기 화면 시험용 (2026-12-11)
 $fp = (int)(upload('forms', ['name' => '화면 PDF 양식', 'report_type' => 'special'], 'form.pdf', fx_form_pdf(), 'admin', 'file')[1]['id'] ?? 0); // PDF 양식 화면 시험용 (2026-12-11). 공용 양식으로 올림: 고객 전용이면 양식의 지난 이력이 그 고객 대장에 들어가 다른 화면 시험(이력 없는 고객)이 달라짐
-echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
+// 로그 값으로 고객 양식 채우기 화면 시험용 (2026-12-11): 따로 고객을 두어 다른 화면 시험이 달라지지 않게 함
+$cl = (int)post('customers', ['name' => '화면로그값고객', 'address' => '서울 로그로 2'])[1]['id']; $el = (int)post("customers/$cl/equipment", ['name' => 'UIL', 'vendor' => 'NetApp', 'model' => 'FAS2720'])[1]['id'];
+upload("customers/$cl/logs", ['equipment_id' => $el], 'UIL.txt', fx_log(['name' => 'UIL', 'date' => '']) . fx_lv_log('UIL'));
+$fl = (int)(upload('forms', ['name' => '화면 로그값 양식', 'customer_id' => $cl, 'report_type' => 'regular'], 'lv.pdf', fx_form_pdf_lv(), 'admin', 'file')[1]['id'] ?? 0); post("customers/$cl/forms", ['report_type' => 'regular', 'form_id' => $fl]);
+$rl = (int)(post('reports', ['customer_id' => $cl, 'report_type' => 'regular', 'equipment_ids' => [$el]], 'admin')[1]['id'] ?? 0);
+echo json_encode(['base' => $E2E['base'], 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

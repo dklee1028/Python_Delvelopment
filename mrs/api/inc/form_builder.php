@@ -189,13 +189,13 @@ function fb_extra_clean($in, $spec, $eqIds = null) {
 }
 /* 화면·AI 에 보여 줄 양식의 표 목록 (보고서별 줄을 더할 수 있는 표) */
 function fb_extra_tables($spec, $X, $eqs = []) { // $eqs = [['id'=>..,'label'=>..], ...] 장비별 반복 안의 표는 장비마다 한 칸
-    $o = []; $grp = fb_eq_groups($spec); $hd = '';
+    $o = []; $grp = fb_eq_groups($spec); $hd = ''; $at = array_flip((array)((((array)$X)['_auto'] ?? [])['t'] ?? [])); // 로그에서 읽어 채운 표
     foreach ($spec['sections'] as $i => $s) {
         if ($s['type'] === 'heading') $hd = trim($s['text'], " -\t");
         if ($s['type'] !== 'table' || !$s['columns']) continue;
         if (($s['title'] ?? '') === '') $s['title'] = $hd; // 제목 없는 표는 바로 위 큰 제목으로 부름
-        if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s)]; } continue; }
-        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s)];
+        if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s), 'auto' => isset($at[$k])]; } continue; }
+        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s), 'auto' => isset($at[(string)$i])];
     }
     return $o;
 }
@@ -233,7 +233,8 @@ function fb_inputs_out($spec, $X, $eqs = []) {
     $X = (array)$X; $ri = (array)($X['_in'] ?? []); $ei = (array)($X['_eq'] ?? []); $o = ['report' => [], 'eq' => []];
     foreach (fb_inputs($spec) as $d) {
         if ($d['scope'] === 'report') $o['report'][] = $d + ['value' => array_key_exists($d['key'], $ri) ? $ri[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $ri)];
-        else foreach ($eqs as $e) { $v = (array)($ei[(string)$e['id']] ?? []); $o['eq'][] = $d + ['eq_id' => (int)$e['id'], 'eq' => $e['label'], 'value' => array_key_exists($d['key'], $v) ? $v[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $v)]; }
+        else foreach ($eqs as $e) { $v = (array)($ei[(string)$e['id']] ?? []); $o['eq'][] = $d + ['eq_id' => (int)$e['id'], 'eq' => $e['label'], 'value' => array_key_exists($d['key'], $v) ? $v[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $v),
+            'auto' => in_array($d['key'], (array)(((array)((((array)($X['_auto'] ?? []))['eq']) ?? []))[(string)$e['id']] ?? []), true)]; } // auto = 로그에서 읽은 값
     }
     return $o;
 }

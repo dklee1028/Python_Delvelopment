@@ -605,6 +605,13 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('#ff-save'); await page.waitForTimeout(600);
     ok('PDF 양식도 채울 칸을 저장할 수 있음', (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), await toasts(page));
 
+    section('① 로그 값으로 고객 양식 채우기 (2026-12-11 "값은 로그나 성능로그등의 자료에서 감지하여 채울수 있도록")');
+    await go(page, '#/report/' + info.lvreport); await page.waitForSelector('#fx-card', { timeout: 8000 }).catch(() => {});
+    const lc = await page.evaluate(() => { const c = document.querySelector('#fx-card'); if (!c) return null; const v = (k) => (c.querySelector(`[data-fin="${k}"]`) || {}).value;
+      const lab = (k) => { const i = c.querySelector(`[data-fin="${k}"]`); return i ? i.parentElement.querySelector('label').innerText : ''; };
+      return { t: c.innerText.replace(/\s+/g, ' '), cpu: v('cpu_util'), lat: v('latency'), lcpu: lab('cpu_util'), llat: lab('latency'), net: (c.querySelector('textarea[data-fx]') || {}).value || '' }; });
+    ok('보고서 화면 [작성 시 입력]: 로그에서 읽은 칸에는 값과 [로그] 표시, 로그에 없는 칸은 빈칸에 표시 없음, Network 표에 로그 줄', !!lc && lc.cpu === '23% (최대 25%)' && /로그/.test(lc.lcpu) && lc.lat === '' && !/로그/.test(lc.llat) && /172\.16\.1\.81\/24/.test(lc.net) && /로그에서 읽은 값/.test(lc.t), lc);
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));

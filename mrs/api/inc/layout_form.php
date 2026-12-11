@@ -315,7 +315,7 @@ function lf_blocks($L) {
     return $B;
 }
 function lf_slug($label, &$used) {
-    $a = strtolower(trim(preg_replace('/[^A-Za-z0-9]+/', '_', (string)$label), '_')); $k = $a !== '' && preg_match('/^[a-z]/', $a) && !preg_match('/[^\x00-\x7F]/', (string)$label) ? substr($a, 0, 24) : 'f' . substr(md5((string)$label), 0, 7);
+    $a = strtolower(trim(preg_replace('/[^A-Za-z0-9]+/', '_', (string)$label), '_')); $k = $a !== '' && preg_match('/^[a-z]/', $a) && !preg_match('/[^\x00-\x7F]/', (string)$label) ? substr($a, 0, 24) : (function_exists('lv_key') && ($lk = lv_key($label)) ? $lk : 'f' . substr(md5((string)$label), 0, 7)); // 한글 이름표라도 로그 값 칸이면 알아보기 쉬운 키 (cpu_util 등)
     $base = $k; $i = 2; while (isset($used[$k])) $k = $base . '_' . $i++; $used[$k] = 1; return $k;
 }
 function lf_serial($s) { return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$s)); }
@@ -352,6 +352,9 @@ function lf_guess($L, $cust = '', $type = '') {
     elseif ($Bn === 1 && $start[1] > 1) $groups[1] = range($start[1], $np);
     $text = []; foreach ($B as $b) if ($b['kind'] === 'tbl') foreach ($b['rows'] as $row) foreach ($row['cells'] as $c) $text[$c['id']] = $c['text'];
     if ($groups) {
+        // 로그 값 칸(CPU·Memory 등)은 장비별 작성 시 입력 칸으로 둠: 로그 값이 기본값이 되고 엔지니어가 고칠 수 있음 (lv_effective)
+        $map['rows'] = array_values(array_filter($map['rows'], function ($r) { return $r['list'] !== 'logtbl'; })); // 로그 표(Network·FC·LUN)도 작성 시 입력 표로: 로그 줄이 기본값
+        foreach ($map['cells'] as $id => $t) if (is_string($t) && preg_match('/^\{\{eq\d+_lv\.\w+\}\}$/', $t) && in_array($pageOf($id), array_merge(...array_values($groups)), true)) unset($map['cells'][$id]);
         $lf['pg'] = ['s' => $groups[1][0], 'n' => count($groups[1]), 'drop' => []]; $seed = []; $inputs = []; $usedKeys = []; $secs = [];
         foreach ($groups as $n => $pages) {
             $sn = isset($serialCell[$n]) ? lf_serial($text[$serialCell[$n]] ?? '') : ''; $sd = ['in' => [], 'x' => []]; $keys = []; $ruled = [];
@@ -466,7 +469,7 @@ function lf_fill_page($P, $n, $map, $vals, $ctx, $scope, $L) {
         foreach ($it['cells'] as $ci => $c) { $t = ff_tpl($map, "$tid.r{$c['r']}.c{$c['c']}", $c['tx']); if ($t === null || $t === false) continue; $new = fb_sub($t, $vals); if ($new !== $c['tx']) { $it['cells'][$ci]['tx'] = $new; $it['cells'][$ci]['ch'] = 1; if ($c['sz'] <= 0) $it['cells'][$ci]['sz'] = 9; } }
         $rules = array_values(array_filter($map['rows'], function ($r) use ($tid) { return $r['tbl'] === $tid; })); usort($rules, function ($a, $b) { return $b['row'] <=> $a['row']; });
         foreach ($rules as $rule) { $nr = count($it['y']) - 1; if ($rule['row'] >= $nr) continue; $end = min($rule['end'], $nr - 1);
-            $r2 = $rule; if ($scope && in_array($rule['list'], ['aggr', 'vol', 'findings', 'extra'], true)) $r2['eq'] = 0;
+            $r2 = $rule; if ($scope && in_array($rule['list'], ['aggr', 'vol', 'findings', 'extra', 'logtbl'], true)) $r2['eq'] = 0;
             $list = ff_list_rows($r2, $ctx, $scope) ?: [[]]; $it = lf_tbl_rows($it, $rule['row'], $end, count($list)); $it['hd'][] = $rule['head'];
             foreach ($it['cells'] as $ci => $c) { if (!isset($c['ri'])) continue; $it['cells'][$ci]['tx'] = fb_sub((string)($rule['cells'][(string)$c['c']] ?? ''), $list[$c['ri']] + $vals); $it['cells'][$ci]['ch'] = 1; unset($it['cells'][$ci]['ri']); if ($c['sz'] <= 0) $it['cells'][$ci]['sz'] = 9; } }
         // 글이 길어진 칸은 줄 높이를 늘림

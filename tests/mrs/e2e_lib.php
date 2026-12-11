@@ -216,6 +216,41 @@ function fx_form_pdf() {
             $tbl([36, 559], 420, [[$T('5. 엔지니어 의견 및 작업내역', 1)], ['견본의견: 특이 사항 없음']])])];
     $p = $E2E['dir'] . '/fx_' . bin2hex(random_bytes(4)) . '.pdf'; lf_pdf(['v' => 3, 'lh' => 1.5, 'imgs' => [], 'pages' => $pages], $p); $b = file_get_contents($p); @unlink($p); return $b;
 }
+/* 로그 값 시험용 명령 출력 (2026-12-11 로그 값으로 고객 양식 채우기): network interface show · fcp adapter · sysstat -x · sysconfig -a 사양 · lun show · lun mapped show · license · cluster ha show */
+function fx_lv_log($n, $o = []) {
+    $o += ['cpu' => 23, 'ghz' => '2.4', 'mem' => '131072', 'lun' => true]; $P = "$n::*> "; $n1 = "$n-01"; $n2 = "$n-02";
+    $t = "{$P}network interface show\n            Logical    Status     Network            Current       Current Is\nVserver     Interface  Admin/Oper Address/Mask       Node          Port    Home\n----------- ---------- ---------- ------------------ ------------- ------- ----\n"
+        . "Cluster\n            {$n1}_clus1 up/up   169.254.1.1/16     $n1       e0a     true\n$n\n            cluster_mgmt up/up    172.16.1.80/24     $n1       e0M     true\n            {$n1}_mgmt1 up/up   172.16.1.81/24     $n1       e0M     true\n            {$n2}_mgmt1 up/up   172.16.1.83/24     $n2       e0M     true\n"
+        . "svm_nas\n            nas1         up/up    10.10.10.111/22    $n1       e2a     true\n5 entries were displayed.\n\n";
+    $t .= "{$P}network fcp adapter show -fields node,adapter,status-oper,data-link-rate\nnode    adapter status-oper data-link-rate\n------- ------- ----------- --------------\n$n1 1a      online      8\n$n2 1a      offline     0\n2 entries were displayed.\n\n";
+    $t .= "{$P}system node run -node $n1 -command \"sysstat -x -c 3 1\"\n CPU    NFS   CIFS   HTTP   Total     Net   kB/s    Disk   kB/s    Tape   kB/s  Cache  Cache    CP  CP  Disk\n";
+    foreach ([$o['cpu'], $o['cpu'] + 2, $o['cpu'] - 2] as $c) $t .= sprintf(" %2d%%    100      0      0     100   1000   2000   3000   4000      0      0   >60  100%%    0%%  -    15%%\n", $c);
+    $t .= "\n{$P}system node run -node $n1 -command sysconfig -a\n\tSystem Serial Number: 952200000111 ($n1)\n\tslot 0: System Board {$o['ghz']} GHz (System Board XXXVIII F3)\n\t\tProcessors:         16\n\t\tProcessor type:     Intel(R) Xeon(R) CPU D-1587 @ {$o['ghz']}0GHz\n\t\tMemory Size:        {$o['mem']} MB\n\tslot 0: NVMEM\n\t\tMemory Size:        8190 MB\n\n";
+    if ($o['lun']) $t .= "{$P}lun show\nVserver   Path                            State   Mapped   Type        Size\n--------- ------------------------------- ------- -------- -------- --------\nsvm1      /vol/lvdata/lunA                online  mapped   linux       700GB\nsvm1      /vol/lvdata/lunB                offline unmapped linux        10GB\n2 entries were displayed.\n\n"
+        . "{$P}lun mapped show\nVserver    Path                                      Igroup   LUN ID  Protocol\n---------- ----------------------------------------  -------  ------  --------\nsvm1       /vol/lvdata/lunA                          APPGRP        0  fcp\n\n";
+    $t .= "{$P}system license show\nSerial Number: 1-80-000008\nOwner: $n\nPackage           Type     Description           Expiration\n----------------- -------- --------------------- -------------------\nNFS               license  NFS License           -\nFCP               license  FCP License           -\n\n{$P}cluster ha show\nHigh Availability Configured: true\n\n";
+    return str_replace("\n", "\r\n", $t);
+}
+/* 로그 값 칸·표가 있는 PDF 양식 (표지 + 장비 쪽 하나): 사양·사용률 칸, Network 구성·FC 구성 표, 노드별 사용률 표 */
+function fx_form_pdf_lv() {
+    global $E2E; $R = dirname(__DIR__, 2) . '/mrs/api/inc/';
+    if (!function_exists('lf_pdf')) foreach (['pdf_read', 'pptx_kit', 'pdf', 'xlsx', 'layout_form'] as $f) require_once $R . $f . '.php';
+    $txt = function ($x, $y, $w, $t, $sz = 10, $b = 0) { return ['t' => 'txt', 'x' => $x, 'y' => $y, 'w' => $w, 'h' => $sz * 1.25, 'tx' => $t, 'sz' => $sz, 'b' => $b, 'co' => '000000', 'al' => 'l']; };
+    $tbl = function ($x, $y0, $rows) { $ys = [$y0]; $cells = [];
+        foreach ($rows as $r => $row) { $ys[] = $y0 + 16 * ($r + 1); $c = 0;
+            foreach ($row as $cell) { [$t, $cs, $bg, $b] = (array)$cell + [1 => 1, 2 => '', 3 => 0]; $cells[] = ['r' => $r, 'c' => $c, 'rs' => 1, 'cs' => $cs, 'tx' => $t, 'bd' => [1, 1, 1, 1], 'sz' => 9, 'b' => $b, 'co' => '000000', 'al' => $b ? 'l' : 'c', 'va' => 'm', 'lh' => 0, 'pad' => 5, 'bg' => $bg]; $c += $cs; } }
+        return ['t' => 'tbl', 'x' => $x, 'y' => $ys, 'cells' => $cells, 'bc' => '000000', 'bw' => 0.5]; };
+    $T = function ($t, $cs) { return [$t, $cs, 'C6D9F1', 1]; }; $H = function ($t) { return [$t, 1, 'D9D9D9', 1]; }; $K = function ($t) { return [$t, 1, 'F2F2F2', 1]; };
+    $X4 = [36, 130, 290, 380, 559];
+    $pages = [['w' => 595.32, 'h' => 841.92, 'items' => [$txt(170, 150, 270, '로그값 점검 보고서', 24, 1), $txt(190, 230, 250, '[로그값고객]', 20, 1)]],
+        ['w' => 595.32, 'h' => 841.92, 'items' => [$txt(250, 60, 100, '- 점검 내용 -', 14, 1),
+            $tbl($X4, 86, [[$T('1. 장비 스펙', 4)], [$K('모델명'), 'LVMODEL-X', $K('CPU'), '9.9 GHz'], [$K('시리얼 넘버'), 'SNLV0001', $K('Memory'), '999 MB'], [$K('OS 버전'), '9.0', $K('NVRAM'), '1 MB']]),
+            $tbl($X4, 170, [[$T('2. 성능', 4)], [$K('CPU 사용률'), '99%', $K('디스크 사용률'), '98%'], [$K('Latency'), '9 ms', $K('IOPS'), '9999']]),
+            $tbl([36, 120, 290, 380, 559], 240, [[$T('3. Network 구성 · FC 구성', 4)], [$H('Port'), $H('IP'), $H('Port'), $H('Link상태')], ['e9z', '9.9.9.9/24', '9z', 'UP(1Gb)'], ['e9y', '9.9.9.8/24', '', '']]),
+            $tbl($X4, 320, [[$T('4. 노드별 사용률', 4)], [$H('노드'), $H('CPU'), $H('Disk'), $H('Network')], ['견본노드', '1%', '1%', '1 Mb/s']]),
+            $tbl($X4, 390, [[$T('5. LUN 현황', 4)], [$H('LUN 명'), $H('용량'), $H('LUN 상태'), $H('Mapping 상태')], ['/vol/sample/lun9', '9GB', 'Online', 'Mapped (견본)']])]]];
+    $p = $E2E['dir'] . '/fx_' . bin2hex(random_bytes(4)) . '.pdf'; lf_pdf(['v' => 3, 'lh' => 1.5, 'imgs' => [], 'pages' => $pages], $p); $b = file_get_contents($p); @unlink($p); return $b;
+}
 function fx_form_pptx() {
     $X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'; $id = 1; $y = 300000;
     $sp = function ($text, $h = 300000, $rpr = '<a:rPr lang="ko-KR" sz="1100" b="1"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:rPr>') use (&$id, &$y) { $id++; $x = '<p:sp><p:nvSpPr><p:cNvPr id="' . $id . '" name="T' . $id . '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="' . $y . '"/><a:ext cx="6000000" cy="' . $h . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>' . $rpr . '<a:t>' . htmlspecialchars($text, ENT_XML1) . '</a:t></a:r></a:p></p:txBody></p:sp>'; $y += $h + 60000; return $x; };

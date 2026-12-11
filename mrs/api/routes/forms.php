@@ -113,7 +113,7 @@ route('POST', 'forms', function () {
         upd('mrs_form', ['fill_mode' => $mode], $id);
     }
     audit('form.create', $name, $src ? "원본 $src" . ($model ? ' (AI)' : '') . ($fill ? ' (원본 그대로 채우기)' : '') : '기본 설계');
-    out(form_out(form_get($id), true) + ['fill' => $fill, 'warning' => $warn, 'deep_pending' => !empty($deep), 'ai_notes' => $first ? ['changes' => $first['changes'], 'not_done' => $first['not_done']] : null]);
+    out(form_out(form_get($id), true) + ['fill' => $fill, 'warning' => $warn, 'deep_pending' => !empty($deep), 'ai_notes' => !empty($first) ? ['changes' => $first['changes'], 'not_done' => $first['not_done']] : null]);
 });
 /* 깊은 AI 분석 (양식 등록 창·편집 화면): step = analyze(원본 구조 분석) → build(설계 만들기) → verify(원본과 대조해 보완). 단계마다 한 번씩 부릅니다 */
 route('POST', 'forms/(\d+)/ai-deep', function ($id) use ($in) {

@@ -1413,5 +1413,26 @@ ok('글자 정보가 없는 PDF(스캔본)는 오류 없이 예전 방식(다시
 ok('PHP 만으로 동작 (외부 프로그램을 부르지 않음: 운영 호스팅에 LibreOffice·poppler 없음)', !preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/layout_form.php') . (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/pdf_read.php')));
 hasnt('서버 기록에 PHP 경고·오류가 없음 (양식 등록·생성 과정)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined array key');
 
+section('① 로그 값으로 고객 양식 채우기: CPU·디스크 사용률·Network 구성·FC·노드별 사용률 (2026-12-11 "값은 로그나 성능로그등의 자료에서 감지하여 채울수 있도록", "진행해줘")');
+$r = post('customers', ['name' => '로그값고객', 'address' => '서울 로그로 1']); $cL = (int)$r[1]['id']; $eL = (int)$mkEq($cL, 'LV', ['serial' => 'SN-LV-1'])[1]['id'];
+upload("customers/$cL/logs", ['equipment_id' => $eL], 'LV.txt', fx_log(['name' => 'LV', 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log('LV'));
+$r = upload('forms', ['name' => '로그값 양식', 'customer_id' => $cL, 'report_type' => 'regular'], 'lvform.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fL = (int)($r[1]['id'] ?? 0);
+ok('양식 등록: 사용률·지연·IOPS 칸은 알아보기 쉬운 키로 장비별 입력 칸이 됨 (cpu_util · disk_util · latency · iops)', $r[0] === 200 && ($r[1]['fill_mode'] ?? '') === 'original' && ($r[1]['fill']['inputs'] ?? 0) === 7, [detail($r), $r[1]['fill'] ?? null]);
+post("customers/$cL/forms", ['report_type' => 'regular', 'form_id' => $fL]);
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'regular', 'equipment_ids' => [$eL]], 'eng1'); $RL = (int)($r[1]['id'] ?? 0); $xL = get("reports/$RL", 'eng1')[1];
+$li = []; foreach ($xL['form_inputs']['eq'] ?? [] as $i) $li[$i['key']] = [$i['value'], !empty($i['auto'])]; $lt = []; foreach ($xL['form_tables'] ?? [] as $t) $lt[$t['title']] = [$t['rows'], !empty($t['auto'])];
+ok('CPU·디스크 사용률은 로그(sysstat -x)에서 읽어 미리 채우고 [로그] 표시 (평균과 최대)', ($li['cpu_util'] ?? null) === ['23% (최대 25%)', true] && ($li['disk_util'] ?? null) === ['15% (최대 15%)', true], $li);
+ok('로그에 없는 값(지연·IOPS: 성능 파일 없음)은 빈칸, 견본 값(9 ms · 9999)을 쓰지 않음', ($li['latency'] ?? null) === ['', false] && ($li['iops'] ?? null) === ['', false], $li);
+ok('Network 구성 · FC 구성 표: network interface show 와 fcp adapter show 에서 포트·IP·링크 (클러스터 내부망 169.254 는 뺌, 견본 줄은 버림)', ($lt['Network 구성 · FC 구성'][1] ?? false) && ($lt['Network 구성 · FC 구성'][0][0] ?? null) === ['e0M (LV-01)', "172.16.1.80/24\n172.16.1.81/24", '1a (LV-01)', 'UP(8Gb)'] && ($lt['Network 구성 · FC 구성'][0][1][3] ?? null) === 'DOWN' && strpos(json_encode($lt), '169.254') === false && strpos(json_encode($lt), '9.9.9.9') === false, $lt['Network 구성 · FC 구성'] ?? $lt);
+ok('노드별 사용률 표: 노드 이름은 로그 그대로, CPU·디스크 평균/최대, 네트워크 수신/송신', ($lt['노드별 사용률'][0] ?? null) === [['LV-01', '23% / 25%', '15% / 15%', '8 / 16 Mb/s']], $lt['노드별 사용률'] ?? null);
+$ex = ['_eq' => [$eL => []]]; foreach ($xL['form_inputs']['eq'] as $i) $ex['_eq'][$eL][$i['key']] = $i['value']; $ex['_eq'][$eL]['cpu_util'] = '30% (엔지니어 확인)';
+foreach ($xL['form_tables'] as $t) $ex[$t['i']] = ['rows' => $t['rows']];
+$r = put("reports/$RL/form-extra", ['extra' => $ex], 'eng1'); $li2 = []; foreach ($r[1]['form_inputs']['eq'] ?? [] as $i) $li2[$i['key']] = [$i['value'], !empty($i['auto'])];
+$st = json_decode((string)$pdo->query("SELECT form_extra FROM mrs_report WHERE id=$RL")->fetchColumn(), true) ?: [];
+ok('엔지니어가 고친 값은 고친 대로, 손대지 않은 로그 값은 저장하지 않고 로그를 따라감', $r[0] === 200 && ($li2['cpu_util'] ?? null) === ['30% (엔지니어 확인)', false] && ($li2['disk_util'] ?? null) === ['15% (최대 15%)', true] && array_keys((array)(($st['_eq'] ?? [])[$eL] ?? [])) === ['cpu_util'] && !array_filter(array_keys($st), function ($k) { return preg_match('/^\d/', (string)$k); }), [$li2, $st]);
+$g = $mkDocs($RL, [$eL]); $fl = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form' && $x['format'] === 'pdf'; })); $wl = pdf_words($fl ? file_bytes($RL, $fl[0]['id'], 'eng1') : '');
+ok('만든 양식 PDF 에 로그 값과 고친 값이 들어가고 견본 값은 남지 않음', $g[0] === 200 && mb_strpos($wl, '30% (엔지니어 확인)') !== false && mb_strpos($wl, '172.16.1.81/24') !== false && mb_strpos($wl, 'UP(8Gb)') !== false && mb_strpos($wl, '8 / 16 Mb/s') !== false && mb_strpos($wl, '9.9.9.9') === false && mb_strpos($wl, '9999') === false && mb_strpos($wl, '99%') === false, [detail($g), mb_substr($wl, 0, 600)]);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (로그 값 채우기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
 e2e_done();
