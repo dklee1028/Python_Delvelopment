@@ -214,7 +214,9 @@ function x_summary($x, $ctx) {
         ['Contact', implode(' / ', array_filter([$c['contact_name'], $c['contact_phone'], $c['contact_email']])), '보고서 번호', $ctx['report']['no']],
         ['판정', $ctx['report']['overall_label'], '보고서 유형', $ctx['report']['type_label'] . ($ctx['report']['subtype_label'] ? ' · ' . $ctx['report']['subtype_label'] : '')],
     ], ['header' => false, 'label_cols' => [0, 2], 'status_col' => 1]);
-    $r = x_section($x, $ws, $r, '점검 장비 정보 (Equipment Info)');
+    // 공용 기본 구성 (2026-12-11): 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크·AGGR·볼륨·inode·네트워크 현황·명령어별 상태 조견표
+    if (inc_on($ctx, 'health')) $r = x_health($x, $ws, $r, $ctx);
+    $r = x_section($x, $ws, $r, '장비 현황 (Equipment Status)');
     $start = $r; $rows = array_merge([['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status', 'Health']], equip_rows($ctx['equipments'], true));
     // S/N(D)·Disk(F) 칸: 가장 긴 줄이 한 줄에 다 들어가는 폭, 줄 수만큼 행 높이
     $xw = function ($c) use ($rows) { $w = 0; foreach ($rows as $rw) foreach (explode("\n", cell_v($rw[$c])) as $ln) { $t = 0; foreach (preg_split('//u', $ln, -1, PREG_SPLIT_NO_EMPTY) as $ch) $t += mb_ord($ch) > 0x2E80 ? 1.8 : 1.0; $w = max($w, $t); } return $w + 3; };
@@ -222,7 +224,7 @@ function x_summary($x, $ctx) {
     foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16;
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
-    if (inc_on($ctx, 'health')) $r = x_health($x, $ws, $r, $ctx);
+    $r = x_std($x, $ws, $r, $ctx);
     if (!empty($ctx['inc_order'])) foreach (inc_seq($ctx, ['criteria', 'scope', 'visual']) as $k) { // 순서를 골랐으면 종합 구역을 번호 순서대로 요약 시트에
         if ($k === 'criteria' && inc_on($ctx, 'criteria')) $r = x_criteria($x, $ws, $r, max(8, 3 + count(health_board($ctx)['keys'])));
         if ($k === 'scope' && inc_on($ctx, 'scope') && !empty($ctx['scope'])) {
@@ -243,13 +245,25 @@ function x_summary($x, $ctx) {
     $r = x_section($x, $ws, $r, '장애 및 진단 의견 (엔지니어 검토 완료)');
     x_diag($x, $ws, $r, $ctx['diagnosis']); // 제목·번호·표 구조대로
 }
+/* 공용 기본 현황 표 (모든 장비, 엑셀은 줄을 자르지 않고 전부) */
+function x_std($x, $ws, $r, $ctx) {
+    foreach (std_sections($ctx, 0) as $s) {
+        $r = x_section($x, $ws, $r, $s['title']);
+        if (!$s['rows']) { $r = x_note($x, $ws, $r, $s['note']); continue; }
+        $o = ['status_col' => ['sum_vol' => 6, 'sum_inode' => 4][$s['key']] ?? null];
+        if ($s['key'] === 'sum_cmd') $o = ['label_cols' => [0], 'tint' => function ($j, $v) { $k = std_ck_tint($v); return $j >= 3 && $k ? STATUS_COLOR[$k] : null; }];
+        $r = x_table($x, $ws, $r, $s['rows'], $o);
+        if ($s['note'] !== '') $r = x_note($x, $ws, $r - 1, $s['note']);
+    }
+    return $r;
+}
 /* 종합 판정 및 장비 헬스 (요약 시트): 판정 줄 + 확인이 필요한 영역 + 장비 × 영역 신호등 + 판정 기준 */
 const X_SOFT = ['critical' => 'F6E4E1', 'warning' => 'F6EEDC', 'normal' => 'E2F0E8', 'na' => 'FFFFFF'];
 function x_hcolor($st) { return $st === 'na' ? C_GREY : STATUS_COLOR[$st]; }
 function x_health($x, $ws, $r, $ctx) {
     $B = health_board($ctx); $st = $B['status']; $nc = 3 + count($B['keys']);
     for ($c = 9; $c <= $nc; $c++) $ws->widths[$c] = $ws->widths[$c] ?? 12;
-    $r = x_section($x, $ws, $r, '종합 판정 및 장비 헬스 (Health Overview)');
+    $r = x_section($x, $ws, $r, '현재 장비 운영 건전성 평가 (Health Overview)');
     $ws->merges[] = "A$r:B$r"; $ws->merges[] = "C$r:" . col_letter($nc) . $r;
     $big = $x->st->get(['size' => 16, 'bold' => true, 'color' => x_hcolor($st), 'fill' => X_SOFT[$st] === 'FFFFFF' ? C_PALE : X_SOFT[$st], 'h' => 'center', 'border' => true]);
     $ws->set($r, 1, '종합 판정: ' . $B['word'], $big); $ws->set($r, 2, null, $big);

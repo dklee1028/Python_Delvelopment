@@ -165,7 +165,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 11; // 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
+const PARSE_V = 12; // 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
 // aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
 function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
@@ -422,6 +422,8 @@ function parse_text($txt) {
     if (count($res['serial_nodes']) === 1 && count((array)$res['disk_nodes']) === 1 && (string)($res['disk_nodes'][0]['node'] ?? '') === '') {
         $res['disk_nodes'][0]['node'] = (string)array_keys($res['serial_nodes'])[0]; $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); }
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
+    foreach ($res['volumes'] as &$v) if (($v['inode_pct'] ?? null) === null && isset($inode[$v['name']])) $v['inode_pct'] = $inode[$v['name']]; // df -i 의 inode 사용률을 볼륨 표(vol show 머리줄 표)에도 (2026-12-11 inode 현황)
+    unset($v);
     $res['lv'] = lv_parse($txt); // 고객 양식 칸·표에 넣을 로그 값 (네트워크 구성·FC·사양·LUN 등)
     $res['log_time'] = log_time_detect($txt); // 수집 일시 (파일 안 PuTTY 헤더·date 출력·AutoSupport 생성 시각)
     return $res;

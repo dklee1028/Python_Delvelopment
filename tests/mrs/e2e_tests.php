@@ -328,13 +328,13 @@ ok('기본 항목(점검 정보·진단 의견·최종 Comment·서명란)은 �
 ok('로그에 없는 항목은 못 고름', (bool)array_filter($items, function ($i) { return !$i['avail']; }));
 ok('표지·점검 이력·종합 판정·판정 기준·점검 범위·육안 점검을 고를 수 있음', isset($items['cover'], $items['history'], $items['health'], $items['criteria'], $items['scope'], $items['visual']), array_slice(array_keys($items), 0, 14));
 $r = put("reports/$R4/include", ['on' => ['visual', 'scope', 'health', 'cover']], 'eng1'); $it = array_column($r[1]['include']['items'], null, 'key');
-ok('체크한 것만 포함, 나머지는 빠짐', $it['visual']['on'] && $it['scope']['on'] && $it['health']['on'] && !$it['history']['on'] && !$it['criteria']['on'], array_map(function ($k) use ($it) { return [$k, $it[$k]['on'], $it[$k]['no']]; }, ['visual', 'scope', 'health', 'history', 'criteria']));
+ok('체크한 것만 포함, 나머지는 빠짐 (점검 이력은 2026-12-11 부터 공용 보고서 기본이라 늘 포함)', $it['visual']['on'] && $it['scope']['on'] && $it['health']['on'] && $it['history']['on'] && $it['history']['locked'] && !$it['criteria']['on'], array_map(function ($k) use ($it) { return [$k, $it[$k]['on'], $it[$k]['no']]; }, ['visual', 'scope', 'health', 'history', 'criteria']));
 ok('체크한 순서대로 번호(육안 점검 1, 점검 범위 2)', $it['visual']['no'] === 1 && $it['scope']['no'] === 2, [$it['visual']['no'], $it['scope']['no']]);
 $r = $mkDocs($R4, [$e1, $e3]); $f = array_column($r[1]['files'], null, 'format'); $t = pdf_text(file_bytes($R4, $f['pdf']['id']));
 if ($t !== null) { $q = squash($t);
     ok('PDF 에 육안 점검이 점검 범위보다 먼저 나옴(고른 순서대로)', mb_strpos($q, '육안 점검 (Visual') !== false && mb_strpos($q, '육안 점검 (Visual') < mb_strpos($q, '점검 범위 (Scope)'), mb_substr($q, 0, 400));
     hasnt('뺀 항목(판정 기준)은 PDF 에 없음', $q, '판정 기준 (Health Criteria)');
-    hasnt('뺀 항목(점검 이력)은 PDF 에 없음', $q, '점검 이력 (Inspection History)');
+    has('점검 이력은 체크하지 않아도 들어감 (2026-12-11 공용 보고서 기본 구성)', $q, '점검 이력 (Inspection History)');
     $qp = squash(zip_text(file_bytes($R4, $f['pptx']['id']))); $qx = squash(zip_text(file_bytes($R4, $f['xlsx']['id'])));
     ok('PPT·엑셀에도 같은 순서(육안 점검 → 점검 범위)', mb_strpos($qp, '육안 점검') < mb_strpos($qp, '점검 범위') && mb_strpos($qx, '육안 점검') < mb_strpos($qx, '점검 범위'), [mb_strpos($qp, '육안 점검'), mb_strpos($qp, '점검 범위'), mb_strpos($qx, '육안 점검'), mb_strpos($qx, '점검 범위')]);
     hasnt('엑셀에도 뺀 항목(판정 기준)이 없음', $qx, '판정 기준');
@@ -1520,4 +1520,23 @@ $r = post('reports', ['customer_id' => $cW, 'report_type' => 'regular', 'equipme
 hasnt('서버 기록에 PHP 경고·오류가 없음 (변형본)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
+section('공용 점검보고서 기본 구성 (2026-12-11 "표지(서명),이력,고객정보,현재장비 운영건전성평가,장비현황,디스크현황,AGGR현황,볼륨현황,inode현황,네트웍현황,장비별,서명 이것을 기본으로 유지하고 현재 개발되어 있는 사항은 그대로", "로그 진단의견도 넣어주고 기본으로 넣었던 엔지니어 의견도", "로그 명령어별 상태 조견표도", "로그에 있는 명령어만")');
+$r = post('customers', ['name' => '기본구성고객', 'address' => '서울 기본로 12']); $cB = (int)$r[1]['id']; $eB = [];
+$dfi = function ($n) { return str_replace("\n", "\r\n", "$n::*> df -i\nFilesystem               iused      ifree  %iused  Mounted on\n/vol/data01/           900000     100000     91%  /vol/data01/\n\n"); };
+foreach (['BA', 'BB'] as $nm) { $id = (int)$mkEq($cB, $nm, ['serial' => "SN-$nm"])[1]['id']; $eB[] = $id; upload("customers/$cB/logs", ['equipment_id' => $id], "$nm.txt", fx_log(['name' => $nm, 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log($nm) . $dfi($nm)); }
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'regular', 'equipment_ids' => $eB], 'eng1'); $RB = (int)($r[1]['id'] ?? 0); $it = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('포함 항목: 기본 구성은 모두 필수(체크 해제 불가)로 보임', !array_filter(['cover', 'history', 'info', 'health', 'target', 'sum_disk', 'sum_aggr', 'sum_vol', 'sum_inode', 'sum_net', 'sum_cmd', 'findings', 'opinion', 'final'], function ($k) use ($it) { return empty($it[$k]['locked']) || empty($it[$k]['on']); }), array_map(function ($k) use ($it) { return [$k, $it[$k]['locked'] ?? null]; }, ['cover', 'sum_disk', 'sum_cmd', 'findings']));
+$r = put("reports/$RB/include", ['on' => ['hw'], 'off' => ['cover', 'history', 'health', 'sum_net', 'findings']], 'eng1'); $it2 = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('기본 항목은 보고서에서 꺼도 그대로 들어감', ($it2['cover']['on'] ?? false) && ($it2['sum_net']['on'] ?? false) && ($it2['findings']['on'] ?? false), [$it2['cover'] ?? null, $it2['sum_net'] ?? null]);
+$r = $mkDocs($RB, $eB); $f = array_column($r[1]['files'] ?? [], null, 'format');
+$t = pdf_text(file_bytes($RB, $f['pdf']['id'] ?? 0));
+if ($t !== null) { $q = squash($t); $pos = []; foreach (['점검 이력', '고객 정보', '현재 장비 운영 건전성 평가', '장비 현황', '디스크 현황', 'AGGR 현황', '볼륨 현황', 'inode 현황', '네트워크 현황', '로그 명령어별 상태 조견표', '엔지니어 진단 의견', 'System 1', '로그 분석 진단', '엔지니어 최종 Comment', '점검자 확인 및 서명'] as $k) $pos[$k] = mb_strpos($q, $k);
+    $ord = $pos; asort($ord); ok('PDF: 표지 → 점검 이력 → 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크 → AGGR → 볼륨 → inode → 네트워크 → 명령어 조견표 → 진단 의견 → 장비별(로그 분석 진단) → 최종 Comment·서명', !in_array(false, $pos, true) && array_keys($ord) === array_keys($pos), $pos);
+    ok('PDF: 두 장비가 한 표에, inode 91%·네트워크 IP·FC·명령어 상태', mb_strpos($q, '#2 BB') !== false && mb_strpos($q, '91%') !== false && mb_strpos($q, '10.10.10.111/22') !== false && mb_strpos($q, 'UP(8Gb)') !== false && mb_strpos($q, 'df -i') !== false, mb_substr($q, 0, 300)); }
+foreach (['pptx' => 'PPT', 'xlsx' => '엑셀'] as $fm => $nm) { $q = squash(zip_text(file_bytes($RB, $f[$fm]['id'] ?? 0)));
+    ok("$nm: 기본 현황 표(디스크·AGGR·볼륨·inode·네트워크·명령어 조견표)와 운영 건전성 평가가 들어감", !array_filter(['현재 장비 운영 건전성 평가', '장비 현황', '디스크 현황', 'AGGR 현황', '볼륨 현황', 'inode 현황', '네트워크 현황', '로그 명령어별 상태 조견표', '로그 분석 진단', '하드웨어 사양'], function ($k) use ($q) { return mb_strpos($q, $k) === false; }), mb_substr($q, 0, 300)); }
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'workplan', 'equipment_ids' => [$eB[0]], 'plan' => ['work_type' => 'os']], 'eng1'); $RW = (int)($r[1]['id'] ?? 0); $wi = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('작업계획서에는 기본 현황 항목이 없음 (공용 점검보고서만)', $RW > 0 && !isset($wi['sum_disk']) && !isset($wi['sum_cmd']), array_keys($wi));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (기본 구성)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 e2e_done();

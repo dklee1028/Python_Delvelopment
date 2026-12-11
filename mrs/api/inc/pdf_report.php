@@ -254,7 +254,7 @@ function pdf_customer($F) {
     $F->table($rows, ['col_w' => [1.2, 3.2, 1.2, 2.4], 'header' => false, 'label_cols' => [0, 2], 'size' => 8.5]);
 }
 function pdf_equipment_list($F) {
-    $F->section('점검 장비 정보 (Equipment Info)');
+    $F->section('장비 현황 (Equipment Status)');
     $rows = array_merge([['No.', 'System', 'Model', 'S/N', 'OS', 'Disk', '판정']], equip_rows($F->ctx['equipments']));
     $p = $F->pdf;
     // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭. 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
@@ -280,7 +280,7 @@ const PDF_SOFT = ['critical' => 'F6E4E1', 'warning' => 'F6EEDC', 'normal' => 'E2
 function pdf_hcolor($st) { return $st === 'na' ? C_GREY_T : (STATUS_TEXT_COLOR[$st] ?? C_INK); }
 function pdf_health($F) {
     $B = health_board($F->ctx); $st = $B['status']; $p = $F->pdf;
-    $F->section('종합 판정 및 장비 헬스 (Health Overview)'); $F->need(80);
+    $F->section('현재 장비 운영 건전성 평가 (Health Overview)'); $F->need(80);
     $cw = 130; $h = 74; $y = $F->y; $m = $F->m;
     $p->rect($m, $y, $cw, $h, $st === 'na' ? C_PALE : PDF_SOFT[$st]); $p->rect($m, $y + 6, 3, $h - 12, pdf_hcolor($st));
     $p->text($m + 12, $y + 8, '종합 판정', 8, true, C_GREY_T);
@@ -331,10 +331,30 @@ function pdf_eq_part($F, $e, $ctx, $k) {
     elseif ($k === 'findings') { $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]); }
 }
 function pdf_eq_data($F, $e, $ctx) { foreach (inc_seq($ctx, ['disks', 'aggr', 'vol', 'findings']) as $k) pdf_eq_part($F, $e, $ctx, $k); } // 고른 순서대로
+/* 기본 현황 표 (모든 장비): 첫 칸 = 장비, 판정 칸은 색 */
+const PDF_STD_W = ['sum_disk' => [1.5, 1.4, 0.8, 0.5, 0.6, 0.7, 0.5, 1.2, 0.9], 'sum_aggr' => [1.5, 1.4, 1.9, 1.0, 1.0, 0.8, 1.0], 'sum_vol' => [1.5, 1.2, 1.9, 0.9, 0.9, 0.7, 0.9],
+    'sum_inode' => [1.6, 1.6, 2.6, 1.0, 1.0], 'sum_net' => [1.4, 0.7, 1.1, 1.9, 2.0, 1.1]];
+const PDF_STD_A = ['sum_disk' => ['l', 'l', 'c', 'c', 'c', 'c', 'c', 'c', 'c'], 'sum_aggr' => ['l', 'l', 'l', 'r', 'r', 'r', 'r'], 'sum_vol' => ['l', 'l', 'l', 'r', 'r', 'r', 'c'], 'sum_inode' => ['l', 'l', 'l', 'r', 'c'], 'sum_net' => ['l', 'c', 'l', 'l', 'l', 'l']];
+const PDF_STD_ST = ['sum_vol' => 6, 'sum_inode' => 4];
+function pdf_ck_tint($r, $c, $v) { $k = std_ck_tint($v); return $c >= 3 && $k ? STATUS_TEXT_COLOR[$k] : null; }
+function pdf_std_sections($F, $ctx) {
+    foreach (std_sections($ctx, 30) as $x) {
+        $F->section($x['title']);
+        if (!$x['rows']) { $F->para($x['note'], 8, C_GREY_T); continue; }
+        if ($x['key'] === 'sum_cmd') { $n = count($x['rows'][0]) - 3;
+            $F->table($x['rows'], ['col_w' => array_merge([1.2, 2.0, 2.4], array_fill(0, $n, max(0.6, min(1.2, 3.6 / max(1, $n))))), 'size' => $n > 4 ? 6.5 : 7.2, 'label_cols' => [0], 'align' => array_merge(['l', 'l', 'l'], array_fill(0, $n, 'c')), 'tint' => 'pdf_ck_tint']);
+            $F->y -= 4; $F->para($x['note'], 7, C_GREY_T); continue; }
+        $F->table($x['rows'], ['col_w' => PDF_STD_W[$x['key']], 'size' => 7.2, 'align' => PDF_STD_A[$x['key']]] + (isset(PDF_STD_ST[$x['key']]) ? ['status_col' => PDF_STD_ST[$x['key']]] : []));
+        if ($x['note'] !== '') { $F->y -= 4; $F->para($x['note'], 7, C_GREY_T); }
+    }
+}
 function build_pdf_inspection($ctx, $path) {
     $F = new PdfFlow($ctx); pdf_front($F); $r = $ctx['report']; $st = $r['overall_status'] ?: 'normal';
-    pdf_customer($F); pdf_equipment_list($F);
+    // 공용 기본 구성 (2026-12-11): 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크·AGGR·볼륨·inode·네트워크 현황 (모든 장비 한 표)
+    pdf_customer($F);
     if (inc_on($ctx, 'health')) pdf_health($F);
+    pdf_equipment_list($F);
+    pdf_std_sections($F, $ctx);
     $S = $r['sections']; $eqs = $ctx['equipments'];
     foreach (inc_seq($ctx, ['criteria', 'scope', 'visual']) as $k) { // 종합 구역: 고른 순서대로
         if ($k === 'criteria' && inc_on($ctx, 'criteria')) pdf_health_criteria($F);
