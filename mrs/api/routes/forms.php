@@ -230,19 +230,44 @@ route('POST', 'forms/(\d+)/fill/guess', function ($id) { // 채울 칸을 규칙
 /* MRS 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가 하는것을 선택", "변형할 경우 AI의견", "둘다 양식선택에서 보이게")
    원본 모양 양식은 그대로 두고, 같은 원본 파일로 내용(쪽·섹션·표·항목)은 그대로 MRS 표준 디자인으로 다시 그린 양식을 하나 더 만듭니다. 변형에 대한 AI 의견을 붙입니다 */
 const FORM_VARIANT_HINT = "이 양식은 원본 모양 양식과 따로 'MRS 기존 디자인 변형본'으로 만듭니다. 내용(쪽 구성·섹션 순서·표의 행과 열·항목 이름·체크 항목)은 하나도 빼거나 보태지 말고, 디자인만 MRS 표준 보고서 디자인으로 바꿉니다. changes 에는 디자인이 어떻게 바뀌었는지와 엔지니어가 확인할 점, 더 읽기 좋은 배치 제안을 적고, not_done 에는 MRS 디자인으로 옮기지 못한 원본 요소(병합 칸·로고·색 등)와 대신 한 것을 적습니다.";
-function form_layout_text($L) { $o = []; foreach (lf_blocks($L) as $b) { if ($b['kind'] === 'p') { $o[] = $b['text']; continue; } if ($b['title'] !== '') $o[] = $b['title']; foreach ($b['rows'] as $r) { if ($b['title'] !== '' && count($r['cells']) === 1 && $r['cells'][0]['text'] === $b['title']) continue; $o[] = implode(' | ', array_map(function ($c) { return str_replace("\n", ' ', $c['text']); }, $r['cells'])); } } return implode("\n", $o); }
+function form_layout_text($L, $map = [], $pages = null, $eq = false) { // 배치 → fb_guess 가 읽는 글 (표는 <표> | 칸 |). 원본 모양 양식이 값을 넣던 칸은 그 치환자로, 그 밖의 값 칸(다른 고객의 예시 값)은 비움 (사실만). $eq = 장비 반복 쪽 (eq.in.* 칸도 살림)
+    $cells = (array)($map['cells'] ?? []); $o = []; $listRow = []; foreach ((array)($map['rows'] ?? []) as $rule) for ($r = $rule['row']; $r <= $rule['end']; $r++) $listRow[$rule['tbl'] . '.' . $r] = 1; // 목록 표의 견본 줄 (다른 고객 값)
+    $ok = function ($t) use ($eq) { return is_string($t) && preg_match('/\{\{/', $t) && !preg_match($eq ? '/\{\{\s*(in\.|row\.|eq\d+_(lv|st|chk|box)\.)/' : '/\{\{\s*(eq\.|in\.|row\.|eq\d+_(lv|st|chk|box)\.)/', $t); };
+    foreach (lf_blocks($L) as $b) { $pn = (int)substr(strtok($b['id'], '.'), 1); if ($pages !== null && !in_array($pn, $pages, true)) continue;
+        if ($b['kind'] === 'p') { if (!empty($b['fix']) && ($o || $pn > 1)) continue; $t = $cells[$b['id']] ?? null; $o[] = $ok($t) ? $t : $b['text']; continue; }
+        $o[] = '<표>'; foreach ($b['rows'] as $r) { $row = []; if (isset($listRow[$b['id'] . '.' . $r['r']])) { $o[] = '| ' . implode(' | ', array_fill(0, count($r['cells']), '')) . ' |'; continue; }
+            foreach ($r['cells'] as $c) { while (count($row) < $c['k']) $row[] = ''; $t = $cells[$c['id']] ?? null; $row[] = $ok($t) ? $t : ($c['lab'] || array_key_exists($c['id'], $cells) === false && $c['text'] !== '' && !preg_match('/\d/', $c['text']) ? str_replace("\n", ' ', $c['text']) : ''); }
+            $o[] = '| ' . implode(' | ', $row) . ' |'; }
+        $o[] = '</표>'; }
+    return implode("\n", $o);
+}
+/* 규칙으로 만드는 변형본 설계: 표지·이력 쪽 + 장비 한 대분 쪽을 [장비별 반복]으로, 원본 모양 양식의 작성 시 입력 칸을 그대로 이어받음 */
+function form_variant_rule($L, $map, $f, $cn) {
+    $pg = $map['lf']['pg'] ?? null; $sub = function ($t) use ($cn) { return $cn !== '' ? str_replace($cn, '{{customer_name}}', $t) : $t; };
+    if (!$pg || empty($pg['n'])) { $t = $sub(form_layout_text($L, $map)); return [$t !== '' ? fb_guess($t) : fb_default_spec($f['name']), $t]; }
+    $pre = $sub(form_layout_text($L, $map, $pg['s'] > 1 ? range(1, $pg['s'] - 1) : [])); $tm = $sub(form_layout_text($L, $map, range($pg['s'], $pg['s'] + $pg['n'] - 1), true));
+    $A = $pre !== '' ? fb_guess($pre) : ['title' => $f['name'], 'sections' => []]; $B = fb_guess($tm, $A['title'] ?: $f['name']);
+    $eqs = json_decode(preg_replace('/\{\{\s*eq1_(\w+)\s*\}\}/', '{{eq.$1}}', json_encode($B['sections'], JSON_UNESCAPED_UNICODE)), true) ?: [];
+    $tail = function ($x) { return $x['type'] === 'signature' || $x['type'] === 'text' && preg_match('/\{\{(diagnosis|final_comment)\}\}/', (string)($x['text'] ?? '')); }; // 진단 의견·최종 Comment·서명은 끝에 한 번만
+    $end = array_values(array_filter($A['sections'], $tail)) ?: array_values(array_filter($eqs, $tail)); $not = function ($x) use ($tail) { return !$tail($x); };
+    $spec = ['title' => $A['title'] ?: $f['name'], 'sections' => array_merge(array_values(array_filter($A['sections'], $not)), [['type' => 'eq_start']], array_values(array_filter($eqs, $not)), [['type' => 'eq_end']], $end)];
+    foreach ($spec['sections'] as $i => $x) if ($x['type'] === 'table' && empty($x['repeat']) && ($c = implode(' ', (array)($x['columns'] ?? []))) && preg_match('/일자|날짜|점검일|작업일/u', $c) && preg_match('/작업\s*자|점검\s*자|엔지니어|담당/u', $c)) $spec['sections'][$i]['history'] = true; // 점검 이력 표는 이력 대장에서
+    $orig = fb_clean(jd($f['spec'], [])); if (!empty($orig['inputs'])) $spec['inputs'] = $orig['inputs'];
+    return [$spec, $pre . "\n" . $tm];
+}
 function form_variant_make($f) {
     if (!empty($f['variant_of'])) fail('이미 MRS 디자인 변형본입니다. 원본 모양 양식에서 만들어 주세요.');
     $p = (string)$f['source_path']; $src = $p !== '' ? data_dir() . "/$p" : ''; if ($src === '' || !is_file($src)) fail('원본 양식 파일이 없어 변형본을 만들 수 없습니다.');
     $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $text = (string)$f['source_text'];
-    if ($text === '' && in_array($ext, LF_EXT, true) && lf_can($src)) { try { $text = form_layout_text(lf_layout($src)); } catch (Throwable $e) { $text = ''; } } // PDF·스캔·사진: 읽어 둔 배치의 글 (규칙으로 만들 때)
-    if (($cn = $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '') !== '') $text = str_replace($cn, '{{customer_name}}', $text);
+    $cn = $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : ''; $rule = null;
+    if (in_array($ext, LF_EXT, true) && lf_can($src)) { try { $rule = form_variant_rule(lf_layout($src), ff_map($f), $f, $cn); if ($text === '') $text = $rule[1]; } catch (Throwable $e) { $rule = null; } } // PDF·스캔·사진: 읽어 둔 배치로 (규칙으로 만들 때)
+    if ($cn !== '') $text = str_replace($cn, '{{customer_name}}', $text);
     $note = ['by' => 'rule', 'changes' => [], 'not_done' => [], 'why' => '', 'at' => substr(now(), 0, 16)]; $model = null; $spec = null;
     if (!form_ai_allowed($f['customer_id'])) $note['why'] = conf('anthropic_key') ? '이 고객은 AI 사용이 꺼져 있어 AI 의견 없이 규칙으로 만들었습니다.' : 'AI 키가 없어 AI 의견 없이 규칙으로 만들었습니다.';
     else { @set_time_limit(320);
         try { [$spec, $model, $r] = fb_ai_from_source($text, $src, $ext, FORM_VARIANT_HINT); $note = ['by' => 'ai', 'changes' => array_values(array_slice((array)($r['changes'] ?? []), 0, 30)), 'not_done' => array_values(array_slice((array)($r['not_done'] ?? []), 0, 30)), 'why' => '', 'model' => $model, 'at' => substr(now(), 0, 16)]; }
         catch (Throwable $e) { $spec = null; $note['why'] = 'AI 로 만들지 못해 규칙으로 만들었습니다: ' . $e->getMessage(); } }
-    if (!$spec) $spec = $text !== '' ? fb_guess($text) : fb_default_spec($f['name']);
+    if (!$spec) $spec = $rule ? $rule[0] : ($text !== '' ? fb_guess($text) : fb_default_spec($f['name']));
     $spec = fb_clean($spec); $u = me(); $name = mb_substr(preg_replace('/\s*\(MRS 디자인\)$/u', '', $f['name']) . ' (MRS 디자인)', 0, 200);
     $id = ins('mrs_form', ['name' => $name, 'customer_id' => $f['customer_id'], 'report_type' => $f['report_type'] ?? '', 'source_name' => $f['source_name'], 'source_path' => $p, 'source_text' => $text, 'spec' => je($spec),
         'history' => je([['at' => substr(now(), 0, 16), 'by' => $u['full_name'] ?? '', 'note' => 'MRS 디자인 변형본 만듦 (원본 모양 양식: ' . $f['name'] . ')', 'spec' => $spec] + ($note['by'] === 'ai' ? ['ai' => ['cmd' => 'MRS 기존 디자인으로 변형 (내용은 그대로)', 'changes' => $note['changes'], 'not_done' => $note['not_done']]] : [])]),
