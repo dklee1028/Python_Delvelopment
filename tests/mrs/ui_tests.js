@@ -575,6 +575,21 @@ const section = (t) => console.log('\n[' + t + ']');
       ok(`[${h}] 휴대폰 폭에서 오류 없고 옆으로 밀리지 않음`, m.errs.length === before && wide <= 2, m.errs.slice(before).join(' / ') || '넘침 ' + wide + 'px');
     }
 
+    section('고객 전용 양식: 원본 그대로 채우기 (2026-12-11 "양식대로 그대로 만들어")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    const fc = await page.evaluate(() => ({ o: document.querySelector('.modal #fo')?.checked, t: document.querySelector('.modal').innerText.replace(/\s+/g, ' '), ai: document.querySelector('.modal #fa-box')?.hidden }));
+    ok('양식 만들기 창: 기본이 [올린 양식 파일 그대로 쓰기], AI 재현 칸은 [다시 그리기]를 골라야 보임', fc.o === true && /올린 양식 파일 그대로 쓰기/.test(fc.t) && /MRS 모양으로 다시 그리기/.test(fc.t), fc);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.fillform); await page.waitForSelector('.ffill .ff-t', { timeout: 8000 }).catch(() => {});
+    const fp = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const rows = [...b.querySelectorAll('.ff-t tbody tr')].map((r) => [r.children[1].innerText.trim(), (r.querySelector('input[data-fv]') || {}).value || '']); return { t: b.innerText.replace(/\s+/g, ' '), on: b.querySelector('input[name="ff-mode"][value="original"]').checked, rows, rules: b.querySelectorAll('.ff-rule').length, pv: !!b.querySelector('#ff-pv') }; });
+    ok('양식 화면에 [원본 그대로 채우기]가 켜진 채로 보이고, 원본 글 옆에 넣을 값이 나옴 (견본고객사 → 고객명)', !!fp && fp.on && /켜짐/.test(fp.t) && fp.rows.some((r) => r[0] === '견본고객사' && r[1] === '{{customer_name}}') && fp.rules === 1 && fp.pv, fp);
+    await page.selectOption('.ffill select[data-fa="s1.t0.r0.c1"]', 'blank'); await page.click('#ff-save'); await page.waitForTimeout(600);
+    const fs2 = await page.evaluate(() => document.querySelector('.ffill select[data-fa="s1.t0.r0.c1"]').value);
+    ok('칸마다 [원본 글 그대로 · 값 넣기 · 빈칸으로]를 고르고 저장하면 그대로 남음', fs2 === 'blank' && (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), [fs2, await toasts(page)]);
+    await page.check('.ffill input[name="ff-mode"][value="rebuild"]'); await page.waitForTimeout(600);
+    ok('[MRS 모양으로 다시 그리기]로 바꾸면 꺼짐으로 표시', /꺼짐/.test(await text(page, '.ffill')) && !(await page.$('.ffill .ff-t')));
+    await page.check('.ffill input[name="ff-mode"][value="original"]'); await page.waitForTimeout(600);
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));

@@ -177,3 +177,54 @@ function ui_src() {
     if (preg_match('/\$JS = \[([^\]]+)\];/', (string)file_get_contents("$root/index.php"), $m)) foreach (explode(',', $m[1]) as $j) $s .= (string)@file_get_contents("$root/assets/js/" . trim($j, " '\"\n") . '.js') . "\n";
     return $s;
 }
+
+/* ───────── 원본 그대로 채우기 시험용 양식 파일 (2026-12-11) ─────────
+   고객이 쓰던 양식처럼: 이름표 옆에 견본 값, 견본 줄이 든 목록 표, □ 점검 칸, 의견 칸, 그리고 값과 상관없는 고정 글·그림 파일 */
+function fx_zip($parts) { global $E2E; $tmp = $E2E['dir'] . '/fx_' . bin2hex(random_bytes(4)); $z = new ZipArchive(); $z->open($tmp, ZipArchive::CREATE); foreach ($parts as $n => $x) $z->addFromString($n, $x); $z->close(); $b = file_get_contents($tmp); @unlink($tmp); return $b; }
+function zip_part($bytes, $name) { global $E2E; $tmp = $E2E['dir'] . '/zp_' . bin2hex(random_bytes(4)); file_put_contents($tmp, is_string($bytes) ? $bytes : ''); $z = new ZipArchive(); $x = null; if ($z->open($tmp) === true) { $x = $z->getFromName($name); $z->close(); } @unlink($tmp); return $x === false ? null : $x; }
+function zip_names($bytes) { global $E2E; $tmp = $E2E['dir'] . '/zn_' . bin2hex(random_bytes(4)); file_put_contents($tmp, is_string($bytes) ? $bytes : ''); $z = new ZipArchive(); $o = []; if ($z->open($tmp) === true) { for ($i = 0; $i < $z->numFiles; $i++) $o[] = $z->getNameIndex($i); $z->close(); } @unlink($tmp); return $o; }
+function fx_form_pptx() {
+    $X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'; $id = 1; $y = 300000;
+    $sp = function ($text, $h = 300000, $rpr = '<a:rPr lang="ko-KR" sz="1100" b="1"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:rPr>') use (&$id, &$y) { $id++; $x = '<p:sp><p:nvSpPr><p:cNvPr id="' . $id . '" name="T' . $id . '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="' . $y . '"/><a:ext cx="6000000" cy="' . $h . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>' . $rpr . '<a:t>' . htmlspecialchars($text, ENT_XML1) . '</a:t></a:r></a:p></p:txBody></p:sp>'; $y += $h + 60000; return $x; };
+    $tbl = function ($rows) use (&$id, &$y) { $id++; $n = count($rows[0]); $w = intdiv(6000000, $n); $g = str_repeat('<a:gridCol w="' . $w . '"/>', $n); $tr = '';
+        foreach ($rows as $r) { $tr .= '<a:tr h="250000">'; foreach ($r as $c) $tr .= '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="900"/><a:t>' . htmlspecialchars($c, ENT_XML1) . '</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>'; $tr .= '</a:tr>'; }
+        $h = 250000 * count($rows); $x = '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="' . $id . '" name="표' . $id . '"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="400000" y="' . $y . '"/><a:ext cx="6000000" cy="' . $h . '"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>' . $g . '</a:tblGrid>' . $tr . '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>'; $y += $h + 60000; return $x; };
+    $body = $sp('스토리지 서비스 보고서') . $sp('양식고정문구 XK-77 (본 문서는 대외비입니다)')
+        . $tbl([['Customer', '견본고객사', 'Date', '2026-01-28'], ['Model', 'NetApp FAS2240', 'System S/N', '941426000232'], ['ONTAP Ver', '8.1.3 7-Mode', 'Location', '견본전산실']])
+        . $sp('Aggregate 현황') . $tbl([['Node', 'Aggr Name', 'Total Size', 'Used Size', 'Used (%)', 'Available'], ['SAMPLENODE1', 'sampleaggr0', '12.5 TB', '11.9 TB', '96%', '0.5 TB'], ['SAMPLENODE2', 'sampleaggr1', '52.3 TB', '52.1 TB', '100%', '0.2 TB']])
+        . $sp('주요 점검 항목') . $tbl([['HDD / Spare Disk', '□ 정상', '□ 비정상', 'Power Supply', '□ 정상', '□ 비정상'], ['Fan Status', '□ 정상', '□ 비정상', 'Battery Status', '□ 정상', '□ 비정상']])
+        . $sp('엔지니어 의견 (Engineer\'s Opinion)') . $sp('[종합 판정: 견본판정문구]', 220000, '<a:rPr lang="ko-KR" sz="1000" b="1"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:rPr>') . $sp('- 견본의견 첫째 줄입니다.', 220000, '<a:rPr lang="ko-KR" sz="900"/>') . $sp('- 견본의견 둘째 줄입니다.', 220000, '<a:rPr lang="ko-KR" sz="900"/>')
+        . $tbl([['회사명', '견본회사', '연락처', '010-0000-0000'], ['점검자', '견본점검자 (서명)', '고객확인', '(서명)']]);
+    $ns = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    return fx_zip([
+        '[Content_Types].xml' => $X . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>',
+        '_rels/.rels' => $X . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>',
+        'ppt/presentation.xml' => $X . "<p:presentation $ns><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId2\"/></p:sldIdLst><p:sldSz cx=\"6858000\" cy=\"9906000\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>",
+        'ppt/_rels/presentation.xml.rels' => $X . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        'ppt/slides/slide1.xml' => $X . "<p:sld $ns><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$body</p:spTree></p:cSld></p:sld>",
+        'ppt/media/logo_keep.bin' => 'LOGO-BYTES-고객로고-그대로']);
+}
+function fx_form_docx() {
+    $X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    $p = function ($t, $rpr = '<w:rPr><w:b/><w:color w:val="1F4E79"/></w:rPr>') { return '<w:p><w:r>' . $rpr . '<w:t>' . htmlspecialchars($t, ENT_XML1) . '</w:t></w:r></w:p>'; };
+    $tbl = function ($rows) use ($p) { $x = '<w:tbl><w:tblPr/><w:tblGrid/>'; foreach ($rows as $r) { $x .= '<w:tr>'; foreach ($r as $c) $x .= '<w:tc><w:tcPr/>' . $p($c, '<w:rPr><w:sz w:val="18"/></w:rPr>') . '</w:tc>'; $x .= '</w:tr>'; } return $x . '</w:tbl>'; };
+    $body = $p('정기점검 보고서') . $p('워드고정문구 WD-55') . $tbl([['고객사', '견본고객사', '점검일자', '2026년 01월 28일'], ['모델명', 'FAS2240', 'S/N', '941426000232']])
+        . $p('문제점 및 조치사항') . $tbl([['문제점', '조치사항'], ['견본문제점 하나', '견본조치 하나']]);
+    return fx_zip([
+        '[Content_Types].xml' => $X . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        '_rels/.rels' => $X . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        'word/document.xml' => $X . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' . $body . '<w:sectPr/></w:body></w:document>']);
+}
+function fx_form_xlsx() {
+    $X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'; $ss = []; $rows = '';
+    $grid = [['점검 보고서'], ['엑셀고정문구 XL-33'], ['고객사', '견본고객사', '점검일자', '2026-01-28'], ['모델명', 'FAS2240', 'S/N', '941426000232'], [], ['Aggregate', 'Size', 'Used', 'Avail', 'Used %'], ['sampleaggr0', '12.5 TB', '11.9 TB', '0.5 TB', '96%'], ['sampleaggr1', '52.3 TB', '52.1 TB', '0.2 TB', '100%'], [], ['맨아래고정 END-9']];
+    foreach ($grid as $ri => $r) { if (!$r) continue; $rows .= '<row r="' . ($ri + 1) . '">'; foreach ($r as $ci => $c) { $ss[] = '<si><t>' . htmlspecialchars($c, ENT_XML1) . '</t></si>'; $rows .= '<c r="' . chr(65 + $ci) . ($ri + 1) . '" t="s"><v>' . (count($ss) - 1) . '</v></c>'; } $rows .= '</row>'; }
+    return fx_zip([
+        '[Content_Types].xml' => $X . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>',
+        '_rels/.rels' => $X . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => $X . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="점검" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => $X . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+        'xl/sharedStrings.xml' => $X . '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' . implode('', $ss) . '</sst>',
+        'xl/worksheets/sheet1.xml' => $X . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' . $rows . '</sheetData></worksheet>']);
+}
+

@@ -615,7 +615,7 @@ function fb_sample_ctx() {
             'analysis' => ['score' => $st === 'warning' ? 82 : 96, 'status' => $st, 'status_label' => STATUS_LONG[$st], 'findings' => $find]];
     };
     return ['sample' => true, 'customer' => ['name' => '예시 고객사', 'address' => '서울시 중구 예시로 1', 'site' => '본사 전산실', 'contact_name' => '홍길동', 'contact_position' => '과장', 'contact_phone' => '02-000-0000', 'contact_email' => 'it@example.com'],
-        'report' => ['id' => 0, 'no' => 'MRS-예시-001', 'type' => 'regular', 'type_label' => '정기점검 보고서', 'subtype_label' => '', 'title' => '예시 고객사 정기점검 보고서', 'date' => today(), 'variant' => '', 'variant_label' => '',
+        'report' => ['id' => 0, 'no' => 'MRS-예시-001', 'type' => 'regular', 'type_label' => '정기점검 보고서', 'subtype_label' => '', 'title' => '예시 고객사 정기점검 보고서', 'date' => today(), 'made' => today(), 'variant' => '', 'variant_label' => '',
             'overall_status' => 'warning', 'overall_label' => STATUS_LONG['warning'], 'service_codes' => ['PM'], 'sections' => [], 'service' => []],
         'company' => ['name' => conf('company_name') ?: 'DATANEX', 'address' => conf('company_address') ?: '', 'tel' => '02-000-0000', 'email' => 'engineer@example.com', 'sign' => (function_exists('me') && ($u = me())) ? user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$u['id']])) : null], // 미리보기는 지금 사용자의 서명
         'engineer' => ['name' => '김엔지', 'title' => '책임', 'phone' => '010-0000-0000', 'email' => 'engineer@example.com', 'sign' => (function_exists('me') && ($u = me())) ? user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$u['id']])) : null], // 미리보기는 지금 사용자의 서명

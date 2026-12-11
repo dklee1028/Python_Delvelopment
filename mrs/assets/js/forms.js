@@ -103,18 +103,25 @@ function formCreate(custs) {
     <div class="grid g2"><div><label class="f">양식 이름 <span class="small muted">(비우면 양식 제목)</span></label><input type="text" id="fn"></div>
       <div><label class="f">고객 전용 <span class="small muted">(비우면 공용)</span></label><select id="fc"><option value="">공용</option>${custs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
       <div><label class="f">보고서 종류</label><select id="ft"><option value="">모든 보고서</option>${Object.entries(S.catalog.report_types).filter(([k]) => k !== "custom").map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
-      <div><label class="f">AI 로 재현</label><label class="row small" style="gap:6px;margin-top:8px"><input type="checkbox" id="fa" ${ai ? "checked" : "disabled"}> ${ai ? "AI(Claude)가 원본을 깊게 분석해 만들기" : "AI 키가 없어 규칙으로 만듭니다"}</label></div></div>
-    ${ai ? '<p class="small muted" style="margin:4px 0 0">샘플을 넣으면 AI 가 ① 쪽·표·칸을 하나씩 분석 → ② 양식 만들기 → ③ 원본과 대조·보완 순서로 처리합니다 (3~10분). 로그로 채울 칸과 보고서 작성 때 입력할 칸을 나누어 주고, 만든 뒤에는 AI 와 대화하며 고칠 수 있습니다.</p>' : ""}
+      <div style="grid-column:1/-1"><label class="f">만드는 방법</label>
+        <label class="row small" style="gap:6px;margin-top:6px"><input type="radio" name="fill" id="fo" value="original" checked> <span><b>올린 양식 파일 그대로 쓰기</b> — PPT·엑셀·워드 원본의 모양(표·색·로고·글꼴)은 그대로 두고 값만 넣습니다. AI 없이 바로 등록됩니다.</span></label>
+        <label class="row small" style="gap:6px;margin-top:4px"><input type="radio" name="fill" id="fr" value="rebuild"> <span>MRS 모양으로 다시 그리기 — 양식의 구성만 본떠 MRS 가 새로 그립니다 (PDF·사진 양식은 이 방법만 됩니다).</span></label></div>
+      <div id="fa-box" hidden><label class="f">AI 로 재현</label><label class="row small" style="gap:6px;margin-top:8px"><input type="checkbox" id="fa" ${ai ? "checked" : "disabled"}> ${ai ? "AI(Claude)가 원본을 깊게 분석해 만들기" : "AI 키가 없어 규칙으로 만듭니다"}</label></div></div>
+    <div id="fa-more" hidden>${ai ? '<p class="small muted" style="margin:4px 0 0">샘플을 넣으면 AI 가 ① 쪽·표·칸을 하나씩 분석 → ② 양식 만들기 → ③ 원본과 대조·보완 순서로 처리합니다 (3~10분). 로그로 채울 칸과 보고서 작성 때 입력할 칸을 나누어 주고, 만든 뒤에는 AI 와 대화하며 고칠 수 있습니다.</p>' : ""}
     <div id="fdeep-box"></div>
     <label class="f">AI 에게 덧붙일 말 <span class="small muted">(선택)</span></label><input type="text" id="fh" placeholder="예: 2페이지 '조치 내역' 표는 장비별로 한 줄씩">
-    <p class="small muted">원본 파일 내용이 AI 로 보내집니다. PPT·엑셀·워드는 고객사 이름을 {{customer_name}} 으로 바꿔 보내고, PDF·사진은 그대로 보냅니다. 'AI 사용 안 함' 고객 전용 양식은 AI 로 보내지 않습니다.</p>
+    <p class="small muted">원본 파일 내용이 AI 로 보내집니다. PPT·엑셀·워드는 고객사 이름을 {{customer_name}} 으로 바꿔 보내고, PDF·사진은 그대로 보냅니다. 'AI 사용 안 함' 고객 전용 양식은 AI 로 보내지 않습니다.</p></div>
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="fs">만들기</button></div>`);
   let file = null;
-  setupDrop($("#fdrop", m), $("#ff", m), (fs) => { file = fs[0]; $("#ffn", m).textContent = "📎 " + file.name; });
+  const orig = () => $("#fo", m).checked && (!file || /\.(pptx|xlsx|docx)$/i.test(file.name)) && !!file; // 원본 그대로 쓰기는 PPT·엑셀·워드만
+  const sync = () => { const no = !!file && !/\.(pptx|xlsx|docx)$/i.test(file.name); if (no) $("#fr", m).checked = true; $("#fo", m).disabled = no; const rb = $("#fr", m).checked || !file; $("#fa-box", m).hidden = !rb; $("#fa-more", m).hidden = !rb; };
+  $$('input[name="fill"]', m).forEach((x) => x.onchange = sync); sync();
+  setupDrop($("#fdrop", m), $("#ff", m), (fs) => { file = fs[0]; $("#ffn", m).textContent = "📎 " + file.name; sync(); });
   $("#fs", m).onclick = (e) => busy(e.target, async () => {
     const fd = new FormData(); fd.append("name", $("#fn", m).value.trim()); if ($("#fc", m).value) fd.append("customer_id", $("#fc", m).value); fd.append("report_type", $("#ft", m).value);
-    const deep = $("#fa", m).checked && !!file;
-    fd.append("use_ai", $("#fa", m).checked ? "1" : "0"); fd.append("deep", deep ? "1" : "0"); fd.append("hint", $("#fh", m).value); if (file) fd.append("file", file);
+    const deep = !orig() && $("#fa", m).checked && !!file;
+    fd.append("fill", orig() ? "original" : "rebuild");
+    fd.append("use_ai", !orig() && $("#fa", m).checked ? "1" : "0"); fd.append("deep", deep ? "1" : "0"); fd.append("hint", $("#fh", m).value); if (file) fd.append("file", file);
     e.target.closest(".modal").querySelector("#fs").innerHTML = '<span class="spin"></span> ' + (deep ? "AI 가 분석하고 있습니다…" : "양식을 읽고 있습니다…");
     let f = await api("forms", { method: "POST", form: fd });
     if (f.deep_pending) {
@@ -123,6 +130,7 @@ function formCreate(custs) {
       catch (err) { m.remove(); toast("AI 분석이 중간에 멈췄습니다: " + err.message + " 양식 화면의 [AI 로 다시 깊게 분석]으로 이어서 할 수 있습니다.", "err"); location.hash = "#/templates/" + f.id; return; }
       m.remove(); toast("AI 가 양식을 만들었습니다. 분석 결과와 미리보기를 확인하고, 다른 곳은 AI 와 대화하며 고치세요.", "ok"); location.hash = "#/templates/" + f.id; return;
     }
+    if (f.fill) { m.remove(); toast(`올린 양식 파일 그대로 등록했습니다. 값을 넣을 칸 ${f.fill.cells}곳, 목록 표 ${f.fill.rows}개를 찾았습니다. [원본 그대로 채우기]에서 확인하고 예시 값으로 받아 보세요.`, "ok"); location.hash = "#/templates/" + f.id; return; }
     m.remove(); toast(f.warning || "양식을 만들었습니다. 미리보기로 확인하고, 다른 곳은 고치거나 AI 와 대화하며 바꾸세요.", f.warning ? "err" : "ok"); location.hash = "#/templates/" + f.id;
     if (f.ai_notes && (f.ai_notes.changes.length || f.ai_notes.not_done.length)) setTimeout(() => modal(`<h3>AI 가 양식을 만들며 한 일</h3><div class="ai-chat"><div class="bot">${f.ai_notes.changes.map((x) => "✓ " + esc(x)).join("<br>") || "원본 그대로 옮겼습니다."}${f.ai_notes.not_done.length ? `<div class="nd">${f.ai_notes.not_done.map((x) => "△ " + esc(x)).join("<br>")}</div>` : ""}</div></div><div class="actions"><button class="btn primary" data-close>확인</button></div>`), 900);
   });
@@ -241,6 +249,7 @@ async function formEditor(v, id) {
               ${ed ? `<input type="file" id="fe-logo" accept="image/png,image/jpeg" aria-label="로고 파일">${co.logo ? '<button class="btn sm ghost danger" id="fe-logo-rm">로고 빼기</button>' : ""}` : ""}</div>
             ${!co.name ? '<p class="small" style="color:var(--amber-t)">회사명을 적어야 다른 회사로 저장됩니다.</p>' : ""}` : ""}
         </div>
+        ${f.has_source ? '<div id="fe-fill"></div>' : ""}
         ${formDeepView(f)}
         <div class="fsec" style="margin-top:8px"><div class="row"><b>작성 시 입력 칸</b><span class="small muted">로그로 알 수 없어 엔지니어가 보고서를 만들 때 채우는 칸. 같은 고객의 다음 보고서에는 지난 값이 이어집니다</span></div>
           <textarea id="fe-inputs" rows="${Math.min(12, (spec.inputs || []).length + 2)}" placeholder="키 | 이름 | 장비별 또는 보고서 | 기본값(선택)   예: cpu | CPU | 장비별" ${ed ? "" : "readonly"}>${esc((spec.inputs || []).map((x) => [x.key, x.label, x.scope === "eq" ? "장비별" : "보고서", (x.multi ? "여러줄 " : "") + (x.default || "")].join(" | ").replace(/ \| $/, "")).join("\n"))}</textarea>
@@ -256,6 +265,7 @@ async function formEditor(v, id) {
   const mark = () => { dirty = true; const d = $("#fe-dirty"); if (d) d.textContent = "● 저장하지 않은 변경"; const t = $("#fe-big"); if (t) t.innerHTML = formThumb(spec, 300); };
   const save = async (note) => { const r = await api("forms/" + id, { method: "PUT", body: { name: $("#fe-name").value.trim(), customer_id: +$("#fe-cust").value || null, report_type: $("#fe-type").value, spec, note } }); Object.assign(f, r); spec = JSON.parse(JSON.stringify(r.spec)); dirty = false; return r; };
   const bind = () => {
+    $("#fe-fill") && formFill(f, $("#fe-fill"), ed, async () => { Object.assign(f, await api("forms/" + id)); if (!dirty) { spec = JSON.parse(JSON.stringify(f.spec)); draw(); } });
     $("#fe-big").onclick = () => formThumbBig({ ...f, spec });
     $$("[data-pv]", v).forEach((b) => b.onclick = (e) => busy(e.target, async () => { if (dirty && ed) { await save("미리보기 전 저장"); draw(); } window.open(apiUrl(`forms/${id}/preview`) + "&fmt=" + b.dataset.pv, b.dataset.pv === "pdf" ? "_blank" : "_self"); }));
     if (!ed) return;
@@ -378,4 +388,55 @@ async function legacyTemplates(v) {
   $("#new-t", v) && ($("#new-t", v).onclick = () => form(null));
   $$("[data-et]", v).forEach((b) => b.onclick = () => form(tpls.find((t) => t.id === +b.dataset.et)));
   $$("[data-rt]", v).forEach((b) => b.onclick = async () => { if (await confirmBox("양식을 삭제할까요?")) { await api("templates/" + b.dataset.rt, { method: "DELETE" }); route(); } });
+}
+
+/* ===== 원본 그대로 채우기: 올린 양식 파일(PPT·엑셀·워드)의 어느 칸에 어떤 값을 넣는지 보고 고침 (2026-12-11) =====
+   넣을 값: 비워 두면 원본 글 그대로 · {{이름}} 은 보고서 값 · 글자를 그대로 적어도 됨 */
+async function formFill(f, box, ed, changed) {
+  let F; try { F = await api(`forms/${f.id}/fill`); } catch (e) { box.innerHTML = `<div class="fsec"><b>원본 그대로 채우기</b><p class="small" style="color:var(--red-t)">${esc(e.message)}</p></div>`; return; }
+  let all = false, dirty = false;
+  const ACT = { keep: "원본 글 그대로", fill: "값 넣기", blank: "빈칸으로", del: "줄 지움" };
+  const act = (c) => c.map === undefined ? "keep" : c.map === false ? "del" : c.map === "" ? "blank" : "fill";
+  const cells = () => { const o = []; F.blocks.forEach((b) => { if (b.kind === "p") o.push(b); else b.rows.forEach((r) => { if (F.rows.some((x) => x.tbl === b.id && r.r >= x.row && r.r <= x.end)) return; r.cells.forEach((c) => o.push({ ...c, loc: b.loc, ref: c })); }); }); return o; };
+  const find = (id) => { for (const b of F.blocks) { if (b.kind === "p") { if (b.id === id) return b; } else for (const r of b.rows) for (const c of r.cells) if (c.id === id) return c; } return null; };
+  const head = (rule, k) => { const b = F.blocks.find((x) => x.id === rule.tbl); const r = b && b.rows.find((x) => x.r === rule.head); const c = r && r.cells.find((x) => x.k === String(k)); return c ? c.text : ""; };
+  const where = (c) => { const m = /\.t(\d+)\.r(\d+)\.c(\d+)$/.exec(c.id) || /^x\d+\.([A-Z]+\d+)$/.exec(c.id); return esc(c.loc) + (m ? (m.length === 2 ? " · " + m[1] : ` · 표 ${+m[1] + 1} ${+m[2] + 1}줄 ${+m[3] + 1}칸`) : ""); };
+  const say = (t) => String(t).replace(/\{\{\s*([^}]+?)\s*\}\}/g, (m, k) => "[" + String((/^chk\..+\.(ok|bad|na)$/.test(k) ? String(F.keys[k.replace(/\.(ok|bad|na)$/, ".ok")] || k).replace(/:.*$/, "") + ({ ok: " 정상", bad: " 비정상", na: " N/A" })[k.split(".").pop()] + "이면 ■" : "") || F.keys[k] || (/^in\./.test(k) ? "작성 시 입력: " + (F.inputs[k.slice(3)] || k.slice(3)) : /^eq\d+_/.test(k) ? k.replace(/^eq(\d+)_.*/, "$1번째 장비 ") + String(F.keys[k.replace(/^eq\d+_/, "eq1_")] || k).replace(/^첫 장비 /, "").replace(/ \(eq2_.*$/, "") : k)).replace(/ \(eq2_.*$/, "").replace(/:.*$/, "") + "]"); // {{이름}} 을 우리말로 풀어 보여 줌
+  const draw = () => {
+    const on = F.mode === "original", list = cells().filter((c) => all || c.map !== undefined);
+    box.innerHTML = `<div class="fsec ffill" style="margin-top:8px"><div class="row"><b>원본 그대로 채우기</b><span class="chip ${on ? "normal" : "gray"}">${on ? "켜짐" : "꺼짐"}</span><span class="small muted">보고서를 만들 때 올린 양식 파일(${esc(F.ext.toUpperCase())})의 모양은 그대로 두고 값만 넣습니다</span></div>
+      ${!F.can ? '<p class="small muted">이 양식에는 원본 PPT·엑셀·워드 파일이 없어 MRS 모양으로 그립니다. 원본 모양 그대로 받으려면 [고객 전용 양식 만들기]에서 파일을 올려 새로 만드세요.</p>' : `
+      <div class="row" style="gap:16px;margin-top:6px;flex-wrap:wrap"><label class="row small" style="gap:6px"><input type="radio" name="ff-mode" value="original" ${on ? "checked" : ""} ${ed ? "" : "disabled"}> 올린 양식 파일 그대로 (권장)</label>
+        <label class="row small" style="gap:6px"><input type="radio" name="ff-mode" value="rebuild" ${on ? "" : "checked"} ${ed ? "" : "disabled"}> MRS 모양으로 다시 그리기 (아래 '구성'대로)</label></div>
+      ${on ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><span class="small">값을 넣는 칸 <b>${F.stats.cells}</b>곳 · 목록 표 <b>${F.stats.rows}</b>개${F.stats.eq_blocks ? ` · 장비 ${F.stats.eq_blocks}대분 칸` : ""}</span><span class="right"></span>
+        <a class="btn sm" id="ff-pv" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ 예시 값으로 채운 원본 받기</a>${ed ? '<button class="btn sm" id="ff-guess">규칙으로 다시 찾기</button><button class="btn sm primary" id="ff-save">채울 칸 저장</button>' : ""}</div>
+      <p class="small muted" style="margin:6px 0">넣을 값은 로그와 등록 정보에서 확인된 것만 들어가고, 모르는 값은 빈칸으로 둡니다. 아래에 없는 글은 원본 그대로 나옵니다. ${F.ext === "pptx" && F.stats.eq_blocks === 1 ? "장비 칸이 한 벌인 양식이라, 장비가 여러 대면 그 장을 장비마다 복사합니다. " : ""}진단 의견이 칸보다 길면 글자를 줄이고, 그래도 넘치면 마지막에 이어지는 장을 붙입니다.</p>
+      ${F.rows.map((r, i) => `<div class="ff-rule"><div class="row small" style="gap:8px;flex-wrap:wrap"><b>목록 표</b><select data-rl="${i}" ${ed ? "" : "disabled"}>${Object.entries(F.lists).map(([k, l]) => `<option value="${k}" ${k === r.list ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><span class="muted">${esc((F.blocks.find((b) => b.id === r.tbl) || {}).loc || "")} · 견본 ${r.end - r.row + 1}줄을 실제 목록으로 바꿉니다${r.eq ? ` · ${r.eq}번째 장비만` : ""}</span>
+          <label class="row" style="gap:4px">최대 <input type="number" data-rmax="${i}" value="${r.max || ""}" min="0" max="500" placeholder="모두" style="width:70px" ${ed ? "" : "readonly"}> 줄</label>${ed ? `<span class="right"></span><button class="btn sm ghost danger" data-rrm="${i}" title="이 표를 목록으로 채우지 않고 원본 그대로 둡니다">목록으로 채우지 않기</button>` : ""}</div>
+        <div class="ff-cols">${Object.entries(r.cells).map(([k, t]) => `<label class="small"><span class="muted">${esc(head(r, k) || k + " 열")}</span><input type="text" list="ff-rk-${esc(r.list)}" data-rc="${i}" data-k="${esc(k)}" value="${esc(t)}" placeholder="빈칸" ${ed ? "" : "readonly"}></label>`).join("")}</div></div>`).join("")}
+      <table class="t ff-t" style="margin-top:8px"><thead><tr><th>자리</th><th>원본에 적힌 글</th><th style="width:130px">어떻게</th><th>넣을 값</th></tr></thead><tbody>
+        ${list.map((c) => { const a = act(c); return `<tr><td class="small muted">${where(c)}</td><td class="small ff-src">${esc(c.text) || '<span class="muted">(빈 칸)</span>'}</td>
+          <td><select data-fa="${esc(c.id)}" ${ed && !c.f ? "" : "disabled"}>${Object.entries(ACT).filter(([k]) => k !== "del" || a === "del").map(([k, l]) => `<option value="${k}" ${k === a ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+          <td>${c.f ? '<span class="small muted">수식 칸 (건드리지 않음)</span>' : a === "fill" ? `<input type="text" list="ff-keys" data-fv="${esc(c.id)}" value="${esc(c.map)}" placeholder="{{customer_name}} 처럼 고르거나 글자를 적으세요" ${ed ? "" : "readonly"}><div class="small muted ff-say">${esc(say(c.map))}</div>` : a === "del" ? '<span class="small muted">위 의견이 길면 이어 쓰는 자리</span>' : ""}</td></tr>`; }).join("") || '<tr><td colspan="4" class="small muted">값을 넣는 칸이 없습니다. [원본의 모든 글 보기]를 켜고 값을 넣을 칸을 고르세요.</td></tr>'}</tbody></table>
+      <label class="row small" style="gap:6px;margin-top:6px"><input type="checkbox" id="ff-all" ${all ? "checked" : ""}> 원본의 모든 글 보기 (값을 넣을 칸을 더 고를 때)</label>
+      <datalist id="ff-keys">${Object.entries(F.keys).map(([k, l]) => `<option value="{{${esc(k)}}}">${esc(l)}</option>`).join("")}<option value="{{in.키}}">보고서를 만들 때 엔지니어가 적는 칸 (키는 영문 소문자)</option></datalist>
+      ${Object.entries(F.row_keys).map(([n, ks]) => `<datalist id="ff-rk-${n}">${Object.entries(ks).map(([k, l]) => `<option value="{{${esc(k)}}}">${esc(l)}</option>`).join("")}</datalist>`).join("")}` : '<p class="small muted">지금은 아래 \'구성\'대로 MRS 가 새로 그립니다. 올린 양식의 모양 그대로 받으려면 위에서 [올린 양식 파일 그대로]를 고르세요.</p>'}`}</div>`;
+    bind();
+  };
+  const map = () => { const m = { cells: {}, rows: F.rows, inputs: { ...F.inputs } }; F.blocks.forEach((b) => (b.kind === "p" ? [b] : b.rows.flatMap((r) => r.cells)).forEach((c) => { if (c.map !== undefined) m.cells[c.id] = c.map; })); return m; };
+  const save = async () => { F = await api(`forms/${f.id}/fill`, { method: "PUT", body: { map: map() } }); dirty = false; };
+  const bind = () => {
+    $$('input[name="ff-mode"]', box).forEach((x) => x.onchange = async () => { try { if (dirty) await save(); F = await api(`forms/${f.id}/fill`, { method: "PUT", body: { mode: x.value } }); toast(x.value === "original" ? "이제 올린 양식 파일 그대로 값을 넣어 만듭니다." : "이제 MRS 모양으로 다시 그려 만듭니다.", "ok"); } catch (e) { toast(e.message, "err"); } draw(); changed && changed(); });
+    const al = $("#ff-all", box); if (al) al.onchange = () => { all = al.checked; draw(); };
+    $$("[data-fa]", box).forEach((x) => x.onchange = () => { const c = find(x.dataset.fa); if (!c) return; if (x.value === "keep") delete c.map; else c.map = x.value === "blank" ? "" : x.value === "del" ? false : (typeof c.map === "string" && c.map ? c.map : c.text); dirty = true; draw(); });
+    $$("[data-fv]", box).forEach((x) => x.oninput = () => { const c = find(x.dataset.fv); if (c) { c.map = x.value; dirty = true; } });
+    $$("[data-rc]", box).forEach((x) => x.oninput = () => { F.rows[+x.dataset.rc].cells[x.dataset.k] = x.value; dirty = true; });
+    $$("[data-rl]", box).forEach((x) => x.onchange = () => { F.rows[+x.dataset.rl].list = x.value; dirty = true; draw(); });
+    $$("[data-rmax]", box).forEach((x) => x.oninput = () => { F.rows[+x.dataset.rmax].max = +x.value || 0; dirty = true; });
+    $$("[data-rrm]", box).forEach((x) => x.onclick = () => { F.rows.splice(+x.dataset.rrm, 1); dirty = true; draw(); });
+    const sv = $("#ff-save", box); if (sv) sv.onclick = (e) => busy(e.target, async () => { await save(); toast("채울 칸을 저장했습니다. [예시 값으로 채운 원본 받기]로 확인해 보세요.", "ok"); draw(); changed && changed(); });
+    const pv = $("#ff-pv", box); if (pv) pv.onclick = async (e) => { if (!dirty || !ed) return; e.preventDefault(); try { await save(); location.href = pv.href; } catch (err) { toast(err.message, "err"); } };
+    const gs = $("#ff-guess", box); if (gs) gs.onclick = async (e) => { if (!await confirmBox("채울 칸을 규칙으로 다시 찾습니다. 여기서 직접 고친 내용은 지워집니다. 계속할까요?", "다시 찾기")) return; busy(e.target, async () => { F = await api(`forms/${f.id}/fill/guess`, { method: "POST" }); dirty = false; toast(`값을 넣을 칸 ${F.stats.cells}곳, 목록 표 ${F.stats.rows}개를 찾았습니다.`, "ok"); draw(); }); };
+  };
+  draw();
 }

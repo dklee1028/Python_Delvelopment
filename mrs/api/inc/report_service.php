@@ -243,9 +243,13 @@ function generate_files($r, $final) {
         }
     }
     if (!empty($r['form_id']) && ($fm = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { // 고객이 고른 점검양식으로 PPT·엑셀·PDF
-        $full['form_extra'] = jd($r['form_extra'] ?? '', []);
-        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $full, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
-        foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn);
+        $full['form_extra'] = jd($r['form_extra'] ?? '', []); $fspec = fb_clean(jd($fm['spec'], [])); $fstem = $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'); $orig = false;
+        if (ff_mode($fm) === 'original') { // 원본 그대로 채우기: 올린 양식 파일을 복사해 값만 넣음 (파일 형식은 원본과 같음)
+            [$src, $ext] = ff_src($fm);
+            try { $warn = array_merge($warn, ff_fill($src, $ext, ff_map($fm), $full, "$dir/$fstem.$ext", $fspec)); $made[] = [$ext, 'form', "$fstem.$ext"]; $orig = true; }
+            catch (Throwable $e) { error_log('MRS 원본 양식 채우기: ' . $e->getMessage()); @unlink("$dir/$fstem.$ext"); $warn[] = '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다: ' . $e->getMessage(); }
+        }
+        if (!$orig) { [$fmade, $fwarn] = fb_build_all($fspec, $full, $dir, $fstem); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); }
     }
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,

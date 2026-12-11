@@ -471,7 +471,7 @@ t('완전 삭제는 이름 확인·로그 삭제 권한을 보고, 작업 일지
     [strpos($cu12, "route('POST', 'equipment/(\\d+)/purge'") !== false, strpos($cu12, "!== trim((string)\$e['name'])) fail(") !== false, strpos($cu12, "in_array('log.delete', \$me['perms'], true)") !== false,
      strpos($cu12, 'DELETE FROM mrs_worklog WHERE') === false, strpos($cu12, 'DELETE FROM mrs_incident WHERE') === false, strpos($cu12, 'DELETE FROM mrs_worklog_equipment WHERE equipment_id=?') !== false], [true, true, true, true, true, true]);
 t('점검 회사 직접 적기: 같은 이름이 있으면 그 회사를 쓰고 없으면 새로 올림, 자사 이름이면 자사', [strpos($rp12, 'function vendor_pick') !== false, strpos($rp12, 'WHERE LOWER(name)=?') !== false, strpos($rp12, "'점검 화면에서 직접 적음'") !== false, strpos(file_get_contents("$api/routes/reports.php"), "vendor_pick(\$in, \$me)") !== false], [true, true, true, true]);
-t('이번 요청으로 저장 칸은 늘리지 않음 (스키마 v40 그대로)', (int)SCHEMA_V, 40);
+t('2026-12-10 요청 8가지는 저장 칸을 늘리지 않음 (그때 스키마 v40. v41 은 2026-12-11 원본 그대로 채우기의 두 칸뿐)', [(int)SCHEMA_V >= 40, (int)SCHEMA_V === 41 ? strpos(file_get_contents("$api/lib.php"), "\$add['mrs_form'] += ['fill_mode'") !== false : true], [true, true]);
 
 echo "\n[프로그램 버전 (2026-12-11 \"버전정보를 수정할때마다 갱신\")]\n";
 require_once __DIR__ . '/version_lock.php';
@@ -485,6 +485,23 @@ $nm = ''; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(
 t('프로그램 어디에도 예전 이름(Management Report System)이 남아 있지 않음', trim($nm), '');
 $mfn = json_decode(file_get_contents(dirname($api) . '/manifest.webmanifest'), true);
 t('앱 이름·창 제목·왼쪽 위·로그인·설치 화면이 모두 Maintenance Report System, 짧은 이름은 MRS 그대로', [$mfn['name'], $mfn['short_name'], strpos($ix, '<title>MRS · Maintenance Report System</title>') !== false, strpos($js, '<span>Maintenance Report System</span>') !== false, strpos($js, '<h1>Maintenance Report System</h1>') !== false, strpos(file_get_contents(dirname($api) . '/install.php'), 'Maintenance Report System · DATANEX') !== false], ['MRS - Maintenance Report System', 'MRS', true, true, true, true]);
+
+echo "\n[고객 전용 양식을 원본 모양 그대로 채우기 (2026-12-11 \"양식대로 그대로 만들어\")]\n";
+if (!function_exists('ff_fill')) require_once "$api/inc/form_fill.php";
+$ffs = file_get_contents("$api/inc/form_fill.php"); $frs = file_get_contents("$api/routes/forms.php"); $rss = file_get_contents("$api/inc/report_service.php"); $fjs = file_get_contents(dirname($api) . '/assets/js/forms.js');
+t('스키마 v41: 양식 표에 채우는 방식·채울 칸 칸 (새 설치·올리기·database.sql 모두)', [(int)SCHEMA_V >= 41, strpos(file_get_contents("$api/lib.php"), 'fill_mode VARCHAR(10), fill_map') !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'fill_mode VARCHAR(10), fill_map MEDIUMTEXT') !== false], [true, true, true]);
+t('원본 파일(PPT·엑셀·워드)이 있고 다시 그리기로 바꾸지 않았으면 원본 그대로 채움 (예전에 올린 양식도 파일이 남아 있으면 자동으로)', [ff_mode(['source_path' => '', 'fill_mode' => 'original']), FF_EXT, strpos($ffs, "(\$f['fill_mode'] ?? '') !== 'rebuild' ? 'original' : 'rebuild'") !== false], ['rebuild', ['pptx', 'xlsx', 'docx'], true]);
+t('보고서 생성: 원본 그대로 양식이면 올린 파일에 값을 넣고, 실패하면 알리고 MRS 모양으로 대신 만듦 (생성이 멈추지 않음)', [strpos($rss, "ff_mode(\$fm) === 'original'") !== false, strpos($rss, '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다') !== false, strpos($rss, 'fb_build_all') !== false], [true, true, true]);
+t('등록: PPT·엑셀·워드는 기본이 원본 그대로 (AI 호출 없음), 화면에서 방법을 고를 수 있음', [strpos($frs, "(\$_POST['fill'] ?? 'original') !== 'rebuild'") !== false, strpos($frs, '$useAi = !$fillOrig &&') !== false, strpos($fjs, '올린 양식 파일 그대로 쓰기') !== false, strpos($fjs, 'fd.append("fill", orig() ? "original" : "rebuild")') !== false], [true, true, true, true]);
+t('채울 칸 고치기는 양식 관리 권한, 보기는 보고서 보기 권한', [(bool)preg_match("#route\\('PUT', 'forms/\\(\\\\d\\+\\)/fill'.{0,200}need\\('template\\.manage'\\)#s", $frs), (bool)preg_match("#route\\('POST', 'forms/\\(\\\\d\\+\\)/fill/guess'.{0,200}need\\('template\\.manage'\\)#s", $frs)], [true, true]);
+$P = '<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="ko-KR" sz="900" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>견본</a:t></a:r></a:p>';
+t('글을 바꿔도 그 칸의 글자 모양(크기·굵기·색·정렬)을 물려받음', ff_p_set($P, 'a', '실제 <값> & 기호'), '<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="ko-KR" sz="900" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>실제 &lt;값&gt; &amp; 기호</a:t></a:r></a:p>');
+t('칸을 비워도 글자 크기를 남김 (빈 줄이 기본 크기로 커져 표 줄이 늘어나지 않게)', strpos(ff_p_make($P, 'a', ''), '<a:endParaRPr lang="ko-KR" sz="900" b="1"/>') !== false, true);
+t('이름표 뜻 찾기: 고객·날짜·모델·시리얼·OS, 값 줄(aggr1 52.3 TB)은 머리줄로 보지 않음', [ff_label('Customer'), ff_label('고객사'), ff_label('System S/N'), ff_label('ONTAP Ver'), ff_label('모델명')], ['customer', 'customer', 'serial', 'os', 'model']);
+$ck = ff_chk([['visual' => ['hdd' => '정상', 'psu' => '비정상']]]); $ck0 = ff_chk([['visual' => []]]);
+t('체크 칸 값: 정상이면 ■, 고르지 않았으면 □ (추정 금지)', [$ck['chk.hdd.ok'], $ck['chk.psu.ok'], $ck['chk.psu.bad'], $ck0['chk.hdd.ok'], $ck0['chk.hdd.bad']], ['■', '□', '■', '□', '□']);
+t('채울 칸 표는 정해진 꼴만 받음 (엉뚱한 자리 이름·목록 종류는 버림)', [array_keys(ff_clean(['cells' => ['s1.p3' => 'a', '../x' => 'b', 'x2.B7' => false, 'd.t0.r1.c2' => '']])['cells']), count(ff_clean(['rows' => [['tbl' => 's1.t0', 'row' => 1, 'end' => 2, 'list' => 'aggr', 'cells' => ['0' => '{{row.name}}']], ['tbl' => 's1.t0', 'row' => 1, 'list' => '없는것'], ['tbl' => '/etc', 'row' => 1, 'list' => 'vol']]])['rows'])], [['s1.p3', 'x2.B7', 'd.t0.r1.c2'], 1]);
+t('깨진 XML 이 되면 그 부분은 원본 그대로 둠 (파일이 안 열리는 일 방지)', [ff_xml_ok('<a><b/></a>'), ff_xml_ok('<a><b></a>'), strpos($ffs, '값을 넣지 못해 원본 그대로 두었습니다') !== false], [true, false, true]);
 
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
