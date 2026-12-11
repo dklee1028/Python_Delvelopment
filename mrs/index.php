@@ -18,8 +18,8 @@ $v = @filemtime(__DIR__ . '/assets/app.css') ?: 1; foreach ($JS as $j) $v = max(
 <meta name="description" content="DATANEX 고객 보고서 자동 생성 시스템">
 <meta name="theme-color" content="#1969A5">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="assets/icons/mrs-32.png" type="image/png">
-<link rel="apple-touch-icon" href="assets/icons/mrs-180.png">
+<link rel="icon" href="assets/icons/mrs-32.png?v=2" type="image/png">
+<link rel="apple-touch-icon" href="assets/icons/mrs-180.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MRS">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
