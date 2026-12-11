@@ -10,7 +10,7 @@
           'inputs' => [키 => 이름]  (보고서 작성 때 입력하는 칸 {{in.키}})] */
 
 const FF_EXT = ['pptx', 'xlsx', 'docx'];
-const FF_LISTS = ['aggr' => 'Aggregate 목록', 'vol' => '볼륨 목록', 'eq' => '장비 목록', 'findings' => '문제점·조치 목록'];
+const FF_LISTS = ['aggr' => 'Aggregate 목록', 'vol' => '볼륨 목록', 'eq' => '장비 목록', 'findings' => '문제점·조치 목록', 'history' => '점검 이력 (이력 대장에서 누적)', 'extra' => '작성 시 입력하는 표'];
 const FF_LABELS = [ // 이름표 → 값 종류 (위에서부터 먼저 맞는 것)
     'report_no' => '/(보고서|문서)\s*번호|report\s*no/iu',
     'company' => '/^(서비스\s*)?(지원|제출|점검|작업|수행)?\s*(회사|업체)\s*명?$|^(service\s*)?company$|^vendor$/iu',
@@ -26,12 +26,16 @@ const FF_LABELS = [ // 이름표 → 값 종류 (위에서부터 먼저 맞는 �
     'serial' => '/s\/n|serial|시리얼|일련\s*번호/iu',
     'os' => '/^(ontap|os|펌웨어|firmware)(\s*(ver(sion)?\.?|버전))?$|^(ver(sion)?\.?|버전)$/iu',
     'disk' => '/^(disk(\s*type)?|디스크(\s*구성)?|장비\s*사양)$/iu',
-    'host' => '/^(hostname|host|호스트(\s*명)?|장비\s*명|시스템\s*명)$/iu',
+    'host' => '/^(hostname|host|호스트(\s*(명|네임|이름))?|장비\s*명|시스템\s*명)$/iu',
+    // 점검 사항 칸 (2026-12-11): 육안 점검에서 고른 값이 있으면 그 값, 없으면 로그 판정. 둘 다 없으면 빈칸
+    'st_volt' => '/^(전압|voltage)(\s*상태)?$/iu', 'st_temp' => '/^(온도|temperature)(\s*상태)?$/iu', 'st_psu' => '/^(파워\s*서플라이|전원(\s*장치|\s*공급\s*장치)?|power(\s*supply)?|psu)(\s*상태)?$/iu', 'st_fan' => '/^(팬|fan|냉각\s*팬)(\s*상태)?$/iu',
+    'st_batt' => '/^(nvmem|nvram|배터리|battery)\s*(상태|status)$/iu', 'st_net' => '/^(network|네트워크)\s*(상태|status)$/iu', 'st_ha' => '/^(ha|cluster|클러스터|cf)\s*(상태|status)$/iu',
+    'st_log' => '/^(log|로그|이벤트|system\s*log)(\s*(메시지|message|상태))?$/iu', 'st_disk' => '/^(디스크|disk|hdd)\s*(상태|status)$/iu',
     'opinion' => '/엔지니어\s*의견|종합\s*의견|진단\s*의견|점검\s*의견|engineer.?s\s*opinion/iu',
     'comment' => '/^(특이\s*사항|최종\s*(의견|comment)|comment|engineer\s*comment)$/iu',
     'overall' => '/^(종합\s*판정|overall(\s*status)?)$/iu',
     'purpose' => '/^작업\s*목적$/u', 'plan_title' => '/^작업\s*명$/u', // 작업계획서 양식에서만 채움
-    'x' => '/^(remarks?|비\s*고|note|고객\s*확인|확인자|사용\s*용도|용도|작업\s*구분|점검\s*(목적|대상|방법|도구))$/iu', // 이름표이지만 MRS 값으로 채우지 않는 칸
+    'x' => '/^(remarks?|비\s*고|note|고객\s*확인|확인자|사용\s*용도|용도|작업\s*구분|점검\s*(목적|대상|방법|도구)|(network|네트워크|fc|san|fcp)\s*구성)$/iu', // 이름표이지만 MRS 값으로 채우지 않는 칸
 ];
 const FF_VIS = ['logical' => '/logical|논리/iu', 'volume' => '/volume|볼륨/iu', 'partner_fw' => '/partner|f\/w|펌웨어/iu', 'controller' => '/controller|컨트롤러|i\/o/iu', 'psu' => '/power|전원|psu/iu',
     'fan' => '/fan|팬|냉각/iu', 'battery' => '/battery|배터리|bbu|nvram/iu', 'sfp' => '/sfp|gbic/iu', 'syslog' => '/log|로그/iu', 'cache' => '/cache|캐시/iu', 'cable' => '/cable|케이블|port|포트/iu', 'hdd' => '/hdd|disk|디스크|spare/iu'];
@@ -247,6 +251,7 @@ function ff_xl_rows($S, $a, $b, $new) {
 /* ───────── 읽기: 글마다 번호 붙이기 ─────────
    blocks: ['kind' => 'p', 'id', 'loc', 'text', 'grp'] / ['kind' => 'tbl', 'id', 'loc', 'grid' => 엑셀 시트?, 'rows' => [['r' => 줄, 'cells' => [['id', 'k' => 칸, 'text', 'skip']]]]] */
 function ff_scan($path, $ext) {
+    if ($ext === 'pdf') return lf_blocks(lf_layout($path)); // PDF 양식: 배치 엔진이 읽은 표·글
     $z = new ZipArchive(); if ($z->open($path) !== true) throw new Exception('양식 파일을 열 수 없습니다.');
     $blocks = []; $ss = $ext === 'xlsx' ? ff_xl_strings($z) : [];
     foreach (ff_parts($z, $ext) as [$pfx, $name, $loc]) {
@@ -300,19 +305,22 @@ function ff_list_kind($cells, $sample = []) {
     elseif (count($heads) >= 3 && $has('/aggr|애그리/iu') && $has('/%|size|total|used|용량|사용|avail|크기/iu')) $kind = 'aggr';
     elseif (count($heads) >= 3 && count(array_filter($heads, function ($h) { return in_array(ff_label($h), ['model', 'serial', 'os'], true); })) >= 2
         && 2 * count(array_filter($heads, function ($h) { if (ff_label($h)) return true; foreach (FB_EQ_COL as $re => $ph) if (preg_match($re, ff_norm($h))) return true; return false; })) > count($heads)) $kind = 'eq'; // 머리줄 칸의 과반이 열 이름일 때만 (이름표 옆에 값이 있는 표는 아님)
+    elseif (count($heads) >= 3 && $has('/일자|날짜|점검일|작업일|^date$/iu') && $has('/작업\s*자|점검\s*자|엔지니어|담당|engineer/iu') && $has('/내용|내역|작업\s*명|비고|description/iu')) $kind = 'history'; // 점검 이력 표
     if (!$kind) return null;
     $out = [];
     foreach ($cells as $c) {
         if (!empty($c['skip'])) continue; $h = $heads[$c['k']] ?? ''; $smp = (string)($sample[$c['k']] ?? ''); $t = '';
         if ($kind === 'findings') $t = preg_match('/조치|action|권고|recommend/iu', $h) ? '{{row.action}}' : (preg_match('/등급|수준|severity/iu', $h) ? '{{row.severity}}' : (preg_match('/장비|system|host/iu', $h) ? '{{row.eq}}' : (preg_match('/구분|분류|category/iu', $h) ? '{{row.category}}' : (preg_match('/문제점|issue|이상|장애|내용|현상/iu', $h) ? '{{row.title}}' : ''))));
+        elseif ($kind === 'history') $t = preg_match('/일자|날짜|점검일|작업일|^date$/iu', $h) ? '{{row.date}}' : (preg_match('/작업\s*자|점검\s*자|엔지니어|담당|engineer/iu', $h) ? '{{row.engineer}}' : (preg_match('/내용|내역|작업\s*명|description/iu', $h) ? '{{row.work}}' : (preg_match('/구분|종류/u', $h) ? '{{row.kind}}' : (preg_match('/결과|판정/u', $h) ? '{{row.result}}' : (preg_match('/^(no\.?|번호|순번)$/iu', $h) ? '{{row.seq}}' : (preg_match('/제품|대상|장비/u', $h) ? '{{row.target}}' : ''))))));
         elseif ($kind === 'eq') { $lk = ff_label($h); $t = ['model' => '{{eq.model}}', 'serial' => '{{eq.serial}}', 'os' => '{{eq.os}}', 'disk' => '{{eq.disk}}', 'host' => '{{eq.name}}', 'site' => '{{eq.location}}'][$lk] ?? '';
             $qty = count(array_filter($heads, function ($x) { return (bool)preg_match('/^(qty|수량|개수)$/iu', ff_norm($x)); })) > 0; // 'Disk Type' 옆에 'Qty' 칸이 따로 있는 표: 종류와 개수를 나눠 적음
             if ($qty && $lk === 'disk') $t = '{{eq.disk_type}}'; if ($qty && preg_match('/^(qty|수량|개수)$/iu', ff_norm($h))) $t = '{{eq.disk_qty}}';
             if ($t === '' && $lk !== 'x' && !preg_match('/^(qty|수량)$/iu', ff_norm($h))) foreach (FB_EQ_COL as $re => $ph) if (preg_match($re, ff_norm($h))) { $t = $ph; break; } }
         else {
-            $u = preg_match('/GB/i', $h) ? '_gb' : (preg_match('/TB/i', $h) ? '_tb' : ''); if ($u !== '' && $smp !== '' && !preg_match('/[GT]B/i', $smp)) $u .= 'n'; // 머리줄에 단위가 있으면 그 단위로 (견본 값에 단위 글자가 없으면 숫자만), 없으면 크기에 맞는 단위
+            $u = preg_match('/GB/i', $h) ? '_gb' : (preg_match('/TB/i', $h) ? '_tb' : ''); if ($u !== '' && $smp !== '' && !preg_match('/[GT]B/i', $smp)) $u .= 'n'; if ($u === '_gbn' && preg_match('/^\d+$/', $smp)) $u = '_gbi'; if ($u === '_gb' && preg_match('/^\d+GB$/i', $smp)) $u = '_gbc'; // 견본이 9791 · 1249GB 꼴이면 그 꼴대로 // 머리줄에 단위가 있으면 그 단위로 (견본 값에 단위 글자가 없으면 숫자만), 없으면 크기에 맞는 단위
             if (preg_match('/^(no\.?|번호|순번|#)$/iu', $h)) $t = '{{row.seq}}';
             elseif (preg_match('/inode/iu', $h)) $t = '{{row.inode}}';
+            elseif (preg_match('/snap|스냅/iu', $h)) $t = ''; // 스냅샷 용량은 로그 표에서 읽지 않음
             elseif (preg_match('/%|률|percent|^cap/iu', $h)) $t = '{{row.pct}}';
             elseif (preg_match('/node|노드|svm|vserver|컨트롤러/iu', $h)) $t = '{{row.node}}';
             elseif (preg_match('/aggr|애그리/iu', $h)) $t = $kind === 'vol' ? '{{row.aggr}}' : '{{row.name}}';
@@ -341,6 +349,7 @@ function ff_guess($blocks, $cust = '', $type = '') {
             case 'tel': return $sig ? '{{engineer_phone}}' : '{{contact_phone}}'; case 'email': return $sig ? '{{engineer_email}}' : '{{contact_email}}';
             case 'model': return '{{eq' . $n() . '_model}}'; case 'serial': return '{{eq' . $n() . '_serial}}'; case 'os': return '{{eq' . $n() . '_os}}'; case 'disk': return '{{eq' . $n() . '_disk}}'; case 'host': return '{{eq' . $n() . '_name}}';
             case 'opinion': return $plan ? null : '{{diagnosis}}'; case 'comment': return $plan ? null : '{{final_comment}}'; case 'overall': return $plan ? null : '{{overall_status}}';
+            case 'st_volt': case 'st_temp': case 'st_psu': case 'st_fan': case 'st_batt': case 'st_net': case 'st_ha': case 'st_log': case 'st_disk': return $plan ? null : '{{eq' . $blk() . '_st.' . substr($k, 3) . '}}';
             case 'purpose': return $plan ? '{{plan_purpose}}' : null; case 'plan_title': return $plan ? '{{plan_title}}' : null;
         }
         return null;
@@ -436,15 +445,16 @@ function ff_guess($blocks, $cust = '', $type = '') {
 }
 /* 저장 전 정리 */
 function ff_clean($map) {
-    $o = ['v' => 1, 'cells' => [], 'rows' => [], 'inputs' => []]; $idre = '/^(s\d+\.(p\d+|t\d+\.r\d+\.c\d+)|[dhf]\d*\.(p\d+|t\d+\.r\d+\.c\d+)|x\d+\.[A-Z]{1,3}\d+)$/';
+    $o = ['v' => 1, 'cells' => [], 'rows' => [], 'inputs' => []]; $idre = '/^([sg]\d+\.(p\d+|t\d+\.r\d+\.c\d+)|[dhf]\d*\.(p\d+|t\d+\.r\d+\.c\d+)|x\d+\.[A-Z]{1,3}\d+)$/';
     foreach (array_slice((array)($map['cells'] ?? []), 0, 3000, true) as $id => $v) if (preg_match($idre, (string)$id)) $o['cells'][(string)$id] = $v === false ? false : mb_substr(str_replace("\r", '', is_scalar($v) ? (string)$v : ''), 0, 4000);
     foreach (array_slice((array)($map['rows'] ?? []), 0, 60) as $r) {
-        if (!is_array($r) || !isset(FF_LISTS[$r['list'] ?? '']) || !preg_match('/^(s\d+\.t\d+|[dhf]\d*\.t\d+|x\d+)$/', (string)($r['tbl'] ?? ''))) continue;
+        if (!is_array($r) || !isset(FF_LISTS[$r['list'] ?? '']) || !preg_match('/^([sg]\d+\.t\d+|[dhf]\d*\.t\d+|x\d+)$/', (string)($r['tbl'] ?? ''))) continue;
         $row = (int)($r['row'] ?? -1); $end = max($row, (int)($r['end'] ?? $row)); if ($row < 0 || $end - $row > 2000) continue; $c = [];
         foreach (array_slice((array)($r['cells'] ?? []), 0, 60, true) as $k => $v) if (preg_match('/^(\d{1,3}|[A-Z]{1,3})$/', (string)$k)) $c[(string)$k] = mb_substr(is_scalar($v) ? (string)$v : '', 0, 500);
-        $o['rows'][] = ['tbl' => (string)$r['tbl'], 'head' => (int)($r['head'] ?? max(0, $row - 1)), 'row' => $row, 'end' => $end, 'list' => $r['list'], 'eq' => max(0, min(20, (int)($r['eq'] ?? 0))), 'max' => max(0, min(500, (int)($r['max'] ?? 0))), 'cells' => $c];
+        $o['rows'][] = ['tbl' => (string)$r['tbl'], 'head' => (int)($r['head'] ?? max(0, $row - 1)), 'row' => $row, 'end' => $end, 'list' => $r['list'], 'eq' => max(0, min(20, (int)($r['eq'] ?? 0))), 'max' => max(0, min(500, (int)($r['max'] ?? 0))), 'cells' => $c] + (($r['list'] ?? '') === 'extra' ? ['x' => mb_substr(is_scalar($r['x'] ?? null) ? (string)$r['x'] : '', 0, 120)] : []);
     }
     foreach (array_slice((array)($map['inputs'] ?? []), 0, 40, true) as $k => $l) if (preg_match('/^[a-z][a-z0-9_]{0,29}$/', (string)$k)) $o['inputs'][(string)$k] = mb_substr(trim(is_scalar($l) ? (string)$l : ''), 0, 60) ?: (string)$k;
+    if (isset($map['lf']) && is_array($map['lf']) && function_exists('lf_clean')) $o['lf'] = lf_clean($map['lf']); // 배치 양식(PDF)의 쪽 묶음·견본 값
     return $o;
 }
 function ff_blocks_n($map) { $n = 0; if (preg_match_all('/\{\{\s*eq(\d+)_/', json_encode($map, JSON_UNESCAPED_UNICODE), $m)) $n = max(array_map('intval', $m[1])); foreach ($map['rows'] ?? [] as $r) $n = max($n, (int)$r['eq']); return $n; }
@@ -460,6 +470,13 @@ function ff_chk($eqs, $pfx = '') {
     }
     return $o;
 }
+/* 점검 사항 칸의 값: [육안 점검 항목, 로그 판정 영역, 정상일 때 글] */
+const FF_STATE = ['volt' => ['', 'hw', '정상'], 'temp' => ['', 'hw', '정상'], 'psu' => ['psu', 'hw', '정상'], 'fan' => ['fan', 'hw', '정상'], 'batt' => ['battery', 'hw', '정상'], 'net' => ['cable', 'net', '정상'], 'ha' => ['', 'ha', '정상'], 'log' => ['syslog', 'log', '특이사항 없음'], 'disk' => ['hdd', 'disk', '정상']];
+function ff_state($e, $vi, $dom, $ok) {
+    $c = $vi !== '' ? (string)($e['visual'][$vi] ?? '') : ''; if ($c === '정상') return $ok; if ($c === '비정상') return '비정상'; if ($c === 'N/A') return 'N/A';
+    foreach ((array)($e['analysis']['health']['domains'] ?? []) as $d) if (($d['key'] ?? '') === $dom) return ['normal' => $ok, 'warning' => '주의', 'critical' => '위험'][$d['status'] ?? ''] ?? '';
+    return ''; // 고르지도 않았고 로그에도 없으면 빈칸
+}
 function ff_values($ctx, $spec = null) {
     $v = fb_values($ctx, $spec); $r = $ctx['report']; $v['plan_title'] = (string)($ctx['plan_title'] ?? '');
     foreach (['inspection_date' => (string)($r['date'] ?? ''), 'report_made_date' => (string)($r['made'] ?? ''), 'today' => today()] as $k => $d) {
@@ -471,12 +488,13 @@ function ff_values($ctx, $spec = null) {
         $v[$p . 'hostname'] = (string)(((array)($e['parsed']['system'] ?? []))['hostname'] ?? '') ?: (string)$e['name'];
         $v[$p . 'status_en'] = eq_status_text($e); // Normal · Warning · Critical, 로그로 판정하지 못했으면 '확인 못 함'
         $v += ff_chk([$e], $p);
+        foreach (FF_STATE as $sk => [$vi, $dom, $ok]) $v[$p . 'st.' . $sk] = ff_state($e, $vi, $dom, $ok);
     }
     return $v + ff_chk($ctx['equipments']);
 }
 function ff_size($k, $gb) {
-    if ($gb === null || $gb === '' || !is_numeric($gb)) return [$k => '', "{$k}_gb" => '', "{$k}_gbn" => '', "{$k}_tb" => '', "{$k}_tbn" => ''];
-    $g = (float)$gb; return [$k => human_gb($g), "{$k}_gb" => number_format($g, 0) . ' GB', "{$k}_gbn" => number_format($g, 0), "{$k}_tb" => number_format($g / 1024, 2) . ' TB', "{$k}_tbn" => number_format($g / 1024, 2)];
+    if ($gb === null || $gb === '' || !is_numeric($gb)) return [$k => '', "{$k}_gb" => '', "{$k}_gbn" => '', "{$k}_gbi" => '', "{$k}_gbc" => '', "{$k}_tb" => '', "{$k}_tbn" => ''];
+    $g = (float)$gb; return [$k => human_gb($g), "{$k}_gb" => number_format($g, 0) . ' GB', "{$k}_gbn" => number_format($g, 0), "{$k}_gbi" => (string)round($g), "{$k}_gbc" => round($g) . 'GB', "{$k}_tb" => number_format($g / 1024, 2) . ' TB', "{$k}_tbn" => number_format($g / 1024, 2)];
 }
 /* 목록 표에 넣을 줄들 (값은 로그에서 읽은 것만) */
 function ff_list_rows($rule, $ctx, $scope = 0) {
@@ -499,6 +517,15 @@ function ff_list_rows($rule, $ctx, $scope = 0) {
             'row.severity' => (string)($f['severity'] ?? ''), 'row.category' => (string)($f['category'] ?? ''), 'row.eq' => (string)$e['name']];
         if (!$rows) { $ok = $eqs && !array_filter($eqs, function ($e) { return no_finding_row($e)[0] !== 'Normal'; }); // 로그로 판정한 장비만 '특이사항 없음'
             $rows[] = ['row.title' => $ok ? '특이사항 없음' : NA_TEXT, 'row.detail' => '', 'row.action' => $ok ? '특이사항 없음' : '', 'row.severity' => '', 'row.category' => '', 'row.eq' => '']; }
+    }
+    elseif ($kind === 'history') { // 점검 이력 대장의 줄(지난 점검) + 이번 점검
+        foreach ((array)(($ctx['history'] ?? [])['raw'] ?? []) as $h) $rows[] = ['row.date' => (string)$h['date'], 'row.engineer' => (string)$h['engineer'], 'row.kind' => (string)$h['kind'], 'row.target' => (string)$h['target'], 'row.result' => (string)$h['result_label'],
+            'row.work' => (string)$h['note'] !== '' ? (string)$h['note'] : ((string)$h['kind'] !== '' ? fb_history_what($h['date'], $h['kind']) : (string)$h['summary'])];
+    } elseif ($kind === 'extra') { // 보고서 화면의 [작성 시 입력] 표에 적은 줄
+        $spec = (array)($ctx['form_spec'] ?? []); $X = (array)($ctx['form_extra'] ?? []);
+        foreach ((array)($spec['sections'] ?? []) as $si => $sec) { if (($sec['type'] ?? '') !== 'table' || (string)($sec['title'] ?? '') !== (string)($rule['x'] ?? '')) continue;
+            foreach ($eqs ?: [null] as $e) foreach (fb_extra_rows($X, $e && $n > 0 ? "$si@{$e['id']}" : (string)$si, $sec) as $r) { $it = []; foreach (array_values($r) as $ci => $cv) $it['row.c' . ($ci + 1)] = (string)$cv; $rows[] = $it; }
+            break; }
     }
     foreach ($rows as $i => $r) { $rows[$i]['row.seq'] = (string)($i + 1); unset($rows[$i]['_pct']); }
     return $rows;
@@ -692,6 +719,7 @@ function ff_fill_sheet($xml, $ss, $pfx, $map, $vals, $ctx) {
 }
 /* 원본 $src 를 복사해 $out 에 채움. 돌려주는 값: 화면에 알릴 경고 */
 function ff_fill($src, $ext, $map, $ctx, $out, $spec = null) {
+    if ($ext === 'pdf') { [$L, $w] = lf_fill(lf_layout($src), $map, $ctx, $spec); lf_pdf($L, $out); return $w; } // PDF 양식의 미리보기 (보고서는 lf_build 가 PPT·엑셀·PDF 를 함께 만듦)
     if (!in_array($ext, FF_EXT, true)) throw new Exception('원본 그대로 채울 수 없는 파일 형식입니다.');
     if (!@copy($src, $out)) throw new Exception('양식 파일을 복사할 수 없습니다.');
     $z = new ZipArchive(); if ($z->open($out) !== true) { @unlink($out); throw new Exception('양식 파일을 열 수 없습니다.'); }
@@ -757,21 +785,24 @@ function ff_pptx_add_slides($z, $copies, $put) {
 }
 
 /* ───────── 양식(mrs_form)과 잇기 ───────── */
-function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '') return null; $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $full = data_dir() . '/' . $p; return in_array($ext, FF_EXT, true) && is_file($full) ? [$full, $ext] : null; }
+function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '') return null; $ext = strtolower(pathinfo($p, PATHINFO_EXTENSION)); $full = data_dir() . '/' . $p; if (!is_file($full)) return null; if ($ext === 'pdf') return lf_can($full) ? [$full, $ext] : null; /* 글 정보가 있는 PDF 만 (스캔본은 못 읽음) */ return in_array($ext, FF_EXT, true) ? [$full, $ext] : null; }
 /* 이 양식으로 보고서를 어떻게 만드는지: original = 원본 파일 그대로 채우기, rebuild = MRS 모양으로 다시 그리기. 원본(PPT·엑셀·워드)이 있으면 기본은 original */
 function ff_mode($f) { return ff_src($f) && ($f['fill_mode'] ?? '') !== 'rebuild' ? 'original' : 'rebuild'; }
+/* 원본 파일에서 채울 칸을 규칙으로 찾음 (PDF 는 배치 엔진) */
+function ff_guess_src($s, $cust, $type) { return $s[1] === 'pdf' ? lf_guess(lf_layout($s[0]), $cust, $type) : ff_guess(ff_scan($s[0], $s[1]), $cust, $type); }
 /* 채울 칸 표. 아직 없으면 규칙으로 찾아 저장해 둠 */
 function ff_map($f) {
     $m = jd($f['fill_map'] ?? '', null); if (is_array($m) && isset($m['cells'])) return ff_clean($m);
     $s = ff_src($f); if (!$s) return ff_clean([]);
-    $m = ff_guess(ff_scan($s[0], $s[1]), $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)($f['report_type'] ?? ''));
-    upd('mrs_form', ['fill_map' => je($m)], $f['id']);
+    $m = ff_guess_src($s, $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)($f['report_type'] ?? ''));
+    $d = ['fill_map' => je(ff_clean($m))]; if ($s[1] === 'pdf') $d['spec'] = je(lf_spec_merge(fb_clean(jd($f['spec'], [])), $m)); // PDF 양식: 입력 칸·입력 표를 설계에 더해 보고서 화면에 보이게
+    upd('mrs_form', $d, $f['id']);
     return ff_clean($m);
 }
 /* 작성 시 입력 칸({{in.키}})을 양식 설계의 입력 칸 목록에 맞춰 둠 → 보고서 화면의 [작성 시 입력]에 그대로 보임 */
 function ff_spec_inputs($spec, $map) {
-    preg_match_all('/\{\{\s*in\.([a-z][a-z0-9_]{0,29})\s*\}\}/', json_encode($map, JSON_UNESCAPED_UNICODE), $m); $have = array_column((array)($spec['inputs'] ?? []), 'key');
-    foreach (array_unique($m[1]) as $k) if (!in_array($k, $have, true)) $spec['inputs'][] = ['key' => $k, 'label' => $map['inputs'][$k] ?? $k, 'scope' => 'report'];
+    preg_match_all('/\{\{\s*(eq\.)?in\.([a-z][a-z0-9_]{0,29})\s*\}\}/', json_encode(['c' => $map['cells'] ?? [], 'r' => $map['rows'] ?? []], JSON_UNESCAPED_UNICODE), $m, PREG_SET_ORDER); $have = array_column((array)($spec['inputs'] ?? []), 'key');
+    foreach ($m as $x) if (!in_array($x[2], $have, true)) { $have[] = $x[2]; $spec['inputs'][] = ['key' => $x[2], 'label' => $map['inputs'][$x[2]] ?? $x[2], 'scope' => $x[1] !== '' ? 'eq' : 'report']; } // {{eq.in.키}} 는 장비마다 입력
     return $spec;
 }
 /* 화면에 쓸 값 이름 목록 */
@@ -786,7 +817,9 @@ function ff_keys() {
 const FF_ROW_KEYS = ['aggr' => ['row.node' => '노드', 'row.name' => 'Aggregate 이름', 'row.total' => '전체', 'row.used' => '사용', 'row.avail' => '가용', 'row.pct' => '사용률', 'row.state' => '상태', 'row.remark' => '판정(사용률 기준)', 'row.seq' => '번호'],
     'vol' => ['row.node' => 'SVM/노드', 'row.name' => '볼륨 이름', 'row.aggr' => 'Aggregate', 'row.total' => '전체', 'row.used' => '사용', 'row.avail' => '가용', 'row.pct' => '사용률', 'row.inode' => 'inode 사용률', 'row.remark' => '판정(사용률 기준)', 'row.seq' => '번호'],
     'eq' => ['eq.seq' => '순번', 'eq.name' => '장비 이름', 'eq.model' => '모델', 'eq.serial' => '시리얼', 'eq.os' => 'OS 버전', 'eq.status' => '판정', 'eq.disk' => '디스크 구성', 'eq.disk_type' => '디스크 종류', 'eq.disk_qty' => '디스크 개수', 'eq.location' => '설치 위치'],
-    'findings' => ['row.title' => '문제점', 'row.detail' => '상세', 'row.action' => '조치·권고', 'row.severity' => '등급', 'row.category' => '구분', 'row.eq' => '장비']];
+    'findings' => ['row.title' => '문제점', 'row.detail' => '상세', 'row.action' => '조치·권고', 'row.severity' => '등급', 'row.category' => '구분', 'row.eq' => '장비'],
+    'history' => ['row.date' => '점검일', 'row.engineer' => '작업자', 'row.work' => '작업 내용', 'row.kind' => '점검 종류', 'row.target' => '대상', 'row.result' => '결과'],
+    'extra' => ['row.c1' => '1번째 열', 'row.c2' => '2번째 열', 'row.c3' => '3번째 열', 'row.c4' => '4번째 열', 'row.c5' => '5번째 열', 'row.c6' => '6번째 열']];
 /* 화면에 보낼 것: 원본의 글과 넣을 값 */
 function ff_out($f) {
     $s = ff_src($f); $o = ['mode' => ff_mode($f), 'can' => (bool)$s, 'ext' => $s ? $s[1] : strtolower(pathinfo((string)($f['source_path'] ?? ''), PATHINFO_EXTENSION)), 'blocks' => [], 'rows' => [], 'inputs' => (object)[], 'keys' => ff_keys(), 'lists' => FF_LISTS, 'row_keys' => FF_ROW_KEYS, 'stats' => ['cells' => 0, 'rows' => 0, 'eq_blocks' => 0]];

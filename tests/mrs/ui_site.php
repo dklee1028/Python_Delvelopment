@@ -15,5 +15,6 @@ $o = post('worklog', ['customer_id' => $c, 'kind' => 'work', 'body' => '화면 �
 post('users', ['username' => 'eng1', 'full_name' => '김엔지', 'password' => E2E_PW, 'role' => 'engineer', 'email' => '', 'is_active' => true]); login('eng1');
 post('incidents/' . (int)$o['incident_id'] . '/notes', ['body' => '엔지니어가 먼저 단 의견'], 'eng1')[0] === 200 or fwrite(STDERR, "의견 넣기 실패\n"); // 화면 시험은 admin 으로 보므로 admin 에게는 읽지 않은 의견
 $ff = (int)(upload('forms', ['name' => '화면 원본 양식', 'customer_id' => $c, 'report_type' => 'regular'], 'form.pptx', fx_form_pptx(), 'admin', 'file')[1]['id'] ?? 0); // 원본 그대로 채우기 화면 시험용 (2026-12-11)
-echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pw' => E2E_PW]) . "\n"; flush();
+$fp = (int)(upload('forms', ['name' => '화면 PDF 양식', 'report_type' => 'special'], 'form.pdf', fx_form_pdf(), 'admin', 'file')[1]['id'] ?? 0); // PDF 양식 화면 시험용 (2026-12-11). 공용 양식으로 올림: 고객 전용이면 양식의 지난 이력이 그 고객 대장에 들어가 다른 화면 시험(이력 없는 고객)이 달라짐
+echo json_encode(['base' => $E2E['base'], 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

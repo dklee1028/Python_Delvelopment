@@ -85,7 +85,7 @@ route('POST', 'forms', function () {
         $src = mb_substr($f['name'], 0, 300);
         try { $text = fb_extract(data_dir() . "/$rel", $ext); } catch (Throwable $e) { @unlink(data_dir() . "/$rel"); fail('양식 파일을 읽을 수 없습니다. 파일이 손상되지 않았는지 확인하세요.'); }
         if ($cid && ($cn = (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid])) !== '') $text = str_replace($cn, '{{customer_name}}', $text); // 고객사 이름은 AI 로 보내지 않고 치환자로
-        $fillOrig = in_array($ext, FF_EXT, true) && ($_POST['fill'] ?? 'original') !== 'rebuild'; // PPT·엑셀·워드는 기본이 원본 그대로 채우기 (AI 없이 바로 등록)
+        $fillOrig = (in_array($ext, FF_EXT, true) || ($ext === 'pdf' && lf_can(data_dir() . "/$rel"))) && ($_POST['fill'] ?? 'original') !== 'rebuild'; // PPT·엑셀·워드·PDF(글 정보가 있는 것)는 기본이 원본 그대로 (AI 없이 바로 등록)
         $useAi = !$fillOrig && b($_POST['use_ai'] ?? true) && form_ai_allowed($cid); $first = null; $deep = $useAi && b($_POST['deep'] ?? false);
         if ($fillOrig) $spec = $text !== '' ? fb_guess($text) : fb_default_spec($name ?: '점검 보고서'); // 현장용 출력·입력 칸에 쓰는 설계는 규칙으로
         elseif ($deep) $spec = fb_default_spec($name ?: '점검 보고서'); // 깊은 분석: 여기서는 파일만 받고, 화면이 forms/{id}/ai-deep 을 단계별로 부릅니다
@@ -93,7 +93,7 @@ route('POST', 'forms', function () {
             try { [$spec, $model, $first] = fb_ai_from_source($text, data_dir() . "/$rel", $ext, s($_POST['hint'] ?? '', 500)); }
             catch (Throwable $e) { $warn = 'AI 로 만들지 못해 규칙으로 만들었습니다: ' . $e->getMessage(); $spec = fb_guess($text); }
         } else {
-            if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true)) $warn = 'PDF·사진 양식은 AI 로만 읽을 수 있어 기본 설계로 시작했습니다. 아래에서 고치거나 AI 명령으로 바꾸세요.';
+            if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg'], true)) $warn = '글자 정보가 없는 PDF(스캔)·사진 양식은 AI 로만 읽을 수 있어 기본 설계로 시작했습니다. 아래에서 고치거나 AI 명령으로 바꾸세요.';
             elseif (!conf('anthropic_key')) $warn = 'AI 키가 없어 규칙으로 만들었습니다. 원본과 다른 곳은 직접 고치세요.';
             else $warn = 'AI 사용이 꺼진 고객이라 규칙으로 만들었습니다.';
             $spec = $text !== '' ? fb_guess($text) : fb_default_spec($name ?: '점검 보고서');
@@ -105,7 +105,10 @@ route('POST', 'forms', function () {
     $fill = null;
     if ($rel) { // 원본 그대로 채우기: 채울 칸을 규칙으로 찾아 둠. 파일을 읽지 못하면 다시 그리는 방식으로
         $mode = 'rebuild';
-        if (!empty($fillOrig)) { try { $m = ff_guess(ff_scan(data_dir() . "/$rel", $ext), $cid ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid]) : '', $type); upd('mrs_form', ['fill_map' => je($m)], $id); $mode = 'original'; $fill = ['cells' => count($m['cells']), 'rows' => count($m['rows'])]; }
+        if (!empty($fillOrig)) { try { $m = ff_guess_src([data_dir() . "/$rel", $ext], $cid ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$cid]) : '', $type); $fd = ['fill_map' => je(ff_clean($m))]; $mode = 'original'; $fill = ['cells' => count($m['cells']), 'rows' => count($m['rows'])];
+                if ($ext === 'pdf') { $fd['spec'] = je(lf_spec($name, $m)); $fill['pages'] = count(lf_layout(data_dir() . "/$rel")['pages']); $fill['inputs'] = count($m['inputs']);
+                    $fill['history'] = $cid ? lf_history_import($cid, lf_history_rows(lf_layout(data_dir() . "/$rel"), $m)) : 0; } // 양식에 적힌 지난 점검 이력을 그 고객의 이력 대장에 넣음 (같은 날짜 줄이 있으면 건너뜀)
+                upd('mrs_form', $fd, $id); }
             catch (Throwable $e) { error_log('MRS 양식 읽기: ' . $e->getMessage()); $warn = '올린 파일의 칸을 읽지 못해 MRS 모양으로 다시 그리는 방식으로 등록했습니다.'; } }
         upd('mrs_form', ['fill_mode' => $mode], $id);
     }
@@ -206,21 +209,23 @@ route('GET', 'forms/logo/([\w\-]+\.(?:png|jpg))', function ($name) {
 route('GET', 'forms/(\d+)/fill', function ($id) { need('report.view'); out(ff_out(form_get($id))); });
 route('PUT', 'forms/(\d+)/fill', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $d = ['updated_by' => me()['id'], 'updated_at' => now()]; $note = [];
-    if (isset($in['mode'])) { if ($in['mode'] !== 'rebuild' && !ff_src($f)) fail('원본 양식 파일(PPT·엑셀·워드)이 없어 원본 그대로 채울 수 없습니다. 파일을 올려 양식을 새로 만드세요.'); $d['fill_mode'] = $in['mode'] === 'rebuild' ? 'rebuild' : 'original'; $note[] = $d['fill_mode'] === 'original' ? '원본 그대로 채우기' : 'MRS 모양으로 다시 그리기'; }
-    if (isset($in['map'])) { if (!is_array($in['map'])) fail('채울 칸 형식이 올바르지 않습니다.'); $m = ff_clean($in['map']); $d['fill_map'] = je($m); $d['spec'] = je(fb_clean(ff_spec_inputs(fb_clean(jd($f['spec'], [])), $m))); $note[] = '채울 칸 ' . count($m['cells']) . '곳 · 목록 표 ' . count($m['rows']) . '개'; }
+    if (isset($in['mode'])) { if ($in['mode'] !== 'rebuild' && !ff_src($f)) fail('원본 양식 파일(PPT·엑셀·워드·PDF)이 없어 원본 그대로 채울 수 없습니다. 파일을 올려 양식을 새로 만드세요.'); $d['fill_mode'] = $in['mode'] === 'rebuild' ? 'rebuild' : 'original'; $note[] = $d['fill_mode'] === 'original' ? '원본 그대로 채우기' : 'MRS 모양으로 다시 그리기'; }
+    if (isset($in['map'])) { if (!is_array($in['map'])) fail('채울 칸 형식이 올바르지 않습니다.'); $in['map']['lf'] = (array)((jd($f['fill_map'] ?? '', []))['lf'] ?? []); $m = ff_clean($in['map']); $d['fill_map'] = je($m); /* 쪽 묶음·견본 값은 화면에서 고치지 않으므로 저장된 것을 그대로 */ $d['spec'] = je(fb_clean(ff_spec_inputs(fb_clean(jd($f['spec'], [])), $m))); $note[] = '채울 칸 ' . count($m['cells']) . '곳 · 목록 표 ' . count($m['rows']) . '개'; }
     upd('mrs_form', $d, $id); audit('form.fill', $f['name'], implode(' · ', $note)); out(ff_out(form_get($id)));
 });
 route('POST', 'forms/(\d+)/fill/guess', function ($id) { // 채울 칸을 규칙으로 다시 찾음 (직접 고친 내용은 지워짐)
-    need('template.manage'); $f = form_get($id); $s = ff_src($f); if (!$s) fail('원본 양식 파일(PPT·엑셀·워드)이 없습니다.');
-    try { $m = ff_guess(ff_scan($s[0], $s[1]), $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)$f['report_type']); } catch (Throwable $e) { fail('양식 파일을 읽을 수 없습니다: ' . $e->getMessage()); }
-    upd('mrs_form', ['fill_map' => je($m), 'updated_by' => me()['id'], 'updated_at' => now()], $id); audit('form.fill_guess', $f['name']); out(ff_out(form_get($id)));
+    need('template.manage'); $f = form_get($id); $s = ff_src($f); if (!$s) fail('원본 양식 파일(PPT·엑셀·워드·PDF)이 없습니다.');
+    try { $m = ff_guess_src($s, $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)$f['report_type']); } catch (Throwable $e) { fail('양식 파일을 읽을 수 없습니다: ' . $e->getMessage()); }
+    upd('mrs_form', ($s[1] === 'pdf' ? ['spec' => je(lf_spec_merge(fb_clean(jd($f['spec'], [])), $m))] : []) + ['fill_map' => je(ff_clean($m)), 'updated_by' => me()['id'], 'updated_at' => now()], $id); audit('form.fill_guess', $f['name']); out(ff_out(form_get($id)));
 });
 route('GET', 'forms/(\d+)/fill/preview', function ($id) { // 예시 내용으로 채운 원본 양식을 바로 내려받기
-    need('report.view'); $f = form_get($id); $s = ff_src($f); if (!$s) fail('원본 양식 파일(PPT·엑셀·워드)이 없습니다.', 404);
-    $dir = data_dir() . '/tmp'; if (!is_dir($dir)) mkdir($dir, 0755, true); protect_dir($dir); $p = "$dir/ff_" . bin2hex(random_bytes(8)) . '.' . $s[1];
-    try { ff_fill($s[0], $s[1], ff_map($f), fb_sample_ctx(), $p, fb_clean(jd($f['spec'], []))); } catch (Throwable $e) { @unlink($p); fail('미리보기를 만들 수 없습니다: ' . $e->getMessage()); }
+    need('report.view'); $f = form_get($id); $s = ff_src($f); if (!$s) fail('원본 양식 파일(PPT·엑셀·워드·PDF)이 없습니다.', 404);
+    $fmt = $s[1] === 'pdf' && in_array(g('fmt', ''), ['pptx', 'xlsx'], true) ? g('fmt', '') : $s[1]; // PDF 양식은 PPT·엑셀로도 받아 볼 수 있음
+    $dir = data_dir() . '/tmp'; if (!is_dir($dir)) mkdir($dir, 0755, true); protect_dir($dir); $p = "$dir/ff_" . bin2hex(random_bytes(8)) . '.' . $fmt;
+    try { if ($fmt !== $s[1]) { $L = lf_fill(lf_layout($s[0]), ff_map($f), fb_sample_ctx(), fb_clean(jd($f['spec'], [])))[0]; if ($fmt === 'pptx') lf_pptx($L, $p, $f['name']); else lf_xlsx($L, $p, $f['name']); }
+        else ff_fill($s[0], $s[1], ff_map($f), fb_sample_ctx(), $p, fb_clean(jd($f['spec'], []))); } catch (Throwable $e) { @unlink($p); fail('미리보기를 만들 수 없습니다: ' . $e->getMessage()); }
     register_shutdown_function(function () use ($p) { @unlink($p); });
-    send_file($p, safe_stem($f['name']) . '_원본양식_미리보기.' . $s[1]);
+    send_file($p, safe_stem($f['name']) . '_원본양식_미리보기.' . $fmt);
 });
 route('GET', 'forms/(\d+)/source', function ($id) { need('report.view'); $f = form_get($id); if (!$f['source_path']) fail('원본 파일이 없습니다.', 404); send_file(data_dir() . '/' . $f['source_path'], $f['source_name'] ?: 'form'); });
 /* 미리보기: 예시 보고서 내용으로 PPT·엑셀·PDF 를 만들어 바로 내려받기 (저장 전 설계는 POST 로 보내 미리 볼 수 있음) */
