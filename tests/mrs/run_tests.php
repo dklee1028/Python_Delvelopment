@@ -598,5 +598,8 @@ echo "\n[MRS 기존 디자인 변형본 (2026-12-11)]\n";
 $lib42 = file_get_contents("$api/lib.php"); $fr42 = file_get_contents("$api/routes/forms.php");
 t('스키마 v42: 양식에 변형본 표시(variant_of)와 AI 의견(ai_note) 칸, 설치 SQL 에도', [SCHEMA_V >= 42, strpos($lib42, "'variant_of' => 'INT'") !== false, strpos(file_get_contents(dirname($api) . '/database.sql'), 'variant_of INT, ai_note MEDIUMTEXT') !== false], [true, true, true]);
 t('변형본은 원본 그대로 채우지 않음(늘 MRS 디자인), 원본 파일은 마지막 양식을 지울 때만 지움', [ff_src(['source_path' => 'forms/x.pptx', 'variant_of' => 3]), strpos($fr42, "SELECT COUNT(*) FROM mrs_form WHERE source_path=? AND id<>?") !== false, strpos($fr42, 'FORM_VARIANT_HINT') !== false], [null, true, true]);
+echo "\n[업데이트 뒤 로그인 500 (2026-12-11 \"zip파일을 업데이트 했는데 이런에러난다\")]\n";
+$ix = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/index.php');
+t('API 는 빠진 파일·PHP 오류를 빈 500 대신 JSON 으로 알려 줌 (어떤 파일인지, PHP 버전)', [strpos($ix, '서버에 파일이 빠져 있습니다') !== false, strpos($ix, "register_shutdown_function(function () {\n    \$e = error_get_last()") !== false, strpos($ix, 'PHP_VERSION') !== false], [true, true, true]);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
