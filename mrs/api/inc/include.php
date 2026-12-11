@@ -26,9 +26,11 @@ const INC_ITEMS = [
     ['visual', '육안 점검', '육안 점검 항목 (점검표에서는 체크 칸)', INC_G_SUM, 'rws'],
     ['memo', '특이사항 · 조치 내용', '손으로 적는 빈 칸', INC_G_SUM, 's'],
     ['kpi', '장비 요약 지표', '건강 점수·용량 사용률·진단 건수·영역별 신호등', INC_G_EQ, 'r'],
+    ['hw', '하드웨어 사양', 'CPU·Memory·NVRAM (sysconfig -a), HA·라이선스', INC_G_EQ, 'r'],
     ['disks', '디스크 구성', '로그 RAID 구성 기준 디스크 구성표', INC_G_EQ, 'rs'],
     ['aggr', 'Aggregate 현황', 'Aggregate 용량·사용률', INC_G_EQ, 'rs'],
     ['vol', '볼륨 현황', '볼륨 사용률 (상위)', INC_G_EQ, 'rs'],
+    ['lun', 'LUN 현황', 'LUN 경로·용량·상태·매핑 (lun show · lun mapped show)', INC_G_EQ, 'r'],
     ['findings', '로그 분석 진단', '로그에서 확인한 이상과 권고 조치', INC_G_EQ, 'rs'],
     ['util', '시스템 사용률', 'CPU·디스크·네트워크 사용률', INC_G_EQ, 'r'],
 ];
@@ -74,7 +76,7 @@ function inc_default($key, $type, $codes, $neq) {
     if ($key === 'visual') return !empty($S['visual']);
     if ($key === 'util') return !empty($S['util']);
     if ($key === 'vol') return !empty($S['system']) && ($neq > 1 || $type === 'special');
-    if (in_array($key, ['kpi', 'disks', 'aggr', 'findings'], true)) return !empty($S['system']);
+    if (in_array($key, ['kpi', 'disks', 'aggr', 'findings', 'hw', 'lun'], true)) return !empty($S['system']);
     if (strpos($key, 'cmd:') === 0) return !empty($S['checks']);
     return false;
 }
@@ -89,6 +91,8 @@ function inc_avail($eqs, $engSign = false) {
         if (!empty($e['disk_layout']) && disk_report_rows($e)['layout']) $a['disks'] = 0;
         if (!empty($pa['aggregates'])) $a['aggr'] = 0;
         if (!empty($pa['volumes'])) $a['vol'] = 0;
+        if (lv_hw_table($e)) $a['hw'] = 0;
+        [$lt, , $loff] = lv_lun_table($e, 1); if ($lt) $a['lun'] = ($a['lun'] ?? 0) + $loff; // 오프라인 LUN 은 주의 건수로
         if (!empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 1); if ($un || $ui) $a['util'] = 0; }
         foreach ((array)($e['cmd_checks'] ?? []) as $c) { $k = 'cmd:' . $c['id']; $a[$k] = ($a[$k] ?? 0) + (in_array($c['status'], ['critical', 'warning'], true) ? 1 : 0); }
     }
@@ -157,7 +161,7 @@ function inc_apply($ctx, $r) {
     foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = inc_sort_cmds(array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })), $ord);
     unset($e);
     $anyCmd = false; foreach ($m as $k => $v) if ($v && strpos($k, 'cmd:') === 0) { $anyCmd = true; break; }
-    $ctx['report']['sections'] = ['system' => !empty($m['kpi']) || !empty($m['disks']) || !empty($m['aggr']) || !empty($m['vol']) || !empty($m['findings']),
+    $ctx['report']['sections'] = ['system' => !empty($m['kpi']) || !empty($m['disks']) || !empty($m['aggr']) || !empty($m['vol']) || !empty($m['findings']) || !empty($m['hw']) || !empty($m['lun']),
         'util' => !empty($m['util']), 'checks' => $anyCmd, 'visual' => !empty($m['visual'])];
     // 엔지니어 서명 일시 = 이 보고서를 최종 확정한 시각 (검토본에는 없음)
     $ctx['engineer']['signed_at'] = in_array($r['status'] ?? '', ['completed', 'sent'], true) && !empty($r['completed_at']) ? substr((string)$r['completed_at'], 0, 16) : '';

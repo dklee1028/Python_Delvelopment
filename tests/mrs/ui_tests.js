@@ -612,6 +612,12 @@ const section = (t) => console.log('\n[' + t + ']');
       return { t: c.innerText.replace(/\s+/g, ' '), cpu: v('cpu_util'), lat: v('latency'), lcpu: lab('cpu_util'), llat: lab('latency'), net: (c.querySelector('textarea[data-fx]') || {}).value || '' }; });
     ok('보고서 화면 [작성 시 입력]: 로그에서 읽은 칸에는 값과 [로그] 표시, 로그에 없는 칸은 빈칸에 표시 없음, Network 표에 로그 줄', !!lc && lc.cpu === '23% (최대 25%)' && /로그/.test(lc.lcpu) && lc.lat === '' && !/로그/.test(lc.llat) && /172\.16\.1\.81\/24/.test(lc.net) && /로그에서 읽은 값/.test(lc.t), lc);
 
+    section('③ 하드웨어 사양·LUN 현황 포함 항목 (2026-12-11 "진행해줘")');
+    await go(page, '#/report/' + info.lvreport); await page.waitForSelector('#inc-edit', { timeout: 8000 }).catch(() => {}); await page.click('#inc-edit').catch(() => {}); await page.waitForSelector('.inc-c[value="hw"]', { timeout: 8000 }).catch(() => {});
+    const hl = await page.evaluate(() => ['hw', 'lun'].map((k) => { const x = document.querySelector(`.inc-c[value="${k}"]`); return x ? [x.dataset.l, x.checked, x.disabled] : null; }));
+    ok('보고서 화면 포함 항목에 [하드웨어 사양]·[LUN 현황]이 보이고 로그에 있어 켜져 있음', JSON.stringify(hl) === JSON.stringify([['하드웨어 사양', true, false], ['LUN 현황', true, false]]), hl);
+    await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+
     section('② 스캔·사진 양식도 원본 모양 그대로 (2026-12-11 "원본그림으로 하면 안되고")');
     await go(page, '#/templates/' + info.visionform); await page.waitForSelector('.ffill .ff-vis', { timeout: 8000 }).catch(() => {});
     const vf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const h = b.querySelector('.ff-vis'); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 300), h: h ? h.innerText.replace(/\s+/g, ' ') : '', on: (b.querySelector('input[name="ff-mode"][value="original"]') || {}).checked, re: !!b.querySelector('#ff-vis'), pp: !!b.querySelector('#ff-pv-pptx'), rows: b.querySelectorAll('.ff-t tbody tr').length }; });

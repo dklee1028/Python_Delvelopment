@@ -369,12 +369,16 @@ function build_pdf_inspection($ctx, $path) {
                     [(string)$a['counts']['warning'], 'Warning 진단', $a['counts']['warning'] ? C_AMBER_T : C_GREEN_T],
                     [$fd, 'Failed Disk · Spare ' . $sp, !$dseen ? C_GREY_T : ($failed ? C_RED_T : C_GREEN_T)]]);
                 pdf_domain_chips($F, $e); }
+            } elseif ($k === 'hw') {
+                if (inc_on($ctx, 'hw') && ($ht = lv_hw_table($e))) { $F->section('하드웨어 사양 (sysconfig -a)'); $F->table($ht, ['size' => 7.5, 'col_w' => [1.3, 0.9, 0.8, 1.0, 0.9, 3.1]]); if (($hn = lv_hw_note($e)) !== '') $F->para($hn, 7.5, C_GREY_T); }
+            } elseif ($k === 'lun') {
+                if (inc_on($ctx, 'lun')) { [$lt, $ln] = lv_lun_table($e, 30); if ($lt) { $F->section('LUN 현황' . ($ln > 30 ? " (30/{$ln}개)" : " ({$ln}개)")); $F->table($lt, ['size' => 7, 'col_w' => [1.0, 3.0, 0.8, 0.8, 1.7, 0.7], 'align' => ['l', 'l', 'r', 'c', 'l', 'c']]); } }
             } elseif ($k === 'util') {
                 if (!empty($S['util']) && !empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 12); if ($un || $ui) { $F->section('시스템 사용률 (CPU · 디스크 · 네트워크)'); if ($un) $F->table($un, ['size' => 7.5, 'col_w' => [1.2, 1.4, 1.4, 1.8, 0.8]]); if ($ui) $F->table($ui, ['size' => 7.5, 'col_w' => [1.2, 1.4, 0.8, 1.0, 1.0, 0.8, 0.8]]); } }
             } elseif (!empty($S['system'])) pdf_eq_part($F, $e, $ctx, $k);
         };
         $ordered = !empty($ctx['inc_order']); // 순서를 정했으면 그 순서대로(사용률 포함), 아니면 지금까지처럼 사용률은 점검 항목 결과 뒤
-        foreach (inc_seq($ctx, $ordered ? ['kpi', 'disks', 'aggr', 'vol', 'findings', 'util'] : ['kpi', 'disks', 'aggr', 'vol', 'findings']) as $k) $part($k);
+        foreach (inc_seq($ctx, $ordered ? ['kpi', 'hw', 'disks', 'aggr', 'vol', 'lun', 'findings', 'util'] : ['kpi', 'hw', 'disks', 'aggr', 'vol', 'lun', 'findings']) as $k) $part($k);
         if (!empty($S['checks']) && !empty($e['cmd_checks'])) {
             $F->section('점검 항목 결과');
             $rows = [['구분', '항목', '명령어', '결과', '확인 내용']]; $last = '';

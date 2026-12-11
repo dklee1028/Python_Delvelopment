@@ -1475,6 +1475,28 @@ ai_off(); ai_none();
 hasnt('서버 기록에 PHP 경고·오류가 없음 (스캔·사진 양식)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 ok('PHP 만으로 동작 (AI 읽기 모듈도 외부 프로그램을 부르지 않음)', !preg_match('/\b(exec|shell_exec|proc_open|passthru|system|popen)\s*\(/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/vision_form.php')));
 
+section('③ Memory·LUN 목록을 표준 보고서(PDF·PPT·엑셀)에도: 하드웨어 사양·LUN 현황 (2026-12-11 "진행해줘", 로그에서 확인된 값만)');
+$r = post('customers', ['name' => 'LUN고객', 'address' => '서울 LUN로 3']); $cU = (int)$r[1]['id']; $eU = (int)$mkEq($cU, 'LU', ['serial' => 'SN-LU-1'])[1]['id'];
+$eU0 = (int)$mkEq($cU, 'LZ', ['serial' => 'SN-LZ-1'])[1]['id'];
+upload("customers/$cU/logs", ['equipment_id' => $eU], 'LU.txt', fx_log(['name' => 'LU', 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log('LU'));
+upload("customers/$cU/logs", ['equipment_id' => $eU0], 'LZ.txt', fx_log(['name' => 'LZ', 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = post('reports', ['customer_id' => $cU, 'report_type' => 'regular', 'equipment_ids' => [$eU]], 'eng1'); $RU = (int)($r[1]['id'] ?? 0); $it = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('포함 항목에 [하드웨어 사양]·[LUN 현황]이 있고 로그에 있으면 기본으로 켜짐', ($it['hw']['avail'] ?? false) && ($it['hw']['on'] ?? false) && ($it['lun']['avail'] ?? false) && ($it['lun']['on'] ?? false), [$it['hw'] ?? null, $it['lun'] ?? null]);
+$r = $mkDocs($RU, [$eU]); $f = array_column($r[1]['files'] ?? [], null, 'format');
+$qp = squash(zip_text(file_bytes($RU, $f['pptx']['id'] ?? 0))); $qx = squash(zip_text(file_bytes($RU, $f['xlsx']['id'] ?? 0)));
+foreach (['PPT' => $qp, '엑셀' => $qx] as $nm => $q) ok("$nm: 하드웨어 사양(Memory 131072 MB · NVRAM 8190 MB · 2.4 GHz)과 LUN 현황(/vol/lvdata/lunA 700GB · APPGRP · offline)", mb_strpos($q, '하드웨어 사양') !== false && mb_strpos($q, '131072 MB') !== false && mb_strpos($q, '8190 MB') !== false && mb_strpos($q, 'LUN 현황') !== false && mb_strpos($q, '/vol/lvdata/lunA') !== false && mb_strpos($q, 'APPGRP') !== false && mb_strpos($q, 'offline') !== false, mb_substr($q, 0, 300));
+$t = pdf_text(file_bytes($RU, $f['pdf']['id'] ?? 0));
+if ($t !== null) { $q = squash($t); ok('PDF: 하드웨어 사양과 LUN 현황이 들어감', mb_strpos($q, '하드웨어 사양') !== false && mb_strpos($q, '131072 MB') !== false && mb_strpos($q, '/vol/lvdata/lunA') !== false && mb_strpos($q, 'APPGRP') !== false, mb_substr($q, 0, 400)); }
+$on = array_keys(array_filter($it, function ($i) { return $i['on'] && $i['key'] !== 'hw'; }));
+$r = put("reports/$RU/include", ['on' => $on], 'eng1'); $it2 = array_column($r[1]['include']['items'] ?? [], null, 'key');
+$r = $mkDocs($RU, [$eU]); $f = array_column($r[1]['files'] ?? [], null, 'format'); $qx = squash(zip_text(file_bytes($RU, $f['xlsx']['id'] ?? 0))); $qp = squash(zip_text(file_bytes($RU, $f['pptx']['id'] ?? 0)));
+ok('[하드웨어 사양]을 빼면 PPT·엑셀에서 빠지고 LUN 현황은 남음', !($it2['hw']['on'] ?? true) && mb_strpos($qx, '하드웨어 사양') === false && mb_strpos($qp, '하드웨어 사양') === false && mb_strpos($qx, 'LUN 현황') !== false, [$it2['hw'] ?? null]);
+$r = post('reports', ['customer_id' => $cU, 'report_type' => 'regular', 'equipment_ids' => [$eU0]], 'eng1'); $RZ = (int)($r[1]['id'] ?? 0); $it = array_column($r[1]['include']['items'] ?? [], null, 'key');
+$r = $mkDocs($RZ, [$eU0]); $f = array_column($r[1]['files'] ?? [], null, 'format'); $qx = squash(zip_text(file_bytes($RZ, $f['xlsx']['id'] ?? 0)));
+ok('로그에 사양·LUN 이 없으면 고를 수 없고 보고서에도 빈 표를 만들지 않음 (추정 금지)', !($it['hw']['avail'] ?? true) && !($it['lun']['avail'] ?? true) && mb_strpos($qx, '하드웨어 사양') === false && mb_strpos($qx, 'LUN 현황') === false, [$it['hw'] ?? null, $it['lun'] ?? null]);
+ok('고객 양식에도: 장비 스펙의 Memory·NVRAM 칸은 로그 값(131072 MB · 8190 MB), 견본 값(999 MB · 1 MB)은 남지 않음', mb_strpos($wl, '131072 MB') !== false && mb_strpos($wl, '8190 MB') !== false && mb_strpos($wl, '999 MB') === false, mb_substr($wl, 0, 500));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (사양·LUN)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 section('MRS 기존 디자인 변형본: 원본 모양 양식은 그대로, 변형본을 하나 더 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가 하는것을 선택", "변형할 경우 AI의견", "둘다 양식선택에서 보이게")');
 $r = post('customers', ['name' => '변형본고객', 'address' => '서울 변형로 3']); $cW = (int)$r[1]['id'];
 $r = upload('forms', ['name' => '변형 시험 양식', 'customer_id' => $cW, 'report_type' => 'regular'], 'vform.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fW = (int)($r[1]['id'] ?? 0);

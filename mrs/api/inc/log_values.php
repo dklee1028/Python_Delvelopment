@@ -312,3 +312,28 @@ function lv_report_eqs($r) {
 }
 /* 보고서 문맥(ctx)의 장비들 → [장비ID => 장비] */
 function lv_ctx_eqs($ctx) { $o = []; foreach ((array)($ctx['equipments'] ?? []) as $e) if (!empty($e['id'])) $o[(string)$e['id']] = $e; return $o; }
+/* ───── ③ 표준 보고서(PDF·PPT·엑셀): 하드웨어 사양 · LUN 현황 (2026-12-11 "Memory·LUN 을 표준 보고서와 고객 양식 모두에") ─────
+   로그(sysconfig -a · lun show · lun mapped show · license · cluster ha show)에 있는 것만, 없으면 표를 넣지 않음 (사실만) */
+function lv_hw_table($e) {
+    $p = (array)($e['parsed'] ?? []); $lv = (array)($p['lv'] ?? []);
+    $hw = lv_only(array_map(function ($n, $x) { return (array)$x + ['node' => $n]; }, array_keys((array)($lv['hw'] ?? [])), array_values((array)($lv['hw'] ?? []))), $p);
+    $rows = [];
+    foreach ($hw as $x) if (($x['cpu'] ?? '') . ($x['mem'] ?? '') . ($x['nvram'] ?? '') . ($x['cpu_type'] ?? '') !== '')
+        $rows[] = [(string)$x['node'], (string)($x['cpu'] ?? ''), (string)($x['cpus'] ?? ''), (string)($x['mem'] ?? ''), (string)($x['nvram'] ?? ''), (string)($x['cpu_type'] ?? '')];
+    return $rows ? array_merge([['노드', 'CPU 클럭', '프로세서 수', 'Memory', 'NVRAM', '프로세서 종류']], $rows) : [];
+}
+/* 사양 표 아래 한 줄: HA · 라이선스 (로그에 있는 것만) */
+function lv_hw_note($e) {
+    $lv = (array)(((array)($e['parsed'] ?? []))['lv'] ?? []); $o = [];
+    if (($lv['ha'] ?? '') !== '') $o[] = 'HA ' . $lv['ha'];
+    if (!empty($lv['lic'])) $o[] = '라이선스 ' . implode(', ', (array)$lv['lic']);
+    return implode(' · ', $o);
+}
+/* LUN 현황: [표, 전체 개수, 오프라인 개수]. $max 줄까지 */
+function lv_lun_table($e, $max = 30) {
+    $L = lv_lun_rows((array)($e['parsed'] ?? [])); if (!$L) return [[], 0, 0];
+    $off = count(array_filter($L, function ($x) { return $x['state'] !== '' && strtolower($x['state']) !== 'online'; }));
+    $rows = [['SVM', 'LUN 경로', '용량', '상태', 'Mapping (igroup)', 'OS']];
+    foreach (array_slice($L, 0, $max) as $x) $rows[] = [$x['vs'], $x['path'], $x['size'], $x['state'], $x['map'], $x['os']];
+    return [$rows, count($L), $off];
+}
