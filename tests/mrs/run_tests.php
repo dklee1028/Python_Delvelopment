@@ -626,5 +626,20 @@ echo "\n[원본 모양 미리보기·남는 쪽 (2026-12-11 \"그대로 만든�
 $lfs2 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/layout_form.php'); $ffs2 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/form_fill.php');
 t('장비 묶음보다 긴 묶음의 남는 쪽(스냅미러 상태 등)은 버리지 않고, 그 쪽 표는 견본 줄 대신 장비 공통 [작성 시 입력] 표로', [strpos($lfs2, "array_slice(\$pages, 0, count(\$groups[1]))") !== false, strpos($lfs2, "'list' => 'extra', 'eq' => 0") !== false, strpos($ffs2, "foreach ((\$n > 0 ? \$eqs : []) ?: [null] as \$e)") !== false], [true, true, true]);
 $er = error_reporting(E_ALL & ~E_WARNING); $bc = fb_blank_ctx(); error_reporting($er); t('빈 양식 미리보기 값: 고객·장비·진단 값은 모두 빈칸', [$bc['customer']['name'], $bc['equipments'][0]['model'], $bc['diagnosis'], count($bc['equipments']), fb_in_val(['key' => 'cpu', 'label' => 'CPU'], [], $bc)], ['', '', '', 1, '']);
+echo "\n[보고서 화면·고객 양식 요청 5가지 (2026-12-11 23:33 \"엔지니어 의견\", \"전체 양식을 검토\", \"과거이력 넣을시 저장 안되고\", \"AI조언 빈칸 동일한 높이\", \"체크 박스와 저장 버튼은 일렬\")]\n";
+$raw = [['date' => '2025-03-01', 'engineer' => '대장작업자', 'kind' => '정기점검', 'target' => '스토리지', 'result_label' => '', 'note' => '대장에 넣은 과거 줄', 'summary' => ''],
+    ['date' => '2025-09-09', 'engineer' => '대장작업자', 'kind' => '정기점검', 'target' => '', 'result_label' => '', 'note' => '양식 칸과 같은 날짜', 'summary' => ''],
+    ['date' => '2026-12-01', 'engineer' => '이번작업자', 'kind' => '정기점검', 'target' => 'K1', 'result_label' => '정상', 'note' => '', 'summary' => '', 'cur' => true]];
+t('MRS 모양 고객 양식의 점검 이력 표: 대장의 과거 줄 + 양식 칸에 적은 줄(같은 날짜는 적은 대로), 날짜 순, 이번 점검 줄은 맨 아래', fb_history_ledger(['No.', '제품', '일자', '작업자', '작업내용'], $raw, [['', '스토리지', '2024-01-02', '양식칸', '양식에 적은 줄'], ['', 'X', '2025-09-09', '직접', '직접 고친 줄']]),
+    [['1', '스토리지', '2024-01-02', '양식칸', '양식에 적은 줄'], ['2', '스토리지', '2025-03-01', '대장작업자', '대장에 넣은 과거 줄'], ['3', 'X', '2025-09-09', '직접', '직접 고친 줄'], ['4', 'K1', '2026-12-01', '이번작업자', '12월 정기점검']]);
+t('점검 이력 표 열 이름 읽기 (일자·작업자·작업내용·구분·결과·No.·제품)', array_map('fb_history_col', ['점검일자', '담당 엔지니어', '작업내용', '구분', '판정', 'No.', '제품', '비고']), ['date', 'engineer', 'work', 'kind', 'result', 'seq', 'target', 'work']);
+$rsv = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/report_service.php');
+t('MRS 모양 양식을 만들 때 점검 이력 표가 있으면 이력 대장을 읽음 (포함 항목을 꺼 두었어도)', strpos($rsv, "!empty(\$x['history']); })) \$full['history'] = history_for_report(\$r, \$full);") !== false, true);
+t('필수 항목 이름: 엔지니어 최종 Comment → 엔지니어 의견', [strpos($rsv, "\$miss[] = '엔지니어 의견';") !== false, strpos($rsv, "\$miss[] = '엔지니어 최종 Comment';")], [true, false]);
+$js5 = js_src($api); $css5 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/assets/app.css');
+t('보고서 화면: ⑥ 엔지니어 의견(필수) 제목, 서명·발송은 ⑦, 화면에 "엔지니어 최종 Comment" 글이 남지 않음', [strpos($js5, '⑥ 엔지니어 의견 <span class="chip critical">필수</span>') !== false, strpos($js5, '<h3>⑦ ${SG.required') !== false, mb_substr_count($js5, '엔지니어 최종 Comment')], [true, true, 0]);
+t('높이: 진단 의견 칸 420→272(서식 줄 포함 30% 낮게), 엔지니어 의견 칸 90→108(20% 높게), AI 조언 칸은 진단 의견 칸 높이를 따라감', [strpos($css5, '.pair .dx-ed, .pair .dx #diag.dx-raw { height: 272px;') !== false, strpos($css5, '#sec-5 #final { height: 108px;') !== false, strpos($js5, 'sec.style.setProperty("--pair-box-h"') !== false], [true, true, true]);
+t('확정 체크와 [저장]이 한 줄, [보고서 생성]은 버튼 줄(.foot)에 혼자 (AI 조언 받기와 같은 선)', [strpos($js5, '<div class="row diag-okrow">') !== false, strpos($js5, '<div class="foot"><button class="btn primary" id="gen-btn"') !== false, strpos($css5, '.pair > .card > .foot { margin-top: auto;') !== false], [true, true, true]);
+t('MRS 모양 양식 크게 보기 = 양식 전체(모든 쪽) PDF 미리보기', [strpos($js5, 'id="fpv-pdf"') !== false, strpos($js5, 'apiUrl("forms/preview"), { method: "POST"') !== false], [true, true]);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

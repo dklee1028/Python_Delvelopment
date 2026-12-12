@@ -1350,3 +1350,21 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .fpv-frame { width: 100%; height: 72vh; border: 1px solid var(--line, #dfe3ea); border-radius: 8px; background: #fff; }
 .fpv-pages { overflow: auto; padding: 12px; background: #eef1f5; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .fpv-pages img { width: min(100%, 640px); background: #fff; box-shadow: 0 1px 4px rgba(20,40,60,.18); }
+/* 보고서 화면 ②·③ 칸 높이·버튼 줄, ⑥ 엔지니어 의견 (2026-12-11 요청: 두 칸 30% 낮게·같은 높이, 확정 체크와 저장 한 줄, 생성 버튼을 AI 조언 받기와 같은 높이, 의견 칸 20% 높게) */
+.pair { align-items: stretch; } .pair .dx { flex: 0 0 auto; }
+.pair .dx-ed, .pair .dx #diag.dx-raw { height: 272px; min-height: 272px; }
+.pair > .card > .foot { margin-top: auto; align-items: flex-end; } /* .card .foot(간격)보다 앞서야 두 카드의 버튼이 같은 선 */
+@media (max-width: 720px) { .pair .dx-ed, .pair .dx #diag.dx-raw { height: 238px; min-height: 238px; } }
+#sec-2 .ai-box, #sec-2 > .empty { flex: 0 0 auto; height: var(--pair-box-h, 332px); min-height: 0; max-height: none; overflow: auto; margin-top: 8px; box-sizing: border-box; }
+#sec-2 > .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px dashed var(--line); border-radius: 8px; padding: 20px; }
+.pair .diag-okrow { margin-top: 10px; gap: 10px; flex-wrap: nowrap; align-items: center; }
+.pair .diag-okrow > label { margin: 0; align-items: center; gap: 6px; min-width: 0; }
+.pair .diag-okrow #diag-save { flex: 0 0 auto; }
+#sec-5 .sec-final { margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid var(--line); }
+#sec-5 #final { height: 108px; min-height: 108px; }
+/* 고객 양식 전체 미리보기 (2026-12-11) */
+.fpv-pdf { padding: 0; overflow: hidden; display: flex; } .fpv-pdf iframe { flex: 1; width: 100%; height: 100%; border: 0; border-radius: 8px; }
+.fpv-pdf .fpv-wait { margin: auto; }
+.modal.fpv-modal { width: min(1100px, 96vw); }
+/* hidden 속성이 .btn 의 display 에 밀려 숨겨지지 않던 것 (2026-12-11: 대장 없는 고객에서 [과거 이력 넣기]가 보여 저장 오류) */
+.btn[hidden], button[hidden], a[hidden] { display: none !important; }

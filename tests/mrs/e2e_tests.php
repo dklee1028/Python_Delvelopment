@@ -204,7 +204,7 @@ $r = put("reports/$R1/finalize", ['visual_inspection' => [], 'final_comment' => 
 ok('육안 점검을 다 고르지 않으면 최종 확정 불가(필수)', $r[0] >= 400 && mb_strpos(detail($r), '육안점검') !== false, $r[1]);
 $visAll = function ($eids, $over = []) { $keys = ['hdd', 'psu', 'controller', 'syslog', 'sfp', 'logical', 'battery', 'volume', 'cache', 'partner_fw', 'fan', 'cable']; $v = []; foreach ($eids as $e) foreach ($keys as $k) $v[$e][$k] = $over[$e][$k] ?? '정상'; return $v; };
 $r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3]), 'final_comment' => ''], 'eng1');
-ok('엔지니어 최종 Comment 가 없으면 최종 확정 불가(필수)', $r[0] >= 400 && mb_strpos(detail($r), '최종 Comment') !== false, $r[1]);
+ok('엔지니어 의견(예전 이름 최종 Comment)이 없으면 최종 확정 불가(필수) — 2026-12-11 이름을 "엔지니어 의견"으로', $r[0] >= 400 && mb_strpos(detail($r), '엔지니어 의견') !== false, $r[1]);
 $r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3], [$e3 => ['logical' => '비정상', 'cable' => 'N/A']]), 'final_comment' => "최종 의견입니다.\nTESTC 증설 필요."], 'eng1');
 ok('육안 점검 + 최종 Comment 로 최종 확정', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true, [$r[0], detail($r)]);
 $d = $r[1]; $F = array_column($d['files'], null, 'format');
@@ -1554,5 +1554,29 @@ foreach (['pptx' => 'PPT', 'xlsx' => '엑셀'] as $fm => $nm) { $q = squash(zip_
 $r = post('reports', ['customer_id' => $cB, 'report_type' => 'workplan', 'equipment_ids' => [$eB[0]], 'plan' => ['work_type' => 'os']], 'eng1'); $RW = (int)($r[1]['id'] ?? 0); $wi = array_column($r[1]['include']['items'] ?? [], null, 'key');
 ok('작업계획서에는 기본 현황 항목이 없음 (공용 점검보고서만)', $RW > 0 && !isset($wi['sum_disk']) && !isset($wi['sum_cmd']), array_keys($wi));
 hasnt('서버 기록에 PHP 경고·오류가 없음 (기본 구성)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+section('보고서 화면·고객 양식 요청 (2026-12-11 23:33 "엔지니어 의견", "전체 양식을 검토", "생성된 고객양식을 적용하여 점검이력의 과거이력 넣을시 저장 안되고")');
+$r = post('customers', ['name' => '이력양식고객', 'address' => '서울 이력로 5']); $cH = (int)$r[1]['id']; $eH = (int)$mkEq($cH, 'HX', ['serial' => 'SN700001'])[1]['id'];
+upload("customers/$cH/logs", ['equipment_id' => $eH], 'HX.txt', fx_log(['name' => 'HX', 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = upload('forms', ['name' => '이력 원본 양식', 'customer_id' => $cH, 'report_type' => 'regular'], 'form.pdf', fx_form_pdf(), 'admin', 'file'); $fH = (int)($r[1]['id'] ?? 0);
+$r = post("forms/$fH/variant", []); $vH = (int)($r[1]['id'] ?? 0);
+ok('원본 모양 양식에서 MRS 모양 변형본을 만들면 점검 이력 표가 이력 표로 표시됨', $vH > 0 && (bool)array_filter($r[1]['spec']['sections'] ?? [], function ($x) { return ($x['type'] ?? '') === 'table' && !empty($x['history']); }), detail($r));
+post("customers/$cH/forms", ['report_type' => 'regular', 'form_id' => $vH]);
+$r = post('reports', ['customer_id' => $cH, 'report_type' => 'regular', 'equipment_ids' => [$eH]], 'eng1'); $RH = (int)($r[1]['id'] ?? 0);
+$hv = get("reports/$RH/history", 'eng1'); $sH = (int)($hv[1]['site']['id'] ?? 0);
+$r = post("sites/$sH/history", ['date' => '2025-12-15', 'kind' => '정기점검', 'engineer' => '대장과거작업자', 'result' => '', 'note' => '대장에 넣은 과거 이력'], 'eng1');
+ok('고객 양식을 쓰는 점검 건에서 과거 이력 넣기가 저장됨 (점검 이력 카드)', $r[0] === 200 && in_array('대장에 넣은 과거 이력', array_column(get("reports/$RH/history", 'eng1')[1]['rows'] ?? [], 'note'), true), detail($r));
+$xH = get("reports/$RH", 'eng1')[1]; $ht = array_values(array_filter($xH['form_tables'] ?? [], function ($t) { return !empty($t['history']); }));
+$hrow = array_map(function ($c) { return preg_match('/일자|날짜|점검일/u', $c) ? '2025-07-07' : (preg_match('/작업\s*자|점검\s*자|담당/u', $c) ? '양식칸작업자' : (preg_match('/내용|내역/u', $c) ? '양식 칸에 적은 줄' : '')); }, $ht[0]['columns'] ?? []); // 양식의 열 순서대로 (일자·작업자·작업내용)
+$r = put("reports/$RH/form-extra", ['extra' => [$ht[0]['i'] ?? '0' => ['rows' => [$hrow]]]], 'eng1');
+ok('양식 칸(작성 시 입력)의 점검 이력 표에 적은 줄도 저장됨', $r[0] === 200 && strpos(json_encode($r[1]['form_tables'] ?? [], JSON_UNESCAPED_UNICODE), '양식 칸에 적은 줄') !== false, detail($r));
+$g = $mkDocs($RH, [$eH]); $fp = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form' && $x['format'] === 'pdf'; }));
+$wH = pdf_words($fp ? file_bytes($RH, $fp[0]['id'], 'eng1') : ''); $hi = mb_strpos($wH, '점검 이력');
+ok('만든 고객 양식(MRS 모양)의 점검 이력 표에 대장의 과거 줄 + 양식 칸에 적은 줄 + 이번 점검 줄이 날짜 순으로 들어감 (예전에는 대장 줄이 빠짐)', $g[0] === 200 && $hi !== false && ($a = mb_strpos($wH, '양식 칸에 적은 줄')) !== false && ($b = mb_strpos($wH, '대장에 넣은 과거 이력')) !== false && $a < $b && mb_strpos($wH, '견본 정기점검 다') !== false && mb_strpos($wH, (string)$xH['inspection_date']) > $b, mb_substr($wH, (int)$hi, 600));
+$vf = get("forms/$vH")[1]; $pv = call('POST', 'forms/preview', ['spec' => $vf['spec'], 'fmt' => 'pdf', 'name' => $vf['name']], 'admin'); $pw = pdf_words($pv[1]);
+ok('"고객양식 미리보기에서 전체 양식을 검토": 화면에서 쓰는 전체 미리보기(PDF)에 모든 쪽이 들어감 (점검 이력·장비 쪽·종합 의견)', $pv[0] === 200 && preg_match_all('/<쪽\d+>/u', $pw) >= 3 && mb_strpos($pw, '점검 이력') !== false, [$pv[0], preg_match_all('/<쪽\d+>/u', $pw), mb_substr($pw, 0, 200)]);
+$mi = get("reports/$RH", 'eng1')[1]['missing'] ?? [];
+ok('완료 전 필요한 항목에 "엔지니어 의견" (예전 "엔지니어 최종 Comment")', in_array('엔지니어 의견', $mi, true) && !in_array('엔지니어 최종 Comment', $mi, true), $mi);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (요청 5가지)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 e2e_done();

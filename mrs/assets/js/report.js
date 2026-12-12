@@ -13,9 +13,10 @@ async function pageReport(v, id) {
   const fillAuto = () => { auto = {}; R.equipments.forEach((e) => Object.entries(e.visual_hints || {}).forEach(([k, why]) => { (auto[e.id] = auto[e.id] || {})[k] = why; vis[e.id] = vis[e.id] || {}; if (!vis[e.id][k]) vis[e.id][k] = "비정상"; })); };
   fillAuto();
   const draw = () => {
-    const stage = R.status === "sent" ? 6 : R.status === "completed" ? 5 : R.status === "review" ? 4 : R.diagnosis_reviewed ? 3 : R.ai_advice ? 2 : 1;
+    const visLack = (R.missing || []).some((x) => /육안점검/.test(x)); // 육안 점검을 다 고르면 ⑥ 엔지니어 의견 단계
+    const stage = R.status === "sent" ? 7 : R.status === "completed" ? 6 : R.status === "review" ? (visLack ? 4 : 5) : R.diagnosis_reviewed ? 3 : R.ai_advice ? 2 : 1;
     const SG = R.sign || {}, signed = SG.status === "done";
-    const FO = R.field_out, flow = ["로그 분석", "AI 진단 조언", "엔지니어 검토", "보고서 생성", "육안점검·최종의견", SG.required ? "고객 서명·발송" : "메일 발송"];
+    const FO = R.field_out, flow = ["로그 분석", "AI 진단 조언", "엔지니어 검토", "보고서 생성", "육안 점검", "엔지니어 의견", SG.required ? "고객 서명·발송" : "메일 발송"];
     const noLog = R.equipments.filter((e) => !(e.log_ids || []).length).length, locked = !!R.locked || signed || ["completed", "sent"].includes(R.status), canRelog = can("report.edit") && !locked;
     const editable = can("report.edit") && !locked; // 최종 확정·발송·서명한 보고서는 읽기 전용 (정정본으로만)
     v.classList.toggle("rep-locked", locked);
@@ -28,7 +29,7 @@ async function pageReport(v, id) {
           ${x.files.map((f) => `<a class="small" href="${apiUrl(`reports/${R.id}/revisions/${x.id}/${f.idx}`)}">${esc(f.filename)}</a>`).join("<br>")}</div>`).join("")}</details>` : ""}
         <div class="sheet-line"><span class="grow small"><b>현장 점검표</b> <span class="muted">${locked ? "최종 확정한 보고서라 스캔을 더 붙이거나 바꿀 수 없습니다. 점검표는 열람용으로만 출력되고 기록이 남지 않습니다" : "인쇄해서 현장에서 체크·서명 → 스캔(사진)을 올리면 이 보고서에 붙습니다"}</span></span>
           <button class="btn sm" id="sheet-open">🖨️ ${locked ? "점검표 열람용 출력" : "현장용 출력"}</button>${R.loose_scans && editable ? `<button class="btn sm" id="scan-link" title="이 고객에 붙여 둔 스캔 중에서 골라 이 보고서에 연결합니다">🔗 올려 둔 스캔 연결 (${R.loose_scans})</button>` : ""}${editable ? `<label class="btn sm" tabindex="0">📎 스캔 올리기<input type="file" id="sheet-up" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div></div>
-      <div class="card" id="sec-6"><h3>⑥ ${SG.required ? "고객 서명 · 메일 발송" : "고객 담당자 메일 발송"}</h3>
+      <div class="card" id="sec-6"><h3>⑦ ${SG.required ? "고객 서명 · 메일 발송" : "고객 담당자 메일 발송"}</h3>
         ${R.approval?.required && ["completed", "sent"].includes(R.status) ? (R.approval.pending
           ? `<div class="hint-box" style="margin-bottom:10px">${I.warn}<span><b>팀장 승인 필요</b> · 종합 판정이 '위험'인 보고서는 팀장(또는 관리자)이 승인해야 고객에게 보낼 수 있습니다.${R.approval.can_approve ? "" : " 하루가 지나도 승인이 없으면 팀장에게 알림 메일이 갑니다."}</span></div>${R.approval.can_approve ? `<button class="btn" id="appr-btn">${I.ok} 내용 확인 · 승인</button> ` : ""}`
           : `<div class="small" style="margin-bottom:10px"><span class="chip normal">승인됨</span> ${esc(R.approval.approved_by)} · ${dt(R.approval.approved_at)}</div>`) : ""}
@@ -50,7 +51,7 @@ async function pageReport(v, id) {
         ${can("customer.view") && R.incident.log_n ? '<button class="btn sm" id="rep-inc-logs" title="이 건에 적어 둔 작업 일지 기록을 봅니다. 필요한 줄만 복사해 진단 의견이나 작업 내용에 붙여 넣을 수 있습니다">건 기록 보기</button>' : ""}${editable && !["regular", "special"].includes(R.incident.kind) ? '<button class="btn sm ghost" id="rep-inc-x">연결 풀기</button>' : ""}</div>`
         : editable && can("customer.view") ? `<div class="row small rep-inc-none" style="margin-top:8px"><button class="btn sm ghost" id="rep-inc-pick" title="이 문서를 이 고객의 지원 건(장애·작업)에 붙입니다. 문서 내용은 바뀌지 않습니다">${I.link} 지원 건에 붙이기</button></div>` : ""}
       ${!locked && (FO || (noLog && canRelog)) ? `<div class="hint-box field-box" style="margin-top:10px">${I.info}<span class="grow">${FO ? `<b>🖨️ 현장용 출력</b> ${FO.n}회 · 마지막 ${esc(FO.at)} · ${FO.mode === "blank" ? "빈 양식" : "로그 값 포함"}. ` : ""}${noLog ? `장비 ${noLog}대는 아직 로그가 없습니다. ` : ""}현장에서 돌아오면 아래 <b>[생성된 문서]</b> 칸에서 스캔을 올리고, 로그를 넣은 뒤 <b>[새 로그로 다시 분석]</b>을 누르면 ② AI 진단부터 이어집니다. 이 점검 건은 최종 보고서를 확정해야 끝납니다.</span>${canRelog ? '<button class="btn sm" id="relog-up">＋ 로그 넣기</button><button class="btn sm primary" id="relog-btn">🔄 새 로그로 다시 분석</button>' : ""}</div>` : ""}
-      <div class="flow" style="margin-top:18px">${FO ? '<button type="button" class="n done go" data-flowgo="sec-docs" title="[생성된 문서] 칸으로 갑니다"><i>✓</i>현장용 출력</button>' : ""}${flow.map((f, i) => `<button type="button" class="n go ${i < stage ? "done" : i === stage ? (locked ? "todo" : "cur") : ""}" data-flowgo="${["sec-1", "sec-2", "sec-3", "sec-3", "sec-5", "sec-6"][i]}" title="이 단계의 칸으로 갑니다"><i>${i < stage ? "✓" : i + 1}</i>${f}${locked && i === stage ? ' <span class="small muted">(남은 절차)</span>' : ""}</button>`).join("")}</div>
+      <div class="flow" style="margin-top:18px">${FO ? '<button type="button" class="n done go" data-flowgo="sec-docs" title="[생성된 문서] 칸으로 갑니다"><i>✓</i>현장용 출력</button>' : ""}${flow.map((f, i) => `<button type="button" class="n go ${i < stage ? "done" : i === stage ? (locked ? "todo" : "cur") : ""}" data-flowgo="${["sec-1", "sec-2", "sec-3", "sec-3", "sec-5", "sec-final", "sec-6"][i]}" title="이 단계의 칸으로 갑니다"><i>${i < stage ? "✓" : i + 1}</i>${f}${locked && i === stage ? ' <span class="small muted">(남은 절차)</span>' : ""}</button>`).join("")}</div>
       <div class="row small flow-back">${editable && (R.status === "review" || R.diagnosis_reviewed) ? `<button class="btn sm" id="step-back" title="입력한 값은 지우지 않고 진행 단계만 한 단계 앞으로 돌립니다">↩ 이전 단계로 (${R.status === "review" ? "④ 보고서 생성 전으로" : "③ 진단 의견 검토로"})</button>` : ""}<span class="muted">${locked ? "최종 확정한 보고서는 이전 단계로 돌릴 수 없습니다. 고치려면 [정정본 만들기]를 쓰세요. 단계를 누르면 그 칸을 볼 수 있습니다." : "단계를 누르면 그 칸으로 갑니다. 이전 단계의 내용은 언제든 고칠 수 있고, 입력한 값은 그대로 남습니다."}</span></div></div>
 
     ${docsBlock}
@@ -70,8 +71,8 @@ async function pageReport(v, id) {
       <div class="card" id="sec-3"><h3>③ 엔지니어 검토 · 진단 의견 확정 <span class="chip critical">필수</span></h3>
         <div class="ai-badge side-badge">✎ 보고서에 그대로 담기는 글입니다. 제목·번호·표로 정리하면 PDF·PPT·엑셀에도 같은 구조로 나옵니다.</div>
         <textarea id="diag" ${editable ? "" : "readonly"} placeholder="AI 조언을 받으면 여기에 초안이 채워집니다. 검토 후 수정하세요.">${esc(R.diagnosis)}</textarea>
-        ${editable ? `<label class="row" style="margin-top:10px"><input type="checkbox" id="diag-ok" ${R.diagnosis_reviewed ? "checked" : ""}> <b>AI 조언을 검토했으며, 위 내용으로 진단 의견을 확정합니다.</b></label>
-        <div class="foot"><button class="btn" id="diag-save">저장</button><button class="btn primary right" id="gen-btn" ${R.ai_advice ? "" : "disabled"}>📄 ④ 보고서 생성 (PPT + 엑셀)</button></div>` : ""}
+        ${editable ? `<div class="row diag-okrow"><label class="row grow"><input type="checkbox" id="diag-ok" ${R.diagnosis_reviewed ? "checked" : ""}> <b>AI 조언을 검토했으며, 위 내용으로 진단 의견을 확정합니다.</b></label><button class="btn" id="diag-save">저장</button></div>
+        <div class="foot"><button class="btn primary" id="gen-btn" ${R.ai_advice ? "" : "disabled"}>📄 ④ 보고서 생성 (PPT + 엑셀)</button></div>` : ""}
       </div>
     </div>
 
@@ -84,14 +85,15 @@ async function pageReport(v, id) {
 
     ${R.report_type === "workplan" && editable ? '<div class="card" style="margin-top:16px" id="planbox"></div><div class="row" style="margin-top:8px"><button class="btn right" id="plan-save">' + (R.doc_mode === "done" ? "완료 보고 내용 저장" : "작업 계획 저장") + '</button></div>' : ""}
 
-    <div class="card" style="margin-top:16px" id="sec-5"><h3>⑤ 육안 점검 최종 선택 · 엔지니어 최종 Comment <span class="chip critical">필수</span></h3>
+    <div class="card" style="margin-top:16px" id="sec-5"><h3>⑤ 육안 점검 최종 선택 <span class="chip critical">필수</span></h3>
       ${R.status === "draft" ? '<div class="muted">보고서(검토본)를 먼저 생성하면 최종 확정 단계가 열립니다.</div>' : `
       ${nAuto() ? `<div class="hint-box" style="margin-bottom:10px">${I.info} 로그에서 이상이 보인 항목 ${nAuto()}개를 '비정상'으로 미리 표시했습니다. 현장에서 직접 확인하고, 맞지 않으면 바꿔 주세요. (최종 판단은 엔지니어가 합니다)</div>` : ""}
       ${R.equipments.length > 3 ? `<div class="vis-nav" id="vis-nav"><span class="small muted">장비 ${R.equipments.length}대 · ◀ ▶ 버튼, 표를 옆으로 끌기, 아래 막대로 넘기거나 장비를 눌러 이동</span>${R.equipments.map((e) => `<button class="btn sm" data-visgo="${e.id}">#${e.seq} ${esc(e.name)} <span class="vis-cnt" data-viscnt="${e.id}"></span></button>`).join("")}</div>` : ""}
       <div class="vis-box" id="vis-box"><button type="button" class="vis-arrow l" data-visstep="-1" aria-label="이전 장비 보기" hidden>◀</button><button type="button" class="vis-arrow r" data-visstep="1" aria-label="다음 장비 보기" hidden>▶</button><span class="vis-pos" id="vis-pos" hidden></span>
       <div class="vis-wrap" id="vis-wrap" tabindex="0" aria-label="육안 점검 표 (좌우 화살표 키로 넘기기)"><table class="vis ${R.equipments.length > 3 ? "many" : ""}"><thead><tr><th>점검 항목</th>${R.equipments.map((e) => `<th data-visth="${e.id}">#${e.seq} ${esc(e.name)}${editable ? `<div style="margin-top:4px"><button class="btn sm allok" data-allok="${e.id}">✓ 전체 정상</button></div>` : ""}</th>`).join("")}</tr></thead>
       <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${R.equipments.map((e) => `<td><div class="vis-cell"><div class="seg">${C.visual_choices.map((c) => `<button data-eq="${e.id}" data-k="${k}" data-v="${c}" class="${(vis[e.id] || {})[k] === c ? "on" : ""}" ${editable ? "" : "disabled"}>${c}</button>`).join("")}</div>${(auto[e.id] || {})[k] ? `<span class="small auto-note" title="로그 자동 · ${esc(auto[e.id][k])}">로그 자동 · ${esc(String(auto[e.id][k]))}</span>` : ""}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div></div>
-      <label class="f">엔지니어 최종 Comment <span class="req">*</span></label><textarea id="final" ${editable ? "" : "readonly"} placeholder="점검/작업 결과를 정리하는 최종 의견을 입력하세요.">${esc(R.final_comment)}</textarea>
+      <h3 class="sec-final" id="sec-final">⑥ 엔지니어 의견 <span class="chip critical">필수</span></h3>
+      <textarea id="final" ${editable ? "" : "readonly"} aria-label="엔지니어 의견" placeholder="점검/작업 결과를 정리하는 엔지니어 의견을 입력하세요. 보고서 마지막의 의견·서명 쪽에 들어갑니다.">${esc(R.final_comment)}</textarea>
       ${R.missing.length ? `<div class="missing" style="margin-top:10px">완료 전 필요한 항목: ${R.missing.map(esc).join(" · ")}</div>` : '<div class="ok-box" style="margin-top:10px">모든 필수 항목이 입력되었습니다.</div>'}
       ${editable ? `<div class="row" style="margin-top:12px"><button class="btn primary right" id="fin-btn">${I.ok} 최종 확정 · 최종본 생성</button></div>` : ""}`}
     </div>
@@ -169,16 +171,17 @@ async function pageReport(v, id) {
     const saveDiag = () => api(`reports/${id}/diagnosis`, { method: "PUT", body: { diagnosis: $("#diag").value, reviewed: $("#diag-ok").checked } });
     $("#diag-save") && ($("#diag-save").onclick = (e) => busy(e.target, async () => { await saveDiag(); await reload("저장되었습니다."); }));
     dxMount($("#diag"), $("#diag") && !$("#diag").readOnly); // ③ 진단 의견: 문서형 편집기
+    pairSync(); // ② AI 조언 칸을 ③ 진단 의견 칸(서식 줄 포함)과 같은 높이로 (2026-12-11)
     histCardLoad(R, !!$("#diag") && !$("#diag").readOnly, reload); // 점검 이력 카드 (문서에 들어갈 표)
     $$("[data-flowgo]", v).forEach((b) => b.onclick = () => { const t = document.getElementById(b.dataset.flowgo); if (!t) return; t.scrollIntoView({ behavior: "smooth", block: "start" }); t.classList.add("sec-flash"); setTimeout(() => t.classList.remove("sec-flash"), 1600); });
     $("#step-back") && ($("#step-back").onclick = async (e) => {
       const toGen = R.status === "review";
-      if (!(await confirmBox(toGen ? "④ 보고서 생성 전 단계로 돌아갈까요?\n\n진단 의견, 육안 점검, 최종 Comment 등 입력한 값은 그대로 남습니다. 지금 검토본 파일도 남아 있다가, [④ 보고서 생성]을 다시 누르면 새 검토본으로 바뀝니다." : "③ 진단 의견 검토 단계로 돌아갈까요?\n\n진단 의견 글은 그대로 남고 '검토 확정' 체크만 풀립니다. 고친 뒤 다시 확정하면 됩니다.", "이전 단계로"))) return;
+      if (!(await confirmBox(toGen ? "④ 보고서 생성 전 단계로 돌아갈까요?\n\n진단 의견, 육안 점검, 엔지니어 의견 등 입력한 값은 그대로 남습니다. 지금 검토본 파일도 남아 있다가, [④ 보고서 생성]을 다시 누르면 새 검토본으로 바뀝니다." : "③ 진단 의견 검토 단계로 돌아갈까요?\n\n진단 의견 글은 그대로 남고 '검토 확정' 체크만 풀립니다. 고친 뒤 다시 확정하면 됩니다.", "이전 단계로"))) return;
       busy(e.target, async () => { const r = await api(`reports/${id}/step-back`, { method: "POST", body: {} }); await reload(r.stepped === "generate" ? "④ 보고서 생성 전 단계로 돌아왔습니다. 입력한 값은 그대로입니다." : "③ 진단 의견 검토 단계로 돌아왔습니다. 입력한 값은 그대로입니다."); const t = document.getElementById("sec-3"); t && t.scrollIntoView({ behavior: "smooth", block: "start" }); });
     });
     $("#gen-btn") && ($("#gen-btn").onclick = (e) => busy(e.target, async () => {
       if (!$("#diag-ok").checked) throw new Error("진단 의견 검토 확인란을 체크하세요.");
-      await saveDiag(); const g = await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안점검과 최종 Comment로 마무리하세요."); toastWarnings(g);
+      await saveDiag(); const g = await api(`reports/${id}/generate`, { method: "POST" }); await reload("검토본 PPT·엑셀·PDF가 생성되었습니다. 육안 점검과 엔지니어 의견로 마무리하세요."); toastWarnings(g);
     }));
     $("#svc-save") && ($("#svc-save").onclick = (e) => busy(e.target, async () => {
       const svc = {}; $$("[data-svc]", v).forEach((t) => { const [c, k] = t.dataset.svc.split("."); (svc[c] = svc[c] || {})[k] = t.value.trim(); });
@@ -365,6 +368,12 @@ function dxText(root) {
   return out.join("\n");
 }
 /* textarea(#diag) 를 문서형 편집기로. 값은 계속 textarea 가 갖고(저장·AI 대화가 그대로 씀), 편집기와 서로 맞춥니다 */
+// ② AI 조언 칸(빈칸·조언 글) 높이 = 옆 ③ 진단 의견 칸 높이. 서식 줄이 두 줄로 접히거나 창 크기가 바뀌어도 따라감 (넓게 보기면 맞추지 않음)
+function pairSync() {
+  const dx = $(".pair .dx"), sec = $("#sec-2"); if (!dx || !sec) return;
+  const set = () => { const h = dx.classList.contains("wide") ? 0 : dx.offsetHeight; if (h) sec.style.setProperty("--pair-box-h", h + "px"); else sec.style.removeProperty("--pair-box-h"); };
+  set(); if (window.ResizeObserver) { if (pairSync.ro) pairSync.ro.disconnect(); pairSync.ro = new ResizeObserver(set); pairSync.ro.observe(dx); }
+}
 function dxMount(ta, editable) {
   if (!ta) return;
   const wrap = document.createElement("div"); wrap.className = "dx" + (S.dxWide ? " wide" : "");

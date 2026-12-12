@@ -256,7 +256,9 @@ function generate_files($r, $final) {
                 $orig = true; }
             catch (Throwable $e) { error_log('MRS 원본 양식 채우기: ' . $e->getMessage()); @unlink("$dir/$fstem.$ext"); $made = array_values(array_filter($made, function ($x) { return $x[1] !== 'form'; })); $warn[] = '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다: ' . $e->getMessage(); }
         }
-        if (!$orig) { $full['form_extra'] = lv_effective($fspec, jd($r['form_extra'] ?? '', []), lv_ctx_eqs($full)); [$fmade, $fwarn] = fb_build_all($fspec, $full, $dir, $fstem); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); }
+        if (!$orig) { $full['form_extra'] = lv_effective($fspec, jd($r['form_extra'] ?? '', []), lv_ctx_eqs($full));
+            if (empty($full['history']) && array_filter((array)($fspec['sections'] ?? []), function ($x) { return ($x['type'] ?? '') === 'table' && !empty($x['history']); })) $full['history'] = history_for_report($r, $full); // 양식의 점검 이력 표도 이력 대장에서 (포함 항목을 꺼 두었어도)
+            [$fmade, $fwarn] = fb_build_all($fspec, $full, $dir, $fstem); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); }
     }
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,
@@ -273,7 +275,7 @@ function missing_for_completion($r) {
         foreach (VISUAL_ITEMS as [$k]) if (!in_array($sel[$k] ?? '', VISUAL_CHOICES, true)) $lack++;
         if ($lack) $miss[] = "{$e['name']} 육안점검 {$lack}개 항목 미선택";
     }
-    if (trim($r['final_comment'] ?? '') === '') $miss[] = '엔지니어 최종 Comment';
+    if (trim($r['final_comment'] ?? '') === '') $miss[] = '엔지니어 의견';
     return $miss;
 }
 

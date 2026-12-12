@@ -211,6 +211,30 @@ function fb_history_row($cols, $date, $engineer, $what, $prev = null) {
     return $hit && $date !== '' ? $r : null;
 }
 function fb_history_what($date, $label) { $m = (int)substr((string)$date, 5, 2); return ($m ? $m . '월 ' : '') . preg_replace('/\s*보고서$/u', '', (string)$label); }
+/* 점검 이력 표의 열 → 이력 대장 값 이름 (원본 모양 양식의 규칙과 같음) */
+function fb_history_col($h) {
+    $h = trim((string)$h);
+    return preg_match('/일자|날짜|점검일|작업일|^date$/iu', $h) ? 'date' : (preg_match('/작업\s*자|점검\s*자|엔지니어|담당|engineer/iu', $h) ? 'engineer' : (preg_match('/내용|내역|작업\s*명|비고|description/iu', $h) ? 'work'
+        : (preg_match('/구분|종류/u', $h) ? 'kind' : (preg_match('/결과|판정/u', $h) ? 'result' : (preg_match('/^(no\.?|번호|순번)$/iu', $h) ? 'seq' : (preg_match('/제품|대상|장비/u', $h) ? 'target' : ''))))));
+}
+/* MRS 모양 고객 양식의 점검 이력 표: 이력 대장의 줄(지난 점검 + 이번 점검)을 양식의 열에 맞춰 넣고, 양식 칸에 따로 적은 줄 중 대장에 없는 날짜의 줄을 더함.
+   같은 날짜를 양식 칸에 직접 적었으면 적은 대로 (대장 줄 대신). 날짜 순, 이번 점검 줄은 맨 아래 */
+function fb_history_ledger($cols, $raw, $typed) {
+    $map = array_map('fb_history_col', array_values((array)$cols)); $di = array_search('date', $map, true);
+    $mine = []; foreach ((array)$typed as $r) { $d = $di === false ? '' : trim((string)($r[$di] ?? '')); $mine[] = [$d, array_values((array)$r)]; }
+    $typedDates = array_filter(array_column($mine, 0), 'strlen');
+    $past = []; $cur = [];
+    foreach ($raw as $h) { $h = (array)$h; $d = (string)($h['date'] ?? '');
+        if ($d !== '' && in_array($d, $typedDates, true)) continue; // 양식 칸에 같은 날짜 줄을 적었으면 그 줄을 씀
+        $v = ['date' => $d, 'engineer' => (string)($h['engineer'] ?? ''), 'kind' => (string)($h['kind'] ?? ''), 'target' => (string)($h['target'] ?? ''), 'result' => (string)($h['result_label'] ?? ''),
+            'work' => (string)($h['note'] ?? '') !== '' ? (string)$h['note'] : ((string)($h['kind'] ?? '') !== '' ? fb_history_what($d, $h['kind']) : (string)($h['summary'] ?? ''))];
+        $row = array_map(function ($k) use ($v) { return $k !== '' && $k !== 'seq' ? $v[$k] : ''; }, $map);
+        if (!empty($h['cur'])) $cur[] = [$d, $row]; else $past[] = [$d, $row]; }
+    $all = array_merge($past, $mine); usort($all, function ($a, $b) { return strcmp($a[0] === '' ? '9999' : $a[0], $b[0] === '' ? '9999' : $b[0]); });
+    $rows = array_column(array_merge($all, $cur), 1); $si = array_search('seq', $map, true);
+    if ($si !== false) foreach ($rows as $i => &$r) if (trim((string)($r[$si] ?? '')) === '') $r[$si] = (string)($i + 1); unset($r);
+    return $rows;
+}
 /* 줄들에 이번 점검 줄을 붙임 (같은 일자가 이미 있으면 그대로) */
 function fb_history_merge($cols, $rows, $date, $engineer, $what) {
     $di = null; foreach ($cols as $i => $c) if (preg_match('/일자|날짜|점검일|작업일|date/iu', $c)) { $di = $i; break; }
@@ -304,7 +328,8 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
             foreach ($s['rows'] as $r) $rows[] = array_map(function ($c) use ($V) { return fb_sub($c, $V); }, $r);
             if (($s['repeat'] ?? '') === 'equipment') foreach ($eqs as $e) { $EV = fb_eq_values($e, $spec, $ctx) + $V; $rows[] = array_map(function ($c) use ($EV) { return fb_sub($c, $EV); }, $s['row']); }
             $xr = fb_extra_rows($X, $xk, $s); // 이 보고서에만 넣은 줄 (점검 이력 등)
-            if (!empty($s['history']) && empty($ctx['sample'])) $xr = fb_history_merge($s['columns'], $xr, $ctx['report']['date'] ?? '', $ctx['engineer']['name'] ?? '', fb_history_what($ctx['report']['date'] ?? '', $ctx['report']['type_label'] ?? ''));
+            if (!empty($s['history']) && empty($ctx['sample'])) $xr = ($hraw = (array)(((array)($ctx['history'] ?? []))['raw'] ?? [])) ? fb_history_ledger($s['columns'], $hraw, $xr) // 점검 이력 표: 이력 대장(과거 줄·이번 점검) + 양식 칸에 따로 적은 줄 (2026-12-11 과거 이력이 고객 양식에 안 들어가던 것)
+                : fb_history_merge($s['columns'], $xr, $ctx['report']['date'] ?? '', $ctx['engineer']['name'] ?? '', fb_history_what($ctx['report']['date'] ?? '', $ctx['report']['type_label'] ?? ''));
             foreach ($xr as $r1) $rows[] = $r1;
             if (!$rows) return;
             $n = max(array_map('count', $rows)); foreach ($rows as &$r) $r = array_pad($r, $n, ''); unset($r);

@@ -114,9 +114,9 @@ async function pageReports(v) {
       ${can("report.delete") && (!R.locked || S.me.role === "admin") ? '<button class="btn sm ghost danger right" id="pv-del">삭제</button>' : ""}</div>
       <div class="rg-pv-eq small">${(R.equipments || []).map((e) => `<span class="chip gray">#${e.seq} ${esc(e.name)}${e.model ? ` · ${esc(e.model)}` : ""}</span>`).join(" ")}</div>
       ${pdf ? `<iframe class="rg-pv-doc" title="${esc(r.report_no)} PDF" src="${apiUrl(`reports/${id}/files/${pdf.id}`)}&view=1"></iframe>` : '<div class="hint-box" style="margin-top:10px">' + I.info + "<span>아직 생성한 문서(PDF)가 없습니다. 아래는 지금까지 적은 내용입니다.</span></div>"}
-      <details class="rg-pv-sum" ${pdf ? "" : "open"}><summary>진단 의견 · 최종 Comment</summary>
+      <details class="rg-pv-sum" ${pdf ? "" : "open"}><summary>진단 의견 · 엔지니어 의견</summary>
         <div class="dx-ed rg-pv-diag">${dxHtml(R.diagnosis) || '<span class="muted">진단 의견이 아직 없습니다.</span>'}</div>
-        ${R.final_comment ? `<div class="small" style="margin-top:8px"><b>엔지니어 최종 Comment</b><div style="white-space:pre-wrap">${esc(R.final_comment)}</div></div>` : ""}</details>`;
+        ${R.final_comment ? `<div class="small" style="margin-top:8px"><b>엔지니어 의견</b><div style="white-space:pre-wrap">${esc(R.final_comment)}</div></div>` : ""}</details>`;
     bindNav();
     $("#pv-del") && ($("#pv-del").onclick = () => delReports([r], async () => { F.sel = null; await load(); }));
     if (!keep && matchMedia("(max-width: 900px)").matches) a.scrollIntoView({ block: "start" });
