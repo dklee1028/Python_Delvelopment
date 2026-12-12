@@ -1615,4 +1615,31 @@ if ($t2 !== null) ok('2대 이상은 예전 그대로: 명령어 조견표 + 장
 ok('2대 이상 엑셀은 예전 그대로 System 시트가 장비마다', in_array('System 1', $sheets(file_bytes($RB, $f2['xlsx']['id'] ?? 0)), true) && in_array('System 2', $sheets(file_bytes($RB, $f2['xlsx']['id'] ?? 0)), true), '');
 hasnt('서버 기록에 PHP 경고·오류가 없음 (1대 한 흐름)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+
+section('장애 유형별 무시(보고서 포함·제외)가 화면·PDF·PPT·엑셀에 반영 (2026-12-12 "장애 유형별로 보고서에 포함것과 아닌것을 선택할수 있게 전에 개발했는데 지금도 그렇게 동작하고 있는거 맞지?")');
+$r = post('customers', ['name' => '무시고객', 'address' => '서울 무시로 1']); $cI = (int)$r[1]['id'];
+$eI = (int)$mkEq($cI, 'IGN', ['serial' => 'SN-IGN'])[1]['id']; upload("customers/$cI/logs", ['equipment_id' => $eI], 'IGN.txt', fx_log(['name' => 'IGN', 'alert' => true, 'down' => 1, 'date' => 'Tue Dec  1 10:00:00 2026']));
+$RI = (int)post('reports', ['customer_id' => $cI, 'report_type' => 'regular', 'equipment_ids' => [$eI]], 'eng1')[1]['id'];
+$ignDocs = function () use ($RI, $eI, $mkDocs) { $g = $mkDocs($RI, [$eI]); $f = array_column($g[1]['files'] ?? [], null, 'format');
+    return [squash((string)pdf_text(file_bytes($RI, $f['pdf']['id'] ?? 0))), squash(zip_text(file_bytes($RI, $f['pptx']['id'] ?? 0))), squash(zip_text(file_bytes($RI, $f['xlsx']['id'] ?? 0)))]; };
+$fnd = function () use ($RI) { $d = get("reports/$RI", 'eng1')[1]; $a = $d['equipments'][0]['analysis'] ?? []; return [array_column($a['findings'] ?? [], null, 'title'), array_column($a['ignored'] ?? [], null, 'title'), $a]; };
+[$F0, , $A0] = $fnd(); $tSys = ''; $tNet = ''; foreach ($F0 as $t => $x) { if ($x['category'] === '시스템 로그' && mb_strpos($t, 'EMERGENCY/ALERT') !== false) $tSys = $t; if ($x['category'] === '네트워크' && mb_strpos($t, 'Down 포트') !== false) $tNet = $t; }
+ok('시험 로그에서 시스템 로그(EMERGENCY/ALERT)·Down 포트 두 유형이 진단에 나옴', $tSys !== '' && $tNet !== '', array_keys($F0));
+[$p0, $s0, $x0] = $ignDocs();
+ok('무시 전: PDF·PPT·엑셀에 시스템 로그 장애가 들어감', mb_strpos($p0, $tSys) !== false && mb_strpos($s0, $tSys) !== false && mb_strpos($x0, $tSys) !== false, [$tSys]);
+$r = post('ignore-rules', ['equipment_id' => $eI, 'category' => $F0[$tSys]['category'], 'title' => $tSys, 'key' => $F0[$tSys]['key'], 'reason' => '배터리 교체 완료', 'report_id' => $RI], 'eng1');
+ok('엔지니어가 시스템 로그 유형을 이 장비에서 빼기(무시) 등록', $r[0] === 200, detail($r));
+[$F1, $G1, $A1] = $fnd();
+ok('화면: 뺀 유형은 진단 목록에서 빠지고 [무시 설정 항목]에 사유와 함께, 다른 유형(Down 포트)은 그대로', !isset($F1[$tSys]) && ($G1[$tSys]['ignored']['reason'] ?? '') === '배터리 교체 완료' && isset($F1[$tNet]), [array_keys($F1), array_keys($G1)]);
+ok('뺀 유형만큼 점수·위험 건수가 줄어듦 (판정에서도 제외)', ($A1['counts']['critical'] ?? 9) < ($A0['counts']['critical'] ?? 0) && ($A1['score'] ?? 0) >= ($A0['score'] ?? 0), [$A0['counts'] ?? null, $A1['counts'] ?? null, $A0['score'] ?? null, $A1['score'] ?? null]);
+[$p1, $s1, $x1] = $ignDocs();
+ok('무시 후: PDF·PPT·엑셀에서 그 유형의 진단이 빠짐', mb_strpos($p1, $tSys) === false && mb_strpos($s1, $tSys) === false && mb_strpos($x1, $tSys) === false, [mb_strpos($p1, $tSys), mb_strpos($s1, $tSys), mb_strpos($x1, $tSys)]);
+ok('무시 후: 빼지 않은 유형(Down 포트)은 PDF·PPT·엑셀에 그대로', mb_strpos($p1, $tNet) !== false && mb_strpos($s1, $tNet) !== false && mb_strpos($x1, $tNet) !== false, [$tNet]);
+$R2I = (int)post('reports', ['customer_id' => $cI, 'report_type' => 'regular', 'equipment_ids' => [$eI]], 'eng1')[1]['id']; $d2 = get("reports/$R2I", 'eng1')[1];
+ok('같은 장비의 다음 보고서에도 계속 빠짐', !in_array($tSys, array_column($d2['equipments'][0]['analysis']['findings'] ?? [], 'title'), true), '');
+$rid = (int)($G1[$tSys]['ignored']['id'] ?? 0); eq('무시 해제', del("ignore-rules/$rid?report_id=$RI", [], 'eng1')[0], 200);
+[$F2] = $fnd(); [$p2, $s2, $x2] = $ignDocs();
+ok('해제하면 다시 진단과 PDF·PPT·엑셀에 들어감', isset($F2[$tSys]) && mb_strpos($p2, $tSys) !== false && mb_strpos($s2, $tSys) !== false && mb_strpos($x2, $tSys) !== false, array_keys($F2));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (장애 유형 무시)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 e2e_done();
