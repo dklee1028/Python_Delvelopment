@@ -72,16 +72,27 @@ function formThumbBig(f) {
   if (o && o.kind === "lf") { const pg = (n) => `${apiUrl(`forms/${f.id}/page`)}&n=${n}&v=${encodeURIComponent(f.updated_at || "")}`;
     const m = modal(`<h3>${esc(f.name)} <span class="chip gray">원본 모양 그대로</span></h3>
     <div class="fpv-frame fpv-pages" id="fpv-pages" aria-label="${esc(f.name)} 원본 모양 미리보기"><img src="${pg(1)}" alt="1쪽"></div>
-    <p class="small muted">올린 양식을 원본 모양 그대로, 값 칸은 비워서 보여 주는 미리보기입니다(장비 쪽은 한 대분). 보고서를 만들면 이 빈칸에 로그·입력 값이 들어간 PPT·엑셀·PDF 가 나옵니다.</p>
+    <p class="small muted">올린 양식을 원본 모양 그대로, 값 칸은 비워서 보여 주는 미리보기입니다. 모든 쪽(<b id="fpv-n">1</b>쪽, 장비 쪽은 한 대분)을 아래로 스크롤해서 검토하세요. 보고서를 만들면 이 빈칸에 로그·입력 값이 들어간 PPT·엑셀·PDF 가 나옵니다.</p>
     <div class="actions"><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=pptx">⬇ PPT</a><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}&fmt=xlsx">⬇ 엑셀</a><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ PDF</a><button class="btn primary" data-close>닫기</button></div>`, "wide");
-    fetch(pg(1), { credentials: "same-origin" }).then((r) => { const n = +(r.headers.get("X-Pages") || 1), box = $("#fpv-pages", m); for (let i = 2; i <= Math.min(n, 60) && box; i++) box.insertAdjacentHTML("beforeend", `<img src="${pg(i)}" alt="${i}쪽" loading="lazy">`); }).catch(() => {});
+    fetch(pg(1), { credentials: "same-origin" }).then((r) => { const n = +(r.headers.get("X-Pages") || 1), box = $("#fpv-pages", m), nn = $("#fpv-n", m); if (nn) nn.textContent = n; for (let i = 2; i <= Math.min(n, 200) && box; i++) box.insertAdjacentHTML("beforeend", `<img src="${pg(i)}" alt="${i}쪽" loading="lazy">`); }).catch(() => {});
     return m; }
   if (o && o.kind === "office") return modal(`<h3>${esc(f.name)} <span class="chip gray">원본 모양 그대로</span></h3>
     <p>올린 ${esc(o.ext.toUpperCase())} 파일의 모양(표·색·로고·글꼴)을 그대로 두고 값만 넣어 만듭니다. 빈 양식 파일을 받아 확인하세요.</p>
     <div class="actions"><a class="btn" href="${apiUrl(`forms/${f.id}/fill/preview`)}">⬇ 빈 양식 받기</a><button class="btn primary" data-close>닫기</button></div>`);
-  const m = modal(`<h3>${esc(f.name)}</h3><div style="display:flex;justify-content:center;overflow:auto;max-height:70vh">${formThumb(f.spec, Math.min(520, innerWidth - 80))}</div>
-    <p class="small muted">설계 모양을 줄여 그린 그림입니다. 실제 글자·값은 미리보기 파일에서 확인하세요.</p>
-    <div class="actions">${f.id ? `<a class="btn" href="${apiUrl(`forms/${f.id}/preview`)}&fmt=pdf" target="_blank" rel="noopener">PDF 미리보기</a>` : ""}<button class="btn primary" data-close>닫기</button></div>`, "wide");
+  // MRS 모양 양식: 줄인 그림 한 장 대신 양식 전체(모든 쪽)를 PDF 로 바로 보여 줌. 저장 전 설계도 그대로 (2026-12-11 "고객양식 미리보기에서 전체 양식을 검토")
+  const m = modal(`<h3>${esc(f.name)} <span class="chip gray">양식 전체 미리보기</span></h3>
+    <div class="fpv-frame fpv-pdf" id="fpv-pdf"><div class="fpv-wait small muted">양식 전체를 그리는 중…</div></div>
+    <p class="small muted" id="fpv-note">예시 고객·장비 값으로 채운 양식 전체입니다(모든 쪽). 장비마다 되풀이하는 쪽은 예시 장비 수만큼 나옵니다. 스크롤해서 끝까지 검토하세요.</p>
+    <div class="actions">${f.id ? `<a class="btn" href="${apiUrl(`forms/${f.id}/preview`)}&fmt=pptx">⬇ PPT</a><a class="btn" href="${apiUrl(`forms/${f.id}/preview`)}&fmt=xlsx">⬇ 엑셀</a>` : ""}<a class="btn" id="fpv-open" target="_blank" rel="noopener" hidden>새 창으로 열기</a><button class="btn primary" data-close>닫기</button></div>`, "wide fpv-modal");
+  (async () => {
+    const box = $("#fpv-pdf", m);
+    try { const res = await fetch(apiUrl("forms/preview"), { method: "POST", credentials: "same-origin", headers: { "X-MRS": "1", "Content-Type": "text/plain" }, body: "b64:" + btoa(unescape(encodeURIComponent(JSON.stringify({ spec: f.spec, fmt: "pdf", name: f.name })))) });
+      if (!res.ok || !(res.headers.get("content-type") || "").includes("pdf")) throw new Error(((await res.json().catch(() => ({}))).detail) || "미리보기를 만들지 못했습니다.");
+      const url = URL.createObjectURL(await res.blob()); if (!box.isConnected) return URL.revokeObjectURL(url);
+      box.innerHTML = `<iframe src="${url}#view=FitH" title="${esc(f.name)} 양식 전체 미리보기"></iframe>`; const o = $("#fpv-open", m); o.href = url; o.hidden = false;
+      new MutationObserver((_, ob) => { if (!m.isConnected) { URL.revokeObjectURL(url); ob.disconnect(); } }).observe(document.body, { childList: true });
+    } catch (e) { box.innerHTML = `<div style="display:flex;justify-content:center;overflow:auto;height:100%">${formThumb(f.spec, Math.min(520, innerWidth - 80))}</div>`; $("#fpv-note", m).textContent = "전체 미리보기를 만들지 못해 설계 모양을 줄여 그린 그림을 보여 드립니다: " + e.message; }
+  })();
   return m;
 }
 
@@ -238,7 +249,7 @@ async function formEditor(v, id) {
       <label class="row small" style="gap:6px"><input type="checkbox" data-f="cols" data-i="${i}" ${s.cols === 2 ? "checked" : ""} ${ed ? "" : "disabled"}> 한 줄에 두 쌍씩</label>`;
     if (s.type === "table") b += `<label class="f">머리줄 <span class="small muted">(칸은 | 로 나눔)</span></label><input type="text" data-f="columns" data-i="${i}" value="${esc(s.columns.join(" | "))}" ${ed ? "" : "readonly"}>
       <label class="row small" style="gap:6px;margin-top:6px"><input type="checkbox" data-f="repeat" data-i="${i}" ${s.repeat ? "checked" : ""} ${ed ? "" : "disabled"}> 장비마다 한 줄씩 (아래 줄 모양)</label>
-      <label class="row small" style="gap:6px"><input type="checkbox" data-f="history" data-i="${i}" ${s.history ? "checked" : ""} ${ed ? "" : "disabled"}> 점검 이력 표 (과거 줄은 보고서에서 넣고 고치며, 이번 점검 줄은 자동으로 붙음)</label>
+      <label class="row small" style="gap:6px"><input type="checkbox" data-f="history" data-i="${i}" ${s.history ? "checked" : ""} ${ed ? "" : "disabled"}> 점검 이력 표 (고객의 점검 이력 대장에서 지난 줄과 이번 점검 줄이 자동으로 들어감)</label>
       ${s.repeat ? `<input type="text" data-f="row" data-i="${i}" value="${esc((s.row || []).join(" | "))}" placeholder="{{eq.seq}} | {{eq.model}} | {{eq.serial}}" ${ed ? "" : "readonly"}>` : ""}
       <label class="f">고정된 줄 <span class="small muted">(한 줄에 한 행, 칸은 |)</span></label><textarea data-f="rows" data-i="${i}" rows="${Math.min(8, (s.rows || []).length + 1)}" ${ed ? "" : "readonly"}>${esc(lines(s.rows))}</textarea>`;
     if (s.type === "visual") b += `<label class="f">넣을 항목과 양식에 쓰는 이름</label><div class="grid g2" style="gap:4px">${Object.entries(H.visual).map(([k, l]) => `<label class="row small" style="gap:6px"><input type="checkbox" data-vk="${k}" data-i="${i}" ${!s.items || s.items.includes(k) ? "checked" : ""} ${ed ? "" : "disabled"}><input type="text" data-vl="${k}" data-i="${i}" value="${esc((s.labels || {})[k] || "")}" placeholder="${esc(l)}" ${ed ? "" : "readonly"}></label>`).join("")}</div>`;

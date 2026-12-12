@@ -204,7 +204,7 @@ $r = put("reports/$R1/finalize", ['visual_inspection' => [], 'final_comment' => 
 ok('육안 점검을 다 고르지 않으면 최종 확정 불가(필수)', $r[0] >= 400 && mb_strpos(detail($r), '육안점검') !== false, $r[1]);
 $visAll = function ($eids, $over = []) { $keys = ['hdd', 'psu', 'controller', 'syslog', 'sfp', 'logical', 'battery', 'volume', 'cache', 'partner_fw', 'fan', 'cable']; $v = []; foreach ($eids as $e) foreach ($keys as $k) $v[$e][$k] = $over[$e][$k] ?? '정상'; return $v; };
 $r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3]), 'final_comment' => ''], 'eng1');
-ok('엔지니어 최종 Comment 가 없으면 최종 확정 불가(필수)', $r[0] >= 400 && mb_strpos(detail($r), '최종 Comment') !== false, $r[1]);
+ok('엔지니어 의견(예전 이름 최종 Comment)이 없으면 최종 확정 불가(필수) — 2026-12-11 이름을 "엔지니어 의견"으로', $r[0] >= 400 && mb_strpos(detail($r), '엔지니어 의견') !== false, $r[1]);
 $r = put("reports/$R1/finalize", ['visual_inspection' => $visAll([$e1, $e2, $e3], [$e3 => ['logical' => '비정상', 'cable' => 'N/A']]), 'final_comment' => "최종 의견입니다.\nTESTC 증설 필요."], 'eng1');
 ok('육안 점검 + 최종 Comment 로 최종 확정', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true, [$r[0], detail($r)]);
 $d = $r[1]; $F = array_column($d['files'], null, 'format');
@@ -328,13 +328,13 @@ ok('기본 항목(점검 정보·진단 의견·최종 Comment·서명란)은 �
 ok('로그에 없는 항목은 못 고름', (bool)array_filter($items, function ($i) { return !$i['avail']; }));
 ok('표지·점검 이력·종합 판정·판정 기준·점검 범위·육안 점검을 고를 수 있음', isset($items['cover'], $items['history'], $items['health'], $items['criteria'], $items['scope'], $items['visual']), array_slice(array_keys($items), 0, 14));
 $r = put("reports/$R4/include", ['on' => ['visual', 'scope', 'health', 'cover']], 'eng1'); $it = array_column($r[1]['include']['items'], null, 'key');
-ok('체크한 것만 포함, 나머지는 빠짐', $it['visual']['on'] && $it['scope']['on'] && $it['health']['on'] && !$it['history']['on'] && !$it['criteria']['on'], array_map(function ($k) use ($it) { return [$k, $it[$k]['on'], $it[$k]['no']]; }, ['visual', 'scope', 'health', 'history', 'criteria']));
+ok('체크한 것만 포함, 나머지는 빠짐 (점검 이력은 2026-12-11 부터 공용 보고서 기본이라 늘 포함)', $it['visual']['on'] && $it['scope']['on'] && $it['health']['on'] && $it['history']['on'] && $it['history']['locked'] && !$it['criteria']['on'], array_map(function ($k) use ($it) { return [$k, $it[$k]['on'], $it[$k]['no']]; }, ['visual', 'scope', 'health', 'history', 'criteria']));
 ok('체크한 순서대로 번호(육안 점검 1, 점검 범위 2)', $it['visual']['no'] === 1 && $it['scope']['no'] === 2, [$it['visual']['no'], $it['scope']['no']]);
 $r = $mkDocs($R4, [$e1, $e3]); $f = array_column($r[1]['files'], null, 'format'); $t = pdf_text(file_bytes($R4, $f['pdf']['id']));
 if ($t !== null) { $q = squash($t);
     ok('PDF 에 육안 점검이 점검 범위보다 먼저 나옴(고른 순서대로)', mb_strpos($q, '육안 점검 (Visual') !== false && mb_strpos($q, '육안 점검 (Visual') < mb_strpos($q, '점검 범위 (Scope)'), mb_substr($q, 0, 400));
     hasnt('뺀 항목(판정 기준)은 PDF 에 없음', $q, '판정 기준 (Health Criteria)');
-    hasnt('뺀 항목(점검 이력)은 PDF 에 없음', $q, '점검 이력 (Inspection History)');
+    has('점검 이력은 체크하지 않아도 들어감 (2026-12-11 공용 보고서 기본 구성)', $q, '점검 이력 (Inspection History)');
     $qp = squash(zip_text(file_bytes($R4, $f['pptx']['id']))); $qx = squash(zip_text(file_bytes($R4, $f['xlsx']['id'])));
     ok('PPT·엑셀에도 같은 순서(육안 점검 → 점검 범위)', mb_strpos($qp, '육안 점검') < mb_strpos($qp, '점검 범위') && mb_strpos($qx, '육안 점검') < mb_strpos($qx, '점검 범위'), [mb_strpos($qp, '육안 점검'), mb_strpos($qp, '점검 범위'), mb_strpos($qx, '육안 점검'), mb_strpos($qx, '점검 범위')]);
     hasnt('엑셀에도 뺀 항목(판정 기준)이 없음', $qx, '판정 기준');
@@ -1536,4 +1536,83 @@ ok('[MRS 모양으로 다시 그리기] 양식과 변형본은 예전처럼 MRS 
 hasnt('서버 기록에 PHP 경고·오류가 없음 (원본 미리보기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 if (getenv('E2E_PROBE')) { eval(file_get_contents(getenv('E2E_PROBE'))); }
+section('공용 점검보고서 기본 구성 (2026-12-11 "표지(서명),이력,고객정보,현재장비 운영건전성평가,장비현황,디스크현황,AGGR현황,볼륨현황,inode현황,네트웍현황,장비별,서명 이것을 기본으로 유지하고 현재 개발되어 있는 사항은 그대로", "로그 진단의견도 넣어주고 기본으로 넣었던 엔지니어 의견도", "로그 명령어별 상태 조견표도", "로그에 있는 명령어만")');
+$r = post('customers', ['name' => '기본구성고객', 'address' => '서울 기본로 12']); $cB = (int)$r[1]['id']; $eB = [];
+$dfi = function ($n) { return str_replace("\n", "\r\n", "$n::*> df -i\nFilesystem               iused      ifree  %iused  Mounted on\n/vol/data01/           900000     100000     91%  /vol/data01/\n\n"); };
+foreach (['BA', 'BB'] as $nm) { $id = (int)$mkEq($cB, $nm, ['serial' => "SN-$nm"])[1]['id']; $eB[] = $id; upload("customers/$cB/logs", ['equipment_id' => $id], "$nm.txt", fx_log(['name' => $nm, 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log($nm) . $dfi($nm)); }
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'regular', 'equipment_ids' => $eB], 'eng1'); $RB = (int)($r[1]['id'] ?? 0); $it = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('포함 항목: 기본 구성은 모두 필수(체크 해제 불가)로 보임', !array_filter(['cover', 'history', 'info', 'health', 'target', 'sum_disk', 'sum_aggr', 'sum_vol', 'sum_inode', 'sum_net', 'sum_cmd', 'findings', 'opinion', 'final'], function ($k) use ($it) { return empty($it[$k]['locked']) || empty($it[$k]['on']); }), array_map(function ($k) use ($it) { return [$k, $it[$k]['locked'] ?? null]; }, ['cover', 'sum_disk', 'sum_cmd', 'findings']));
+$r = put("reports/$RB/include", ['on' => ['hw'], 'off' => ['cover', 'history', 'health', 'sum_net', 'findings']], 'eng1'); $it2 = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('기본 항목은 보고서에서 꺼도 그대로 들어감', ($it2['cover']['on'] ?? false) && ($it2['sum_net']['on'] ?? false) && ($it2['findings']['on'] ?? false), [$it2['cover'] ?? null, $it2['sum_net'] ?? null]);
+$r = $mkDocs($RB, $eB); $f = array_column($r[1]['files'] ?? [], null, 'format');
+$t = pdf_text(file_bytes($RB, $f['pdf']['id'] ?? 0));
+if ($t !== null) { $q = squash($t); $pos = []; foreach (['점검 이력', '고객 정보', '현재 장비 운영 건전성 평가', '장비 현황', '디스크 현황', 'AGGR 현황', '볼륨 현황', 'inode 현황', '네트워크 현황', '로그 명령어별 상태 조견표', '엔지니어 진단 의견', 'System 1', '로그 분석 진단', '엔지니어 최종 Comment', '점검자 확인 및 서명'] as $k) $pos[$k] = mb_strpos($q, $k);
+    $ord = $pos; asort($ord); ok('PDF: 표지 → 점검 이력 → 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크 → AGGR → 볼륨 → inode → 네트워크 → 명령어 조견표 → 진단 의견 → 장비별(로그 분석 진단) → 최종 Comment·서명', !in_array(false, $pos, true) && array_keys($ord) === array_keys($pos), $pos);
+    ok('PDF: 두 장비가 한 표에, inode 91%·네트워크 IP·FC·명령어 상태', mb_strpos($q, '#2 BB') !== false && mb_strpos($q, '91%') !== false && mb_strpos($q, '10.10.10.111/22') !== false && mb_strpos($q, 'UP(8Gb)') !== false && mb_strpos($q, 'df -i') !== false, mb_substr($q, 0, 300)); }
+foreach (['pptx' => 'PPT', 'xlsx' => '엑셀'] as $fm => $nm) { $q = squash(zip_text(file_bytes($RB, $f[$fm]['id'] ?? 0)));
+    ok("$nm: 기본 현황 표(디스크·AGGR·볼륨·inode·네트워크·명령어 조견표)와 운영 건전성 평가가 들어감", !array_filter(['현재 장비 운영 건전성 평가', '장비 현황', '디스크 현황', 'AGGR 현황', '볼륨 현황', 'inode 현황', '네트워크 현황', '로그 명령어별 상태 조견표', '로그 분석 진단', '하드웨어 사양'], function ($k) use ($q) { return mb_strpos($q, $k) === false; }), mb_substr($q, 0, 300)); }
+$r = post('reports', ['customer_id' => $cB, 'report_type' => 'workplan', 'equipment_ids' => [$eB[0]], 'plan' => ['work_type' => 'os']], 'eng1'); $RW = (int)($r[1]['id'] ?? 0); $wi = array_column($r[1]['include']['items'] ?? [], null, 'key');
+ok('작업계획서에는 기본 현황 항목이 없음 (공용 점검보고서만)', $RW > 0 && !isset($wi['sum_disk']) && !isset($wi['sum_cmd']), array_keys($wi));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (기본 구성)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+section('보고서 화면·고객 양식 요청 (2026-12-11 23:33 "엔지니어 의견", "전체 양식을 검토", "생성된 고객양식을 적용하여 점검이력의 과거이력 넣을시 저장 안되고")');
+$r = post('customers', ['name' => '이력양식고객', 'address' => '서울 이력로 5']); $cH = (int)$r[1]['id']; $eH = (int)$mkEq($cH, 'HX', ['serial' => 'SN700001'])[1]['id'];
+upload("customers/$cH/logs", ['equipment_id' => $eH], 'HX.txt', fx_log(['name' => 'HX', 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = upload('forms', ['name' => '이력 원본 양식', 'customer_id' => $cH, 'report_type' => 'regular'], 'form.pdf', fx_form_pdf(), 'admin', 'file'); $fH = (int)($r[1]['id'] ?? 0);
+$r = post("forms/$fH/variant", []); $vH = (int)($r[1]['id'] ?? 0);
+ok('원본 모양 양식에서 MRS 모양 변형본을 만들면 점검 이력 표가 이력 표로 표시됨', $vH > 0 && (bool)array_filter($r[1]['spec']['sections'] ?? [], function ($x) { return ($x['type'] ?? '') === 'table' && !empty($x['history']); }), detail($r));
+post("customers/$cH/forms", ['report_type' => 'regular', 'form_id' => $vH]);
+$r = post('reports', ['customer_id' => $cH, 'report_type' => 'regular', 'equipment_ids' => [$eH]], 'eng1'); $RH = (int)($r[1]['id'] ?? 0);
+$hv = get("reports/$RH/history", 'eng1'); $sH = (int)($hv[1]['site']['id'] ?? 0);
+$r = post("sites/$sH/history", ['date' => '2025-12-15', 'kind' => '정기점검', 'engineer' => '대장과거작업자', 'result' => '', 'note' => '대장에 넣은 과거 이력'], 'eng1');
+ok('고객 양식을 쓰는 점검 건에서 과거 이력 넣기가 저장됨 (점검 이력 카드)', $r[0] === 200 && in_array('대장에 넣은 과거 이력', array_column(get("reports/$RH/history", 'eng1')[1]['rows'] ?? [], 'note'), true), detail($r));
+$xH = get("reports/$RH", 'eng1')[1]; $ht = array_values(array_filter($xH['form_tables'] ?? [], function ($t) { return !empty($t['history']); }));
+$hrow = array_map(function ($c) { return preg_match('/일자|날짜|점검일/u', $c) ? '2025-07-07' : (preg_match('/작업\s*자|점검\s*자|담당/u', $c) ? '양식칸작업자' : (preg_match('/내용|내역/u', $c) ? '양식 칸에 적은 줄' : '')); }, $ht[0]['columns'] ?? []); // 양식의 열 순서대로 (일자·작업자·작업내용)
+$r = put("reports/$RH/form-extra", ['extra' => [$ht[0]['i'] ?? '0' => ['rows' => [$hrow]]]], 'eng1');
+ok('양식 칸(작성 시 입력)의 점검 이력 표에 적은 줄도 저장됨', $r[0] === 200 && strpos(json_encode($r[1]['form_tables'] ?? [], JSON_UNESCAPED_UNICODE), '양식 칸에 적은 줄') !== false, detail($r));
+$g = $mkDocs($RH, [$eH]); $fp = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form' && $x['format'] === 'pdf'; }));
+$wH = pdf_words($fp ? file_bytes($RH, $fp[0]['id'], 'eng1') : ''); $hi = mb_strpos($wH, '점검 이력');
+ok('만든 고객 양식(MRS 모양)의 점검 이력 표에 대장의 과거 줄 + 양식 칸에 적은 줄 + 이번 점검 줄이 날짜 순으로 들어감 (예전에는 대장 줄이 빠짐)', $g[0] === 200 && $hi !== false && ($a = mb_strpos($wH, '양식 칸에 적은 줄')) !== false && ($b = mb_strpos($wH, '대장에 넣은 과거 이력')) !== false && $a < $b && mb_strpos($wH, '견본 정기점검 다') !== false && mb_strpos($wH, (string)$xH['inspection_date']) > $b, mb_substr($wH, (int)$hi, 600));
+$vf = get("forms/$vH")[1]; $pv = call('POST', 'forms/preview', ['spec' => $vf['spec'], 'fmt' => 'pdf', 'name' => $vf['name']], 'admin'); $pw = pdf_words($pv[1]);
+ok('"고객양식 미리보기에서 전체 양식을 검토": 화면에서 쓰는 전체 미리보기(PDF)에 모든 쪽이 들어감 (점검 이력·장비 쪽·종합 의견)', $pv[0] === 200 && preg_match_all('/<쪽\d+>/u', $pw) >= 3 && mb_strpos($pw, '점검 이력') !== false, [$pv[0], preg_match_all('/<쪽\d+>/u', $pw), mb_substr($pw, 0, 200)]);
+$mi = get("reports/$RH", 'eng1')[1]['missing'] ?? [];
+ok('완료 전 필요한 항목에 "엔지니어 의견" (예전 "엔지니어 최종 Comment")', in_array('엔지니어 의견', $mi, true) && !in_array('엔지니어 최종 Comment', $mi, true), $mi);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (요청 5가지)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+section('장비 1대 공용 보고서는 장비별 장 없이 한 흐름 (2026-12-12 "1대일 경우에는 표준양식에서 시스템1로 해서 따로 장을 별도로 만들 필요는 없는 것 같다", "1대 보고서에 전체에 내용이 포함되면 좋을 듯", "위에 이야기 한것 작업해줘")');
+$r = post('customers', ['name' => '한대고객', 'address' => '서울 한대로 1']); $c1 = (int)$r[1]['id'];
+$e1d = (int)$mkEq($c1, 'ONE', ['serial' => 'SN-ONE'])[1]['id']; upload("customers/$c1/logs", ['equipment_id' => $e1d], 'ONE.txt', fx_log(['name' => 'ONE', 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log('ONE') . $dfi('ONE'));
+$one = function ($opt, $off = []) use ($c1, $e1d, $mkDocs) { // $opt = 체크할 항목, $off = 체크를 푼 항목 (로그에 있을 때만 고를 수 있는 것)
+    $r = post('reports', ['customer_id' => $c1, 'report_type' => 'regular', 'equipment_ids' => [$e1d]], 'eng1'); $rid = (int)($r[1]['id'] ?? 0);
+    $on = []; foreach ($r[1]['include']['items'] ?? [] as $it) if (!$it['locked'] && $it['avail'] && ($it['on'] || in_array($it['key'], $opt, true)) && !in_array($it['key'], $off, true)) $on[] = $it['key'];
+    put("reports/$rid/include", ['on' => $on], 'eng1');
+    $g = $mkDocs($rid, [$e1d]); $f = array_column($g[1]['files'] ?? [], null, 'format');
+    return [$rid, pdf_text(file_bytes($rid, $f['pdf']['id'] ?? 0)), squash(zip_text(file_bytes($rid, $f['pptx']['id'] ?? 0))), file_bytes($rid, $f['xlsx']['id'] ?? 0)];
+};
+$sheets = function ($bytes) { global $E2E; $tmp = $E2E['dir'] . '/x_' . bin2hex(random_bytes(4)); file_put_contents($tmp, (string)$bytes); $z = new ZipArchive(); $w = ''; if ($z->open($tmp) === true) { $w = (string)$z->getFromName('xl/workbook.xml'); $z->close(); } @unlink($tmp); preg_match_all('/<sheet [^>]*name="([^"]+)"/', $w, $m); return $m[1]; };
+$it1 = array_column(post('reports', ['customer_id' => $c1, 'report_type' => 'regular', 'equipment_ids' => [$e1d]], 'eng1')[1]['include']['items'] ?? [], null, 'key');
+ok('이 로그에서는 하드웨어 사양·LUN 을 고를 수 있음 (로그에 있을 때만)', !empty($it1['hw']['avail']) && !empty($it1['lun']['avail']), [$it1['hw'] ?? null, $it1['lun'] ?? null]);
+[$RA, $tA, $pA, $xA] = $one([], ['hw', 'lun']);
+if ($tA !== null) { $q = squash($tA);
+    hasnt('1대 PDF(기본): "System 1 |" 장비별 장이 없음', $q, 'System 1 |');
+    hasnt('1대 PDF(기본): 명령어 조견표 대신 점검 항목 결과 (같은 내용 두 번 안 넣음)', $q, '로그 명령어별 상태 조견표');
+    ok('1대 PDF(기본): 체크를 푼 하드웨어 사양·LUN 은 없음', mb_strpos($q, '하드웨어 사양') === false && mb_strpos($q, 'LUN 현황') === false, '');
+    $pos = []; foreach (['점검 이력', '고객 정보', '현재 장비 운영 건전성 평가', '장비 현황', '디스크 현황', 'AGGR 현황', '볼륨 현황', 'inode 현황', '네트워크 현황', '점검 항목 결과', '로그 분석 진단', '엔지니어 진단 의견', '엔지니어 최종 Comment', '점검자 확인 및 서명'] as $k) $pos[$k] = mb_strpos($q, $k);
+    $ord = $pos; asort($ord); ok('1대 PDF(기본): 표지 → 점검 이력 → 고객 정보 → 운영 건전성 → 장비 현황 → 디스크 → AGGR → 볼륨 → inode → 네트워크 → 점검 항목 결과 → 로그 분석 진단 → 진단 의견 → 엔지니어 의견·서명', !in_array(false, $pos, true) && array_keys($ord) === array_keys($pos), $pos);
+    ok('1대 PDF(기본): 장비별 표(Aggregate 현황·Volume 현황)는 기본 현황과 겹쳐 다시 안 나옴, 점검 항목 결과·로그 분석 진단은 한 번씩', mb_substr_count($q, '점검 항목 결과') === 1 && mb_substr_count($q, '로그 분석 진단') === 1 && mb_strpos($q, 'Aggregate 현황') === false, [mb_substr_count($q, '점검 항목 결과'), mb_substr_count($q, '로그 분석 진단')]); }
+hasnt('1대 PPT(기본): 명령어 조견표 없음 (점검 항목 결과로)', $pA, '로그 명령어별 상태 조견표');
+ok('1대 PPT(기본): 점검 항목 결과·로그 분석 진단이 들어가고 "– System 1" 장 제목·장비별 장 제목이 없음', mb_strpos($pA, '점검 항목 결과') !== false && mb_strpos($pA, '로그 분석 진단') !== false && mb_strpos($pA, '– System 1') === false && mb_strpos($pA, 'System 1 · ONE') === false, mb_substr($pA, 0, 200));
+ok('1대 엑셀(기본): "System 1" 시트 없음, 요약 시트에 점검 항목 결과·로그 분석 진단·최종 Comment·서명', !in_array('System 1', $sheets($xA), true) && ($qx = squash(zip_text($xA))) && mb_strpos($qx, '점검 항목 결과') !== false && mb_strpos($qx, '로그 분석 진단') !== false && mb_strpos($qx, '점검자 확인 및 서명') !== false && mb_strpos($qx, '로그 명령어별 상태 조견표') === false, $sheets($xA));
+[$RB1, $tB, $pB, $xB] = $one(['hw', 'lun']);
+if ($tB !== null) { $q = squash($tB); $pos = []; foreach (['장비 현황', '하드웨어 사양', '디스크 현황', '네트워크 현황', 'LUN 현황', '점검 항목 결과', '로그 분석 진단', '엔지니어 진단 의견'] as $k) $pos[$k] = mb_strpos($q, $k);
+    $ord = $pos; asort($ord); ok('1대 PDF(하드웨어 사양·LUN 체크): 괄호 자리에 들어감 — 장비 현황 → (하드웨어 사양) → 디스크 … 네트워크 → (LUN) → 점검 항목 결과', !in_array(false, $pos, true) && array_keys($ord) === array_keys($pos), $pos);
+    hasnt('1대 PDF(체크): 그래도 장비별 장 없음', $q, 'System 1 |'); }
+ok('1대 PPT(체크): 하드웨어 사양·LUN 이 들어가고 "– System 1" 꼬리가 없음', mb_strpos($pB, '하드웨어 사양') !== false && mb_strpos($pB, 'LUN 현황') !== false && mb_strpos($pB, '– System 1') === false, '');
+$qx = squash(zip_text($xB)); $hp = mb_strpos($qx, '하드웨어 사양'); $dp = mb_strpos($qx, '디스크 현황'); $lp = mb_strpos($qx, 'LUN 현황'); $cp = mb_strpos($qx, '점검 항목 결과');
+ok('1대 엑셀(체크): 요약 시트 한 흐름에 하드웨어 사양(디스크 앞)·LUN(점검 항목 결과 앞), System 시트 없음', $hp !== false && $dp !== false && $lp !== false && $cp !== false && $hp < $dp && $dp < $lp && $lp < $cp && !in_array('System 1', $sheets($xB), true), [$hp, $dp, $lp, $cp, $sheets($xB)]);
+$g2 = $mkDocs($RB, $eB); $f2 = array_column($g2[1]['files'] ?? [], null, 'format'); $t2 = pdf_text(file_bytes($RB, $f2['pdf']['id'] ?? 0));
+if ($t2 !== null) ok('2대 이상은 예전 그대로: 명령어 조견표 + 장비별 장(System 1 | · System 2 |)', mb_strpos(squash($t2), '로그 명령어별 상태 조견표') !== false && mb_strpos(squash($t2), 'System 1 |') !== false && mb_strpos(squash($t2), 'System 2 |') !== false, '');
+ok('2대 이상 엑셀은 예전 그대로 System 시트가 장비마다', in_array('System 1', $sheets(file_bytes($RB, $f2['xlsx']['id'] ?? 0)), true) && in_array('System 2', $sheets(file_bytes($RB, $f2['xlsx']['id'] ?? 0)), true), '');
+hasnt('서버 기록에 PHP 경고·오류가 없음 (1대 한 흐름)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 e2e_done();

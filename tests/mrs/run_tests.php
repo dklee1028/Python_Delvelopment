@@ -90,12 +90,14 @@ $v = "c::*> vol show\nVserver   Volume       Aggregate    State      Type       
 $P = parse_text($v); t('mdata01 한 번', count(array_filter($P['volumes'], function ($x) { return $x['name'] === 'mdata01'; })), 1);
 
 echo "[6] 보고서 포함 항목: 기본은 항상 포함, 고른 순서는 보고서 > 고객 기본 > 처음 기본\n";
-$av = ['cover' => 0, 'history' => 0, 'visual' => 0, 'health' => 0, 'aggr' => 0, 'cmd:df' => 2];
+$av = ['cover' => 0, 'history' => 0, 'visual' => 0, 'health' => 0, 'aggr' => 0, 'criteria' => 0, 'scope' => 0, 'cmd:df' => 2];
 $pick = function ($items, $k) { foreach ($items as $i) if ($i['key'] === $k) return $i; return null; };
-$it = inc_resolve('regular', ['PM'], 2, ['on' => [], 'off' => ['aggr', 'health']], ['on' => ['health'], 'off' => ['info', 'cover']], $av, ['cdot']);
+// 2026-12-11 사용자 지시로 공용 점검보고서의 표지·점검 이력·운영 건전성 평가·로그 분석 진단은 기본(뺄 수 없음)이 됨 → 고르기 규칙은 판정 기준·점검 범위로 확인
+$it = inc_resolve('regular', ['PM'], 2, ['on' => [], 'off' => ['aggr', 'scope']], ['on' => ['scope'], 'off' => ['info', 'criteria', 'cover']], $av, ['cdot']);
 t('점검 정보는 빼도 항상 포함', $pick($it, 'info')['on'], true);
-t('보고서에서 뺀 표지', [$pick($it, 'cover')['on'], $pick($it, 'cover')['src']], [false, 'report']);
-t('보고서 선택이 고객 기본보다 먼저', [$pick($it, 'health')['on'], $pick($it, 'health')['src']], [true, 'report']);
+t('보고서에서 뺀 판정 기준', [$pick($it, 'criteria')['on'], $pick($it, 'criteria')['src']], [false, 'report']);
+t('보고서 선택이 고객 기본보다 먼저', [$pick($it, 'scope')['on'], $pick($it, 'scope')['src']], [true, 'report']);
+t('공용 점검보고서: 표지는 보고서에서 빼도 기본으로 들어감 (2026-12-11)', [$pick($it, 'cover')['on'], $pick($it, 'cover')['src']], [true, 'locked']);
 t('고객 기본으로 뺀 항목', [$pick($it, 'aggr')['on'], $pick($it, 'aggr')['src']], [false, 'customer']);
 t('로그에 없는 명령어는 고를 수 없음', $pick($it, 'cmd:lif')['avail'], false);
 t('이상이 있는 명령어는 판정 근거로 표시', [$pick($it, 'cmd:df')['basis'], $pick($it, 'cmd:df')['verdict']], [2, true]);
@@ -107,13 +109,13 @@ t('서명 일시: 없으면 날짜 빈칸', strpos(sign_when(''), '20') === fals
 
 echo "[7] 포함 항목 순서: 체크한 순서대로 번호, 그 순서대로 출력\n";
 $av2 = ['criteria' => 0, 'scope' => 0, 'visual' => 0, 'kpi' => 0, 'disks' => 0, 'aggr' => 0, 'vol' => 0, 'findings' => 0, 'cmd:df' => 0, 'cmd:aggr' => 0, 'health' => 0, 'cover' => 0];
-$it = inc_resolve('regular', ['PM'], 2, null, ['on' => ['cover', 'health', 'findings', 'aggr', 'visual', 'disks', 'cmd:df', 'cmd:aggr', 'scope'], 'off' => ['kpi', 'vol', 'criteria']], $av2, ['cdot']);
-t('장비별 현황 번호 = 체크한 순서', [$pick($it, 'findings')['no'], $pick($it, 'aggr')['no'], $pick($it, 'disks')['no']], [1, 2, 3]);
+$it = inc_resolve('regular', ['PM'], 2, null, ['on' => ['cover', 'health', 'kpi', 'aggr', 'visual', 'disks', 'cmd:df', 'cmd:aggr', 'scope'], 'off' => ['vol', 'criteria']], $av2, ['cdot']);
+t('장비별 현황 번호 = 체크한 순서', [$pick($it, 'kpi')['no'], $pick($it, 'aggr')['no'], $pick($it, 'disks')['no']], [1, 2, 3]);
 t('종합 구역은 따로 번호', [$pick($it, 'visual')['no'], $pick($it, 'scope')['no']], [1, 2]);
 t('표지·종합 판정·필수 항목은 번호 없음', [$pick($it, 'cover')['no'], $pick($it, 'health')['no'], $pick($it, 'info')['no']], [0, 0, 0]);
-t('끈 항목은 번호 없음', $pick($it, 'kpi')['no'], 0);
+t('끈 항목은 번호 없음', $pick($it, 'vol')['no'], 0);
 $o = inc_order($it);
-t('고른 순서대로 늘어놓기', inc_seq(['inc_order' => $o], ['kpi', 'disks', 'aggr', 'vol', 'findings']), ['findings', 'aggr', 'disks', 'kpi', 'vol']);
+t('고른 순서대로 늘어놓기', inc_seq(['inc_order' => $o], ['disks', 'aggr', 'kpi', 'vol', 'findings']), ['kpi', 'aggr', 'disks', 'vol', 'findings']);
 t('명령어 줄도 고른 순서', array_column(inc_sort_cmds([['id' => 'aggr'], ['id' => 'df']], $o), 'id'), ['df', 'aggr']);
 $it = inc_resolve('regular', ['PM'], 2, null, ['on' => ['cover', 'health', 'visual', 'disks', 'aggr', 'findings'], 'off' => ['criteria', 'scope', 'kpi', 'vol', 'cmd:df', 'cmd:aggr']], $av2, ['cdot']);
 t('목록 순서 그대로면 순서표 없음(기존 배치 유지)', inc_order($it), null);
@@ -601,9 +603,46 @@ t('변형본은 원본 그대로 채우지 않음(늘 MRS 디자인), 원본 파
 echo "\n[업데이트 뒤 로그인 500 (2026-12-11 \"zip파일을 업데이트 했는데 이런에러난다\")]\n";
 $ix = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/index.php');
 t('API 는 빠진 파일·PHP 오류를 빈 500 대신 JSON 으로 알려 줌 (어떤 파일인지, PHP 버전)', [strpos($ix, '서버에 파일이 빠져 있습니다') !== false, strpos($ix, "register_shutdown_function(function () {\n    \$e = error_get_last()") !== false, strpos($ix, 'PHP_VERSION') !== false], [true, true, true]);
+echo "\n[공용 점검보고서 기본 구성 (2026-12-11 \"표지(서명),이력,고객정보,현재장비 운영건전성평가,장비현황,디스크현황,AGGR현황,볼륨현황,inode현황,네트웍현황,장비별,서명 이것을 기본으로\" · \"로그 진단의견도 … 엔지니어 의견도\" · \"로그 명령어별 상태 조견표\" · \"로그에 있는 명령어만\")]\n";
+$cat = array_column(inc_catalog('regular', ['cdot']), null, 'key');
+$must = ['cover', 'history', 'info', 'health', 'target', 'sum_disk', 'sum_aggr', 'sum_vol', 'sum_inode', 'sum_net', 'sum_cmd', 'findings', 'opinion', 'final'];
+t('정기점검: 기본 항목은 모두 필수(뺄 수 없음)', array_values(array_filter($must, function ($k) use ($cat) { return empty($cat[$k]['locked']); })), []);
+t('기본 항목 이름: 고객 정보 · 현재 장비 운영 건전성 평가 · 장비 현황', [$cat['info']['label'], $cat['health']['label'], $cat['target']['label']], ['고객 정보', '현재 장비 운영 건전성 평가', '장비 현황']);
+t('추가 항목(하드웨어 사양·LUN·사용률·판정 기준·범위·육안)은 그대로 고를 수 있음', array_map(function ($k) use ($cat) { return !empty($cat[$k]['locked']); }, ['hw', 'lun', 'util', 'criteria', 'scope', 'visual']), [false, false, false, false, false, false]);
+t('장비별 쪽 디스크·AGGR·볼륨은 기본 현황과 겹쳐 처음 기본값은 끔', [inc_default('disks', 'regular', ['PM'], 2), inc_default('aggr', 'regular', ['PM'], 2), inc_default('vol', 'special', ['PM'], 2)], [false, false, false]);
+t('현장 점검표·작업계획서는 예전 그대로 (표지 뺄 수 있음, 기본 현황 없음)', [empty(array_column(inc_catalog('sheet', ['cdot']), null, 'key')['cover']['locked']), isset(array_column(inc_catalog('workplan'), null, 'key')['sum_disk'])], [true, false]);
+$e1 = ['seq' => 1, 'name' => 'A', 'cmd_all' => [['id' => 'df', 'group' => '사용량', 'point' => 'inode', 'cmd' => 'df -i', 'status' => 'warning', 'kind' => 'base', 'ord' => 1]], 'parsed' => ['volumes' => [['node' => 's', 'name' => 'v1', 'total_gb' => 10, 'used_gb' => 5, 'pct' => 50, 'inode_pct' => 90], ['node' => 's', 'name' => 'v2', 'total_gb' => 10, 'used_gb' => 9, 'pct' => 95, 'inode_pct' => null]], 'aggregates' => []]];
+$e2 = ['seq' => 2, 'name' => 'B', 'cmd_all' => [], 'parsed' => ['volumes' => [], 'aggregates' => []]];
+[$ct] = std_cmd_table([$e1, $e2]);
+t('명령어별 상태 조견표: 로그에 있는 명령어만, 장비별 상태 (없는 장비는 로그 없음)', array_slice($ct, 1), [['사용량', 'inode', 'df -i', '주의', '로그 없음']]);
+t('명령어가 하나도 없으면 표 없음', std_cmd_table([$e2])[0], []);
+t('inode 현황: inode 값이 있는 볼륨만, 85% 이상 Warning', array_slice(std_inode_table([$e1])[0], 1), [['#1 A', 's', 'v1', '90%', 'Warning']]);
+t('볼륨 현황: 사용률 높은 순, 모든 장비 한 표', array_column(array_slice(std_vol_table([$e1, $e2])[0], 1), 2), ['v2', 'v1']);
+t('AGGR·디스크·네트워크: 로그에 없으면 빈 표 (추정 금지)', [std_aggr_table([$e2])[0], std_net_table([$e2])[0]], [[], []]);
+t('작업계획서·완료 보고서에는 기본 현황을 넣지 않음', [std_sections(['report' => ['type' => 'workplan'], 'equipments' => [$e1]], 30), count(std_sections(['report' => ['type' => 'regular'], 'equipments' => [$e1, $e2]], 30))], [[], 6]); // 2대 기준 6개 (1대는 2026-12-12 부터 조견표 대신 점검 항목 결과라 5개)
+echo "\n[장비 1대 공용 보고서 한 흐름 (2026-12-12 \"1대일 경우에는 … 시스템1로 해서 따로 장을 별도로 만들 필요는 없는 것 같다\")]\n";
+t('1대 공용 보고서 판정: 정기·특별·고객 양식 종류의 장비 1대만 (2대·작업계획서·완료 보고서는 아님)', [std_one(['report' => ['type' => 'regular'], 'equipments' => [$e1]]), std_one(['report' => ['type' => 'special'], 'equipments' => [$e1]]), std_one(['report' => ['type' => 'regular'], 'equipments' => [$e1, $e2]]), std_one(['report' => ['type' => 'workplan'], 'equipments' => [$e1]]), std_one(['report' => ['type' => 'regular', 'done' => ['k' => 1]], 'equipments' => [$e1]])], [true, true, false, false, false]);
+t('1대는 명령어 조견표 대신 점검 항목 결과 (2대 이상은 조견표 그대로)', [in_array('sum_cmd', array_column(std_sections(['report' => ['type' => 'regular'], 'equipments' => [$e1]], 30), 'key'), true), in_array('sum_cmd', array_column(std_sections(['report' => ['type' => 'regular'], 'equipments' => [$e1, $e1 + ['seq' => 2]]], 30), 'key'), true)], [false, true]);
+$P = parse_text("C::*> vol show\nVserver   Volume       Aggregate    State      Type       Size  Available Used%\n--------- ------------ ------------ ---------- ---- ---------- ---------- -----\nsvm01     data01       aggr1        online     RW         30TB    10.33TB   63%\n1 entries were displayed.\n\nC::*> df -i\nFilesystem               iused      ifree  %iused  Mounted on\n/vol/data01/           900000     100000     90%  /vol/data01/\n");
+t('df -i 의 inode 사용률이 vol show 볼륨에도 들어감', array_column($P['volumes'], 'inode_pct', 'name')['data01'] ?? null, 90);
 echo "\n[원본 모양 미리보기·남는 쪽 (2026-12-11 \"그대로 만든거냐\", \"미리보기에는 원본 데이타가 없는 빈칸으로\")]\n";
 $lfs2 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/layout_form.php'); $ffs2 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/form_fill.php');
 t('장비 묶음보다 긴 묶음의 남는 쪽(스냅미러 상태 등)은 버리지 않고, 그 쪽 표는 견본 줄 대신 장비 공통 [작성 시 입력] 표로', [strpos($lfs2, "array_slice(\$pages, 0, count(\$groups[1]))") !== false, strpos($lfs2, "'list' => 'extra', 'eq' => 0") !== false, strpos($ffs2, "foreach ((\$n > 0 ? \$eqs : []) ?: [null] as \$e)") !== false], [true, true, true]);
 $er = error_reporting(E_ALL & ~E_WARNING); $bc = fb_blank_ctx(); error_reporting($er); t('빈 양식 미리보기 값: 고객·장비·진단 값은 모두 빈칸', [$bc['customer']['name'], $bc['equipments'][0]['model'], $bc['diagnosis'], count($bc['equipments']), fb_in_val(['key' => 'cpu', 'label' => 'CPU'], [], $bc)], ['', '', '', 1, '']);
+echo "\n[보고서 화면·고객 양식 요청 5가지 (2026-12-11 23:33 \"엔지니어 의견\", \"전체 양식을 검토\", \"과거이력 넣을시 저장 안되고\", \"AI조언 빈칸 동일한 높이\", \"체크 박스와 저장 버튼은 일렬\")]\n";
+$raw = [['date' => '2025-03-01', 'engineer' => '대장작업자', 'kind' => '정기점검', 'target' => '스토리지', 'result_label' => '', 'note' => '대장에 넣은 과거 줄', 'summary' => ''],
+    ['date' => '2025-09-09', 'engineer' => '대장작업자', 'kind' => '정기점검', 'target' => '', 'result_label' => '', 'note' => '양식 칸과 같은 날짜', 'summary' => ''],
+    ['date' => '2026-12-01', 'engineer' => '이번작업자', 'kind' => '정기점검', 'target' => 'K1', 'result_label' => '정상', 'note' => '', 'summary' => '', 'cur' => true]];
+t('MRS 모양 고객 양식의 점검 이력 표: 대장의 과거 줄 + 양식 칸에 적은 줄(같은 날짜는 적은 대로), 날짜 순, 이번 점검 줄은 맨 아래', fb_history_ledger(['No.', '제품', '일자', '작업자', '작업내용'], $raw, [['', '스토리지', '2024-01-02', '양식칸', '양식에 적은 줄'], ['', 'X', '2025-09-09', '직접', '직접 고친 줄']]),
+    [['1', '스토리지', '2024-01-02', '양식칸', '양식에 적은 줄'], ['2', '스토리지', '2025-03-01', '대장작업자', '대장에 넣은 과거 줄'], ['3', 'X', '2025-09-09', '직접', '직접 고친 줄'], ['4', 'K1', '2026-12-01', '이번작업자', '12월 정기점검']]);
+t('점검 이력 표 열 이름 읽기 (일자·작업자·작업내용·구분·결과·No.·제품)', array_map('fb_history_col', ['점검일자', '담당 엔지니어', '작업내용', '구분', '판정', 'No.', '제품', '비고']), ['date', 'engineer', 'work', 'kind', 'result', 'seq', 'target', 'work']);
+$rsv = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/api/inc/report_service.php');
+t('MRS 모양 양식을 만들 때 점검 이력 표가 있으면 이력 대장을 읽음 (포함 항목을 꺼 두었어도)', strpos($rsv, "!empty(\$x['history']); })) \$full['history'] = history_for_report(\$r, \$full);") !== false, true);
+t('필수 항목 이름: 엔지니어 최종 Comment → 엔지니어 의견', [strpos($rsv, "\$miss[] = '엔지니어 의견';") !== false, strpos($rsv, "\$miss[] = '엔지니어 최종 Comment';")], [true, false]);
+$js5 = js_src($api); $css5 = (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/assets/app.css');
+t('보고서 화면: ⑥ 엔지니어 의견(필수) 제목, 서명·발송은 ⑦, 화면에 "엔지니어 최종 Comment" 글이 남지 않음', [strpos($js5, '⑥ 엔지니어 의견 <span class="chip critical">필수</span>') !== false, strpos($js5, '<h3>⑦ ${SG.required') !== false, mb_substr_count($js5, '엔지니어 최종 Comment')], [true, true, 0]);
+t('높이: 진단 의견 칸 420→272(서식 줄 포함 30% 낮게), 엔지니어 의견 칸 90→108(20% 높게), AI 조언 칸은 진단 의견 칸 높이를 따라감', [strpos($css5, '.pair .dx-ed, .pair .dx #diag.dx-raw { height: 272px;') !== false, strpos($css5, '#sec-5 #final { height: 108px;') !== false, strpos($js5, 'sec.style.setProperty("--pair-box-h"') !== false], [true, true, true]);
+t('확정 체크와 [저장]이 한 줄, [보고서 생성]은 버튼 줄(.foot)에 혼자 (AI 조언 받기와 같은 선)', [strpos($js5, '<div class="row diag-okrow">') !== false, strpos($js5, '<div class="foot"><button class="btn primary" id="gen-btn"') !== false, strpos($css5, '.pair > .card > .foot { margin-top: auto;') !== false], [true, true, true]);
+t('MRS 모양 양식 크게 보기 = 양식 전체(모든 쪽) PDF 미리보기', [strpos($js5, 'id="fpv-pdf"') !== false, strpos($js5, 'apiUrl("forms/preview"), { method: "POST"') !== false], [true, true]);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

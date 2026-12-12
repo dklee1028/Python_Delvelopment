@@ -119,7 +119,7 @@ async function scanReadDialog(R, fileId, reload) {
     <div class="fm-body"><div class="tbl-wrap"><table class="t sr-t"><thead><tr><th>점검 항목</th>${D.equipments.map((e) => `<th>System ${e.seq}<div class="small muted">${esc(e.name)}</div></th>`).join("")}</tr></thead>
       <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${D.equipments.map((e) => { const v = ((P.eq || {})[e.id] || {})[k] || "", now = (cur[e.id] || {})[k] || ""; return `<td class="${v ? "" : "sr-empty"}"><select data-sr="${e.id}" data-k="${k}" aria-label="${esc(l)} · System ${e.seq}">${opts(v)}</select>${now && now !== v ? `<div class="small muted">지금 값: ${esc(now)}</div>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
     <label class="f" style="margin-top:10px">손글씨 메모 (특이사항 · 조치 내용)</label><textarea id="sr-memo" style="min-height:70px" placeholder="AI 가 읽은 손글씨 메모입니다. 스캔과 대조해 고치세요.">${esc(P.memo || "")}</textarea>
-    <label class="row small" style="margin-top:6px"><input type="checkbox" id="sr-mc"> 이 메모를 엔지니어 최종 Comment 끝에 붙이기</label></div>
+    <label class="row small" style="margin-top:6px"><input type="checkbox" id="sr-mc"> 이 메모를 엔지니어 의견 끝에 붙이기</label></div>
     <label class="row small" style="margin-top:10px"><input type="checkbox" id="sr-ok"> <b>스캔과 대조해 확인했습니다.</b> 위 값을 이 점검 건의 육안 점검에 반영합니다.</label>
     <div class="actions"><button class="btn ghost" id="sr-again" title="스캔을 다시 AI 로 보내 읽습니다">다시 읽기</button><button class="btn" data-close>닫기</button><button class="btn primary" id="sr-go">확인 후 반영</button></div>`, "wide fm");
   $$("[data-sr]", m).forEach((x) => x.onchange = () => x.parentElement.classList.toggle("sr-empty", !x.value));
@@ -128,7 +128,7 @@ async function scanReadDialog(R, fileId, reload) {
     if (!$("#sr-ok", m).checked) return toast("스캔과 대조해 확인했다는 체크를 해 주세요.", "err");
     const values = {}; $$("[data-sr]", m).forEach((x) => { if (x.value) (values[x.dataset.sr] = values[x.dataset.sr] || {})[x.dataset.k] = x.value; });
     const r = await api(`reports/${R.id}/files/${fileId}/read`, { method: "PUT", body: { confirmed: true, values, memo: $("#sr-memo", m).value, memo_to_comment: $("#sr-mc", m).checked } });
-    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ⑤ 육안 점검에서 다시 확인하고 최종 확정하세요.`);
+    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ⑤ 육안 점검에서 다시 확인하고 ⑥ 엔지니어 의견을 적은 뒤 최종 확정하세요.`);
   });
 }
 function asFormDialog(R, fileId) {
@@ -322,6 +322,7 @@ const HX_RESULT = [["", "기록 없음"], ["normal", "정상"], ["warning", "주
 const hxCanEdit = () => can("customer.edit") || can("report.edit");
 // 한 줄 넣기·고치기. sid = 넣을 대장, sites = 이 고객의 대장 목록 (2개 이상이면 고칠 때 다른 대장으로 옮길 수 있음)
 function historyForm(c, h, done, sid, sites = []) {
+  if (!h && !sid) return toast("점검 이력 대장(사이트)을 먼저 만들어 주세요.", "err"); // 대장 없이 저장하면 길을 못 찾던 오류 막기
   const mv = h && sites.length > 1 ? [["site_id", "대장 (다른 사이트의 대장으로 옮기려면 바꿉니다)", sites.map((x) => [x.id, x.name])]] : [];
   return formModal(h ? (h.auto ? "이력 수정 (보고서에서 온 줄은 주요 내용만)" : "이력 수정") : "과거 이력 넣기",
     (h?.auto ? [["note", `주요 내용 (비우면 보고서 요약 '${esc(h.summary || "-")}' 을 씁니다. 고쳐도 보고서 원본은 바뀌지 않습니다)`, "textarea", false, true]]
@@ -352,7 +353,7 @@ async function historyDialog(c, opt = {}) {
   const load = async () => {
     sites = await api(`customers/${c.id}/sites`); if (!sites.find((x) => x.id === sid)) sid = (sites[0] || {}).id || null;
     const cur = sites.find((x) => x.id === sid);
-    $("#hx-add", m) && ($("#hx-add", m).hidden = !sid || tab === "wl");
+    $("#hx-add", m) && ($("#hx-add", m).hidden = tab === "wl"); // 사이트가 없어도 보임: 누르면 '기본' 대장을 만들고 넣음 (2026-12-11 이력 없는 고객에서 저장 오류)
     $("#hx-sites", m).innerHTML = !sites.length ? "" : `<div class="row hx-sitebar"><div class="tabs" style="margin:0">${sites.map((x) => `<button data-hs="${x.id}" class="${x.id === sid ? "on" : ""}">${esc(x.name)} <span class="eqf-n">${x.rows}</span></button>`).join("")}</div>${ed ? '<button class="btn sm ghost" id="hs-add">＋ 사이트 추가</button>' : ""}</div>
       <div class="row small muted hx-siteinfo"><span>장비 <b>${cur.eq}</b>대 · 이 대장을 쓰는 점검 건 <b>${cur.reports}</b>건${cur.last ? ` · 마지막 점검 ${esc(cur.last)}` : ""}${cur.note ? ` · ${esc(cur.note)}` : ""}</span>
         ${ed ? '<span class="right"></span><button class="btn sm ghost" id="hs-ed">사이트 이름 고치기</button><button class="btn sm ghost danger" id="hs-rm">사이트 지우기</button>' : ""}</div>
@@ -386,7 +387,9 @@ async function historyDialog(c, opt = {}) {
     $$("[data-hxe]", m).forEach((x) => x.onclick = () => historyForm(c, d.rows[+x.dataset.hxe], after, sid, sites));
     $$("[data-hxd]", m).forEach((x) => x.onclick = () => historyDelete(d.rows[+x.dataset.hxd], after));
   };
-  $("#hx-add", m) && ($("#hx-add", m).onclick = () => historyForm(c, null, after, sid, sites));
+  $("#hx-add", m) && ($("#hx-add", m).onclick = (e) => busy(e.currentTarget, async () => {
+    if (!sid) { const r = await api(`customers/${c.id}/sites`, { method: "POST", body: { name: "기본" } }); sid = r.id; await after(); toast("이 고객의 첫 점검 이력 대장 '기본'을 만들었습니다. 지난 점검을 넣으세요.", "ok"); } // 대장이 없던 고객: 점검 시작 때와 같은 '기본' 대장
+    historyForm(c, null, after, sid, sites); }));
   await load();
 }
 /* 점검 건 화면의 '점검 이력' 카드: 이 문서에 들어갈 이력 표를 그대로 보여 주고, 그 자리에서 과거 줄을 넣고 고치며 이번 점검 줄의 주요 내용을 적습니다 */
@@ -394,7 +397,7 @@ function histCard(R) {
   if (R.report_type === "workplan") return "";
   const it = ((R.include || {}).items || []).find((i) => i.key === "history"), on = !it || (it.on && it.avail);
   return `<div class="card" id="sec-hist" style="margin-top:16px"><div class="row"><h3 style="margin:0">🗓️ 점검 이력</h3>
-      <span class="chip ${on ? "normal" : "gray"}">${on ? "문서에 포함" : "문서에서 제외됨"}</span><span class="small muted grow">${on ? "아래 표가 보고서의 '점검 이력' 쪽에 그대로 들어갑니다." : "[포함 항목 고르기]에서 '점검 이력'을 켜면 문서에 들어갑니다. 이력은 꺼져 있어도 계속 쌓입니다."}</span></div>
+      <span class="chip ${on ? "normal" : "gray"}">${on ? "문서에 포함" : "문서에서 제외됨"}</span><span class="small muted grow">${on ? "아래 표가 보고서의 '점검 이력' 쪽에 그대로 들어갑니다." + (R.form ? " 고객 전용 양식의 점검 이력 표에도 들어갑니다." : "") : "[포함 항목 고르기]에서 '점검 이력'을 켜면 문서에 들어갑니다. 이력은 꺼져 있어도 계속 쌓입니다."}</span></div>
     <div id="hist-box" style="margin-top:10px"><div class="small muted">불러오는 중…</div></div></div>`;
 }
 async function histCardLoad(R, editable, reload) {
@@ -412,7 +415,7 @@ async function histCardLoad(R, editable, reload) {
         ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button><button class="btn sm ghost danger" data-hxd="${i}">삭제</button></td>` : ""}</tr>`).join("")}
       ${cur ? `<tr class="hx-cur"><td class="mono">${d.rows.length + 1}</td><td class="mono">${esc(cur.date || "-")}</td><td>${esc(cur.kind)}</td><td>${esc(cur.engineer)}</td><td>${cur.result ? chip(cur.result, cur.result_label) : '<span class="muted">-</span>'}</td>
         <td>${editable ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><input id="hx-cur-note" maxlength="500" value="${esc(cur.note)}" placeholder="${esc(cur.summary ? "비우면: " + cur.summary : "이번 점검의 주요 내용 (예: 디스크 1개 교체, 이상 없음)")}" style="min-width:180px;flex:1"><button class="btn sm" id="hx-cur-save">저장</button></div>
-          <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑤ 의 엔지니어 최종 Comment 첫 줄을 가져옵니다">최종 Comment 에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
+          <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑥ 엔지니어 의견의 첫 줄을 가져옵니다">엔지니어 의견에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
         <td><span class="chip sent">이번 점검</span></td>${ed ? "<td></td>" : ""}</tr>` : ""}</tbody></table></div>
     ${ed ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="hx-add2">＋ 과거 이력 넣기</button><button class="btn sm ghost" id="hx-all2">대장 전체 보기 · 사이트 관리</button></div>` : ""}`;
   $$("[data-hxe]", box).forEach((b) => b.onclick = () => historyForm(c, d.rows[+b.dataset.hxe], again, d.site.id, d.sites));
@@ -423,7 +426,7 @@ async function histCardLoad(R, editable, reload) {
   const save = (b) => busy(b, async () => { await api(`reports/${R.id}/history-note`, { method: "PUT", body: { note: $("#hx-cur-note").value } }); toast("이번 점검 줄의 주요 내용을 저장했습니다.", "ok"); await again(); });
   $("#hx-cur-save") && ($("#hx-cur-save").onclick = (e) => save(e.currentTarget));
   $("#hx-cur-note") && ($("#hx-cur-note").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save($("#hx-cur-save")); } });
-  $("#hx-cur-fc") && ($("#hx-cur-fc").onclick = () => { const t = (($("#final") || {}).value || R.final_comment || "").split(/\r?\n/).map((x) => x.trim()).filter((x) => x)[0] || ""; if (!t) return toast("엔지니어 최종 Comment 가 아직 비어 있습니다.", "err"); $("#hx-cur-note").value = t.slice(0, 500); $("#hx-cur-note").focus(); });
+  $("#hx-cur-fc") && ($("#hx-cur-fc").onclick = () => { const t = (($("#final") || {}).value || R.final_comment || "").split(/\r?\n/).map((x) => x.trim()).filter((x) => x)[0] || ""; if (!t) return toast("엔지니어 의견이 아직 비어 있습니다.", "err"); $("#hx-cur-note").value = t.slice(0, 500); $("#hx-cur-note").focus(); });
 }
 /* 서명 그리는 칸 (마우스·손가락·펜). 내 서명 창과 사용자 등록·수정 창이 같이 씁니다 */
 function signPad(cv) {
@@ -603,7 +606,7 @@ function sheetDialog(c, R = null, opt = {}) {
     $("#sh-defl", m) && ($("#sh-defl", m).style.display = bl ? "none" : ""); $("#sh-usel", m) && ($("#sh-usel", m).style.display = bl ? "none" : "");
     psHtml(); blankHtml();
     const uf = useForm(); ["#sh-inc", "#sh-inc-l", "#sh-bl", "#sh-ps"].forEach((q) => { const x = $(q, m); if (!x) return; if (uf) x.style.display = "none"; else x.style.display = ""; });
-    if (uf) $("#sh-mh", m).innerHTML = bl ? "고객 전용 양식을 <b>값 없이</b> 출력합니다. 고객·장비 등록 정보와 점검 건 번호만 들어가고, 로그에서 온 값·판정·육안 점검·진단 의견은 빈칸입니다." : "고객 전용 양식에 <b>이 점검 건의 로그 분석 값</b>을 넣어 출력합니다. 육안 점검·진단 의견·최종 Comment·서명은 현장에서 적도록 비워 둡니다.";
+    if (uf) $("#sh-mh", m).innerHTML = bl ? "고객 전용 양식을 <b>값 없이</b> 출력합니다. 고객·장비 등록 정보와 점검 건 번호만 들어가고, 로그에서 온 값·판정·육안 점검·진단 의견은 빈칸입니다." : "고객 전용 양식에 <b>이 점검 건의 로그 분석 값</b>을 넣어 출력합니다. 육안 점검·진단 의견·엔지니어 의견·서명은 현장에서 적도록 비워 둡니다.";
   };
   const reload = () => load().catch((e) => toast(e.message, "err"));
   $$(".sh-e", m).forEach((x) => x.addEventListener("change", reload));
