@@ -188,8 +188,8 @@ function build_context($r) {
             'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => disk_layout_text($data['parsed']['disk_layout'] ?? null) ?: ($e['disk_info'] ?: '-'),
             'disk_layout' => $data['parsed']['disk_layout'] ?? null, 'parts' => $data['analysis']['parts'] ?? null,
             'cells' => equip_cells((array)($data['parsed'] ?? []), (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), log_os($data['parsed']), $e['disk_info'] ?: '-'),
-            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'has_log' => !empty($data['log_ids']), 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
-            'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'perf_lv' => $data['perf_lv'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
+            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'has_log' => !empty($data['log_ids']), 'parsed' => ['events' => ['top' => events_top_ignored($data['parsed']['events']['top'] ?? [], $data['analysis'])] + (array)($data['parsed']['events'] ?? [])] + $data['parsed'], 'analysis' => $data['analysis'],
+            'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'perf_lv' => $data['perf_lv'] ?? null, 'cmd_checks' => cmd_checks_ignored(cmd_check_rows($data['parsed'], $r['report_type']), $data['parsed'], $data['analysis']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
     $judged = count(array_filter($eqs, function ($e) { return !empty($e['analysis']['health']['judged']) || !isset($e['analysis']['health']); }));
