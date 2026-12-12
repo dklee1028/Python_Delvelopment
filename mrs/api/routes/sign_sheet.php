@@ -119,7 +119,7 @@ function sheet_eq_ctx($eqs, $pick = [], $def = []) {
         $a['parts'] = parts_enrich($parsed); $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']);
         $out[] = ['id' => (int)$eq['id'], 'seq' => $i + 1, 'name' => $eq['name'], 'vendor' => $eq['vendor'] ?: '', 'model' => $eq['model'] ?: '-', 'serial' => (((array)($parsed['system'] ?? []))['serial'] ?? '') ?: ($eq['serial'] ?: '-'),
             'os_version' => log_os($parsed), 'disk_layout' => $parsed['disk_layout'] ?? null, 'parts' => $a['parts'], 'has_log' => (bool)$mine, 'parsed' => $parsed, 'analysis' => $a,
-            'log_at' => $known ? max($known) : '', 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'cmd_checks' => cmd_check_rows($parsed, 'special'), 'util' => $parsed['util'] ?? null];
+            'log_at' => $known ? max($known) : '', 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'cmd_checks' => cmd_checks_ignored(cmd_check_rows($parsed, 'special'), $parsed, $a), 'util' => $parsed['util'] ?? null];
     }
     return $out;
 }

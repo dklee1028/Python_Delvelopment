@@ -1635,11 +1635,15 @@ ok('뺀 유형만큼 점수·위험 건수가 줄어듦 (판정에서도 제외)
 [$p1, $s1, $x1] = $ignDocs();
 ok('무시 후: PDF·PPT·엑셀에서 그 유형의 진단이 빠짐', mb_strpos($p1, $tSys) === false && mb_strpos($s1, $tSys) === false && mb_strpos($x1, $tSys) === false, [mb_strpos($p1, $tSys), mb_strpos($s1, $tSys), mb_strpos($x1, $tSys)]);
 ok('무시 후: 빼지 않은 유형(Down 포트)은 PDF·PPT·엑셀에 그대로', mb_strpos($p1, $tNet) !== false && mb_strpos($s1, $tNet) !== false && mb_strpos($x1, $tNet) !== false, [$tNet]);
+ok('무시 후: 명령어 조견표·점검 항목 결과에도 Critical 대신 "무시 설정 (사유)"로 나옴 — PDF·PPT·엑셀 (2026-12-12 "둘 다 고치기")', mb_strpos($p1, '무시 설정 (배터리 교체 완료)') !== false && mb_strpos($s1, '무시 설정 (배터리 교체 완료)') !== false && mb_strpos($x1, '무시 설정 (배터리 교체 완료)') !== false, '');
+hasnt('무시 후: PDF 점검 항목 결과에 이벤트 로그 Critical 이 남지 않음', $p1, 'Critical EMERGENCY/ALERT');
+hasnt('무시 후: 엑셀 주요 이벤트(Top Events) 표에서 무시한 이벤트가 빠짐', $x1, 'callhome.battery.low');
 $R2I = (int)post('reports', ['customer_id' => $cI, 'report_type' => 'regular', 'equipment_ids' => [$eI]], 'eng1')[1]['id']; $d2 = get("reports/$R2I", 'eng1')[1];
 ok('같은 장비의 다음 보고서에도 계속 빠짐', !in_array($tSys, array_column($d2['equipments'][0]['analysis']['findings'] ?? [], 'title'), true), '');
 $rid = (int)($G1[$tSys]['ignored']['id'] ?? 0); eq('무시 해제', del("ignore-rules/$rid?report_id=$RI", [], 'eng1')[0], 200);
 [$F2] = $fnd(); [$p2, $s2, $x2] = $ignDocs();
 ok('해제하면 다시 진단과 PDF·PPT·엑셀에 들어감', isset($F2[$tSys]) && mb_strpos($p2, $tSys) !== false && mb_strpos($s2, $tSys) !== false && mb_strpos($x2, $tSys) !== false, array_keys($F2));
+ok('해제하면 조견표는 다시 Critical, 엑셀 Top Events 에 이벤트가 다시 나옴', mb_strpos($p2, '무시 설정 (배터리 교체 완료)') === false && mb_strpos($x2, 'callhome.battery.low') !== false && mb_strpos($p2, 'Critical EMERGENCY/ALERT') !== false, '');
 hasnt('서버 기록에 PHP 경고·오류가 없음 (장애 유형 무시)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 e2e_done();
