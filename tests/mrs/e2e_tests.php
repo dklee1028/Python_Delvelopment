@@ -1579,4 +1579,40 @@ $mi = get("reports/$RH", 'eng1')[1]['missing'] ?? [];
 ok('완료 전 필요한 항목에 "엔지니어 의견" (예전 "엔지니어 최종 Comment")', in_array('엔지니어 의견', $mi, true) && !in_array('엔지니어 최종 Comment', $mi, true), $mi);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (요청 5가지)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('장비 1대 공용 보고서는 장비별 장 없이 한 흐름 (2026-12-12 "1대일 경우에는 표준양식에서 시스템1로 해서 따로 장을 별도로 만들 필요는 없는 것 같다", "1대 보고서에 전체에 내용이 포함되면 좋을 듯", "위에 이야기 한것 작업해줘")');
+$r = post('customers', ['name' => '한대고객', 'address' => '서울 한대로 1']); $c1 = (int)$r[1]['id'];
+$e1d = (int)$mkEq($c1, 'ONE', ['serial' => 'SN-ONE'])[1]['id']; upload("customers/$c1/logs", ['equipment_id' => $e1d], 'ONE.txt', fx_log(['name' => 'ONE', 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log('ONE') . $dfi('ONE'));
+$one = function ($opt, $off = []) use ($c1, $e1d, $mkDocs) { // $opt = 체크할 항목, $off = 체크를 푼 항목 (로그에 있을 때만 고를 수 있는 것)
+    $r = post('reports', ['customer_id' => $c1, 'report_type' => 'regular', 'equipment_ids' => [$e1d]], 'eng1'); $rid = (int)($r[1]['id'] ?? 0);
+    $on = []; foreach ($r[1]['include']['items'] ?? [] as $it) if (!$it['locked'] && $it['avail'] && ($it['on'] || in_array($it['key'], $opt, true)) && !in_array($it['key'], $off, true)) $on[] = $it['key'];
+    put("reports/$rid/include", ['on' => $on], 'eng1');
+    $g = $mkDocs($rid, [$e1d]); $f = array_column($g[1]['files'] ?? [], null, 'format');
+    return [$rid, pdf_text(file_bytes($rid, $f['pdf']['id'] ?? 0)), squash(zip_text(file_bytes($rid, $f['pptx']['id'] ?? 0))), file_bytes($rid, $f['xlsx']['id'] ?? 0)];
+};
+$sheets = function ($bytes) { global $E2E; $tmp = $E2E['dir'] . '/x_' . bin2hex(random_bytes(4)); file_put_contents($tmp, (string)$bytes); $z = new ZipArchive(); $w = ''; if ($z->open($tmp) === true) { $w = (string)$z->getFromName('xl/workbook.xml'); $z->close(); } @unlink($tmp); preg_match_all('/<sheet [^>]*name="([^"]+)"/', $w, $m); return $m[1]; };
+$it1 = array_column(post('reports', ['customer_id' => $c1, 'report_type' => 'regular', 'equipment_ids' => [$e1d]], 'eng1')[1]['include']['items'] ?? [], null, 'key');
+ok('이 로그에서는 하드웨어 사양·LUN 을 고를 수 있음 (로그에 있을 때만)', !empty($it1['hw']['avail']) && !empty($it1['lun']['avail']), [$it1['hw'] ?? null, $it1['lun'] ?? null]);
+[$RA, $tA, $pA, $xA] = $one([], ['hw', 'lun']);
+if ($tA !== null) { $q = squash($tA);
+    hasnt('1대 PDF(기본): "System 1 |" 장비별 장이 없음', $q, 'System 1 |');
+    hasnt('1대 PDF(기본): 명령어 조견표 대신 점검 항목 결과 (같은 내용 두 번 안 넣음)', $q, '로그 명령어별 상태 조견표');
+    ok('1대 PDF(기본): 체크를 푼 하드웨어 사양·LUN 은 없음', mb_strpos($q, '하드웨어 사양') === false && mb_strpos($q, 'LUN 현황') === false, '');
+    $pos = []; foreach (['점검 이력', '고객 정보', '현재 장비 운영 건전성 평가', '장비 현황', '디스크 현황', 'AGGR 현황', '볼륨 현황', 'inode 현황', '네트워크 현황', '점검 항목 결과', '로그 분석 진단', '엔지니어 진단 의견', '엔지니어 최종 Comment', '점검자 확인 및 서명'] as $k) $pos[$k] = mb_strpos($q, $k);
+    $ord = $pos; asort($ord); ok('1대 PDF(기본): 표지 → 점검 이력 → 고객 정보 → 운영 건전성 → 장비 현황 → 디스크 → AGGR → 볼륨 → inode → 네트워크 → 점검 항목 결과 → 로그 분석 진단 → 진단 의견 → 엔지니어 의견·서명', !in_array(false, $pos, true) && array_keys($ord) === array_keys($pos), $pos);
+    ok('1대 PDF(기본): 장비별 표(Aggregate 현황·Volume 현황)는 기본 현황과 겹쳐 다시 안 나옴, 점검 항목 결과·로그 분석 진단은 한 번씩', mb_substr_count($q, '점검 항목 결과') === 1 && mb_substr_count($q, '로그 분석 진단') === 1 && mb_strpos($q, 'Aggregate 현황') === false, [mb_substr_count($q, '점검 항목 결과'), mb_substr_count($q, '로그 분석 진단')]); }
+hasnt('1대 PPT(기본): 명령어 조견표 없음 (점검 항목 결과로)', $pA, '로그 명령어별 상태 조견표');
+ok('1대 PPT(기본): 점검 항목 결과·로그 분석 진단이 들어가고 "– System 1" 장 제목·장비별 장 제목이 없음', mb_strpos($pA, '점검 항목 결과') !== false && mb_strpos($pA, '로그 분석 진단') !== false && mb_strpos($pA, '– System 1') === false && mb_strpos($pA, 'System 1 · ONE') === false, mb_substr($pA, 0, 200));
+ok('1대 엑셀(기본): "System 1" 시트 없음, 요약 시트에 점검 항목 결과·로그 분석 진단·최종 Comment·서명', !in_array('System 1', $sheets($xA), true) && ($qx = squash(zip_text($xA))) && mb_strpos($qx, '점검 항목 결과') !== false && mb_strpos($qx, '로그 분석 진단') !== false && mb_strpos($qx, '점검자 확인 및 서명') !== false && mb_strpos($qx, '로그 명령어별 상태 조견표') === false, $sheets($xA));
+[$RB1, $tB, $pB, $xB] = $one(['hw', 'lun']);
+if ($tB !== null) { $q = squash($tB); $pos = []; foreach (['장비 현황', '하드웨어 사양', '디스크 현황', '네트워크 현황', 'LUN 현황', '점검 항목 결과', '로그 분석 진단', '엔지니어 진단 의견'] as $k) $pos[$k] = mb_strpos($q, $k);
+    $ord = $pos; asort($ord); ok('1대 PDF(하드웨어 사양·LUN 체크): 괄호 자리에 들어감 — 장비 현황 → (하드웨어 사양) → 디스크 … 네트워크 → (LUN) → 점검 항목 결과', !in_array(false, $pos, true) && array_keys($ord) === array_keys($pos), $pos);
+    hasnt('1대 PDF(체크): 그래도 장비별 장 없음', $q, 'System 1 |'); }
+ok('1대 PPT(체크): 하드웨어 사양·LUN 이 들어가고 "– System 1" 꼬리가 없음', mb_strpos($pB, '하드웨어 사양') !== false && mb_strpos($pB, 'LUN 현황') !== false && mb_strpos($pB, '– System 1') === false, '');
+$qx = squash(zip_text($xB)); $hp = mb_strpos($qx, '하드웨어 사양'); $dp = mb_strpos($qx, '디스크 현황'); $lp = mb_strpos($qx, 'LUN 현황'); $cp = mb_strpos($qx, '점검 항목 결과');
+ok('1대 엑셀(체크): 요약 시트 한 흐름에 하드웨어 사양(디스크 앞)·LUN(점검 항목 결과 앞), System 시트 없음', $hp !== false && $dp !== false && $lp !== false && $cp !== false && $hp < $dp && $dp < $lp && $lp < $cp && !in_array('System 1', $sheets($xB), true), [$hp, $dp, $lp, $cp, $sheets($xB)]);
+$g2 = $mkDocs($RB, $eB); $f2 = array_column($g2[1]['files'] ?? [], null, 'format'); $t2 = pdf_text(file_bytes($RB, $f2['pdf']['id'] ?? 0));
+if ($t2 !== null) ok('2대 이상은 예전 그대로: 명령어 조견표 + 장비별 장(System 1 | · System 2 |)', mb_strpos(squash($t2), '로그 명령어별 상태 조견표') !== false && mb_strpos(squash($t2), 'System 1 |') !== false && mb_strpos(squash($t2), 'System 2 |') !== false, '');
+ok('2대 이상 엑셀은 예전 그대로 System 시트가 장비마다', in_array('System 1', $sheets(file_bytes($RB, $f2['xlsx']['id'] ?? 0)), true) && in_array('System 2', $sheets(file_bytes($RB, $f2['xlsx']['id'] ?? 0)), true), '');
+hasnt('서버 기록에 PHP 경고·오류가 없음 (1대 한 흐름)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 e2e_done();

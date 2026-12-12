@@ -466,12 +466,16 @@ function std_net_state($st, $home) {
     return (strpos($s, 'down') !== false ? 'DOWN (' . $s . ')' : 'UP') . (strpos((string)$home, 'false') !== false ? ' · Home 아님' : '');
 }
 /* 기본 현황 다섯 표: [key, 제목, [표, 전체], 표시 줄 수 한도] — 파일 종류마다 한도만 다름 */
+/* 장비 1대 공용 보고서 (2026-12-12 "1대일 경우 시스템1로 따로 장을 만들 필요는 없는 것 같다"): 장비별 쪽 없이 기본 구성 안에 한 흐름으로.
+   겹치는 표는 한 번만 — 명령어 조견표 대신 [점검 항목 결과], 장비별 디스크·AGGR·볼륨은 앞의 현황 표로 */
+function std_is($ctx) { return in_array($ctx['report']['type'] ?? '', ['regular', 'special', 'custom'], true) && empty($ctx['report']['done']); }
+function std_one($ctx) { return std_is($ctx) && count((array)($ctx['equipments'] ?? [])) === 1; }
 function std_sections($ctx, $lim) {
     $eqs = $ctx['equipments']; $o = [];
-    if (!in_array($ctx['report']['type'] ?? '', ['regular', 'special', 'custom'], true) || !empty($ctx['report']['done'])) return $o; // 작업계획서·완료 보고서에는 넣지 않음
+    if (!std_is($ctx)) return $o; // 작업계획서·완료 보고서에는 넣지 않음
     foreach ([['sum_disk', '디스크 현황 (Disk Status)', 'std_disk_table'], ['sum_aggr', 'AGGR 현황 (Aggregate Status)', 'std_aggr_table'], ['sum_vol', '볼륨 현황 (Volume Status)', 'std_vol_table'],
         ['sum_inode', 'inode 현황 (Inode Status)', 'std_inode_table'], ['sum_net', '네트워크 현황 (Network Status)', 'std_net_table'], ['sum_cmd', '로그 명령어별 상태 조견표 (Check Status by Command)', 'std_cmd_table']] as [$k, $t, $fn]) {
-        if (!inc_on($ctx, $k)) continue;
+        if (!inc_on($ctx, $k) || ($k === 'sum_cmd' && count($eqs) === 1)) continue; // 1대: 조견표 대신 점검 항목 결과
         [$rows, $all] = $fn === 'std_disk_table' ? $fn($eqs) : $fn($eqs, $k === 'sum_cmd' ? 0 : $lim);
         $note = '';
         if ($rows && $k === 'sum_vol' && $all > count($rows) - 1) $note = "전체 {$all}개 가운데 사용률 상위 " . (count($rows) - 1) . '개입니다. 나머지는 엑셀 파일에 모두 있습니다.';

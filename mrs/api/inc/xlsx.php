@@ -224,7 +224,10 @@ function x_summary($x, $ctx) {
     foreach (array_slice($rows, 1) as $i => $rw) $ws->heights[$r + 1 + $i] = 16;
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 6]);
     $ws->cf[] = ['H' . ($start + 1) . ':H' . ($start + count($rows) - 1), 'databar'];
+    $one = std_one($ctx); $e1 = $one ? $ctx['equipments'][0] : null; // 1대: System 시트 없이 이 시트 한 흐름
+    if ($one) [, $r] = x_system($x, $ctx, $e1, $ws, $r, ['hw']);
     $r = x_std($x, $ws, $r, $ctx);
+    if ($one) [, $r] = x_system($x, $ctx, $e1, $ws, $r, ['lun', 'util', 'checks', 'findings', 'files']);
     if (!empty($ctx['inc_order'])) foreach (inc_seq($ctx, ['criteria', 'scope', 'visual']) as $k) { // 순서를 골랐으면 종합 구역을 번호 순서대로 요약 시트에
         if ($k === 'criteria' && inc_on($ctx, 'criteria')) $r = x_criteria($x, $ws, $r, max(8, 3 + count(health_board($ctx)['keys'])));
         if ($k === 'scope' && inc_on($ctx, 'scope') && !empty($ctx['scope'])) {
@@ -243,7 +246,8 @@ function x_summary($x, $ctx) {
         $ws->cf[] = ['B' . ($s0 + 1) . ':C' . ($s0 + count($rows) - 1), 'databar'];
     }
     $r = x_section($x, $ws, $r, '장애 및 진단 의견 (엔지니어 검토 완료)');
-    x_diag($x, $ws, $r, $ctx['diagnosis']); // 제목·번호·표 구조대로
+    $r = x_diag($x, $ws, $r, $ctx['diagnosis']); // 제목·번호·표 구조대로
+    return [$ws, $r];
 }
 /* 공용 기본 현황 표 (모든 장비, 엑셀은 줄을 자르지 않고 전부) */
 function x_std($x, $ws, $r, $ctx) {
@@ -311,10 +315,13 @@ function x_final($x, $ctx, $ws = null, $r = 0) {
         ['서명 일시', sign_when_v($eng['signed_at'] ?? ''), '서명 일시', sign_when_v($ctx['customer_sign']['at'] ?? '')]], ['header' => false, 'label_cols' => [0, 2]]); // 서명 아래에 실제 확정·서명 시각 (없으면 빈 칸)
     if (!empty($eng['sign']) && is_file($eng['sign'])) { $ws->heights[$r + 1] = 30; $ws->images[] = [$eng['sign'], 2, $r + 1, 34, 150, 3]; } // 점검자 칸: 미리 등록한 엔지니어 서명
 }
-function x_system($x, $ctx, $e) {
+/* 장비 한 대 시트. $ws 를 주면 그 시트의 $r 줄부터 $only 조각만 (1대 보고서: 요약 시트 한 흐름) */
+function x_system($x, $ctx, $e, $ws = null, $r = 0, $only = null) {
+    if (!$ws) {
     $ws = $x->sheet("System {$e['seq']}");
     $r = x_title($x, $ws, "System {$e['seq']} · {$e['vendor']} {$e['model']}", "S/N {$e['serial']} · OS {$e['os_version']} · {$e['analysis']['status_label']} · Health {$e['analysis']['score']}");
     $ws->widths = [1 => 16, 22, 14, 14, 11, 11, 14, 16];
+    }
     $d = disk_report_rows($e);
     $parts = [];
     $parts['disks'] = function () use ($x, $ws, $ctx, $e, $d, &$r) {
@@ -385,15 +392,26 @@ function x_system($x, $ctx, $e) {
     }
     }
     };
-    foreach (inc_seq($ctx, ['hw', 'disks', 'aggr', 'vol', 'lun', 'util', 'findings']) as $k) $parts[$k](); // 고른 순서대로 (정하지 않았으면 지금까지의 순서)
-    if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) {
-        $r = x_section($x, $ws, $r, '점검 항목 결과');
-        $rows = [['항목', '명령어', '확인 포인트', '결과', '확인 내용']];
-        foreach ($e['cmd_checks'] as $c) $rows[] = [$c['group'], $c['cmd'], $c['point'], STATUS_TEXT[$c['status']] ?? '', $c['summary']];
-        $r = x_table($x, $ws, $r, $rows, ['status_col' => 3]);
+    if ($only !== null) { // 1대 보고서: 정한 조각만 정한 순서로
+        foreach ($only as $k) {
+            if ($k === 'checks') { if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) $r = x_checks($x, $ws, $r, $e, true); }
+            elseif ($k === 'util') { if (($ctx['report']['sections'] ?? [])['util'] ?? false) $parts['util'](); }
+            elseif ($k === 'files') { if (!empty($e['parsed']['files'])) { $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; } }
+            elseif (($ctx['report']['sections'] ?? [])['system'] ?? true) $parts[$k]();
+        }
+        return [$ws, $r];
     }
+    foreach (inc_seq($ctx, ['hw', 'disks', 'aggr', 'vol', 'lun', 'util', 'findings']) as $k) $parts[$k](); // 고른 순서대로 (정하지 않았으면 지금까지의 순서)
+    if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) $r = x_checks($x, $ws, $r, $e);
     if (!empty($e['parsed']['files'])) { $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
     return [$ws, $r];
+}
+/* 점검 항목 결과 (명령어별 결과·확인 내용) */
+function x_checks($x, $ws, $r, $e, $one = false) {
+    $r = x_section($x, $ws, $r, '점검 항목 결과' . ($one ? ' (Check Results by Command)' : ''));
+    $rows = [['항목', '명령어', '확인 포인트', '결과', '확인 내용']];
+    foreach ($e['cmd_checks'] as $c) $rows[] = [$c['group'], $c['cmd'], $c['point'], STATUS_TEXT[$c['status']] ?? '', $c['summary']];
+    return x_table($x, $ws, $r, $rows, ['status_col' => 3]);
 }
 function x_service($x, $ctx) {
     if (empty($ctx['report']['service'])) return;
@@ -467,14 +485,16 @@ function x_workplan($x, $ctx) {
 function build_xlsx($ctx, $path) {
     $x = new Xlsx(); $x->title = $ctx['report']['title'];
     // 구성: 종합(요약·작업·서비스·육안) → 장비마다 자기 시트(+ 성능) → 마지막 장비 시트 맨 아래에 최종 Comment·서명
-    x_summary($x, $ctx);
+    $sum = x_summary($x, $ctx);
     if (!empty($ctx['report']['done'])) x_done($x, $ctx); elseif ($ctx['report']['type'] === 'workplan') x_workplan($x, $ctx);
     x_service($x, $ctx);
     $SEC = $ctx['report']['sections'] ?? service_sections([]);
     if ($SEC['visual'] ?? false) x_visual($x, $ctx);
     $last = [null, 0];
+    $one = std_one($ctx);
+    if ($one) $last = $sum; // 1대: 장비 시트 없이 요약 시트 맨 아래에 최종 의견·서명
     foreach ($ctx['equipments'] as $e) {
-        if (($SEC['system'] ?? false) || ($SEC['checks'] ?? false) || ($SEC['util'] ?? false)) $last = x_system($x, $ctx, $e);
+        if (!$one && (($SEC['system'] ?? false) || ($SEC['checks'] ?? false) || ($SEC['util'] ?? false))) $last = x_system($x, $ctx, $e);
         x_perf($x, $ctx, $e);
     }
     x_final($x, $ctx, $last[0], $last[1]); // 마지막 장비 시트 맨 아래
