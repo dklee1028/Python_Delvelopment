@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.2.7 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.2.8 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -108,8 +108,8 @@
     }, 160);
     setTimeout(function () { location.href = s.url; }, 580);
   }
-  /* ---------- 설치: Windows 는 설치 파일을 바로 내려받기 ---------- */
-  var ib = $("installBtn"), guide = $("guide");
+  /* ---------- 설치: Edge·Chrome 은 앱으로 설치(작업표시줄 고정에도 DATANEX 아이콘), 안 되면 설치 파일 ---------- */
+  var ib = $("installBtn"), guide = $("guide"), deferred = null;
   var ua = navigator.userAgent || "";
   var isWin = /Windows/i.test(ua), isMac = /Macintosh/i.test(ua) && !("ontouchend" in document);
   var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
@@ -117,14 +117,27 @@
     navigator.serviceWorker.register("sw.js").catch(function () {});
   }
   if (!standalone) ib.hidden = false;
-  if (isWin) $("installTxt").textContent = "설치 파일 받기";
-  else if (isMac) $("installTxt").textContent = "바로가기 받기";
+  function label() {
+    $("installTxt").textContent = deferred ? "앱으로 설치" : isWin ? "설치 파일 받기" : isMac ? "바로가기 받기" : "바탕화면에 설치";
+  }
+  label();
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferred = e; label(); });
+  window.addEventListener("appinstalled", function () {
+    deferred = null; ib.hidden = true;
+    toast("앱으로 설치했습니다. 작업표시줄에 고정하면 DATANEX 아이콘으로 남습니다.");
+  });
   function download(href, name) {
     var a = document.createElement("a"); a.href = href; if (name) a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
   }
   function openGuide() { guide.hidden = false; $("guideClose").focus(); }
   ib.addEventListener("click", function () {
+    if (deferred) {
+      var d = deferred;
+      d.prompt();
+      d.userChoice.then(function (r) { if (r && r.outcome === "accepted") deferred = null; label(); }).catch(function () {});
+      return;
+    }
     if (isWin) {
       download("download/DATANEX_Setup.exe");
       toast("설치 파일을 받고 있습니다. 받은 파일을 실행하세요.");
