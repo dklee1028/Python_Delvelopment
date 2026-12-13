@@ -4,7 +4,7 @@ Unicode true
 
 !define APPNAME "DATANEX 통합 관리"
 !define URL "https://www.datanex.io.kr/"
-!define VER "1.2.4"
+!define VER "1.2.7"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DATANEX_Portal"
 
 Name "${APPNAME}"
@@ -20,8 +20,8 @@ VIAddVersionKey /LANG=1042 "FileDescription" "${APPNAME} 설치"
 VIAddVersionKey /LANG=1042 "FileVersion" "${VER}"
 VIAddVersionKey /LANG=1042 "LegalCopyright" "DATANEX"
 
-!define MUI_ICON "datanex.ico"
-!define MUI_UNICON "datanex.ico"
+!define MUI_ICON "datanex-2.ico"
+!define MUI_UNICON "datanex-2.ico"
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} 설치"
 !define MUI_WELCOMEPAGE_TEXT "바탕화면과 시작 메뉴에 DATANEX 아이콘을 만듭니다.$\r$\n$\r$\n아이콘을 누르면 PMS · MRS · CMS 를 고르는 첫 화면이 앱 창으로 열립니다.$\r$\n$\r$\n관리자 권한이 필요 없습니다. [설치] 를 누르세요."
 !define MUI_FINISHPAGE_RUN
@@ -53,17 +53,21 @@ FunctionEnd
 
 !macro MakeLink LNK
   ${If} $Browser != ""
-    CreateShortCut "${LNK}" "$Browser" "--app=${URL}" "$INSTDIR\datanex.ico" 0
+    CreateShortCut "${LNK}" "$Browser" "--app=${URL}" "$INSTDIR\datanex-2.ico" 0
   ${Else}
-    CreateShortCut "${LNK}" "$INSTDIR\DATANEX.url" "" "$INSTDIR\datanex.ico" 0
+    CreateShortCut "${LNK}" "$INSTDIR\DATANEX.url" "" "$INSTDIR\datanex-2.ico" 0
   ${EndIf}
 !macroend
 
 Section "install"
   SetOutPath "$INSTDIR"
-  File "datanex.ico"
+  ; 예전 아이콘 파일 지우기 (Windows 아이콘 캐시 때문에 새 이름으로 바꿈)
+  Delete "$INSTDIR\datanex.ico"
+  Delete "$DESKTOP\${APPNAME}.lnk"
+  Delete "$SMPROGRAMS\DATANEX\${APPNAME}.lnk"
+  File "datanex-2.ico"
   FileOpen $0 "$INSTDIR\DATANEX.url" w
-  FileWrite $0 "[InternetShortcut]$\r$\nURL=${URL}$\r$\nIconFile=$INSTDIR\datanex.ico$\r$\nIconIndex=0$\r$\n"
+  FileWrite $0 "[InternetShortcut]$\r$\nURL=${URL}$\r$\nIconFile=$INSTDIR\datanex-2.ico$\r$\nIconIndex=0$\r$\n"
   FileClose $0
   Call FindBrowser
   !insertmacro MakeLink "$DESKTOP\${APPNAME}.lnk"
@@ -71,10 +75,12 @@ Section "install"
   !insertmacro MakeLink "$SMPROGRAMS\DATANEX\${APPNAME}.lnk"
   CreateShortCut "$SMPROGRAMS\DATANEX\${APPNAME} 제거.lnk" "$INSTDIR\uninstall.exe"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ; 바탕화면 아이콘을 바로 새로 그리게 알림
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VER}"
   WriteRegStr HKCU "${UNKEY}" "Publisher" "DATANEX"
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\datanex.ico"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\datanex-2.ico"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
@@ -93,6 +99,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\DATANEX\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\DATANEX\${APPNAME} 제거.lnk"
   RMDir "$SMPROGRAMS\DATANEX"
+  Delete "$INSTDIR\datanex-2.ico"
   Delete "$INSTDIR\datanex.ico"
   Delete "$INSTDIR\DATANEX.url"
   Delete "$INSTDIR\uninstall.exe"

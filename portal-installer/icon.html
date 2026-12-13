@@ -1,0 +1,23 @@
+<html><head><style>
+@font-face{font-family:P;src:url(pretendard-portal.woff2);font-weight:100 900}
+body{margin:0;background:transparent}
+.i{position:relative;overflow:hidden;font-family:P,sans-serif;
+ background:radial-gradient(120% 120% at 100% 0%,#2a8be0 0%,#1969A5 28%,#0e2a4a 62%,#0a1526 100%)}
+.t{position:absolute;left:0;right:0;text-align:center;color:#fff;font-weight:800;letter-spacing:-.02em}
+.t b{color:#7cc4ff;font-weight:800}
+.bar{position:absolute;background:#7cc4ff;border-radius:99px}
+.sub{position:absolute;left:0;right:0;text-align:center;color:rgba(255,255,255,.78);font-weight:600;letter-spacing:.22em}
+</style></head><body>
+<div id="i" class="i"></div>
+<script>
+function draw(s,mask){
+const el=document.getElementById('i'); el.style.width=el.style.height=s+'px';
+if(!mask) el.style.borderRadius=(s<=24? s*0.2 : s*0.22)+'px';
+const k = mask? 0.78 : 1;            // maskable: 안전 영역 안으로
+const fs = s*(s<=24?0.62:0.46)*k;
+const top = s<=24? s*0.13 : s*(mask?0.27:0.21);
+el.innerHTML = '<div class="t" style="top:'+top+'px;font-size:'+fs+'px;line-height:1">D<b>X</b></div>';
+if(s>=32){ const w=s*0.30*k, h=Math.max(2,s*0.035); el.innerHTML += '<div class="bar" style="width:'+w+'px;height:'+h+'px;left:'+(s-w)/2+'px;top:'+(top+fs*1.02)+'px"></div>'; }
+if(s>=96){ const f=s*0.085*k; el.innerHTML += '<div class="sub" style="font-size:'+f+'px;top:'+(s*(mask?0.70:0.74))+'px;padding-left:.22em">DATANEX</div>'; }
+}
+</script></body></html>
