@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.1.0 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.1.1 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -56,7 +56,7 @@
     a.addEventListener("click", function (e) {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) { remember(s.key); return; }
       e.preventDefault();
-      launch(s);
+      launch(s, a);
     });
     checkState(s, a.querySelector("[data-state]"));
   });
@@ -109,21 +109,26 @@
     var t = e.target && e.target.tagName;
     if (t === "INPUT" || t === "TEXTAREA") return;
     var n = parseInt(e.key, 10);
-    if (n >= 1 && n <= systems.length) launch(systems[n - 1]);
+    if (n >= 1 && n <= systems.length) launch(systems[n - 1], wrap.children[n - 1]);
   });
 
   /* 넘어가기: 화면이 살짝 뒤로 물러나며 사라짐 */
   var going = false, world = $("world");
-  function launch(s) {
+  function launch(s, card) {
     if (going) return; going = true;
     remember(s.key);
+    if (card) card.classList.add("pressed");
     if (reduce) { location.href = s.url; return; }
-    world.style.transformOrigin = "50% " + (scrollY + innerHeight / 2) + "px";
-    world.classList.add("zoomout");
-    setTimeout(function () { location.href = s.url; }, 420);
+    // 눌린 모습을 잠깐 보여 준 뒤 물러나기
+    setTimeout(function () {
+      world.style.transformOrigin = "50% " + (scrollY + innerHeight / 2) + "px";
+      world.classList.add("zoomout");
+    }, 160);
+    setTimeout(function () { location.href = s.url; }, 580);
   }
   window.addEventListener("pageshow", function (e) {
     if (!e.persisted) return;
     going = false; world.classList.remove("zoomout");
+    Array.prototype.forEach.call(wrap.children, function (c) { c.classList.remove("pressed"); });
   });
 })();

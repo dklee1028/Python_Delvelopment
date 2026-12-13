@@ -48,13 +48,17 @@ kbd{font-family:var(--f);font-size:.8em;font-weight:600;padding:.05em .45em;bord
   --c1:#1969A5;
   position:relative;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:14px;
   padding:24px 24px 20px;min-height:250px;outline:none;
-  box-shadow:0 1px 2px rgba(16,24,40,.04);
-  transition:border-color .2s,box-shadow .2s,transform .2s;
+  cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;
+  box-shadow:0 3px 0 #dde3ea,0 4px 10px -6px rgba(16,24,40,.12);
+  transition:border-color .2s,box-shadow .12s,transform .12s,background-color .12s;
   animation:fade .5s ease both;
 }
 .card:nth-child(2){animation-delay:.05s}.card:nth-child(3){animation-delay:.1s}.card:nth-child(4){animation-delay:.15s}
 .card::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;border-radius:14px 14px 0 0;background:var(--c1);opacity:.85}
-.card:hover,.card:focus-visible{border-color:color-mix(in srgb,var(--c1) 45%,var(--line));box-shadow:0 8px 24px -12px rgba(16,24,40,.18);transform:translateY(-2px)}
+.card:hover,.card:focus-visible{border-color:color-mix(in srgb,var(--c1) 45%,var(--line));box-shadow:0 4px 0 color-mix(in srgb,var(--c1) 25%,#dde3ea),0 10px 24px -12px rgba(16,24,40,.2);transform:translateY(-2px)}
+/* 누를 때: 버튼처럼 들어감 */
+.card:active,.card.pressed{transform:translateY(3px) scale(.99);box-shadow:0 0 0 #dde3ea,inset 0 2px 6px rgba(16,24,40,.08);background-color:color-mix(in srgb,var(--c1) 4%,#fff);border-color:color-mix(in srgb,var(--c1) 55%,var(--line));transition-duration:.06s}
+.card:active .go span:first-child,.card.pressed .go span:first-child{text-decoration:underline;text-underline-offset:3px}
 .card:focus-visible{outline:2px solid color-mix(in srgb,var(--c1) 60%,transparent);outline-offset:2px}
 
 .row1{display:flex;align-items:center;justify-content:space-between}
