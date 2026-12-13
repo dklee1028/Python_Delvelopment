@@ -105,12 +105,7 @@ kbd{font-family:var(--f);font-size:.8em;font-weight:600;padding:.05em .45em;bord
 .sheet .close:active{transform:scale(.98)}
 
 /* 아래 */
-.foot{padding:14px clamp(18px,4vw,48px) 20px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between;color:var(--mute);font-size:12.5px;border-top:1px solid var(--line)}
-.direct{display:flex;flex-wrap:wrap;gap:8px}
-.direct button{font:inherit;color:var(--mute);background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;transition:border-color .2s,color .2s}
-.direct button b{color:var(--ink);font-weight:600}
-.direct button:hover{color:var(--ink);border-color:#c5cfdc}
-.direct button em{font-style:normal;font-size:11px;color:var(--brand)}
+.foot{padding:14px clamp(18px,4vw,48px) 20px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:flex-end;color:var(--mute);font-size:12.5px;border-top:1px solid var(--line)}
 
 .toast{position:fixed;left:50%;bottom:24px;z-index:60;transform:translate(-50%,10px);opacity:0;padding:10px 16px;border-radius:10px;background:#1b2430;color:#fff;font-size:13.5px;transition:all .25s;pointer-events:none}
 .toast.on{opacity:1;transform:translate(-50%,0)}

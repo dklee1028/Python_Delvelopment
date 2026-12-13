@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.2.5 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.2.6 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -60,24 +60,6 @@
     checkState(s, a.querySelector("[data-state]"));
   });
 
-  /* 바로가기 주소 (복사) */
-  var direct = $("direct");
-  systems.forEach(function (s) {
-    var b = document.createElement("button");
-    b.type = "button";
-    var full = new URL(s.url, location.href).href;
-    b.innerHTML = "<b>" + esc(s.name) + "</b> " + esc(full.replace(/^https?:\/\//, "")) + " <em>복사</em>";
-    b.title = s.name + " 바로가기 주소 복사";
-    b.addEventListener("click", function () { copy(full); toast(s.name + " 주소를 복사했습니다."); });
-    direct.appendChild(b);
-  });
-
-  function copy(t) {
-    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(t).catch(function () {}); return; }
-    var ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); } catch (e) {}
-    ta.remove();
-  }
   var tt;
   function toast(m) {
     var el = $("toast"); el.textContent = m; el.classList.add("on");
