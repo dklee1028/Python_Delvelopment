@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f5f7fa">
+<meta name="theme-color" content="#f5f5f7">
 <meta name="robots" content="noindex">
 <title>DATANEX 통합 관리</title>
+<link rel="icon" href="assets/favicon.ico?v=2" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=2">
 <link rel="apple-touch-icon" href="assets/icon-180.png?v=2">
 <link rel="manifest" href="manifest.webmanifest?v=2">
 <link rel="preload" href="assets/pretendard-portal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/portal.css?v=1.1.1">
+<link rel="stylesheet" href="assets/portal.css?v=1.2.0">
 </head>
 <body>
 <div id="world">
@@ -18,10 +19,16 @@
   <a class="brand" href="./" aria-label="DATANEX 통합 관리 처음으로">
     <img src="assets/logo-color.png" alt="DATANEX" width="160" height="20">
   </a>
-  <div class="clock">
-    <span id="greet">반갑습니다</span>
-    <b id="time">--:--</b>
-    <span id="date"></span>
+  <div class="right">
+    <div class="clock">
+      <span id="greet">반갑습니다</span>
+      <b id="time">--:--</b>
+      <span id="date"></span>
+    </div>
+    <button type="button" class="install" id="installBtn" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      <span>바탕화면에 설치</span>
+    </button>
   </div>
 </header>
 
@@ -46,13 +53,27 @@
 
 <footer class="foot">
   <div class="direct" id="direct" aria-label="시스템 바로가기 주소"></div>
-  <div class="copy">© <span id="yr"></span> DATANEX · 통합 첫 화면 <span id="ver">1.1.1</span></div>
+  <div class="copy">© <span id="yr"></span> DATANEX · 통합 첫 화면 <span id="ver">1.2.0</span></div>
 </footer>
+</div>
+
+<div class="modal" id="guide" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <h3 id="guideTitle">DATANEX 통합 관리 설치하기</h3>
+    <p class="lead">설치하면 바탕화면이나 휴대폰 홈 화면의 아이콘으로 이 화면을 바로 열 수 있습니다.</p>
+    <ul class="ways">
+      <li><b>PC (Chrome · Edge)</b><span>주소창 오른쪽의 설치 아이콘 <i class="ic">⊕</i> 을 누르거나, 오른쪽 위 ⋮ 메뉴 › <em>DATANEX 통합 관리 설치</em> 를 누릅니다.</span></li>
+      <li><b>아이폰 · 아이패드 (Safari)</b><span>아래 공유 버튼 › <em>홈 화면에 추가</em> 를 누릅니다.</span></li>
+      <li><b>안드로이드 (Chrome)</b><span>오른쪽 위 ⋮ 메뉴 › <em>홈 화면에 추가</em> 또는 <em>앱 설치</em> 를 누릅니다.</span></li>
+      <li><b>바로가기 파일</b><span>설치가 안 되는 PC 에서는 바로가기 파일을 받아 바탕화면에 두세요. <a href="shortcut/DATANEX_Portal.url" download="DATANEX 통합관리.url">Windows 용</a> · <a href="shortcut/DATANEX_Portal.webloc" download="DATANEX 통합관리.webloc">Mac 용</a></span></li>
+    </ul>
+    <button type="button" class="close" id="guideClose">닫기</button>
+  </div>
 </div>
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="config.js?v=1.1.1"></script>
-<script src="assets/portal.js?v=1.1.1"></script>
+<script src="config.js?v=1.2.0"></script>
+<script src="assets/portal.js?v=1.2.0"></script>
 </body>
 </html>

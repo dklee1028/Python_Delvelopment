@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.1.1 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.2.0 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -24,7 +24,6 @@
   /* 카드 */
   var recent = null;
   try { recent = localStorage.getItem(LS); } catch (e) {}
-  var arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   function esc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
 
   var ICON = {
@@ -34,7 +33,7 @@
   };
   function icon(s) {
     var p = ICON[s.key];
-    return p ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + "</svg>" : esc((s.name || "?").charAt(0));
+    return p ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' + p + "</svg>" : esc((s.name || "?").charAt(0));
   }
   var wrap = $("cards");
   wrap.style.setProperty("--n", Math.max(1, Math.min(4, systems.length)));
@@ -44,14 +43,14 @@
     a.href = s.url;
     a.style.setProperty("--c1", s.color || "#1969A5");
     a.setAttribute("aria-label", s.name + " " + (s.ko || "") + " 들어가기");
+    var chev = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>';
     a.innerHTML =
-      '<div class="row1"><span class="badge">' + icon(s) + '</span>' +
-      '<span class="state wait" data-state><i></i><em>확인 중</em></span></div>' +
-      '<div class="name"><h2>' + esc(s.name) + '</h2><div class="full">' + esc(s.full) + "</div>" +
-      (s.ko ? '<div class="ko">' + esc(s.ko) + "</div>" : "") + "</div>" +
-      '<p class="desc">' + esc(s.desc) + "</p>" +
-      '<div class="go"><span>들어가기 ' + arrow + "</span>" +
-      '<span class="k">' + (recent === s.key ? "최근 사용 · " : "") + "키 " + (i + 1) + "</span></div>";
+      '<span class="state wait" data-state><i></i><em>확인 중</em></span>' +
+      '<div class="art"><div class="disc">' + icon(s) + "</div></div>" +
+      '<div class="label">' + esc(s.name) + (recent === s.key ? " · 최근 사용" : "") + "</div>" +
+      '<div class="title">' + esc(s.ko || s.full) + "</div>" +
+      '<div class="bottom"><p class="desc">' + esc(s.desc) + '</p><span class="arrow" aria-hidden="true">' + chev + "</span></div>";
+    a.title = s.name + " · " + (s.full || "") + "  (키 " + (i + 1) + ")";
     wrap.appendChild(a);
     a.addEventListener("click", function (e) {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) { remember(s.key); return; }
@@ -108,6 +107,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     var t = e.target && e.target.tagName;
     if (t === "INPUT" || t === "TEXTAREA") return;
+    if (!$("guide").hidden) return;
     var n = parseInt(e.key, 10);
     if (n >= 1 && n <= systems.length) launch(systems[n - 1], wrap.children[n - 1]);
   });
@@ -126,6 +126,28 @@
     }, 160);
     setTimeout(function () { location.href = s.url; }, 580);
   }
+  /* ---------- 설치 (바탕화면·홈 화면 아이콘) ---------- */
+  var ib = $("installBtn"), guide = $("guide"), deferred = null;
+  var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  }
+  if (!standalone) ib.hidden = false;
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferred = e; });
+  window.addEventListener("appinstalled", function () { ib.hidden = true; deferred = null; toast("설치했습니다. 바탕화면(홈 화면)의 아이콘으로 여세요."); });
+  ib.addEventListener("click", function () {
+    if (deferred) {
+      deferred.prompt();
+      deferred.userChoice.finally(function () { deferred = null; });
+    } else {
+      guide.hidden = false;
+      $("guideClose").focus();
+    }
+  });
+  $("guideClose").addEventListener("click", function () { guide.hidden = true; });
+  guide.addEventListener("click", function (e) { if (e.target === guide) guide.hidden = true; });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") guide.hidden = true; });
+
   window.addEventListener("pageshow", function (e) {
     if (!e.persisted) return;
     going = false; world.classList.remove("zoomout");
