@@ -101,7 +101,10 @@ kbd{font-family:var(--f);font-size:.8em;font-weight:600;padding:.05em .45em;bord
 .ways b{color:#1d1d1f;font-size:13px}
 .ways em{font-style:normal;font-weight:600;color:#1d1d1f}
 .ways a{color:var(--brand);font-weight:600}
-.ways .ic{font-style:normal}
+.ways .note{font-size:12.5px;color:#6e6e73}
+.ways li.main{background:color-mix(in srgb,var(--brand) 7%,#fff)}
+.ways a.dl{display:inline-block;margin:4px 0 2px;padding:9px 16px;border-radius:999px;background:var(--brand);color:#fff;font-weight:600;transition:transform .12s}
+.ways a.dl:active{transform:scale(.96)}
 .sheet .close{margin-top:18px;width:100%;font:inherit;font-size:14px;font-weight:600;padding:11px;border-radius:12px;border:0;background:#e8e8ed;color:#1d1d1f;cursor:pointer}
 .sheet .close:active{transform:scale(.98)}
 

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="assets/icon-180.png?v=2">
 <link rel="manifest" href="manifest.webmanifest?v=2">
 <link rel="preload" href="assets/pretendard-portal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/portal.css?v=1.2.0">
+<link rel="stylesheet" href="assets/portal.css?v=1.2.1">
 </head>
 <body>
 <div id="world">
@@ -27,7 +27,7 @@
     </div>
     <button type="button" class="install" id="installBtn" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
-      <span>바탕화면에 설치</span>
+      <span id="installTxt">바탕화면에 설치</span>
     </button>
   </div>
 </header>
@@ -53,7 +53,7 @@
 
 <footer class="foot">
   <div class="direct" id="direct" aria-label="시스템 바로가기 주소"></div>
-  <div class="copy">© <span id="yr"></span> DATANEX · 통합 첫 화면 <span id="ver">1.2.0</span></div>
+  <div class="copy">© <span id="yr"></span> DATANEX · 통합 첫 화면 <span id="ver">1.2.1</span></div>
 </footer>
 </div>
 
@@ -62,10 +62,12 @@
     <h3 id="guideTitle">DATANEX 통합 관리 설치하기</h3>
     <p class="lead">설치하면 바탕화면이나 휴대폰 홈 화면의 아이콘으로 이 화면을 바로 열 수 있습니다.</p>
     <ul class="ways">
-      <li><b>PC (Chrome · Edge)</b><span>주소창 오른쪽의 설치 아이콘 <i class="ic">⊕</i> 을 누르거나, 오른쪽 위 ⋮ 메뉴 › <em>DATANEX 통합 관리 설치</em> 를 누릅니다.</span></li>
+      <li class="main"><b>Windows PC</b><span><a class="dl" href="download/DATANEX_Setup.exe" download>설치 파일 받기 (DATANEX_Setup.exe)</a></span>
+        <span>받은 파일을 실행하고 [설치] 를 누르면 바탕화면과 시작 메뉴에 아이콘이 생깁니다. 관리자 권한은 필요 없습니다.</span>
+        <span class="note">파란 "Windows의 PC 보호" 창이 뜨면 <em>추가 정보</em> › <em>실행</em> 을 누르세요. 브라우저가 "자주 받지 않는 파일" 이라고 하면 <em>유지</em> 를 누르세요.</span></li>
+      <li><b>Mac</b><span><a href="download/DATANEX_Portal.webloc" download="DATANEX_Portal.webloc">바로가기 파일 받기</a> 후 바탕화면이나 Dock 에 두고 누르세요.</span></li>
       <li><b>아이폰 · 아이패드 (Safari)</b><span>아래 공유 버튼 › <em>홈 화면에 추가</em> 를 누릅니다.</span></li>
-      <li><b>안드로이드 (Chrome)</b><span>오른쪽 위 ⋮ 메뉴 › <em>홈 화면에 추가</em> 또는 <em>앱 설치</em> 를 누릅니다.</span></li>
-      <li><b>바로가기 파일</b><span>설치가 안 되는 PC 에서는 바로가기 파일을 받아 바탕화면에 두세요. <a href="shortcut/DATANEX_Portal.url" download="DATANEX 통합관리.url">Windows 용</a> · <a href="shortcut/DATANEX_Portal.webloc" download="DATANEX 통합관리.webloc">Mac 용</a></span></li>
+      <li><b>안드로이드 (Chrome)</b><span>오른쪽 위 ⋮ 메뉴 › <em>홈 화면에 추가</em> 를 누릅니다.</span></li>
     </ul>
     <button type="button" class="close" id="guideClose">닫기</button>
   </div>
@@ -73,7 +75,7 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="config.js?v=1.2.0"></script>
-<script src="assets/portal.js?v=1.2.0"></script>
+<script src="config.js?v=1.2.1"></script>
+<script src="assets/portal.js?v=1.2.1"></script>
 </body>
 </html>

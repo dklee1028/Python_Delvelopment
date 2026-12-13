@@ -1,4 +1,4 @@
-DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.0
+DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.1
 =============================================
 
 1. 올리기
@@ -12,7 +12,7 @@ DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.0
    - url  : 각 시스템으로 들어갈 주소. 같은 서버면 "/pms/" 처럼, 다른 서버면 "https://..." 전체 주소.
    - name, ko, full, desc : 카드에 보이는 이름과 설명.
    - show : false 로 두면 그 카드를 감춥니다.
-   - 고친 뒤에는 index.html 안의 "config.js?v=1.2.0" 숫자를 올려 주면 브라우저가 새 설정을 바로 읽습니다.
+   - 고친 뒤에는 index.html 안의 "config.js?v=1.2.1" 숫자를 올려 주면 브라우저가 새 설정을 바로 읽습니다.
 
 3. 화면에서 되는 것 (업무용, 1.2.0)
    - 마우스를 올리면 카드가 살짝 커지며 그림자가 짙어짐, 누르면 살짝 줄어들며 눌림
@@ -23,12 +23,15 @@ DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.0
    - 아래 주소 버튼을 누르면 그 시스템의 바로가기 주소가 복사됨
    - 움직임 줄이기를 켠 PC·휴대폰에서는 효과 없이 바로 이동
 
-4. 설치 (바탕화면·휴대폰 홈 화면 아이콘)
-   - 화면 오른쪽 위 [바탕화면에 설치] 버튼. Chrome·Edge 에서는 누르면 바로 설치 창이 뜨고,
-     그렇지 못한 브라우저(Safari 등)에서는 기기별 설치 방법 안내 창이 뜹니다.
-   - 설치한 앱 창에서는 이 버튼이 보이지 않습니다.
-   - 설치하려면 https 주소여야 하고 sw.js·manifest.webmanifest 가 portal 폴더 안에 함께 있어야 합니다.
-   - 바로가기 파일: portal/shortcut/ 안의 DATANEX_Portal.url (Windows), DATANEX_Portal.webloc (Mac).
-     안내 창에서 받을 수도 있고, 이 묶음의 바로가기 폴더에도 들어 있습니다. 바탕화면에 두고 두 번 누르면 열립니다.
-   - 아이콘 그림을 바꾸면 manifest.webmanifest 와 index.html 의 아이콘 주소 ?v= 숫자를 올리세요.
-     (Chrome 은 주소가 같으면 설치된 아이콘을 다시 받지 않습니다.)
+4. 설치 (바탕화면 아이콘)
+   - 화면 오른쪽 위 버튼
+     · Windows PC: [설치 파일 받기] → DATANEX_Setup.exe 를 내려받음.
+       실행하고 [설치] 를 누르면 바탕화면과 시작 메뉴에 "DATANEX 통합 관리" 아이콘이 생깁니다.
+       관리자 권한 필요 없음. 아이콘은 Edge(없으면 Chrome)의 앱 창으로 https://www.datanex.io.kr/portal/ 을 엽니다.
+       지우기: 설정 › 앱 › "DATANEX 통합 관리" 제거, 또는 시작 메뉴 › DATANEX › 제거.
+     · Mac: 바로가기 파일(.webloc) 을 내려받음.
+     · 휴대폰: 홈 화면에 추가하는 방법 안내 창.
+   - 설치 파일에 회사 코드 서명이 없어서 처음 실행할 때 Windows 가 "PC 보호" 창을 띄웁니다.
+     [추가 정보] › [실행] 을 누르면 됩니다. 이 창을 없애려면 코드 서명 인증서가 있어야 합니다.
+   - 파일 위치: portal/download/ (DATANEX_Setup.exe, DATANEX_Portal.url, DATANEX_Portal.webloc)
+   - 주소가 바뀌면 설치 파일을 다시 만들어야 합니다(설치 파일 안에 주소가 들어 있음).

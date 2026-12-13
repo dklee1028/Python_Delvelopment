@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.2.0 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.2.1 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -126,22 +126,32 @@
     }, 160);
     setTimeout(function () { location.href = s.url; }, 580);
   }
-  /* ---------- 설치 (바탕화면·홈 화면 아이콘) ---------- */
-  var ib = $("installBtn"), guide = $("guide"), deferred = null;
+  /* ---------- 설치: Windows 는 설치 파일을 바로 내려받기 ---------- */
+  var ib = $("installBtn"), guide = $("guide");
+  var ua = navigator.userAgent || "";
+  var isWin = /Windows/i.test(ua), isMac = /Macintosh/i.test(ua) && !("ontouchend" in document);
   var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("sw.js").catch(function () {});
   }
   if (!standalone) ib.hidden = false;
-  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferred = e; });
-  window.addEventListener("appinstalled", function () { ib.hidden = true; deferred = null; toast("설치했습니다. 바탕화면(홈 화면)의 아이콘으로 여세요."); });
+  if (isWin) $("installTxt").textContent = "설치 파일 받기";
+  else if (isMac) $("installTxt").textContent = "바로가기 받기";
+  function download(href, name) {
+    var a = document.createElement("a"); a.href = href; if (name) a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function openGuide() { guide.hidden = false; $("guideClose").focus(); }
   ib.addEventListener("click", function () {
-    if (deferred) {
-      deferred.prompt();
-      deferred.userChoice.finally(function () { deferred = null; });
+    if (isWin) {
+      download("download/DATANEX_Setup.exe");
+      toast("설치 파일을 받고 있습니다. 받은 파일을 실행하세요.");
+      setTimeout(openGuide, 600);
+    } else if (isMac) {
+      download("download/DATANEX_Portal.webloc", "DATANEX_Portal.webloc");
+      toast("바로가기 파일을 받았습니다. 바탕화면이나 Dock 에 두세요.");
     } else {
-      guide.hidden = false;
-      $("guideClose").focus();
+      openGuide();
     }
   });
   $("guideClose").addEventListener("click", function () { guide.hidden = true; });
