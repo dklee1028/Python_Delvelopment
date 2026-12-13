@@ -19,8 +19,8 @@ window.PORTAL_CONFIG = {
       ko: "파트관리시스템",
       desc: "파트 입출고 · 재고 · 반납 · 벤더 RMA",
       url: "/pms/",
-      color: "#2f9bff",
-      color2: "#00e0ff"
+      color: "#1969A5",
+      color2: "#2f8fd8"
     },
     {
       key: "mrs",
@@ -30,8 +30,8 @@ window.PORTAL_CONFIG = {
       ko: "유지보수 리포트 시스템",
       desc: "정기·특별 점검 보고서 · 작업계획서 · 로그 분석",
       url: "/mrs/",
-      color: "#7c6cff",
-      color2: "#c26bff"
+      color: "#5b4fd6",
+      color2: "#7d72e6"
     },
     {
       key: "cms",
@@ -41,8 +41,8 @@ window.PORTAL_CONFIG = {
       ko: "고객관리시스템",
       desc: "고객 · 계약 · 담당자 관리",
       url: "/cms/",
-      color: "#00c9a7",
-      color2: "#7dffb3"
+      color: "#0f8a74",
+      color2: "#25a88f"
     }
   ]
 };
