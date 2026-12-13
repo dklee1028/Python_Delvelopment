@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.0.0 */
+/* DATANEX 통합 첫 화면 1.0.1 */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -22,7 +22,7 @@
   tick(); setInterval(tick, 1000);
 
   /* ---------- 돌아가는 문구 ---------- */
-  var phrases = ["모든 시스템을 한 번에", "파트부터 보고서까지", "고객 관리도 여기서", "DATANEX 통합 관리"];
+  var phrases = ["Parts to Reports.", "Every Customer, Covered.", "Built by DATANEX."];
   var rot = $("rotator"), pi = 0;
   setTimeout(function () {
     rot.classList.add("ready");

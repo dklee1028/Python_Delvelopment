@@ -1,7 +1,7 @@
 {
   "name": "DATANEX 통합 관리",
   "short_name": "DATANEX",
-  "description": "PMS · MRS · CMS 를 한 주소에서 고르는 첫 화면",
+  "description": "PMS · MRS · CMS 로 들어가는 첫 화면",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",
