@@ -35,11 +35,11 @@ kbd{font-family:var(--f);font-size:.8em;font-weight:600;padding:.05em .45em;bord
 
 /* 가운데 */
 .stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:6vh clamp(16px,4vw,48px) 4vh;gap:clamp(28px,5vh,48px)}
-.hero{text-align:center;animation:fade .5s ease both}
-.eyebrow{font-size:12px;font-weight:700;letter-spacing:.24em;color:var(--brand)}
-.headline{margin-top:12px;font-size:clamp(30px,4vw,44px);font-weight:700;letter-spacing:-.02em;line-height:1.2}
-.tagline{margin-top:4px;font-size:clamp(18px,2vw,22px);font-weight:500;color:var(--brand)}
-.sub{margin-top:14px;color:var(--mute);font-size:14.5px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* 숫자 키 안내: 화면 맨 아래 왼쪽에 늘 고정 */
+.keyhint{position:fixed;left:14px;bottom:12px;z-index:40;display:flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;
+  background:rgba(255,255,255,.92);border:1px solid var(--line);box-shadow:0 2px 8px rgba(0,0,0,.06);font-size:12.5px;color:var(--mute);white-space:nowrap;backdrop-filter:blur(6px)}
+.foot{padding-bottom:58px!important}
 @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
 /* 카드: 흰 둥근 카드, 큰 아이콘, 오른쪽 아래 둥근 화살표 */
@@ -132,7 +132,7 @@ kbd{font-family:var(--f);font-size:.8em;font-weight:600;padding:.05em .45em;bord
   .clock #date{display:none}
   .stage{justify-content:flex-start;padding-top:5vh}
 }
-@media (hover:none){.sub .kb{display:none}}
+@media (hover:none){.keyhint{display:none}.foot{padding-bottom:20px!important}}
 @media (max-width:600px){.install span{display:none}.install{padding:8px 10px}}
 @media (max-width:420px){.clock #greet{display:none}.brand img{height:17px}}
 
