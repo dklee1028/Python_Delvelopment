@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.0.1 */
+/* DATANEX 통합 첫 화면 1.0.2 */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -150,48 +150,31 @@
     secret(e.key);
   });
 
-  /* ---------- 순간 이동 ---------- */
-  var going = false;
+  /* ---------- 줌아웃으로 넘어가기 ---------- */
+  var going = false, world = $("world");
   function launch(s, card) {
     if (going) return; going = true;
     remember(s.key);
     if (reduce) { location.href = s.url; return; }
-    card.classList.add("launch");
+    card.classList.add("pick");
     wrap.classList.add("dim");
     burst(card, s.color2 || s.color);
     var w = $("warp"), lab = $("warpLabel");
     w.style.setProperty("--wc", s.color);
     lab.innerHTML = esc(s.name) + "<small>" + esc(s.ko || s.full || "") + "</small>";
-    setTimeout(function () { w.classList.add("on"); warp(s.color, s.color2); }, 250);
-    setTimeout(function () { location.href = s.url; }, 1350);
+    // 지금 보고 있는 화면 가운데를 기준으로 멀어지게
+    world.style.transformOrigin = "50% " + (scrollY + innerHeight / 2) + "px";
+    setTimeout(function () { document.documentElement.classList.add("zooming"); world.classList.add("zoomout"); }, 200);
+    setTimeout(function () { w.classList.add("on"); }, 850);
+    setTimeout(function () { location.href = s.url; }, 1500);
   }
   // 뒤로 가기로 돌아왔을 때 원래대로
   window.addEventListener("pageshow", function (e) {
     if (!e.persisted) return;
     going = false; $("warp").classList.remove("on"); wrap.classList.remove("dim");
-    Array.prototype.forEach.call(wrap.children, function (c) { c.classList.remove("launch"); });
+    world.classList.remove("zoomout"); document.documentElement.classList.remove("zooming");
+    Array.prototype.forEach.call(wrap.children, function (c) { c.classList.remove("pick"); });
   });
-
-  function warp(c1, c2) {
-    var cv = $("warpc"), ctx = cv.getContext("2d");
-    var W = cv.width = innerWidth * devicePixelRatio, H = cv.height = innerHeight * devicePixelRatio;
-    var stars = [], cx = W / 2, cy = H / 2, t0 = performance.now();
-    for (var i = 0; i < 520; i++) stars.push({ a: Math.random() * Math.PI * 2, d: Math.random() * 40, v: 2 + Math.random() * 10, c: Math.random() < 0.5 ? c1 : c2 || "#fff" });
-    (function f(now) {
-      var t = (now - t0) / 1000;
-      ctx.fillStyle = "rgba(3,5,12," + (t < 0.1 ? 1 : 0.28) + ")"; ctx.fillRect(0, 0, W, H);
-      var sp = 1 + t * t * 26;
-      stars.forEach(function (s) {
-        var d0 = s.d; s.d += s.v * sp * devicePixelRatio;
-        var x0 = cx + Math.cos(s.a) * d0, y0 = cy + Math.sin(s.a) * d0, x1 = cx + Math.cos(s.a) * s.d, y1 = cy + Math.sin(s.a) * s.d;
-        ctx.strokeStyle = s.c; ctx.globalAlpha = Math.min(1, s.d / 300); ctx.lineWidth = 1.2 * devicePixelRatio + s.d / 500;
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-        if (s.d > Math.max(W, H)) { s.d = Math.random() * 20; }
-      });
-      ctx.globalAlpha = 1;
-      if (t < 1.4) requestAnimationFrame(f);
-    })(t0);
-  }
 
   /* ---------- 배경: 데이터 네트워크 ---------- */
   var net = $("net"), g = net.getContext("2d"), DPR = Math.min(2, window.devicePixelRatio || 1);

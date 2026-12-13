@@ -10,9 +10,10 @@
 <link rel="apple-touch-icon" href="assets/icon-180.png?v=1">
 <link rel="manifest" href="manifest.webmanifest?v=1">
 <link rel="preload" href="assets/pretendard-portal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/portal.css?v=1.0.1">
+<link rel="stylesheet" href="assets/portal.css?v=1.0.2">
 </head>
 <body>
+<div id="world">
 <canvas id="net" aria-hidden="true"></canvas>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
 <div class="grid-floor" aria-hidden="true"></div>
@@ -52,13 +53,14 @@
 
 <footer class="foot">
   <div class="direct" id="direct" aria-label="시스템 바로가기 주소"></div>
-  <div class="copy">© <span id="yr"></span> DATANEX · 통합 첫 화면 <span id="ver">1.0.1</span></div>
+  <div class="copy">© <span id="yr"></span> DATANEX · 통합 첫 화면 <span id="ver">1.0.2</span></div>
 </footer>
+</div>
 
-<div class="warp" id="warp" aria-hidden="true"><canvas id="warpc"></canvas><div class="warp-label" id="warpLabel"></div></div>
+<div class="warp" id="warp" aria-hidden="true"><div class="warp-label" id="warpLabel"></div></div>
 <div class="toast" id="toast" role="status"></div>
 
-<script src="config.js?v=1.0.1"></script>
-<script src="assets/portal.js?v=1.0.1"></script>
+<script src="config.js?v=1.0.2"></script>
+<script src="assets/portal.js?v=1.0.2"></script>
 </body>
 </html>
