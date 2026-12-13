@@ -1,7 +1,9 @@
 DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.2
 =============================================
 
-1. 올리기
+1. 올리기 (묶음 안 www 폴더의 내용을 서버 웹 루트(www)에 그대로 올리기)
+   - www/index.html, www/index.php : datanex.io.kr 만 입력해도 첫 화면(/portal/)으로 바로 넘어가게 하는 파일.
+     웹 루트에 원래 있던 index.html·index.php 는 먼저 내려받아 보관해 두세요(덮어씁니다).
    - 이 묶음 안의 portal 폴더를 FTP 로 웹 루트(www) 아래에 그대로 올립니다.
      → https://www.datanex.io.kr/portal/ 로 열립니다.
    - 폴더 이름을 바꾸면 주소도 바뀝니다. (예: hub 로 바꾸면 /hub/)
