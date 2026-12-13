@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.2.2 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.2.4 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };

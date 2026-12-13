@@ -1,20 +1,18 @@
-DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.2
+DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.4
 =============================================
 
-1. 올리기 (묶음 안 www 폴더의 내용을 서버 웹 루트(www)에 그대로 올리기)
-   - www/index.html, www/index.php : datanex.io.kr 만 입력해도 첫 화면(/portal/)으로 바로 넘어가게 하는 파일.
-     웹 루트에 원래 있던 index.html·index.php 는 먼저 내려받아 보관해 두세요(덮어씁니다).
-   - 이 묶음 안의 portal 폴더를 FTP 로 웹 루트(www) 아래에 그대로 올립니다.
-     → https://www.datanex.io.kr/portal/ 로 열립니다.
-   - 폴더 이름을 바꾸면 주소도 바뀝니다. (예: hub 로 바꾸면 /hub/)
+1. 올리기
+   - 묶음의 www 폴더 안에 있는 것을 서버 웹 루트(www, datanex.io.kr 바로 밑)에 그대로 올립니다.
+     → https://www.datanex.io.kr/ (또는 datanex.io.kr) 만 입력하면 첫 화면이 열립니다.
+   - 올라가는 것: index.html, config.js, manifest.webmanifest, sw.js, assets 폴더, download 폴더
    - 권한은 폴더 755, 파일 644.
-   - PHP·DB 가 필요 없습니다. 기존 PMS·MRS·CMS 파일과 DB 는 전혀 건드리지 않습니다.
+   - PHP·DB 가 필요 없습니다. 기존 pms·mrs·cms 폴더와 DB 는 건드리지 않습니다.
 
 2. 주소 바꾸기 (config.js 하나만 고치면 됩니다)
    - url  : 각 시스템으로 들어갈 주소. 같은 서버면 "/pms/" 처럼, 다른 서버면 "https://..." 전체 주소.
    - name, ko, full, desc : 카드에 보이는 이름과 설명.
    - show : false 로 두면 그 카드를 감춥니다.
-   - 고친 뒤에는 index.html 안의 "config.js?v=1.2.2" 숫자를 올려 주면 브라우저가 새 설정을 바로 읽습니다.
+   - 고친 뒤에는 index.html 안의 "config.js?v=1.2.4" 숫자를 올려 주면 브라우저가 새 설정을 바로 읽습니다.
 
 3. 화면에서 되는 것 (업무용, 1.2.0)
    - 마우스를 올리면 카드가 살짝 커지며 그림자가 짙어짐, 누르면 살짝 줄어들며 눌림
@@ -29,11 +27,11 @@ DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.2
    - 화면 오른쪽 위 버튼
      · Windows PC: [설치 파일 받기] → DATANEX_Setup.exe 를 내려받음.
        실행하고 [설치] 를 누르면 바탕화면과 시작 메뉴에 "DATANEX 통합 관리" 아이콘이 생깁니다.
-       관리자 권한 필요 없음. 아이콘은 Edge(없으면 Chrome)의 앱 창으로 https://www.datanex.io.kr/portal/ 을 엽니다.
+       관리자 권한 필요 없음. 아이콘은 Edge(없으면 Chrome)의 앱 창으로 https://www.datanex.io.kr/ 을 엽니다.
        지우기: 설정 › 앱 › "DATANEX 통합 관리" 제거, 또는 시작 메뉴 › DATANEX › 제거.
      · Mac: 바로가기 파일(.webloc) 을 내려받음.
      · 휴대폰: 홈 화면에 추가하는 방법 안내 창.
    - 설치 파일에 회사 코드 서명이 없어서 처음 실행할 때 Windows 가 "PC 보호" 창을 띄웁니다.
      [추가 정보] › [실행] 을 누르면 됩니다. 이 창을 없애려면 코드 서명 인증서가 있어야 합니다.
-   - 파일 위치: portal/download/ (DATANEX_Setup.exe, DATANEX_Portal.url, DATANEX_Portal.webloc)
+   - 파일 위치: download/ (DATANEX_Setup.exe, DATANEX_Portal.url, DATANEX_Portal.webloc)
    - 주소가 바뀌면 설치 파일을 다시 만들어야 합니다(설치 파일 안에 주소가 들어 있음).

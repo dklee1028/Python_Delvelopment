@@ -3,8 +3,8 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "DATANEX 통합 관리"
-!define URL "https://www.datanex.io.kr/portal/"
-!define VER "1.2.1"
+!define URL "https://www.datanex.io.kr/"
+!define VER "1.2.4"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DATANEX_Portal"
 
 Name "${APPNAME}"
