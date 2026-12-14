@@ -1,4 +1,4 @@
-/* DATANEX 통합 첫 화면 1.2.8 (업무용 차분한 화면) */
+/* DATANEX 통합 첫 화면 1.2.9 (업무용 차분한 화면) */
 (function () {
   "use strict";
   var CFG = window.PORTAL_CONFIG || { systems: [] };
@@ -113,9 +113,6 @@
   var ua = navigator.userAgent || "";
   var isWin = /Windows/i.test(ua), isMac = /Macintosh/i.test(ua) && !("ontouchend" in document);
   var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
-  if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("sw.js").catch(function () {});
-  }
   if (!standalone) ib.hidden = false;
   function label() {
     $("installTxt").textContent = deferred ? "앱으로 설치" : isWin ? "설치 파일 받기" : isMac ? "바로가기 받기" : "바탕화면에 설치";
@@ -139,11 +136,11 @@
       return;
     }
     if (isWin) {
-      download("download/DATANEX_Setup.exe");
+      download("dxp/download/DATANEX_Setup.exe");
       toast("설치 파일을 받고 있습니다. 받은 파일을 실행하세요.");
       setTimeout(openGuide, 600);
     } else if (isMac) {
-      download("download/DATANEX_Portal.webloc", "DATANEX_Portal.webloc");
+      download("dxp/download/DATANEX_Portal.webloc", "DATANEX_Portal.webloc");
       toast("바로가기 파일을 받았습니다. 바탕화면이나 Dock 에 두세요.");
     } else {
       openGuide();

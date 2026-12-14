@@ -1,18 +1,18 @@
-DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.8
+DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.9
 =============================================
 
 1. 올리기
    - 묶음의 www 폴더 안에 있는 것을 서버 웹 루트(www, datanex.io.kr 바로 밑)에 그대로 올립니다.
      → https://www.datanex.io.kr/ (또는 datanex.io.kr) 만 입력하면 첫 화면이 열립니다.
-   - 올라가는 것: index.html, config.js, manifest.webmanifest, sw.js, assets 폴더, download 폴더
+   - 올라가는 것: index.html 한 개와 dxp 폴더 하나뿐입니다. (CMS·PMS·MRS 파일과 이름이 겹치지 않게 모두 dxp 안에 넣음)
    - 권한은 폴더 755, 파일 644.
    - PHP·DB 가 필요 없습니다. 기존 pms·mrs·cms 폴더와 DB 는 건드리지 않습니다.
 
-2. 주소 바꾸기 (config.js 하나만 고치면 됩니다)
+2. 주소 바꾸기 (dxp/config.js 하나만 고치면 됩니다)
    - url  : 각 시스템으로 들어갈 주소. 같은 서버면 "/pms/" 처럼, 다른 서버면 "https://..." 전체 주소.
    - name, ko, full, desc : 카드에 보이는 이름과 설명.
    - show : false 로 두면 그 카드를 감춥니다.
-   - 고친 뒤에는 index.html 안의 "config.js?v=1.2.8" 숫자를 올려 주면 브라우저가 새 설정을 바로 읽습니다.
+   - 고친 뒤에는 index.html 안의 "dxp/config.js?v=1.2.9" 숫자를 올려 주면 브라우저가 새 설정을 바로 읽습니다.
 
 3. 화면에서 되는 것 (업무용, 1.2.0)
    - 마우스를 올리면 카드가 살짝 커지며 그림자가 짙어짐, 누르면 살짝 줄어들며 눌림
@@ -24,7 +24,7 @@ DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.8
 
 4. 설치 (바탕화면 아이콘)
    - 화면 오른쪽 위 버튼
-     · Edge·Chrome: [앱으로 설치] → 진짜 앱으로 설치됨. 작업표시줄에 고정해도 DATANEX 아이콘 유지(권장).
+     · Edge·Chrome: [앱으로 설치] (앱 이름표 id = /datanex-portal, CMS 등 다른 앱과 따로 설치됨) → 진짜 앱으로 설치됨. 작업표시줄에 고정해도 DATANEX 아이콘 유지(권장).
      · Windows PC: [설치 파일 받기] → DATANEX_Setup.exe 를 내려받음.
        실행하고 [설치] 를 누르면 바탕화면과 시작 메뉴에 "DATANEX 통합 관리" 아이콘이 생깁니다.
        관리자 권한 필요 없음. 아이콘은 Edge(없으면 Chrome)의 앱 창으로 https://www.datanex.io.kr/ 을 엽니다.
@@ -33,5 +33,5 @@ DATANEX 통합 첫 화면 (PMS · MRS · CMS) 1.2.8
      · 휴대폰: 홈 화면에 추가하는 방법 안내 창.
    - 설치 파일에 회사 코드 서명이 없어서 처음 실행할 때 Windows 가 "PC 보호" 창을 띄웁니다.
      [추가 정보] › [실행] 을 누르면 됩니다. 이 창을 없애려면 코드 서명 인증서가 있어야 합니다.
-   - 파일 위치: download/ (DATANEX_Setup.exe, DATANEX_Portal.url, DATANEX_Portal.webloc)
+   - 파일 위치: dxp/download/ (DATANEX_Setup.exe, DATANEX_Portal.url, DATANEX_Portal.webloc)
    - 주소가 바뀌면 설치 파일을 다시 만들어야 합니다(설치 파일 안에 주소가 들어 있음).
