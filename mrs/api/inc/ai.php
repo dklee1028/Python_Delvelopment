@@ -51,7 +51,7 @@ function ai_slim_findings($fs, $guides) {
 }
 function ai_slim_layout($l) {
     if (!is_array($l)) return $l;
-    if (!empty($l['rows'])) $l['rows'] = array_map(function ($r) { unset($r['dk'], $r['dt']); return $r; }, $l['rows']);
+    if (!empty($l['rows'])) $l['rows'] = array_map(function ($r) { unset($r['dk'], $r['dt'], $r['pt'], $r['wc']); return $r; }, $l['rows']);
     return $l;
 }
 function ai_payload($type, $sub, $customer, $eqs, $extra, $guides = true) {

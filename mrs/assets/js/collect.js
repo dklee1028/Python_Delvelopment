@@ -106,15 +106,16 @@ async function pageCollect(v, arg) {
     <div class="card"><h3>2. 출력 · 파일 넣기</h3>
       <div class="grid g2"><div><label class="f">수집 시점</label><input type="datetime-local" id="col-at" value="${nowLocal()}"></div></div>
       <label class="f">명령어 출력 붙여넣기</label><textarea id="col-tx" placeholder="${st.mode === "7mode" ? "filer1> sysconfig -a" : "cluster1::> system node show"} ... 처럼 프롬프트가 포함된 출력 전체를 붙여 넣으세요" style="min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
-      <div class="drop" id="col-drop" style="margin-top:10px;padding:14px"><b>📎 저장한 로그 파일 · AutoSupport(body.7z) · perf_archive.7z</b><div class="small muted">여기로 끌어다 놓거나 클릭 (.txt .log .zip .gz .7z)</div><input type="file" multiple hidden></div>
+      <div class="drop calm" id="col-drop" title="저장한 로그 파일 · AutoSupport(body.7z) · perf_archive.7z (.txt .log .zip .gz .7z)"><span class="drop-ic" aria-hidden="true">⤓</span> 저장한 로그 파일을 끌어 놓거나 <u>눌러서 고르기</u><input type="file" multiple hidden></div>
       <div id="col-files" class="small" style="margin-top:6px"></div>
       <div class="foot"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">수집함 (이 PC에 보관 중)</h3><span class="right"></span><button class="btn sm" id="col-ex">💾 파일로 내보내기</button><button class="btn sm" id="col-im">📂 파일 가져오기</button><input type="file" id="col-imf" accept=".mrsbox" multiple hidden>${online && can("log.upload") ? '<button class="btn primary sm" id="col-upall">⬆ 모두 보관함에 올리기</button>' : ""}${online && can("report.create") ? `<a class="btn sm" href="#/new/${cust.id}">보고서 만들며 넣기 →</a>` : ""}</div><div id="col-ust"></div><div id="col-list" style="margin-top:10px"></div></div>`;
   let picked = [];
-  const showPicked = () => { $("#col-files").innerHTML = picked.map((f, i) => `<div class="file-row"><span class="grow">${isPerfFile(f) ? "📈" : "📄"} ${esc(f.name)} <span class="muted">${fmtSize(f.size)}</span></span><button class="btn sm" data-px="${i}">빼기</button></div>`).join("");
+  let fresh = new Set(); // 방금 넣은 파일: ✓ 표시가 잠깐 튀어오름 (2026-12-15)
+  const showPicked = () => { $("#col-files").innerHTML = picked.map((f, i) => `<div class="file-row${fresh.has(f) ? " just-up" : ""}"><span class="grow">${fresh.has(f) ? '<span class="up-ck" aria-hidden="true">✓</span> ' : ""}${isPerfFile(f) ? "📈" : "📄"} ${esc(f.name)} <span class="muted">${fmtSize(f.size)}</span></span><button class="btn sm" data-px="${i}">빼기</button></div>`).join("");
     $$("[data-px]", v).forEach((b) => b.onclick = () => { picked.splice(+b.dataset.px, 1); showPicked(); }); };
-  setupDrop($("#col-drop"), $("#col-drop input"), (fs) => { picked = picked.concat(fs); showPicked(); });
+  setupDrop($("#col-drop"), $("#col-drop input"), (fs) => { picked = picked.concat(fs); fresh = new Set(fs); showPicked(); toast(`파일 ${fs.length}개를 넣었습니다. [📥 수집함에 담기]를 누르면 이 PC 수집함에 보관합니다.`, "ok"); });
   $("#col-c").onchange = () => { st.cid = +$("#col-c").value; st.eid = null; pageCollect(v); };
   $("#col-e").onchange = () => { st.eid = +$("#col-e").value; pageCollect(v); };
   $$("[data-ty]", v).forEach((b) => b.onclick = () => { st.type = b.dataset.ty; pageCollect(v); });

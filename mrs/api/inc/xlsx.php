@@ -10,11 +10,11 @@ class XStyles {
         $this->xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
     }
     private function idx(&$arr, $x) { $k = array_search($x, $arr, true); if ($k === false) { $arr[] = $x; $k = count($arr) - 1; } return $k; }
-    function font($size, $bold, $color) { return $this->idx($this->fonts, '<font>' . ($bold ? '<b/>' : '') . '<sz val="' . $size . '"/><color rgb="FF' . $color . '"/><name val="' . xe(FONT) . '"/><family val="2"/><charset val="129"/></font>'); }
+    function font($size, $bold, $color, $name = null) { return $this->idx($this->fonts, '<font>' . ($bold ? '<b/>' : '') . '<sz val="' . $size . '"/><color rgb="FF' . $color . '"/><name val="' . xe($name ?: FONT) . '"/><family val="' . ($name ? 3 : 2) . '"/><charset val="129"/></font>'); }
     /* o: size,bold,color,fill,border,h,v,wrap,indent */
     function get($o) {
-        $o += ['size' => 10, 'bold' => false, 'color' => '1F2937', 'fill' => null, 'border' => false, 'h' => null, 'v' => 'center', 'wrap' => false, 'indent' => 0];
-        $f = $this->font($o['size'], $o['bold'], $o['color']);
+        $o += ['size' => 10, 'bold' => false, 'color' => '1F2937', 'fill' => null, 'border' => false, 'h' => null, 'v' => 'center', 'wrap' => false, 'indent' => 0, 'font' => null];
+        $f = $this->font($o['size'], $o['bold'], $o['color'], $o['font']);
         $fi = $o['fill'] ? $this->idx($this->fills, '<fill><patternFill patternType="solid"><fgColor rgb="FF' . $o['fill'] . '"/><bgColor indexed="64"/></patternFill></fill>') : 0;
         $b = $o['border'] ? $this->idx($this->borders, '<border>' . implode('', array_map(function ($e) { return "<$e style=\"thin\"><color rgb=\"FF" . C_LINE . "\"/></$e>"; }, ['left', 'right', 'top', 'bottom'])) . '<diagonal/></border>') : 0;
         $al = '<alignment' . ($o['h'] ? ' horizontal="' . $o['h'] . '"' : '') . ' vertical="' . $o['v'] . '"' . ($o['wrap'] ? ' wrapText="1"' : '') . ($o['indent'] ? ' indent="' . $o['indent'] . '"' : '') . '/>';
@@ -155,11 +155,24 @@ function x_table($x, $ws, $r, $rows, $o = []) {
             if (!$head && $o['tint'] && ($t = ($o['tint'])($j, $v))) { $st['color'] = $t; $st['bold'] = true; }
             if ($h) $st['h'] = $h;
             if ($rs > 1 || $cont) $st['v'] = 'center';
-            if (!$head && is_array($row[array_keys($row)[$j]] ?? null)) { $cv = $row[array_keys($row)[$j]]; foreach (['fill', 'color', 'bold'] as $k) if (isset($cv[$k])) $st[$k] = $cv[$k]; } // 칸마다 지정한 바탕·글자색 (헬스 신호등)
+            if (!$head && is_array($row[array_keys($row)[$j]] ?? null)) { $cv = $row[array_keys($row)[$j]]; foreach (['fill', 'color', 'bold', 'font'] as $k) if (isset($cv[$k])) $st[$k] = $cv[$k]; } // 칸마다 지정한 바탕·글자색 (헬스 신호등)
             $ws->set($r + $i, $j + 1, $v, $x->st->get($st));
         }
     }
     return $r + count($rows) + 1;
+}
+/* Disk 칸의 ADP 파티션 줄(탭으로 나뉨): 엑셀 칸에는 탭 위치가 없어 고정폭 글꼴(Consolas) + 빈칸 채움으로 세로줄을 맞춤. 한글은 2칸으로 셈 */
+const X_MONO = 'Consolas';
+function x_tab_cells($rows, $col) {
+    $tl = tab_lines($rows, $col); if (!$tl) return $rows;
+    $cw = function ($t) { $n = 0; foreach (preg_split('//u', (string)$t, -1, PREG_SPLIT_NO_EMPTY) as $ch) $n += mb_ord($ch) > 0x2E80 ? 2 : 1; return $n; };
+    $stops = tab_stops($tl, $cw, 2);
+    foreach ($rows as $i => &$r) { $v = $r[$col] ?? null; if ($i === 0 || !is_string($v)) continue;
+        if (strpos($v, "\t") === false) { $r[$col] = ['v' => $v, 'align' => 'l']; continue; } // 같은 칸의 머리줄도 왼쪽 맞춤
+        $o = ''; foreach (explode("\t", $v) as $j => $sg) { if ($j) $o .= str_repeat(' ', max(1, $stops[$j - 1] - $cw($o))); $o .= $sg; }
+        $r[$col] = ['v' => $o, 'font' => X_MONO, 'align' => 'l']; }
+    unset($r);
+    return $rows;
 }
 function x_note($x, $ws, $r, $text, $fill = null, $wc = 8) {
     $ws->merges[] = "A$r:" . col_letter($wc) . $r;
@@ -218,6 +231,7 @@ function x_summary($x, $ctx) {
     if (inc_on($ctx, 'health')) $r = x_health($x, $ws, $r, $ctx);
     $r = x_section($x, $ws, $r, '장비 현황 (Equipment Status)');
     $start = $r; $rows = array_merge([['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status', 'Health']], equip_rows($ctx['equipments'], true));
+    $rows = x_tab_cells($rows, 5);
     // S/N(D)·Disk(F) 칸: 가장 긴 줄이 한 줄에 다 들어가는 폭, 줄 수만큼 행 높이
     $xw = function ($c) use ($rows) { $w = 0; foreach ($rows as $rw) foreach (explode("\n", cell_v($rw[$c])) as $ln) { $t = 0; foreach (preg_split('//u', $ln, -1, PREG_SPLIT_NO_EMPTY) as $ch) $t += mb_ord($ch) > 0x2E80 ? 1.8 : 1.0; $w = max($w, $t); } return $w + 3; };
     $ws->widths[4] = max($ws->widths[4], $xw(3)); $ws->widths[5] = max($ws->widths[5], $xw(4)); $ws->widths[6] = max($ws->widths[6], $xw(5));

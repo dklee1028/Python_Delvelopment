@@ -4,7 +4,7 @@
    규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
 $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
-foreach (['catalog', 'parser', 'log_values', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service', 'done_report'] as $f) require_once "$api/inc/$f.php";
+foreach (['catalog', 'parser', 'log_values', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service', 'done_report', 'xlsx'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
 /* 서버 길은 api/index.php + api/routes/*.php, 화면은 assets/js/*.js 로 나뉘어 있어 글자 확인은 모두 이어 붙인 것으로 합니다 */
 function api_route_files($api) { return preg_match('/foreach \(\[([^\]]+)\] as \$rf\)/', file_get_contents("$api/index.php"), $m) ? array_map(function ($x) { return trim($x, " '"); }, explode(',', $m[1])) : []; }
@@ -64,7 +64,36 @@ $L = disk_layout_one($aggr('aggr0_A_01', [['dparity', '0a.00.0P2', 0, 0], ['pari
 t('ADP 판별 (P1·P2 = root-data)', $L['adp'], 'rd');
 t('ADP: OS 는 빈칸, 파티션 디스크 10개 = 데이터, 스페어 1', [$L['os'], $L['data'], $L['spare'], $L['total']], [null, 10, 1, 11]);
 $c = disk_cell_nodes(disk_layout_combine([$L]));
-t('ADP 표시', $c[0]['lines'][0] ?? '', 'FSAS(3.64TB) 11개 : 10(D)+1(H) [ADP]');
+t('ADP 표시: 머리줄 + 파티션마다 한 줄(탭으로 세로줄) + 비파티션 줄 (2026-12-15)', $c[0]['lines'] ?? [], ['FSAS(3.64TB) 11개 [ADP]', "P1\t\t8(D)\t2(P)\t0(H)", "P2\t3(OS)\t0(D)\t0(P)\t0(H)", "비파티션\t\t0(D)\t0(P)\t1(H)"]);
+
+echo "[3c] ADP 파티션별 구분 (사용자 지시 2026-12-15): P1~P4 존재하는 만큼, 스페어 파티션, 상대 노드 소유 파티션 제외, 파티션 없는 디스크는 D·P·H\n";
+// root-data-data (SSD): P1·P2 데이터, P3 루트. 디스크 0~5 는 P1·P2 가 aggr1, P3 가 aggr0. 디스크 6 은 세 파티션 모두 스페어, 디스크 7 은 P3 만 스페어
+$p1 = []; $p2 = []; $p3 = []; for ($b = 0; $b < 6; $b++) { $p1[] = [$b === 0 ? 'dparity' : ($b === 1 ? 'parity ' : 'data   '), "0a.00.{$b}P1", 0, $b]; $p2[] = [$b === 0 ? 'dparity' : ($b === 1 ? 'parity ' : 'data   '), "0a.00.{$b}P2", 0, $b]; $p3[] = [$b === 0 ? 'dparity' : ($b === 1 ? 'parity ' : 'data   '), "0a.00.{$b}P3", 0, $b]; }
+$txt = $aggr('aggr0_A_01', $p3) . $aggr('aggr1', array_merge($p1, $p2)) . $spr([['0a.00.6P1', 0, 6], ['0a.00.6P2', 0, 6], ['0a.00.6P3', 0, 6], ['0a.00.7P3', 0, 7]])
+    . "Partner disks\n\n" . raid_hdr() . "\n" . raid_row('partner', '0a.00.7P1', 0, 7) . "\n" . raid_row('partner', '0a.00.7P2', 0, 7) . "\n";
+$L = disk_layout_one($txt);
+t('root-data-data 판별 (P3 까지)', $L['adp'], 'rdd');
+t('파티션별 쓰임: 디스크 0 = P1 패리티·P2 패리티·P3 OS', $L['pt']['0.0'] ?? null, [1 => 'p', 2 => 'p', 3 => 'o']);
+t('스페어 파티션만 있는 디스크 6 = 세 파티션 모두 H', $L['pt']['0.6'] ?? null, [1 => 'h', 2 => 'h', 3 => 'h']);
+t('상대 노드 소유 파티션(P1·P2)은 빼고 이 노드 것(P3 스페어)만', $L['pt']['0.7'] ?? null, [3 => 'h']);
+$c = disk_cell_nodes(disk_layout_combine([$L]));
+t('rdd 표기: P1·P2·P3 세 줄, 루트 파티션은 OS', $c[0]['lines'] ?? [], ['FSAS(3.64TB) 8개 [ADP]', "P1\t\t4(D)\t2(P)\t1(H)", "P2\t\t4(D)\t2(P)\t1(H)", "P3\t6(OS)\t0(D)\t0(P)\t2(H)"]);
+// P4 까지 있는 경우 (스토리지 풀 SSD 4 할당 단위): 파티션 번호가 있는 만큼 줄
+$rows = []; for ($b = 0; $b < 4; $b++) foreach ([1, 2, 3, 4] as $pn) $rows[] = [$b ? 'data   ' : 'parity ', "0b.01.{$b}P$pn", 1, $b];
+$L = disk_layout_one($aggr('aggr0', [['dparity', '0a.00.0', 0, 0], ['parity ', '0a.00.1', 0, 1], ['data   ', '0a.00.2', 0, 2]]) . $aggr('aggr_fp', $rows, 'online, mixed_raid_type, hybrid'));
+$c = disk_cell_nodes(disk_layout_combine([$L]));
+t('스토리지 풀 P1~P4 네 줄 + [스토리지 풀] 표시, 같은 종류의 파티션 없는 aggr0 디스크는 비파티션 줄에 OS', $c[0]['lines'] ?? [], ['FSAS(3.64TB) 7개 [스토리지 풀]', "P1\t\t3(D)\t1(P)\t0(H)", "P2\t\t3(D)\t1(P)\t0(H)", "P3\t\t3(D)\t1(P)\t0(H)", "P4\t\t3(D)\t1(P)\t0(H)", "비파티션\t3(OS)\t0(D)\t0(P)\t0(H)"]);
+// 파티션 없는 일반 구성: 패리티를 데이터와 나눔
+$rows = []; for ($b = 0; $b < 10; $b++) $rows[] = [$b < 2 ? 'parity ' : 'data   ', '0a.01.' . $b, 1, $b];
+$L = disk_layout_one($aggr('aggr0_A', [['dparity', '0b.00.1', 0, 1], ['parity ', '0b.00.3', 0, 3], ['data   ', '0b.00.5', 0, 5]]) . $aggr('aggr1', $rows) . $spr([['0a.02.11', 2, 11]]));
+t('비ADP: 3(OS)+8(D)+2(P)+1(H) (예전 합계 OS·데이터·스페어 수는 그대로)', [disk_cell_nodes(disk_layout_combine([$L]))[0]['lines'][0] ?? '', $L['os'], $L['data'], $L['spare']], ['FSAS(3.64TB) 14개 : 3(OS)+8(D)+2(P)+1(H)', 3, 10, 1]);
+t('예전 분석 결과(파티션 정보 없음)는 예전 표기 그대로', disk_cell_nodes(['total' => 5, 'rows' => [['node' => '', 'total' => 5, 'os' => 1, 'data' => 3, 'spare' => 1, 'broken' => 0]]])[0]['lines'], ['5개 : 1(OS)+3(D)+1(H)']);
+t('세로줄 위치: 칸마다 가장 긴 글자 + 사이', tab_stops(["P1\t20(D)\t2(P)", "P2\t3(D)\t10(P)"], 'strlen', 2), [4, 11]);
+t('탭 줄 폭', tab_width("P1\t20(D)\t2(P)", [4, 11], 'strlen'), 15);
+$xr = x_tab_cells([['h', 'Disk'], ['a', 'FSAS 4개 [ADP]'], ['b', "P1\t\t20(D)\t2(P)"], ['c', "P2\t3(OS)\t0(D)\t0(P)"]], 1);
+t('엑셀: 고정폭 글꼴 + 빈칸 채움으로 세로줄', [$xr[2][1]['v'], $xr[3][1]['v'], $xr[2][1]['font'], $xr[1][1]['align']], ['P1         20(D)  2(P)', 'P2  3(OS)  0(D)   0(P)', 'Consolas', 'l']);
+t('PPT: 탭 줄 단락에 탭 위치(a:tabLst)', strpos(para_xml("P1\t3(D)", 7, false, '000000', 'l', 1.0, [12700, 25400]), '<a:tab pos="12700" algn="l"/>') !== false, true);
+t('PPT: 탭 없는 단락에는 탭 위치 없음', strpos(para_xml('X 4개', 7, false, '000000', 'l', 1.0, [12700]), 'tabLst'), false);
 $L = disk_layout_one($aggr('aggr0_A_01', [['dparity', '0a.00.0', 0, 0], ['parity ', '0a.00.1', 0, 1], ['data   ', '0a.00.2', 0, 2]])
     . $aggr('aggr1', [['parity ', '0a.00.3', 0, 3], ['data   ', '0a.00.4', 0, 4], ['dparity', '0b.01.0P1', 1, 0], ['parity ', '0b.01.1P1', 1, 1]], 'online, mixed_raid_type, hybrid'));
 t('hybrid SSD 파티션(스토리지 풀)은 ADP 아님 → aggr0 3개 OS', [$L['adp'], $L['os'], $L['data'], $L['pool']], ['', 3, 4, 2]);

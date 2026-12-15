@@ -51,6 +51,7 @@ async function pageReport(v, id) {
         ${can("customer.view") && R.incident.log_n ? '<button class="btn sm" id="rep-inc-logs" title="이 건에 적어 둔 작업 일지 기록을 봅니다. 필요한 줄만 복사해 진단 의견이나 작업 내용에 붙여 넣을 수 있습니다">건 기록 보기</button>' : ""}${editable && !["regular", "special"].includes(R.incident.kind) ? '<button class="btn sm ghost" id="rep-inc-x">연결 풀기</button>' : ""}</div>`
         : editable && can("customer.view") ? `<div class="row small rep-inc-none" style="margin-top:8px"><button class="btn sm ghost" id="rep-inc-pick" title="이 문서를 이 고객의 지원 건(장애·작업)에 붙입니다. 문서 내용은 바뀌지 않습니다">${I.link} 지원 건에 붙이기</button></div>` : ""}
       ${!locked && (FO || (noLog && canRelog)) ? `<div class="hint-box field-box" style="margin-top:10px">${I.info}<span class="grow">${FO ? `<b>🖨️ 현장용 출력</b> ${FO.n}회 · 마지막 ${esc(FO.at)} · ${FO.mode === "blank" ? "빈 양식" : "로그 값 포함"}. ` : ""}${noLog ? `장비 ${noLog}대는 아직 로그가 없습니다. ` : ""}현장에서 돌아오면 아래 <b>[생성된 문서]</b> 칸에서 스캔을 올리고, 로그를 넣은 뒤 <b>[새 로그로 다시 분석]</b>을 누르면 ② AI 진단부터 이어집니다. 이 점검 건은 최종 보고서를 확정해야 끝납니다.</span>${canRelog ? '<button class="btn sm" id="relog-up">＋ 로그 넣기</button><button class="btn sm primary" id="relog-btn">🔄 새 로그로 다시 분석</button>' : ""}</div>` : ""}
+      ${S.finJust === +R.id && R.status === "completed" && can("report.send") ? `<div class="fin-next" id="fin-next" role="status"><span class="fin-ck" aria-hidden="true">✓</span><span class="grow"><b>최종본이 완성되었습니다.</b> <span class="muted">${R.approval?.pending && !R.approval.can_approve ? "위험 판정이라 팀장 승인 뒤에 고객 담당자에게 보낼 수 있습니다." : SG.required && !signed ? "고객 서명을 받은 뒤 서명본을 보내거나, 서명 없이 바로 보낼 수 있습니다." : "이제 고객 담당자에게 메일로 보내세요."}</span></span>${R.approval?.pending && !R.approval.can_approve ? "" : `<button class="btn primary" id="fin-mail">✉️ 메일 보내기</button>`}<button class="btn ghost sm" id="fin-go6" title="아래 ⑦ 메일 발송 칸으로 갑니다">⑦ 칸 보기</button></div>` : ""}
       <div class="flow" style="margin-top:18px">${FO ? '<button type="button" class="n done go" data-flowgo="sec-docs" title="[생성된 문서] 칸으로 갑니다"><i>✓</i>현장용 출력</button>' : ""}${flow.map((f, i) => `<button type="button" class="n go ${i < stage ? "done" : i === stage ? (locked ? "todo" : "cur") : ""}" data-flowgo="${["sec-1", "sec-2", "sec-3", "sec-3", "sec-5", "sec-final", "sec-6"][i]}" title="이 단계의 칸으로 갑니다"><i>${i < stage ? "✓" : i + 1}</i>${f}${locked && i === stage ? ' <span class="small muted">(남은 절차)</span>' : ""}</button>`).join("")}</div>
       <div class="row small flow-back">${editable && (R.status === "review" || R.diagnosis_reviewed) ? `<button class="btn sm" id="step-back" title="입력한 값은 지우지 않고 진행 단계만 한 단계 앞으로 돌립니다">↩ 이전 단계로 (${R.status === "review" ? "④ 보고서 생성 전으로" : "③ 진단 의견 검토로"})</button>` : ""}<span class="muted">${locked ? "최종 확정한 보고서는 이전 단계로 돌릴 수 없습니다. 고치려면 [정정본 만들기]를 쓰세요. 단계를 누르면 그 칸을 볼 수 있습니다." : "단계를 누르면 그 칸으로 갑니다. 이전 단계의 내용은 언제든 고칠 수 있고, 입력한 값은 그대로 남습니다."}</span></div></div>
 
@@ -231,6 +232,7 @@ async function pageReport(v, id) {
       $$(`.seg button[data-eq="${e}"]`, v).forEach((x) => x.classList.toggle("on", vis[e][x.dataset.k] === x.dataset.v)); visCnt(); });
     $("#fin-btn") && ($("#fin-btn").onclick = (e) => busy(e.target, async () => {
       const f = await api(`reports/${id}/finalize`, { method: "PUT", body: { visual_inspection: vis, final_comment: $("#final").value } });
+      S.finJust = +id; // 최종 확정 뒤: 화면 맨 위 '메일 보내기' 칸 (사용자 요청 2026-12-15)
       await reload(f.approval?.pending && !f.approval.can_approve ? "최종본이 완성되었습니다. 위험 판정이라 팀장 승인 뒤에 보낼 수 있습니다." : "최종본이 완성되었습니다!"); confetti(); toastWarnings(f);
       if (f.doc_mode === "done" && f.incident && f.incident.status === "open") toast("연결된 지원 건이 아직 진행 중입니다. 지원 건 화면에서 [완료 처리]를 눌러 마무리하세요.");
       if (f.sign?.required && f.sign.status !== "done" && can("report.send") && !(f.approval?.pending && !f.approval.can_approve)) {
@@ -240,7 +242,13 @@ async function pageReport(v, id) {
       if (!f.log_reset && f.can_log_reset && await confirmBox("최종본을 만들었습니다. 이 고객의 로그도 초기화할까요?\n\n· 모든 장비의 로그·성능 파일을 지우지 않고 '지난 점검'으로 보관합니다.\n· 다음 보고서는 새로 넣은 로그로 시작합니다.\n· 나중에 [되돌리기]로 취소할 수 있습니다.", "초기화", "아니요")) {
         await api(`reports/${id}/log-reset`, { method: "POST", body: {} }); await reload("로그를 초기화했습니다. 다음 점검 로그를 새로 넣어 주세요.");
       }
+      // 맨 위로 올라가 메일 보내기 화면으로 (승인 대기·서명 받기를 고른 경우는 맨 위 안내만)
+      finTop();
+      if (!$(".modal") && $("#fin-mail") && !(R.sign?.required && R.sign.status !== "done")) sendMail(R, reload);
     }));
+    const finTop = () => { window.scrollTo({ top: 0, behavior: "smooth" }); const b = $("#fin-next"); if (b) { b.classList.remove("sec-flash"); void b.offsetWidth; b.classList.add("sec-flash"); } };
+    $("#fin-mail") && ($("#fin-mail").onclick = () => sendMail(R, reload, !!R.sign?.required && R.sign.status !== "done"));
+    $("#fin-go6") && ($("#fin-go6").onclick = () => { const c = $("#sec-6"); if (c) { c.scrollIntoView({ behavior: "smooth", block: "start" }); c.classList.remove("sec-flash"); void c.offsetWidth; c.classList.add("sec-flash"); } });
     $("#send-btn") && ($("#send-btn").onclick = () => sendMail(R, reload, !!R.sign?.required && R.sign.status !== "done"));
     bindSign(R, reload);
     $("#inc-edit") && ($("#inc-edit").onclick = () => incDialog(R, reload));

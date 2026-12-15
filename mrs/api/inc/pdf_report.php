@@ -65,7 +65,8 @@ class PdfFlow {
                 $bold = $isHead || in_array($i, $o['label_cols'], true);
                 $cf = is_array($r[$i] ?? '') ? [$r[$i]['fill'] ?? null, $r[$i]['color'] ?? null] : [null, null];
                 if (is_array($r[$i] ?? '') && !empty($r[$i]['bold'])) $bold = true;
-                $cells[] = [$p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al, $mg, $cf];
+                $tabbed = isset($o['tabs'][$i]) && strpos((string)$v, "\t") !== false; // 세로줄 맞춘 칸(Disk 칸의 파티션 줄)은 줄바꿈하지 않음 (칸 폭을 미리 맞춤)
+                $cells[] = [$tabbed ? explode("\n", (string)$v) : $p->wrap((string)$v, $w - 2 * $pad, $sz, $bold), $bold, (string)$v, $w, $al, $mg, $cf];
             }
             return $cells;
         };
@@ -94,7 +95,11 @@ class PdfFlow {
                 if (!$isHead && $o['status_col'] === $i) { $k = array_search($raw, STATUS_TEXT, true); if ($k && isset(STATUS_TEXT_COLOR[$k])) { $color = STATUS_TEXT_COLOR[$k]; $bold = true; } }
                 if (!$isHead && $o['tint']) { $t = call_user_func($o['tint'], 0, $i, $raw); if ($t) { $color = $t; $bold = true; } }
                 $al = $isHead ? 'c' : ($cal ?: ($o['align'][$i] ?? 'l'));
-                foreach (array_slice($ls, $from, $cnt) as $k => $ln) $p->text($x + $pad, $this->y + $pad + $k * $lh + ($lh - $sz) / 2, $ln, $sz, $bold, $isHead ? C_NAVY : $color, $al, $w - 2 * $pad);
+                foreach (array_slice($ls, $from, $cnt) as $k => $ln) {
+                    $ty = $this->y + $pad + $k * $lh + ($lh - $sz) / 2;
+                    if (!$isHead && isset($o['tabs'][$i]) && strpos($ln, "\t") !== false) { foreach (explode("\t", $ln) as $j => $sg) $p->text($x + $pad + ($j ? ($o['tabs'][$i][$j - 1] ?? 0) : 0), $ty, $sg, $sz, $bold, $color); continue; } // 탭 칸 = 세로줄 맞춤
+                    $p->text($x + $pad, $ty, $ln, $sz, $bold, $isHead ? C_NAVY : $color, $al, $w - 2 * $pad);
+                }
                 $x += $w;
             }
             $this->y += $h;
@@ -258,12 +263,15 @@ function pdf_equipment_list($F) {
     $rows = array_merge([['No.', 'System', 'Model', 'S/N', 'OS', 'Disk', '판정']], equip_rows($F->ctx['equipments']));
     $p = $F->pdf;
     // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭. 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
+    // Disk 칸의 ADP 파티션 줄(P1~P4)은 탭으로 나뉘어 있어 같은 위치에 세로줄을 맞춰 그림
+    $tl = tab_lines($rows, 5);
     for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) {
-        $cw = []; for ($c = 0; $c < 7; $c++) { $w = 0; foreach ($rows as $i => $r) foreach (explode("\n", cell_v($r[$c])) as $ln) $w = max($w, $p->width($ln, $sz, $i === 0)); $cw[$c] = $w + 2 * 4 + 2; }
+        $dz = max(7.5, $sz); $mw = function ($t) use ($p, $dz) { return $p->width($t, $dz); }; $stops = tab_stops($tl, $mw, $dz * 0.9); // 표는 7.5pt 아래로 그리지 않으므로 그리는 크기로
+        $cw = []; for ($c = 0; $c < 7; $c++) { $w = 0; foreach ($rows as $i => $r) foreach (explode("\n", cell_v($r[$c])) as $ln) $w = max($w, $c === 5 && $i > 0 ? tab_width($ln, $stops, $mw) : $p->width($ln, $sz, $i === 0)); $cw[$c] = $w + 2 * 4 + 2; }
         if (array_sum($cw) <= $F->W) break;
     }
     $cw[5] += max(0, $F->W - array_sum($cw));
-    $F->table($rows, ['col_w' => array_values($cw), 'size' => $sz, 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]);
+    $F->table($rows, ['col_w' => array_values($cw), 'size' => $sz, 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c'], 'tabs' => $tl ? [5 => $stops] : []]);
 }
 /* 디스크 구성·부품 (로그 + 부품 DB) */
 function pdf_disks($F, $e) {

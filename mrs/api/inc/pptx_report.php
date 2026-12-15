@@ -102,13 +102,21 @@ function p_equipment_list($s, $ctx, $y, $sw, $compact = false) {
     $rows = array_merge([['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status']], equip_rows($ctx['equipments']));
     $W = $sw - 2 * M_();
     // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭(EMU). 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
-    for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) { $cw = []; for ($c = 0; $c < 7; $c++) $cw[$c] = p_col_need($rows, $c, $sz); if (array_sum($cw) <= $W) break; }
+    // Disk 칸의 ADP 파티션 줄(P1~P4)은 탭 칸: 단락 탭 위치(EMU)로 세로줄을 맞춤
+    $tl = tab_lines($rows, 5); $stops = [];
+    for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) {
+        $mw = function ($t) use ($sz) { return text_pt($t, $sz) * 1.04; }; $stops = tab_stops($tl, $mw, $sz * 0.9);
+        $cw = []; for ($c = 0; $c < 7; $c++) $cw[$c] = p_col_need($rows, $c, $sz, $c === 5 ? function ($l) use ($stops, $mw) { return tab_width($l, $stops, $mw); } : null);
+        if (array_sum($cw) <= $W) break;
+    }
     $cw[5] += max(0, $W - array_sum($cw));
+    if ($tl) { $te = array_map(function ($v) { return (int)round($v * 12700); }, $stops);
+        foreach ($rows as $i => &$rw) if ($i > 0 && is_string($rw[5]) && strpos($rw[5], "\t") !== false) $rw[5] = ['v' => $rw[5], 'tabs' => $te, 'align' => 'l']; unset($rw); }
     return k_table($s, M_(), $y, $W, $rows, ['col_w' => array_values($cw), 'size' => $sz, 'row_h' => cm(0.5), 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]) + cm(0.35);
 }
 /* 표 칸의 가장 긴 줄이 한 줄에 들어가는 폭 (EMU): 글자 폭 + 칸 안쪽 여백 */
-function p_col_need($rows, $c, $sz) {
-    $w = 0; foreach ($rows as $r) foreach (explode("\n", cell_v($r[$c] ?? '')) as $ln) $w = max($w, text_pt($ln, $sz));
+function p_col_need($rows, $c, $sz, $fw = null) {
+    $w = 0; foreach ($rows as $r) foreach (explode("\n", cell_v($r[$c] ?? '')) as $ln) $w = max($w, $fw ? $fw($ln) : text_pt($ln, $sz));
     return (int)(($w * 1.04 + 10) * 12700);
 }
 function p_aggr_rows($e, $lim) {

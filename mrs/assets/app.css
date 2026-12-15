@@ -1368,3 +1368,31 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .modal.fpv-modal { width: min(1100px, 96vw); }
 /* hidden 속성이 .btn 의 display 에 밀려 숨겨지지 않던 것 (2026-12-11: 대장 없는 고객에서 [과거 이력 넣기]가 보여 저장 오류) */
 .btn[hidden], button[hidden], a[hidden] { display: none !important; }
+/* 로그 올리기 (사용자 요청 2026-12-15): 끌어놓기 칸은 한 줄로 차분하게, 놓으면 짧게 '받았다' 표시, 파일마다 ✓ 올라감, 방금 올린 로그 줄은 잠깐 초록 */
+.drop.calm { margin-top: 10px; padding: 9px 12px; border: 1px dashed #cfd6df; border-radius: 6px; background: transparent; color: var(--muted); font-size: var(--fs-sm); text-align: left;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; transition: border-color .15s, background-color .15s; }
+.drop.calm:hover { border-color: #9fb3c8; background: #f7f9fb; }
+.drop.calm u { text-decoration: underline; text-underline-offset: 2px; color: var(--blue); }
+.drop.calm .drop-ic { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #eef2f6; color: #6b7a8c; font-size: 12px; }
+.drop.calm [data-dir] { margin-left: auto; }
+.drop.calm.over { border-color: var(--blue); border-style: solid; background: rgba(25,105,165,.05); color: var(--ink); transform: none; }
+.drop.got { animation: drop-got .7s ease-out; }
+@keyframes drop-got { 0% { box-shadow: 0 0 0 0 rgba(22,163,74,.45); border-color: var(--green); } 100% { box-shadow: 0 0 0 8px rgba(22,163,74,0); } }
+.up-list { margin-top: 6px; display: grid; gap: 3px; }
+.up-f { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; background: #f7f9fb; animation: up-in .25s ease-out both; }
+.up-f.ok { background: color-mix(in srgb, var(--green) 9%, white); }
+.up-f.ok .muted { color: var(--green-t); font-weight: 600; }
+.up-msg { margin-top: 4px; }
+.up-ck { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--green); color: #fff; font-size: 11px; font-weight: 700; animation: up-pop .45s cubic-bezier(.3,1.6,.5,1) both; }
+.up-done { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--green) 10%, white); color: var(--green-t); overflow: hidden; max-height: 60px;
+  animation: up-in .3s ease-out both, up-out .6s ease-in 6s forwards; }
+.up-done b { white-space: nowrap; } .up-done .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.up-new { background: color-mix(in srgb, var(--green) 14%, white); color: var(--green-t); border-color: transparent; animation: up-pop .45s cubic-bezier(.3,1.6,.5,1) both; }
+.just-up, tr.just-up > td { animation: up-row 2.4s ease-out; }
+@keyframes up-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes up-pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+@keyframes up-row { 0%, 35% { background-color: color-mix(in srgb, var(--green) 16%, white); } 100% { background-color: transparent; } }
+@keyframes up-out { to { opacity: 0; max-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; } }
+/* 최종 확정 뒤 화면 맨 위 '메일 보내기' 칸 (사용자 요청 2026-12-15) */
+.fin-next { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding: 12px 14px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--green) 35%, white); background: color-mix(in srgb, var(--green) 8%, white); animation: up-in .3s ease-out both; }
+.fin-next .fin-ck { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: #fff; font-weight: 700; animation: up-pop .5s cubic-bezier(.3,1.6,.5,1) both; }
