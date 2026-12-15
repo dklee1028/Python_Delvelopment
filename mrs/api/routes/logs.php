@@ -75,6 +75,7 @@ function log_store_one($cid, &$eqRow, $f, $o = []) {
     }
     $lt = $etc ? null : ($parsed['log_time'] ?? null); $inTs = $o['in_ts'] ?? false;
     if ($lt) { $when = $lt['at']; $src = $lt['src']; } elseif ($inTs) { $when = date('Y-m-d H:i:s', $inTs); $src = 'input'; } else { $when = now(); $src = ''; }
+    if (!$etc && !empty($parsed['repair']) && ($rl = log_repair_line($parsed['repair'])) !== '') $warn[] = "{$f['name']}: {$rl}"; // 잘리거나 뒤섞인 로그를 보정해 읽음 (2026-12-15)
     if (!$lt && !$etc) $warn[] = "{$f['name']}: 파일 내용에서 수집 일자(PuTTY 헤더·date 출력·AutoSupport 시각)를 찾지 못했습니다." . ($src ? ' 입력한 수집 일시로 기록했습니다.' : ' 보관함에서 수집 일자를 직접 넣어 주세요.');
     protect_dir(data_dir() . '/logs');
     $rel = "logs/c$cid/e$eid/" . date('Ymd_His', $ts);
@@ -150,6 +151,7 @@ function log_period_where(&$p) {
 function period_is_default() { return g('period') !== 'all' && g('period') !== 'custom' && !is_ymd((string)g('date_from', '')) && !is_ymd((string)g('date_to', '')); }
 function log_get($id) { $l = one("SELECT * FROM mrs_log_file WHERE id=?", [$id]); if (!$l) fail('로그를 찾을 수 없습니다.', 404); return $l; }
 route('GET', 'logs/(\d+)', function ($id) { need('customer.view'); $l = log_get($id); $d = log_out($l, eq_names($l['customer_id'])); $p = log_parsed($l); $d['parsed'] = $p; $d['analysis'] = analyze([], $p, log_extra_findings($p));
+    $d['repair_line'] = log_repair_line($p['repair'] ?? []); // 잘리거나 뒤섞인 로그를 보정해 읽었으면 한 줄 요약 (2026-12-15)
     out($d); });
 route('PATCH', 'logs/(\d+)', function ($id) {
     need('log.upload'); $l = log_get($id); $eid = (int)g('equipment_id', 0) ?: null;

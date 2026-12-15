@@ -31,5 +31,10 @@ $evl .= "12/09/2026 01:00:00 UIE-01           ERROR         secd.dns.srv.lookup.
     . "UIE::*> system health alert show -instance\n                  Node: UIE-01\n               Monitor: node-connect\n              Alert ID: DualPathToDiskShelf_Alert\n     Alerting Resource: 50:05:0c:c1:02:00:aa:bb\n    Perceived Severity: Major\n        Probable Cause: Connection_establishment_error\n           Description: Disk shelf 2 does not have two paths to controller UIE-01.\n    Corrective Actions: 1. Connect disk shelf 2 via two paths.\n\n";
 upload("customers/$cv/logs", ['equipment_id' => $ev], 'UIE.txt', fx_log(['name' => 'UIE', 'date' => '', 'used' => 91]) . str_replace("\n", "\r\n", $evl));
 $rv = (int)(post('reports', ['customer_id' => $cv, 'report_type' => 'regular', 'equipment_ids' => [$ev]], 'admin')[1]['id'] ?? 0);
-echo json_encode(['base' => $E2E['base'], 'evreport' => $rv, 'visionform' => $fv, 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
+// 잘리거나 뒤섞인 로그 보정 화면 시험용 (2026-12-15): 따로 고객을 두어 다른 화면 시험이 달라지지 않게 함
+require_once __DIR__ . '/fx_repair.php';
+$cr = (int)post('customers', ['name' => '화면보정고객', 'address' => '서울 보정로 3'])[1]['id']; $er = (int)post("customers/$cr/equipment", ['name' => 'cl1', 'vendor' => 'NetApp', 'model' => 'AFF-A250'])[1]['id'];
+$rl0 = upload("customers/$cr/logs", ['equipment_id' => $er], 'cl1_mixed.txt', str_replace("3 entries were displayed.\n\ncl1::> df -h", "cl1::> df -h", str_replace("aggr2_data   10.00TB   9.00TB   10% online       3 cl1-02           raid_dp,\n                                                                   normal\n", "aggr2_data   10.00TB   9.0", fx_repair_logs()['swap'])));
+$rlog = (int)(get("customers/$cr/logs?equipment_id=$er")[1][0]['id'] ?? 0);
+echo json_encode(['base' => $E2E['base'], 'repaircust' => $cr, 'repairlog' => $rlog, 'evreport' => $rv, 'visionform' => $fv, 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

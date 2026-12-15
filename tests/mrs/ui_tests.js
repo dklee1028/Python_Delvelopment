@@ -736,6 +736,15 @@ const section = (t) => console.log('\n[' + t + ']');
     const ho = await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /헬스 알림/.test(x.querySelector('b').innerText)); return f.querySelector('details.ev-box').innerText.replace(/\s+/g, ' '); });
     ok('헬스 알림 근거: 알림 ID·대상·원인·설명·조치', /DualPathToDiskShelf_Alert/.test(ho) && /원인: Connection_establishment_error/.test(ho) && /조치: 1\. Connect disk shelf 2/.test(ho), ho.slice(0, 300));
     await shot3(page, '99_로그근거_펼침_헬스알림.png').catch(() => {});
+    section('잘리거나 뒤섞인 로그 보정 표시 (2026-12-15 "로그가 중간에 잘리거나 명령어 출력이 뒤섞이거나 … 무시하도록")');
+    {
+      await go(page, '#/logs/' + info.repaircust);
+      await page.evaluate((id) => logDetail(id), info.repairlog); await page.waitForTimeout(700);
+      const rb = await page.evaluate(() => { const d = document.querySelector('.modal .repair-box'); if (!d) return null; d.open = true; return d.innerText.replace(/\s+/g, ' '); });
+      ok('로그 상세 창에 "🛠 로그 보정" 칸: 옮긴 출력·나눈 줄·뺀 줄이 하나씩 보임', !!rb && /로그 보정/.test(rb) && /옮겨 읽음/.test(rb) && /빼고 읽음/.test(rb) && /줄을 나눠 읽음/.test(rb), rb);
+      await shot3(page, '100_로그보정_로그상세.png').catch(() => {});
+      await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove()));
+    }
 
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }

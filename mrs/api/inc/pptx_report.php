@@ -449,6 +449,7 @@ function p_perf($s, $ctx, $e, $y, $sw, $rowsLim = 10, $textLines = 14) {
     return max($b, $y + $box) + cm(0.35);
 }
 /* 점검 매트릭스: cDOT 로그면 고객 점검 명령어 기준 결과표(평시 / 평시+상세), 아니면 기존 자동 매트릭스 */
+/* 로그 보정 참고 한 줄 (2026-12-15): 잘리거나 뒤섞인 로그를 바로잡아 읽었거나 뺀 조각이 있을 때 */
 function flow_checks(&$F, $ctx, $sw) {
     if (!has_cmd_checks($ctx)) { flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_check_matrix($s, $ctx, $y, $sw); }); return; }
     $base = cmd_check_base($ctx['equipments'], $ctx['inc_order'] ?? null);

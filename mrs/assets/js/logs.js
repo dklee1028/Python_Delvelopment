@@ -198,11 +198,22 @@ async function pageLogs(v, cid) {
   await load();
 }
 
+/* 로그 보정 표시 (2026-12-15): 잘리거나 뒤섞인 로그를 어떻게 바로잡아 읽었는지. 옮긴 조각·뺀 줄을 엔지니어가 알 수 있게 */
+function repairBox(notes, line) {
+  if (!notes || !notes.length) return "";
+  const icon = { move: "↪", split: "✂", drop: "🚫", info: "ℹ" };
+  return `<details class="repair-box" style="margin-top:12px;border:1px solid var(--amber-t,#c98a00);border-radius:8px;padding:8px 10px;background:rgba(255,190,0,.06)">
+    <summary class="small" style="cursor:pointer"><b>🛠 ${esc(line || "로그 보정")}</b> <span class="muted">(펼쳐 보기)</span></summary>
+    <div class="small muted" style="margin:6px 0">로그가 중간에 잘렸거나 명령어 출력이 뒤섞여 있어, 각 명령 출력의 머리줄·표 모양을 보고 제자리로 옮겨 읽었습니다. 구별할 수 없거나 앞뒤가 맞지 않는 줄은 빼고 읽어 그 값은 빈칸입니다(추정하지 않음).</div>
+    ${notes.map((n) => `<div class="small" style="margin:3px 0">${icon[n.k] || "·"} ${n.cmd ? `<span class="mono">${esc(n.cmd)}</span> · ` : ""}${esc(n.msg)}${n.line ? `<div class="mono muted" style="font-size:11px;margin-left:18px">${esc(n.line)}</div>` : ""}${n.more ? ` <span class="muted">(외 ${n.more}건)</span>` : ""}</div>`).join("")}
+  </details>`;
+}
 async function logDetail(id) {
   const l = await api("logs/" + id);
   const p = l.parsed || {}; const a = l.analysis;
   const m = modal(`<h3>📄 ${esc(l.original_name)}</h3><div class="row">${ring(a.score, a.status, 70)}<div><div>${chip(a.status, a.status_label)}</div>
     <div class="small muted" style="margin-top:6px">모델 ${esc(p.system?.model || "-")} · OS ${esc(p.system?.os_version || "-")} · S/N ${esc(p.system?.serial || "-")}</div></div></div>
+    ${repairBox(p.repair, l.repair_line)}
     <div class="tabs" style="margin-top:14px"><button class="on" data-tab="f">진단</button><button data-tab="a">Aggregate</button><button data-tab="v">Volume</button><button data-tab="e">이벤트</button></div>
     <div data-pane="f">${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b>${esc(f.title)}</b>${evLine(f)}<div class="small">→ ${esc(f.recommendation)}</div><div class="ev-acts">${evidenceHtml(f.evidence)}${guideHtml(f.guide)}</div></div></div>`).join("") || '<div class="ok-box">이상 없음</div>'}</div>
     <div data-pane="a" hidden><table class="t"><thead><tr><th>Aggr</th><th>Node</th><th>Total</th><th>Used%</th></tr></thead><tbody>${(p.aggregates || []).map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.node)}</td><td>${gb(g.total_gb)}</td><td>${g.pct}%</td></tr>`).join("")}</tbody></table></div>
