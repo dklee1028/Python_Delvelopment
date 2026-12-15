@@ -36,6 +36,26 @@ def _center(win, master):
         pass
 
 
+def _bring_front(win):
+    """창을 맨 앞으로 (다른 프로그램 창이 맨 앞일 때도). 윈도우는 Alt 키를 한 번 눌러 주어야 창 전환을 허용한다
+    (MobaXterm 창을 앞으로 가져올 때와 같은 방법, 키 입력은 Alt 하나뿐)."""
+    try:
+        win.update_idletasks()
+        win.deiconify()
+        win.lift()
+        win.attributes("-topmost", True)
+        win.after(400, lambda: win.winfo_exists() and win.attributes("-topmost", False))
+        if IS_WINDOWS:
+            from .transport_moba import VK_MENU, KEYEVENTF_KEYUP, _key, _send, user32
+            hwnd = int(win.wm_frame(), 16)
+            if user32.GetForegroundWindow() != hwnd:
+                _send(_key(VK_MENU), _key(VK_MENU, flags=KEYEVENTF_KEYUP))
+                user32.SetForegroundWindow(hwnd)
+        win.focus_force()
+    except tk.TclError:
+        pass
+
+
 def _modal(win):
     """대화 창을 맨 앞에 보이게 한 뒤 다른 창 입력을 막음 (2026-12-15 장비 등록 멈춤 고침).
     윈도우에서는 창이 그려지기 전에 입력을 막으면 창이 뒤에 숨어, 아무것도 누를 수 없는 '먹통'처럼 보였다.
@@ -105,7 +125,8 @@ def install_error_handlers(root):
     threading.excepthook = lambda a: write_error(f"작업({a.thread.name if a.thread else '-'})",
                                                   a.exc_type, a.exc_value, a.exc_traceback)
     # 화면이 15초 넘게 응답하지 않으면 그때 어디서 멈췄는지를 hang.log 에 남김 (원인 찾기용)
-    state = {"t": time.monotonic(), "dumped": False}
+    state = {"t": time.monotonic(), "dumped": False, "closed": False}
+    root.bind("<Destroy>", lambda e: e.widget is root and state.update(closed=True), add="+")   # 프로그램을 닫은 뒤에는 안 봄
 
     def beat():
         state["t"] = time.monotonic()
@@ -113,9 +134,9 @@ def install_error_handlers(root):
         root.after(1000, beat)
 
     def watch():
-        while True:
+        while not state["closed"]:
             time.sleep(3)
-            if not state["dumped"] and time.monotonic() - state["t"] > 15:
+            if not state["closed"] and not state["dumped"] and time.monotonic() - state["t"] > 15:
                 state["dumped"] = True
                 try:
                     with open(_log_path("hang.log"), "a", encoding="utf-8") as f:
@@ -626,8 +647,11 @@ class App:
                      "아래 [MRS 연결]에서 한 번 로그인해 두면, 인터넷이 될 때 MRS 에 자동으로 올립니다.")
             self.lbl_status.config(text=f"{status}  →  수집기 보관함에 저장")
             # 수집이 제대로 됐는지 바로 눈으로 확인하도록 미리보기 창을 띄움 (2026-12-15 사용자 지시)
-            PreviewDialog(self.root, self, path, note=f"점검 {status} · {info.get('customer', '')} / {info.get('device', '')} "
-                          "로그를 수집기 보관함에 저장했습니다. " + ("" if status.startswith("중단") else where))
+            pv = PreviewDialog(self.root, self, path, note=f"점검 {status} · {info.get('customer', '')} / {info.get('device', '')} "
+                               "로그를 수집기 보관함에 저장했습니다. " + ("" if status.startswith("중단") else where))
+            # 점검 동안 MobaXterm 창이 맨 앞이었으므로, 미리보기를 MobaXterm 뒤가 아니라 맨 앞으로 가져옴
+            if pv.winfo_exists():
+                _bring_front(pv)
             if not status.startswith("중단"):
                 self._sync_now()
         elif kind == "mrs":
