@@ -278,6 +278,8 @@ def type_into(widget, text):
 
 def front_is(w, what):
     """창이 맨 앞에 떠서 바로 입력할 수 있는지 (뒤에 숨으면 '먹통'처럼 보임)"""
+    if w is None:
+        return check(f"{what}: 창이 맨 앞에 떠서 바로 입력 가능", False, "창이 없음")
     time.sleep(0.6)
     title = tk_do(lambda: w.title())
     h, t = fg()
@@ -332,6 +334,8 @@ def scenario(site, moba_dir, files):
 
         # 2) MRS 연결 (엔지니어 아이디로 한 번 로그인 → 수집기 열쇠)
         root = STATE["root"]
+        x, y, w, h = tk_do(lambda: (root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height()))
+        check("메인 창 아래쪽 단추가 화면 안(작업 표시줄에 안 가림)", y + h <= user32.GetSystemMetrics(1) - 40, (x, y, w, h))
         click_text(root, "MRS 연결")
         m = wait_top("MrsDialog")
         check("[MRS 연결] 창 열림", m is not None)

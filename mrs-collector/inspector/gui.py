@@ -137,6 +137,7 @@ class App:
         root.title(f"{APP_TITLE}  v{VERSION}")
         # A4 가로 용지의 반 크기 (210 x 148 mm ≒ 820 x 580 화면점)
         root.geometry(self.s.get("geometry") or "820x580")
+        self._fit_screen()
         root.minsize(760, 540)
         root.option_add("*Font", FONT)
         style = ttk.Style(root)
@@ -153,6 +154,29 @@ class App:
         self._health_ok = None
         root.after(800, self._monitor)
         root.after(1500, self._sync_tick)
+
+    def _fit_screen(self):
+        """창 아래쪽 단추([MRS 연결]·[파일 등록]·[수집한 로그])가 작업 표시줄에 가리지 않게 화면 안으로 (2026-12-15,
+        1366x768 같은 작은 화면에서 윈도우가 창을 아래쪽에 놓아 단추가 가려졌음)."""
+        r = self.root
+        try:
+            r.update_idletasks()
+            w, h = r.winfo_width(), r.winfo_height()
+            g = r.geometry()                                    # 820x580+X+Y
+            x, y = (int(v) for v in g.replace("-", "+-").split("+")[1:3])
+            sw, sh = r.winfo_screenwidth(), r.winfo_screenheight() - 48
+            if IS_WINDOWS:                                      # 작업 표시줄을 뺀 화면 영역
+                import ctypes
+                rc = (ctypes.c_long * 4)()
+                if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, rc, 0):
+                    sw, sh = rc[2], rc[3]
+            frame = 40                                          # 제목 줄·테두리
+            h = min(h, sh - frame)
+            nx, ny = min(max(0, x), max(0, sw - w - 16)), min(max(0, y), max(0, sh - h - frame))
+            if (nx, ny, h) != (x, y, r.winfo_height()):
+                r.geometry(f"{w}x{h}+{nx}+{ny}")
+        except (tk.TclError, ValueError):
+            pass
 
     # =============================================================== 화면 구성
     def _build(self):
