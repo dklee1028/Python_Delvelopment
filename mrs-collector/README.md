@@ -128,5 +128,5 @@ php ../tests/mrs/e2e_tests.php       # MRS 전 과정 시험 안에서 tests/tes
 - 키 입력: 제목에 MobaXterm 이 있는 창에만, **글자마다 맨 앞 창을 확인**해 다른 프로그램에 글자가 들어가지 않게 함. 키보드 훅(키로거로 보이는 동작)·다른 프로그램 메모리 접근 없음.
 - 통신: MRS 주소는 **https 만**(인증서 확인 그대로). 열쇠·장비 비밀번호는 프로그램 비밀번호로 AES-256-GCM 암호화(PBKDF2 60만 번).
 - 고객 압축 파일: 폴더 밖(`../`, 절대 경로)을 가리키는 파일·링크는 풀지 않고, 16GB 넘게 풀리는 압축은 거절.
-- 시험: `tests/test_security.py`, `bandit`(파이썬 보안 검사) 중간 이상 0건, GitHub 윈도우 PC 에서 **Windows Defender 로 설치 파일·exe 검사**.
+- 시험: `tests/test_security.py`, `bandit`(파이썬 보안 검사) 중간 이상 0건, GitHub 에서 매번 **ClamAV 백신으로 설치 파일·프로그램 폴더 전체 검사**(GitHub 윈도우 PC 는 Defender 가 꺼져 있음, 파일은 밖으로 올리지 않음).
 - 남는 것: 코드 서명 인증서가 없으면 처음 실행할 때 SmartScreen 경고가 뜰 수 있음 (서명하면 사라짐).

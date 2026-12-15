@@ -78,22 +78,33 @@ jobs:
       - name: 설치 시험 (시작 메뉴·바탕화면 바로가기, 실행)
         env: { MRS_SHOT_PRINT: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
         run: python tests/win_install_check.py installer/Output/MRS_Collector_Setup.exe
-      - name: 윈도우 Defender 백신 검사 (설치 파일·설치된 프로그램, PC 안에서만 — 밖으로 올리지 않음)
-        shell: pwsh
-        run: |
-          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-          try { Update-MpSignature -ErrorAction Stop } catch { Write-Host "정의 업데이트 못 함: $_" }
-          Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion | Format-List
-          $bad = 0
-          foreach ($p in @("installer\Output\MRS_Collector_Setup.exe", "dist\MRS_Collector", "$env:LOCALAPPDATA\Programs\MRS Collector")) {
-            $full = (Resolve-Path $p).Path
-            & $mp -Scan -ScanType 3 -File $full -DisableRemediation
-            Write-Host "검사: $full → 종료 코드 $LASTEXITCODE (0 = 위협 없음, 2 = 위협 발견)"
-            if ($LASTEXITCODE -eq 2) { $bad = 1 }
-          }
-          Get-MpThreatDetection | Format-List
-          exit $bad
       - uses: actions/upload-artifact@v4
         with:
           name: MRS_Collector-windows
           path: mrs-collector/installer/Output/MRS_Collector_Setup.exe
+      - uses: actions/upload-artifact@v4          # 백신 검사용 (설치 전 프로그램 폴더)
+        with:
+          name: MRS_Collector-dist
+          path: mrs-collector/dist/MRS_Collector
+          retention-days: 3
+
+  # 백신 검사: GitHub 윈도우 PC 는 Windows Defender 가 꺼져 있어서, ClamAV(공개 백신)로 설치 파일과 프로그램 폴더 전체를 검사.
+  # 파일은 GitHub 안에서만 오가고 밖(VirusTotal 등)으로 올리지 않음.
+  antivirus:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: MRS_Collector-windows, path: scan/setup }
+      - uses: actions/download-artifact@v4
+        with: { name: MRS_Collector-dist, path: scan/dist }
+      - run: sudo apt-get update && sudo apt-get install -y clamav && sudo systemctl stop clamav-freshclam || true
+      - run: sudo freshclam --quiet || sudo freshclam
+      - name: ClamAV 검사 (위협 0 이어야 통과)
+        working-directory: .
+        run: |
+          clamscan --version
+          clamscan -r --infected --scan-pe=yes --scan-archive=yes --alert-broken=no scan/ | tee clam.txt
+          grep -E "Scanned files|Infected files" clam.txt
+          grep -q "Infected files: 0" clam.txt
