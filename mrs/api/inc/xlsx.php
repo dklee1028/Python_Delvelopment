@@ -412,8 +412,7 @@ function x_system($x, $ctx, $e, $ws = null, $r = 0, $only = null) {
         foreach ($only as $k) {
             if ($k === 'checks') { if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) $r = x_checks($x, $ws, $r, $e, true); }
             elseif ($k === 'util') { if (($ctx['report']['sections'] ?? [])['util'] ?? false) $parts['util'](); }
-            elseif ($k === 'files') { if (!empty($e['parsed']['files'])) { $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
-                if (($rl = eq_repair_line($e)) !== '') { $ws->set($r, 1, $rl, $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; } }
+            elseif ($k === 'files') { if (!empty($e['parsed']['files'])) { $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; } }
             elseif (($ctx['report']['sections'] ?? [])['system'] ?? true) $parts[$k]();
         }
         return [$ws, $r];
@@ -421,7 +420,6 @@ function x_system($x, $ctx, $e, $ws = null, $r = 0, $only = null) {
     foreach (inc_seq($ctx, ['hw', 'disks', 'aggr', 'vol', 'lun', 'util', 'findings']) as $k) $parts[$k](); // 고른 순서대로 (정하지 않았으면 지금까지의 순서)
     if ((($ctx['report']['sections'] ?? [])['checks'] ?? false) && !empty($e['cmd_checks'])) $r = x_checks($x, $ws, $r, $e);
     if (!empty($e['parsed']['files'])) { $ws->set($r, 1, '분석 로그: ' . implode(', ', $e['parsed']['files']), $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; }
-    if (($rl = eq_repair_line($e)) !== '') { $ws->set($r, 1, $rl, $x->st->get(['size' => 8, 'color' => C_GREY])); $r++; } // 로그 보정 참고 (2026-12-15)
     return [$ws, $r];
 }
 /* 점검 항목 결과 (명령어별 결과·확인 내용) */

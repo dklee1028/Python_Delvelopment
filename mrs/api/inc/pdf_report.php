@@ -399,7 +399,6 @@ function pdf_eq_checks($F, $e, $ctx) {
     $F->table($rows, ['col_w' => [1.1, 2.0, 2.4, 0.8, 3.2], 'size' => 6.8, 'status_col' => 3, 'align' => ['l', 'l', 'l', 'c', 'l']]);
 }
 /* 로그 보정 참고 (2026-12-15): 잘리거나 뒤섞인 로그를 바로잡아 읽었거나 뺀 조각이 있으면 장비 내용 끝에 한 줄 */
-function pdf_repair_note($F, $e) { $t = eq_repair_line($e); if ($t !== '') { $F->y -= 2; $F->para($t, 7, C_GREY_T); } }
 function build_pdf_inspection($ctx, $path) {
     $F = new PdfFlow($ctx); pdf_front($F); $r = $ctx['report']; $st = $r['overall_status'] ?: 'normal';
     // 공용 기본 구성 (2026-12-11): 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크·AGGR·볼륨·inode·네트워크 현황 (모든 장비 한 표)
@@ -409,7 +408,7 @@ function build_pdf_inspection($ctx, $path) {
     $one = std_one($ctx); $e1 = $one ? $ctx['equipments'][0] : null; // 1대: 장비별 쪽 없이 한 흐름
     if ($one) foreach (['kpi', 'hw'] as $k) pdf_eq_piece($F, $e1, $ctx, $k);
     pdf_std_sections($F, $ctx);
-    if ($one) { foreach (['lun', 'util'] as $k) pdf_eq_piece($F, $e1, $ctx, $k); pdf_eq_checks($F, $e1, $ctx); pdf_eq_piece($F, $e1, $ctx, 'findings'); pdf_repair_note($F, $e1); }
+    if ($one) { foreach (['lun', 'util'] as $k) pdf_eq_piece($F, $e1, $ctx, $k); pdf_eq_checks($F, $e1, $ctx); pdf_eq_piece($F, $e1, $ctx, 'findings'); }
     $S = $r['sections']; $eqs = $ctx['equipments'];
     foreach (inc_seq($ctx, ['criteria', 'scope', 'visual']) as $k) { // 종합 구역: 고른 순서대로
         if ($k === 'criteria' && inc_on($ctx, 'criteria')) pdf_health_criteria($F);
@@ -440,7 +439,6 @@ function build_pdf_inspection($ctx, $path) {
         foreach (inc_seq($ctx, $ordered ? ['kpi', 'hw', 'disks', 'aggr', 'vol', 'lun', 'findings', 'util'] : ['kpi', 'hw', 'disks', 'aggr', 'vol', 'lun', 'findings']) as $k) $part($k);
         pdf_eq_checks($F, $e, $ctx);
         if (!$ordered) $part('util');
-        pdf_repair_note($F, $e);
     }
     // 마지막 장비 내용 바로 아래에 최종 Comment + 점검자·고객 서명 (자리가 모자라면 다음 페이지로)
     $F->gap(6); $F->need(200);

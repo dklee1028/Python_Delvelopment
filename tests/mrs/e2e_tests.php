@@ -1710,8 +1710,11 @@ has('보고서 화면 장비 카드에 로그 보정 한 줄', $dq['equipments']
 $g = $mkDocs($RQ, [$eQ]); $f = array_column($g[1]['files'] ?? [], null, 'format');
 $raw = function ($b) use ($E2E) { $tmp = $E2E['dir'] . '/rp_' . bin2hex(random_bytes(4)); file_put_contents($tmp, (string)$b); $z = new ZipArchive(); $t = ''; if ($z->open($tmp) === true) { for ($i = 0; $i < $z->numFiles; $i++) $t .= $z->getFromIndex($i); $z->close(); } @unlink($tmp); return $t; };
 $pp = $raw(file_bytes($RQ, $f['pptx']['id'] ?? 0)); $xx = $raw(file_bytes($RQ, $f['xlsx']['id'] ?? 0)); $pd = pdf_text(file_bytes($RQ, $f['pdf']['id'] ?? 0));
-ok('PPT·엑셀 참고란에 로그 보정 한 줄', mb_strpos($pp, '로그 보정:') !== false && mb_strpos($xx, '로그 보정:') !== false);
-if ($pd !== null) has('PDF 참고란에 로그 보정 한 줄', squash($pd), '로그 보정:');
+// 사용자 답 2026-12-15 "보이게 하면 안된다": 고객에게 나가는 보고서(PDF·PPT·엑셀)에는 로그 보정 줄을 넣지 않고 화면에만 보인다
+ok('보고서 파일이 만들어짐 (로그 보정 로그)', $pp !== '' && $xx !== '', detail($g));
+hasnt('PPT 에 로그 보정 줄이 없음 (고객에게 안 보임)', $pp, '로그 보정');
+hasnt('엑셀에 로그 보정 줄이 없음 (고객에게 안 보임)', $xx, '로그 보정');
+if ($pd !== null) hasnt('PDF 에 로그 보정 줄이 없음 (고객에게 안 보임)', squash($pd), '로그 보정');
 hasnt('PPT 에 잘린 줄 값(9.0)이 aggregate 로 들어가지 않음', $pp, 'aggr2_data');
 $r = upload("customers/$cQ/logs", ['equipment_id' => $eQ, 'force_dup' => 1], 'cl1_clean_20261214.txt', fx_repair_clean()); ok('온전한 로그 올림', $r[0] === 200, detail($r));
 hasnt('온전한 로그는 보정 알림 없음', json_encode($r[1], JSON_UNESCAPED_UNICODE), '로그 보정');
