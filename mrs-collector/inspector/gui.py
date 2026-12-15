@@ -24,6 +24,18 @@ MONO = ("Consolas", 10) if IS_WINDOWS else ("Monospace", 10)
 CONSOLE_MAX_LINES = 3000
 
 
+def _center(win, master):
+    """작은 입력 창을 부른 창 한가운데에 (화면 구석에 떠서 못 찾는 일이 없게)."""
+    try:
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        x = master.winfo_rootx() + (master.winfo_width() - w) // 2
+        y = master.winfo_rooty() + (master.winfo_height() - h) // 3
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+    except tk.TclError:
+        pass
+
+
 def _modal(win):
     """대화 창을 맨 앞에 보이게 한 뒤 다른 창 입력을 막음 (2026-12-15 장비 등록 멈춤 고침).
     윈도우에서는 창이 그려지기 전에 입력을 막으면 창이 뒤에 숨어, 아무것도 누를 수 없는 '먹통'처럼 보였다.
@@ -1139,6 +1151,7 @@ class SimpleInput(tk.Toplevel):
         bf.pack(pady=10)
         ttk.Button(bf, text="확인", command=self._ok).pack(side="left", padx=4)
         ttk.Button(bf, text="취소", command=self.destroy).pack(side="left", padx=4)
+        _center(self, master)
         _modal(self)
 
     def _ok(self):
@@ -1171,6 +1184,7 @@ class PasswordPrompt(tk.Toplevel):
         bf.pack(pady=12)
         ttk.Button(bf, text="확인", command=self._ok).pack(side="left", padx=4)
         ttk.Button(bf, text="취소", command=self.destroy).pack(side="left", padx=4)
+        _center(self, master)
         _modal(self)
         e.focus_set()
 

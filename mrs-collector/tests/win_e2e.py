@@ -211,9 +211,15 @@ def tk_do(fn, timeout=15):
 
 
 def toplevels():
-    def f():
-        r = STATE["root"]
-        return [w for w in r.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_exists()]
+    def f():                    # 창 안에서 연 창(관리 창의 고객사 추가·비밀번호 확인 등)까지
+        out, stack = [], [STATE["root"]]
+        while stack:
+            w = stack.pop()
+            for c in w.winfo_children():
+                if isinstance(c, tk.Toplevel) and c.winfo_exists():
+                    out.append(c)
+                stack.append(c)
+        return out
     return tk_do(f)
 
 
