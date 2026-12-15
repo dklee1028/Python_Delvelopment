@@ -449,6 +449,8 @@ function p_perf($s, $ctx, $e, $y, $sw, $rowsLim = 10, $textLines = 14) {
     return max($b, $y + $box) + cm(0.35);
 }
 /* 점검 매트릭스: cDOT 로그면 고객 점검 명령어 기준 결과표(평시 / 평시+상세), 아니면 기존 자동 매트릭스 */
+/* 로그 보정 참고 한 줄 (2026-12-15): 잘리거나 뒤섞인 로그를 바로잡아 읽었거나 뺀 조각이 있을 때 */
+function p_repair($s, $e, $y, $sw) { $W = $sw - 2 * M_(); k_text($s, M_(), $y, $W, cm(0.8), eq_repair_line($e), 7, false, C_GREY); return $y + cm(0.85); }
 function flow_checks(&$F, $ctx, $sw) {
     if (!has_cmd_checks($ctx)) { flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_check_matrix($s, $ctx, $y, $sw); }); return; }
     $base = cmd_check_base($ctx['equipments'], $ctx['inc_order'] ?? null);
@@ -589,6 +591,7 @@ function build_inspection($ctx, $path) {
             if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
             if (($SEC['checks'] ?? false) && !empty($e['cmd_checks'])) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
             $piece('findings');
+            if (eq_repair_line($e) !== '') flow_put($F, function ($s, $y) use ($e, $sw) { return p_repair($s, $e, $y, $sw); });
         }
         $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로
         if ($ordA) flow_zone_a($F, $ctx, $sw, $SEC, true);
@@ -650,6 +653,7 @@ function build_inspection($ctx, $path) {
         }
         if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
         if (($SEC['checks'] ?? false) && !empty($e['cmd_checks'])) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
+        if (eq_repair_line($e) !== '') flow_put($F, function ($s, $y) use ($e, $sw) { return p_repair($s, $e, $y, $sw); });
     }
     // 3) 마지막 장비 내용 바로 아래에 최종 Comment + 서명 (자리가 모자라면 다음 장으로 이어짐)
     flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_final($s, $ctx, $y + cm(0.2), $sw); });

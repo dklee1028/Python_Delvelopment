@@ -23,5 +23,10 @@ $fl = (int)(upload('forms', ['name' => '화면 로그값 양식', 'customer_id' 
 $rl = (int)(post('reports', ['customer_id' => $cl, 'report_type' => 'regular', 'equipment_ids' => [$el]], 'admin')[1]['id'] ?? 0);
 // ② 스캔·사진 양식 화면 시험용 (2026-12-11): 가짜 Claude 가 읽은 사진 양식. 다른 화면 시험이 달라지지 않게 키는 바로 지움
 ai_on(); ai_reply(fx_vision_json()); $fv = (int)(upload('forms', ['name' => '화면 사진 양식', 'report_type' => 'special'], 'photo.png', fx_scan_png(), 'admin', 'file')[1]['id'] ?? 0); ai_off(); ai_none();
-echo json_encode(['base' => $E2E['base'], 'visionform' => $fv, 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
+// 잘리거나 뒤섞인 로그 보정 화면 시험용 (2026-12-15): 따로 고객을 두어 다른 화면 시험이 달라지지 않게 함
+require_once __DIR__ . '/fx_repair.php';
+$cr = (int)post('customers', ['name' => '화면보정고객', 'address' => '서울 보정로 3'])[1]['id']; $er = (int)post("customers/$cr/equipment", ['name' => 'cl1', 'vendor' => 'NetApp', 'model' => 'AFF-A250'])[1]['id'];
+$rl0 = upload("customers/$cr/logs", ['equipment_id' => $er], 'cl1_mixed.txt', str_replace("3 entries were displayed.\n\ncl1::> df -h", "cl1::> df -h", str_replace("aggr2_data   10.00TB   9.00TB   10% online       3 cl1-02           raid_dp,\n                                                                   normal\n", "aggr2_data   10.00TB   9.0", fx_repair_logs()['swap'])));
+$rlog = (int)(get("customers/$cr/logs?equipment_id=$er")[1][0]['id'] ?? 0);
+echo json_encode(['base' => $E2E['base'], 'repaircust' => $cr, 'repairlog' => $rlog, 'visionform' => $fv, 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
 while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }

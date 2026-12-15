@@ -3,6 +3,7 @@
    콘솔 출력(.txt/.log/.out) 또는 이를 묶은 .zip/.tar/.tgz/.gz 를 받아 모델·시리얼·버전, Aggregate·Volume 사용률,
    디스크·HA·포트 상태, 이벤트 로그를 추출합니다. 알 수 없는 형식이라도 오류 키워드 스캔은 항상 수행합니다. */
 
+require_once __DIR__ . '/log_repair.php'; // 잘리거나 뒤섞인 로그 보정 (2026-12-15)
 const P_SIZE = '\d+(?:\.\d+)?\s?[KMGTP]?B';
 const P_DISK = '(?:(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)|\d+[a-z]\.\d+(?:\.\d+)?|[\w-]+:\d+[a-z]\.\d+)';
 
@@ -165,7 +166,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 13; // 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
+const PARSE_V = 15; // 15: 잘리거나 뒤섞인 로그 보정(log_repair: 출력 조각 제자리로·잘린 줄과 앞뒤가 맞지 않는 줄은 빼고 읽음, 2026-12-15) / 13: 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
 // aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
 function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
@@ -313,6 +314,8 @@ function parts_inventory($txt) {
 }
 function parse_text($txt) {
     $res = empty_parsed(); $sys = []; $ha = [];
+    // 잘리거나 뒤섞인 로그: 출력 조각을 제 명령어로 다시 나누고, 잘린 줄·앞뒤가 맞지 않는 줄은 뺀 글로 읽음 (값을 채우지는 않음, 2026-12-15)
+    $rep = log_repair($txt); if ($rep['changed']) $txt = $rep['text']; if ($rep['notes']) $res['repair'] = $rep['notes'];
     $res['lines'] = substr_count($txt, "\n") + 1;
     $S = P_SIZE; $D = P_DISK;
     $osv = log_os_version($txt); if ($osv !== '') $sys['os_version'] = $osv;
@@ -574,6 +577,7 @@ function merge_parsed($list) {
         if (array_key_exists('autosupport', $p) && $p['autosupport'] !== null) $out['autosupport'] = $p['autosupport'];
         $out['lines'] += (int)($p['lines'] ?? 0);
         if (!empty($p['file'])) $files[] = $p['file'];
+        if (!empty($p['repair'])) $out['repair'][] = ['file' => (string)($p['file'] ?? ''), 'notes' => $p['repair']]; // 로그 보정 기록 (파일별)
         foreach ((array)($p['cdot'] ?? []) as $k => $v) $out['cdot'][$k] = $v;
         foreach ((array)($p['hw_hits'] ?? []) as $k => $v) $out['hw_hits'][$k] = array_slice(array_merge($out['hw_hits'][$k] ?? [], $v), 0, 3);
         if (!empty($p['os_mode'])) $out['os_mode'] = $p['os_mode'];

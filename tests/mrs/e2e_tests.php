@@ -1665,4 +1665,29 @@ ok('엑셀: P1~P3 줄이 고정폭 글꼴(Consolas)로 칸이 맞춰짐', (bool)
 if ($pd !== null) { $q = squash($pd); ok('PDF: P1~P3 줄과 각 값이 들어감', mb_strpos($q, '9개 [ADP]') !== false && (bool)preg_match('/P1 6\(D\) 2\(P\) 1\(H\)/', $q) && (bool)preg_match('/P3 5\(OS\) 0\(D\) 0\(P\) 1\(H\)/', $q), mb_substr($q, mb_strpos($q, 'ADP]') ?: 0, 200)); }
 hasnt('서버 기록에 PHP 경고·오류가 없음 (ADP 표기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('잘리거나 뒤섞인 로그 보정 (사용자 지시 2026-12-15 "로그가 중간에 잘리거나 명령어 출력이 뒤섞이거나 … 데이터가 구별 불가능하고 논리적으로 이해가 안 되는 경우에는 해당 로그는 무시")');
+require_once __DIR__ . '/fx_repair.php';
+$r = post('customers', ['name' => '보정고객', 'address' => '서울 보정로 1']); $cQ = (int)$r[1]['id'];
+$eQ = (int)$mkEq($cQ, 'cl1', ['serial' => 'SN-RPR', 'model' => 'AFF-A250'])[1]['id'];
+$FX = fx_repair_logs(); $mixed = str_replace("aggr2_data   10.00TB   9.00TB   10% online       3 cl1-02           raid_dp,\n                                                                   normal\n3 entries were displayed.\n\ncl1::> df -h", "aggr2_data   10.00TB   9.0cl1::> df -h", $FX['swap']); // 뒤섞임 + 줄 중간 프롬프트로 잘린 줄
+$r = upload("customers/$cQ/logs", ['equipment_id' => $eQ], 'cl1_mixed_20261214.txt', str_replace("\n", "\r\n", $mixed)); ok('뒤섞이고 잘린 로그 올림', $r[0] === 200, detail($r));
+has('올릴 때 알림에 로그 보정 한 줄', json_encode($r[1], JSON_UNESCAPED_UNICODE), '로그 보정: 뒤섞인 출력');
+$lid = (int)(get("customers/$cQ/logs?equipment_id=$eQ")[1][0]['id'] ?? 0);
+$ld = get("logs/$lid")[1];
+eq('로그 상세: aggregate 는 온전한 두 줄만 (잘린 aggr2_data 는 빈칸, 엉뚱한 "svm1"·"---------" 없음)', array_column($ld['parsed']['aggregates'] ?? [], 'pct', 'name'), ['aggr0_n1' => 95, 'aggr1_data' => 75]);
+eq('로그 상세: volume show 출력은 제자리로 옮겨 읽힘', array_intersect_key(array_column($ld['parsed']['volumes'] ?? [], 'pct', 'name'), ['vol_a' => 1, 'vol_b' => 1]), ['vol_a' => 80, 'vol_b' => 12]);
+ok('로그 상세: 보정 기록(옮김·나눔·뺌)과 한 줄 요약', count(array_intersect(['move', 'split', 'drop'], array_column($ld['parsed']['repair'] ?? [], 'k'))) === 3 && mb_strpos($ld['repair_line'] ?? '', '빼고 읽음') !== false, $ld['repair_line'] ?? '');
+$RQ = (int)post('reports', ['customer_id' => $cQ, 'report_type' => 'regular', 'equipment_ids' => [$eQ]], 'eng1')[1]['id'];
+$dq = get("reports/$RQ", 'eng1')[1];
+has('보고서 화면 장비 카드에 로그 보정 한 줄', $dq['equipments'][0]['repair_line'] ?? '', '로그 보정:');
+$g = $mkDocs($RQ, [$eQ]); $f = array_column($g[1]['files'] ?? [], null, 'format');
+$raw = function ($b) use ($E2E) { $tmp = $E2E['dir'] . '/rp_' . bin2hex(random_bytes(4)); file_put_contents($tmp, (string)$b); $z = new ZipArchive(); $t = ''; if ($z->open($tmp) === true) { for ($i = 0; $i < $z->numFiles; $i++) $t .= $z->getFromIndex($i); $z->close(); } @unlink($tmp); return $t; };
+$pp = $raw(file_bytes($RQ, $f['pptx']['id'] ?? 0)); $xx = $raw(file_bytes($RQ, $f['xlsx']['id'] ?? 0)); $pd = pdf_text(file_bytes($RQ, $f['pdf']['id'] ?? 0));
+ok('PPT·엑셀 참고란에 로그 보정 한 줄', mb_strpos($pp, '로그 보정:') !== false && mb_strpos($xx, '로그 보정:') !== false);
+if ($pd !== null) has('PDF 참고란에 로그 보정 한 줄', squash($pd), '로그 보정:');
+hasnt('PPT 에 잘린 줄 값(9.0)이 aggregate 로 들어가지 않음', $pp, 'aggr2_data');
+$r = upload("customers/$cQ/logs", ['equipment_id' => $eQ, 'force_dup' => 1], 'cl1_clean_20261214.txt', fx_repair_clean()); ok('온전한 로그 올림', $r[0] === 200, detail($r));
+hasnt('온전한 로그는 보정 알림 없음', json_encode($r[1], JSON_UNESCAPED_UNICODE), '로그 보정');
+hasnt('서버 기록에 PHP 경고·오류가 없음 (로그 보정)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 e2e_done();
