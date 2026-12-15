@@ -51,8 +51,8 @@ function analyze($eq, $p, $extra = []) {
     }
     $vols = $p['volumes'] ?? [];
     $hot = array_values(array_filter($vols, function ($v) { return $v['pct'] >= 90; }));
-    if ($hot) $add('warning', '용량', '고사용률 볼륨 ' . count($hot) . '개 (90% 이상)', implode(', ', array_map(function ($v) { return "{$v['name']}({$v['pct']}%)"; }, array_slice($hot, 0, 6))),
-        '볼륨 자동 증가(Autosize) 설정 확인 및 스냅샷 보존 정책 검토를 권장합니다.');
+    if ($hot) { $add('warning', '용량', '고사용률 볼륨 ' . count($hot) . '개 (90% 이상)', implode(', ', array_map(function ($v) { return "{$v['name']}({$v['pct']}%)"; }, array_slice($hot, 0, 6))),
+        '볼륨 자동 증가(Autosize) 설정 확인 및 스냅샷 보존 정책 검토를 권장합니다.'); $f[count($f) - 1]['evidence'] = ev_evidence_volumes($hot); }
     $ino = array_values(array_filter($vols, function ($v) { return ($v['inode_pct'] ?? 0) >= 85; }));
     if ($ino) $add('warning', '용량', 'Inode 사용률 높은 볼륨 ' . count($ino) . '개', implode(', ', array_map(function ($v) { return "{$v['name']}({$v['inode_pct']}%)"; }, array_slice($ino, 0, 6))),
         'maxfiles 상향 또는 파일 정리를 검토하십시오.');
@@ -71,9 +71,11 @@ function analyze($eq, $p, $extra = []) {
     $ev = $p['events'] ?? [];
     $names = function ($sevs) use ($ev) { return mb_substr(implode(', ', array_column(array_filter($ev['top'] ?? [], function ($e) use ($sevs) { return in_array($e['severity'], $sevs, true); }), 'event')), 0, 200); };
     if (!empty($ev['panic'])) $add('critical', '시스템 로그', "Panic 흔적 {$ev['panic']}건", '시스템 Panic 관련 로그가 발견되었습니다.', '코어 덤프 수집 및 벤더 기술지원 케이스 오픈을 권장합니다.');
-    if (!empty($ev['emergency']) || !empty($ev['alert'])) $add('critical', '시스템 로그', 'EMERGENCY/ALERT 이벤트 ' . (($ev['emergency'] ?? 0) + ($ev['alert'] ?? 0)) . '건',
-        $names(['emergency', 'alert']), '해당 이벤트의 원인 분석 및 조치가 필요합니다.');
-    if (!empty($ev['error'])) $add('warning', '시스템 로그', "ERROR 이벤트 {$ev['error']}건", $names(['error']), '반복 발생 이벤트를 중심으로 원인을 확인하십시오.');
+    // 이벤트는 이름별로 묶어 한글 뜻·건수·시각·노드·메시지를 근거(evidence)로 붙임. 제목은 그대로 (무시 키 finding_key 가 바뀌지 않게)
+    $evAdd = function ($sev, $title, $sevs, $rec) use (&$f, $add, $ev, $names) {
+        $v = ev_evidence_events($ev, $sevs); $add($sev, '시스템 로그', $title, $v ? $v['line'] : $names($sevs), $rec); if ($v) $f[count($f) - 1]['evidence'] = $v; };
+    if (!empty($ev['emergency']) || !empty($ev['alert'])) $evAdd('critical', 'EMERGENCY/ALERT 이벤트 ' . (($ev['emergency'] ?? 0) + ($ev['alert'] ?? 0)) . '건', ['emergency', 'alert'], '해당 이벤트의 원인 분석 및 조치가 필요합니다.');
+    if (!empty($ev['error'])) $evAdd('warning', "ERROR 이벤트 {$ev['error']}건", ['error'], '반복 발생 이벤트를 중심으로 원인을 확인하십시오.');
     $sys = (array)($p['system'] ?? []);
     $ver = (string)($sys['os_version'] ?? ''); // 로그의 NetApp Release 값만. 없으면 버전 판단을 하지 않음
     // OS 버전 위험 목록(지원 종료일·알려진 위험)과 대조. 목록에 없는 버전이면 예전 기준(9.8 미만·7-Mode)으로만 봄

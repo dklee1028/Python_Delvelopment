@@ -1665,6 +1665,33 @@ ok('엑셀: P1~P3 줄이 고정폭 글꼴(Consolas)로 칸이 맞춰짐', (bool)
 if ($pd !== null) { $q = squash($pd); ok('PDF: P1~P3 줄과 각 값이 들어감', mb_strpos($q, '9개 [ADP]') !== false && (bool)preg_match('/P1 6\(D\) 2\(P\) 1\(H\)/', $q) && (bool)preg_match('/P3 5\(OS\) 0\(D\) 0\(P\) 1\(H\)/', $q), mb_substr($q, mb_strpos($q, 'ADP]') ?: 0, 200)); }
 hasnt('서버 기록에 PHP 경고·오류가 없음 (ADP 표기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('진단 항목에 실제 에러 내용 설명 (사용자 지시 2026-12-15 "로그 에러 내용이 적장 뭔지를 잘 모르겠다.. 에러 내용을 조금 설명이 있어야 구분가능")');
+$r = post('customers', ['name' => '이벤트고객', 'address' => '서울 이벤트로 1']); $cV = (int)$r[1]['id'];
+$eV = (int)$mkEq($cV, 'EVT', ['serial' => 'SN-EVT'])[1]['id'];
+$evLog = fx_log(['name' => 'EVT', 'alert' => true, 'date' => 'Tue Dec 15 10:00:00 2026']) . str_replace("\n", "\r\n", "EVT::*> event log show -severity ERROR\nTime                Node             Severity      Event\n------------------- ---------------- ------------- ---------------------------\n"
+    . "12/10/2026 09:00:00 EVT-02           ERROR         wafl.vol.full: Insufficient space on volume data01@vserver:abc to perform operation.\n12/12/2026 09:00:00 EVT-01           ERROR         wafl.vol.full: Insufficient space on volume data01@vserver:abc to perform operation.\n"
+    . "12/09/2026 01:00:00 EVT-01           ERROR         secd.dns.srv.lookup.failed: DNS SRV lookup failed\n3 entries were displayed.\n\n"
+    . "EVT::*> system health alert show -instance\n                  Node: EVT-01\n               Monitor: node-connect\n              Alert ID: DualPathToDiskShelf_Alert\n     Alerting Resource: 50:05:0c:c1:02:00:aa:bb\n    Perceived Severity: Major\n        Probable Cause: Connection_establishment_error\n           Description: Disk shelf 2 does not have two paths to controller EVT-01.\n    Corrective Actions: 1. Connect disk shelf 2 via two paths.\n\n");
+$r = upload("customers/$cV/logs", ['equipment_id' => $eV], 'EVT_20261215.txt', $evLog); ok('이벤트·헬스 알림이 든 로그 올림', $r[0] === 200, detail($r));
+$RV = (int)post('reports', ['customer_id' => $cV, 'report_type' => 'regular', 'equipment_ids' => [$eV]], 'eng1')[1]['id'];
+$aV = get("reports/$RV", 'eng1')[1]['equipments'][0]['analysis'] ?? []; $FV = array_column($aV['findings'] ?? [], null, 'title');
+$fE = $FV['ERROR 이벤트 3건'] ?? []; $fA = $FV['EMERGENCY/ALERT 이벤트 1건'] ?? []; $fH = null; foreach ($FV as $t => $x) if (mb_strpos($t, '활성 헬스 알림') === 0) $fH = $x;
+ok('화면 응답: ERROR 진단에 이벤트 이름별 근거 (wafl.vol.full 2건·처음~마지막·노드 2개·메시지·한글 뜻·NetApp 원문)', ($fE['evidence']['rows'][0]['event'] ?? '') === 'wafl.vol.full' && ($fE['evidence']['rows'][0]['count'] ?? 0) === 2
+    && ($fE['evidence']['rows'][0]['when'] ?? '') === '2026-12-10 09:00:00 ~ 2026-12-12 09:00:00' && ($fE['evidence']['rows'][0]['nodes'] ?? '') === 'EVT-02, EVT-01' && ($fE['evidence']['rows'][0]['ko'] ?? '') !== '' && ($fE['evidence']['rows'][0]['desc'] ?? '') !== '', $fE['evidence']['rows'][0] ?? $FV);
+ok('화면 응답: EMERGENCY/ALERT 진단의 한 줄 요약에 이름과 뜻 (callhome.battery.low · 배터리)', mb_strpos($fA['detail'] ?? '', 'callhome.battery.low 1건: NVRAM/NVMEM 배터리 충전량 부족') === 0, $fA['detail'] ?? '');
+ok('화면 응답: 헬스 알림 진단에 알림 ID·원인·조치', ($fH['evidence']['rows'][0]['id'] ?? '') === 'DualPathToDiskShelf_Alert' && ($fH['evidence']['rows'][0]['cause'] ?? '') === 'Connection_establishment_error' && ($fH['evidence']['rows'][0]['action'] ?? '') !== '', $fH['evidence'] ?? null);
+$g = $mkDocs($RV, [$eV]); $f = array_column($g[1]['files'] ?? [], null, 'format');
+$pV = squash((string)pdf_text(file_bytes($RV, $f['pdf']['id'] ?? 0))); $sV = squash(zip_text(file_bytes($RV, $f['pptx']['id'] ?? 0))); $xV = squash(zip_text(file_bytes($RV, $f['xlsx']['id'] ?? 0)));
+foreach (['PDF' => $pV, 'PPT' => $sV, '엑셀' => $xV] as $k => $t) ok("$k: 진단 근거에 이벤트 이름·한글 뜻·대표 메시지·헬스 알림 ID", mb_strpos($t, '진단 근거') !== false && mb_strpos($t, 'wafl.vol.full') !== false && mb_strpos($t, '볼륨이 가득 차 쓰기 요청을 처리하지 못함') !== false
+    && mb_strpos($t, 'Insufficient space on volume data01') !== false && mb_strpos($t, 'DualPathToDiskShelf_Alert') !== false, $k);
+ok('엑셀: NetApp 설명 원문(This message occurs …)까지', mb_strpos($xV, 'This message occurs') !== false, '');
+$adv = (string)(get("reports/$RV", 'eng1')[1]['ai_advice'] ?? '');
+ok('AI 조언(규칙 기반 초안)에도 이벤트 이름·건수가 들어감', mb_strpos($adv, 'wafl.vol.full [ERROR] 2건') !== false, mb_substr($adv, 0, 600));
+$r = post('ignore-rules', ['equipment_id' => $eV, 'category' => '시스템 로그', 'title' => 'ERROR 이벤트 3건', 'key' => $fE['key'] ?? '', 'reason' => '시험', 'report_id' => $RV], 'eng1');
+$aV2 = get("reports/$RV", 'eng1')[1]['equipments'][0]['analysis'] ?? [];
+ok('무시(보고서 포함·제외)는 예전처럼 ERROR 묶음 단위로 그대로 동작 (키 "시스템 로그|ERROR 이벤트 #건")', ($fE['key'] ?? '') === '시스템 로그|ERROR 이벤트 #건' && !in_array('ERROR 이벤트 3건', array_column($aV2['findings'] ?? [], 'title'), true) && in_array('ERROR 이벤트 3건', array_column($aV2['ignored'] ?? [], 'title'), true), detail($r));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (진단 근거)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 section('잘리거나 뒤섞인 로그 보정 (사용자 지시 2026-12-15 "로그가 중간에 잘리거나 명령어 출력이 뒤섞이거나 … 데이터가 구별 불가능하고 논리적으로 이해가 안 되는 경우에는 해당 로그는 무시")');
 require_once __DIR__ . '/fx_repair.php';
 $r = post('customers', ['name' => '보정고객', 'address' => '서울 보정로 1']); $cQ = (int)$r[1]['id'];

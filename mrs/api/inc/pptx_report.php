@@ -137,7 +137,7 @@ function p_vol_rows($e, $lim) {
 function p_ov_color($ctx) { return ($ctx['report']['judged'] ?? true) ? STATUS_COLOR[$ctx['report']['overall_status'] ?: 'normal'] : C_GREY; } // 판정하지 못한 보고서는 초록이 아니라 회색
 function p_find_rows($e, $lim) {
     $rows = [['등급', '구분', '진단 내용', '권고 조치']];
-    foreach (array_slice($e['analysis']['findings'], 0, $lim) as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], clip($f['title'] . ' - ' . $f['detail'], 60), clip($f['recommendation'], 44)];
+    foreach (array_slice($e['analysis']['findings'], 0, $lim) as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], clip($f['title'] . ' - ' . $f['detail'], 90), clip($f['recommendation'], 44)];
     if (count($rows) === 1) $rows[] = no_finding_row($e);
     return $rows;
 }
@@ -494,6 +494,19 @@ function flow_new(&$F) {
     $s = $F['prs']->slide(); $F['pages'][] = $s; $F['s'] = $s;
     $F['y'] = p_page_header($s, $F['ctx'], $F['title'], $F['sw']);
 }
+/* 진단 근거 (2026-12-15): 진단마다 로그에서 확인한 실제 내용. PPT 는 칸이 좁아 진단당 6줄·글자 줄임, 전부는 엑셀 */
+function p_evidence($s, $f, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m; $v = $f['evidence']; $rows = ev_evidence_table($v, 6);
+    $rows = array_map(function ($r) { return array_map(function ($c) { return clip((string)$c, 110); }, $r); }, $rows);
+    $W8 = ['events' => [[2.6, 0.6, 1.7, 3.8], ['l', 'c', 'l', 'l']], 'volumes' => [[2.2, 0.8, 1.5, 1.5, 2.2], ['l', 'r', 'l', 'l', 'l']], 'alerts' => [[2.2, 1.6, 4.9], ['l', 'l', 'l']], 'lines' => [[1], ['l']]];
+    [$cw, $al] = $W8[$v['kind']] ?? $W8['lines'];
+    $y = k_section($s, $m, $y, $W, '진단 근거 – ' . clip($f['title'], 50));
+    $y = k_table($s, $m, $y, $W, $rows, ['col_w' => $cw, 'size' => 7, 'row_h' => cm(0.5), 'align' => $al]);
+    $more = count($v['rows']) - 6;
+    if ($more > 0) { k_text($s, $m, $y + cm(0.05), $W, cm(0.45), "외 {$more}" . ($v['kind'] === 'events' ? '종' : '줄') . '은 엑셀 보고서에 있습니다.', 7, false, C_GREY_T); $y += cm(0.5); }
+    return $y + cm(0.3);
+}
+function flow_evidence(&$F, $ctx, $e, $sw) { if (!inc_on($ctx, 'findings')) return; foreach (ev_findings($e) as $f) flow_put($F, function ($s, $y) use ($f, $sw) { return p_evidence($s, $f, $y, $sw); }); }
 function flow_put(&$F, $fn, $gap = 0) {
     $h = measure_h($F['sw'], $F['sh'], $fn);
     if ($F['y'] + $h > $F['bottom']) flow_new($F);
@@ -590,7 +603,7 @@ function build_inspection($ctx, $path) {
             if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); });
             if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
             if (($SEC['checks'] ?? false) && !empty($e['cmd_checks'])) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
-            $piece('findings');
+            $piece('findings'); if ($SEC['system'] ?? false) flow_evidence($F, $ctx, $e, $sw);
             if (eq_repair_line($e) !== '') flow_put($F, function ($s, $y) use ($e, $sw) { return p_repair($s, $e, $y, $sw); });
         }
         $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로
@@ -641,10 +654,12 @@ function build_inspection($ctx, $path) {
                 if ($k === 'disks') { flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); }); continue; }
                 $c1 = $ctx; $c1['_part'] = true; $c1['inc'] = [$k => true] + $off + $ctx['inc'];
                 flow_put($F, function ($s, $y) use ($c1, $e, $sw) { return p_system_detail($s, $c1, $e, $y, $sw, 8, 6, 6); });
+                if ($k === 'findings') flow_evidence($F, $ctx, $e, $sw);
             }
         } else {
         if ($SEC['system'] ?? false) {
             flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_detail($s, $ctx, $e, $y, $sw, 8, 6, 6); });
+            flow_evidence($F, $ctx, $e, $sw);
             if (inc_on($ctx, 'disks')) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); });
             flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_hw($s, $ctx, $e, $y, $sw); });
             flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_lun($s, $ctx, $e, $y, $sw); });

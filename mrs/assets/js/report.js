@@ -279,6 +279,28 @@ async function pageReport(v, id) {
 }
 
 // 진단별 조치 방법 (NetApp KB·공식 문서 기준): 간단하면 단계, 복잡하면 문서 링크
+/* 진단 항목의 실제 내용 (사용자 지시 2026-12-15 "에러 내용이 뭔지 모르겠다, 설명이 있어야 구분 가능").
+   한 줄 요약은 늘 보이고, 이벤트·볼륨·알림별 표는 [로그 근거 보기]를 눌러 펼침. 값은 로그에 있는 그대로, 설명은 NetApp EMS 설명서 원문 */
+function evLine(f) { const v = f.evidence; const t = v && v.line ? v.line : (f.detail && !/^명령어: /.test(f.detail) ? f.detail : ""); return t ? `<div class="small ev-line" title="로그에서 확인한 내용">📄 ${esc(t)}</div>` : ""; }
+function evidenceHtml(v) {
+  if (!v || !(v.rows || []).length) return "";
+  const n = v.rows.length; let body = "", lab = "";
+  if (v.kind === "events") {
+    lab = `${n}종 · ${v.total || v.rows.reduce((s, r) => s + r.count, 0)}건`;
+    body = v.rows.map((r) => `<div class="ev-item"><div><b class="mono">${esc(r.event)}</b> <span class="chip ${r.severity === "ERROR" ? "warning" : "critical"}">${esc(r.severity)}</span> <b>${r.count}건</b>${r.when ? ` <span class="muted">· ${esc(r.when)}</span>` : ""}${r.nodes ? ` <span class="muted">· ${esc(r.nodes)}</span>` : ""}</div>
+      ${r.ko ? `<div>뜻: ${esc(r.ko)}</div>` : ""}${r.msg ? `<div class="mono ev-msg">${esc(r.msg)}</div>` : ""}
+      ${r.desc || r.action ? `<details class="ev-doc"><summary class="muted">NetApp 설명 (원문)</summary>${r.desc ? `<div>${esc(r.desc)}</div>` : ""}${r.action ? `<div><b>조치</b> ${esc(r.action)}</div>` : ""}${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">📘 EMS 설명서</a>` : ""}</details>` : ""}</div>`).join("");
+  } else if (v.kind === "volumes") {
+    lab = `${n}개`;
+    body = `<table class="ev-tbl"><tr><th>볼륨</th><th>사용률</th><th>SVM/노드</th><th>애그리거트</th><th>사용 / 전체</th></tr>${v.rows.map((r) => `<tr><td class="mono">${esc(r.name)}</td><td><b>${r.pct}%</b></td><td>${esc(r.svm)}</td><td>${esc(r.aggr)}</td><td>${esc(r.size)}</td></tr>`).join("")}</table>`;
+  } else if (v.kind === "alerts") {
+    lab = `${n}건`;
+    const L = [["cause", "원인"], ["desc", "설명"], ["effect", "영향"], ["action", "조치"]];
+    body = v.rows.map((r) => `<div class="ev-item"><div><b class="mono">${esc(r.id || "-")}</b>${r.severity ? ` <span class="chip warning">${esc(r.severity)}</span>` : ""}${r.node ? ` <span class="muted">· ${esc(r.node)}</span>` : ""}${r.time ? ` <span class="muted">· ${esc(r.time)}</span>` : ""}</div>
+      ${r.resource ? `<div>대상: <span class="mono">${esc(r.resource)}</span>${r.monitor ? ` <span class="muted">(${esc(r.monitor)}${r.subsystem ? " · " + esc(r.subsystem) : ""})</span>` : ""}</div>` : ""}${L.filter(([k]) => r[k]).map(([k, t]) => `<div>${t}: ${esc(r[k])}</div>`).join("")}</div>`).join("");
+  } else { lab = `${n}줄`; body = `<pre class="ev-pre">${esc(v.rows.join("\n"))}</pre>`; }
+  return `<details class="kb-guide ev-box"><summary class="small">🔎 로그 근거 보기 <span class="chip gray">${lab}</span></summary><div class="small">${body}${v.note ? `<div class="muted ev-note">${esc(v.note)}</div>` : ""}</div></details>`;
+}
 function guideHtml(g) {
   if (!g) return "";
   return `<details class="kb-guide"><summary class="small">🛠 조치 방법 <span class="chip ${g.level === "simple" ? "normal" : "gray"}">${g.level === "simple" ? "직접 조치" : "공식 문서 참고"}</span></summary>
@@ -454,7 +476,7 @@ function eqCard(e, wide) {
     ${wide && e.aggregates.length ? `<div class="grid g2" style="margin-top:12px">${e.aggregates.slice(0, 8).map((g) => `<div><div class="row small"><span class="mono">${esc(g.name)}</span><span class="right">${g.pct}%</span></div><div class="bar"><i data-w="${g.pct}" style="background:${g.pct >= 95 ? "var(--red)" : g.pct >= 85 ? "var(--amber)" : "var(--blue)"}"></i></div></div>`).join("")}</div>` : ""}
     ${eqInfo(e)}
     ${e.repair_line ? `<div class="small repair-line" style="margin-top:8px;color:var(--amber-t,#9a6a00)" title="로그 보관함에서 로그를 열면 옮긴 조각·뺀 줄을 하나씩 볼 수 있습니다">🛠 ${esc(e.repair_line)}</div>` : ""}
-    <div style="margin-top:12px">${a.findings.length ? a.findings.map((f, i) => `<div class="finding"><span class="sev ${f.severity}"></span><div class="grow"><b class="small">${esc(f.title)}</b><div class="small muted">${esc(f.recommendation)}</div>${guideHtml(f.guide)}</div>
+    <div style="margin-top:12px">${a.findings.length ? a.findings.map((f, i) => `<div class="finding"><span class="sev ${f.severity}"></span><div class="grow"><b class="small">${esc(f.title)}</b>${evLine(f)}<div class="small muted">${esc(f.recommendation)}</div><div class="ev-acts">${evidenceHtml(f.evidence)}${guideHtml(f.guide)}</div></div>
         ${can("report.edit") && f.severity !== "info" ? `<button class="btn sm" data-ign="${e.id}:${i}" title="이 항목을 판정에서 빼기">무시</button>` : ""}</div>`).join("")
       : '<div class="ok-box">주요 이상 징후가 없습니다.</div>'}
     ${(a.ignored || []).length ? `<details style="margin-top:8px"><summary class="small muted" style="cursor:pointer">무시 설정 항목 ${a.ignored.length}건 (판정·점수에서 제외)</summary>${a.ignored.map((f) => `<div class="finding"><span class="sev info"></span><div class="grow"><span class="small ign">${esc(f.title)}</span>
