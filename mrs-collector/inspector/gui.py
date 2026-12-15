@@ -1348,8 +1348,7 @@ class MasterLoginDialog(tk.Toplevel):
         self.update_idletasks()
         w, h = self.winfo_reqwidth(), self.winfo_reqheight()
         self.geometry(f"+{(self.winfo_screenwidth() - w) // 2}+{(self.winfo_screenheight() - h) // 3}")
-        self.lift()
-        self.focus_force()
+        _bring_front(self)          # 다른 프로그램(MobaXterm 등)이 맨 앞이어도 비밀번호 창이 그 뒤에 숨지 않게
 
     def _build(self):
         for w in self.body.winfo_children():
