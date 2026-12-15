@@ -35,22 +35,45 @@ class FileError(Exception):
 
 
 # ------------------------------------------------------------------ 압축 풀기
+MAX_UNPACK = 16 * 1024 ** 3        # 한 압축에서 풀 수 있는 최대 크기 (압축 폭탄 막기)
+MAX_MEMBERS = 200000
+
+
+def _safe_names(names, dest, sizes=None):
+    """압축 안 파일 이름이 dest 밖(../, 절대 경로, 드라이브)을 가리키면 거절 — 'zip slip' 막기 (2026-12-15 보안 점검)."""
+    root = os.path.realpath(dest)
+    if len(names) > MAX_MEMBERS:
+        raise FileError(f"압축 안 파일이 너무 많습니다 ({len(names)}개).")
+    for n in names:
+        t = os.path.realpath(os.path.join(root, n))
+        if os.path.isabs(n) or re.match(r"^[A-Za-z]:", n) or os.path.commonpath([root, t]) != root:
+            raise FileError(f"압축 안에 폴더 밖을 가리키는 파일 이름이 있어 풀지 않았습니다: {n}")
+    if sizes is not None and sum(sizes) > MAX_UNPACK:
+        raise FileError("압축을 풀면 너무 큽니다 (16GB 넘음).")
+
+
 def _extract(path, dest):
-    """압축 한 겹을 dest 에 푼다. 손상된 일부가 있어도 되는 데까지."""
+    """압축 한 겹을 dest 에 푼다. 손상된 일부가 있어도 되는 데까지.
+    고객 PC 에서 받은 파일이므로 이름(폴더 밖으로 나가는 경로)·크기를 먼저 확인하고, 링크 파일은 풀지 않는다."""
     low = path.lower()
     if low.endswith(".7z"):
         import py7zr
         with py7zr.SevenZipFile(path, "r") as z:
-            z.extractall(dest)
+            infos = [i for i in z.list() if not i.is_directory]
+            _safe_names([i.filename for i in infos], dest, [i.uncompressed or 0 for i in infos])
+            if any(getattr(i, "is_symlink", False) for i in infos):
+                raise FileError("압축 안에 링크 파일이 있어 풀지 않았습니다.")
+            z.extractall(dest)  # nosec B202 - 위 _safe_names 로 이름·크기 확인함
     elif low.endswith(".zip"):
         with zipfile.ZipFile(path) as z:
-            z.extractall(dest)
+            infos = z.infolist()
+            _safe_names([i.filename for i in infos], dest, [i.file_size for i in infos])
+            z.extractall(dest)  # nosec B202 - 위 _safe_names 로 이름·크기 확인함
     elif re.search(r"\.(tar|tgz|tbz2|txz)$|\.tar\.(gz|bz2|xz)$", low):
         with tarfile.open(path) as t:
-            try:
-                t.extractall(dest, filter="data")
-            except TypeError:                    # 옛 파이썬
-                t.extractall(dest)
+            ms = t.getmembers()
+            _safe_names([m.name for m in ms], dest, [m.size for m in ms])
+            t.extractall(dest, filter="data")      # 파이썬 3.12: 링크·장치 파일·권한 위험 항목 거절
     elif low.endswith(".gz"):
         with gzip.open(path, "rb") as g, open(os.path.join(dest, os.path.basename(path)[:-3] or "data"), "wb") as o:
             shutil.copyfileobj(g, o)
@@ -291,7 +314,7 @@ class PerfSummary:
         if len(m["vals"]) < MAX_SAMPLES:
             m["vals"].append(v)
         else:
-            j = random.randrange(m["n"])
+            j = random.randrange(m["n"])  # nosec B311 - 표본 뽑기용 (보안과 무관)
             if j < MAX_SAMPLES:
                 m["vals"][j] = v
         if inst:

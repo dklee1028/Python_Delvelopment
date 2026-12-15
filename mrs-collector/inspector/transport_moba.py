@@ -126,10 +126,15 @@ class MobaTransport:
             if attempt == 5 and self.on_warning:
                 self.on_warning("MobaXterm 창을 앞으로 가져오는 중... (다른 창을 클릭하지 마세요)")
         if user32.GetForegroundWindow() != self.hwnd:
-            raise IOError("MobaXterm 창을 앞으로 가져오지 못했습니다.")
+            raise IOError("MobaXterm 창을 앞으로 가져오지 못했습니다. (다른 창에 글자가 들어가지 않도록 멈췄습니다)")
 
     def _type(self, text):
+        """글자를 하나씩 보냄. 보내기 전마다 맨 앞 창이 고른 MobaXterm 창인지 확인 — 그사이 사용자가 다른 창을
+        눌렀으면 다른 프로그램에 글자가 들어가지 않도록 MobaXterm 창을 다시 앞으로 가져오고, 안 되면 멈춘다.
+        (2026-12-15 보안 점검: 키 입력은 MobaXterm 창에만)"""
         for ch in text:
+            if user32.GetForegroundWindow() != self.hwnd:
+                self._focus()
             code = ord(ch)
             _send(_key(scan=code, flags=KEYEVENTF_UNICODE),
                   _key(scan=code, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
@@ -139,6 +144,8 @@ class MobaTransport:
     def send_line(self, text):
         self._focus()
         self._type(text)
+        if user32.GetForegroundWindow() != self.hwnd:
+            self._focus()
         _send(_key(VK_RETURN), _key(VK_RETURN, flags=KEYEVENTF_KEYUP))
 
     def send_ctrl_c(self):

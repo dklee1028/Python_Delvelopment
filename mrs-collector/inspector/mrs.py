@@ -40,6 +40,12 @@ def device_name():
         return "PC"
 
 
+def secure_url(url):
+    """https 만 허용 (2026-12-15 보안 점검). 이 PC 안(127.0.0.1·localhost)의 시험 서버만 http 허용."""
+    u = urllib.parse.urlparse(url or "")
+    return u.scheme == "https" and bool(u.hostname) or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))
+
+
 class Client:
     def __init__(self, base_url, token=""):
         self.base = (base_url or "").strip().rstrip("/")
@@ -56,8 +62,9 @@ class Client:
         return f"{self.base}/api/index.php?{urllib.parse.urlencode(q)}"
 
     def _send(self, method, path, body=None, raw=None, ctype=None, query=None, timeout=TIMEOUT):
-        if not self.base.startswith(("http://", "https://")):
-            raise MrsError("MRS 주소가 올바르지 않습니다. 설정에서 https://.../mrs 처럼 넣어 주세요.")
+        if not secure_url(self.base):
+            raise MrsError("MRS 주소는 https:// 로 시작해야 합니다 (예: https://www.datanex.io.kr/mrs).\n"
+                           "수집기 열쇠와 로그를 암호화되지 않은 연결로 보내지 않습니다.")
         headers = {"Accept": "application/json", "User-Agent": "MRS-Collector"}
         data = None
         if method != "GET":

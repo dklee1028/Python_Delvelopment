@@ -28,6 +28,7 @@ jobs:
       - run: python tests/test_engine.py
       - run: python tests/test_moba_like.py
       - run: python tests/test_preview.py
+      - run: python tests/test_security.py
       - run: xvfb-run -a python tests/test_gui_smoke.py
 
   # 진짜 윈도우 화면에서 마우스·키보드로: 비밀번호 설정 → MRS 연결 → 장비 등록 → 점검 → 파일 등록 → 임시 MRS 에 올라갔는지 확인
@@ -56,9 +57,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements-build.txt
-      - name: 실행 파일 (폴더형)
+      - run: python scripts/make_version_file.py build/version_info.txt
+      - name: 실행 파일 (폴더형, UPX 압축 안 함, 버전 정보 — 백신 오탐 줄이기)
         run: >
-          pyinstaller --noconfirm --clean --onedir --windowed --name MRS_Collector
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --name MRS_Collector
+          --version-file build/version_info.txt
           --icon assets/icon.ico
           --add-data "default_commands;default_commands"
           --add-data "assets;assets"
@@ -75,6 +78,21 @@ jobs:
       - name: 설치 시험 (시작 메뉴·바탕화면 바로가기, 실행)
         env: { MRS_SHOT_PRINT: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
         run: python tests/win_install_check.py installer/Output/MRS_Collector_Setup.exe
+      - name: 윈도우 Defender 백신 검사 (설치 파일·설치된 프로그램, PC 안에서만 — 밖으로 올리지 않음)
+        shell: pwsh
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          try { Update-MpSignature -ErrorAction Stop } catch { Write-Host "정의 업데이트 못 함: $_" }
+          Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion | Format-List
+          $bad = 0
+          foreach ($p in @("installer\Output\MRS_Collector_Setup.exe", "dist\MRS_Collector", "$env:LOCALAPPDATA\Programs\MRS Collector")) {
+            $full = (Resolve-Path $p).Path
+            & $mp -Scan -ScanType 3 -File $full -DisableRemediation
+            Write-Host "검사: $full → 종료 코드 $LASTEXITCODE (0 = 위협 없음, 2 = 위협 발견)"
+            if ($LASTEXITCODE -eq 2) { $bad = 1 }
+          }
+          Get-MpThreatDetection | Format-List
+          exit $bad
       - uses: actions/upload-artifact@v4
         with:
           name: MRS_Collector-windows

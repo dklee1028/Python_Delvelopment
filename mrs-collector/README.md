@@ -120,3 +120,13 @@ php ../tests/mrs/e2e_tests.php       # MRS 전 과정 시험 안에서 tests/tes
 - 받은 `MRS_Collector_Setup.exe` 를 MRS 서버 `mrs/download/MRS_Collector_Setup.exe` 로 올리면 MRS [오프라인 수집함] 화면에 **[⬇ 수집기 설치 파일 받기]** 단추가 생깁니다.
 - 직접: 윈도우 PC 에서 `scripts\build_windows.bat` (Python 3.12 + Inno Setup 6).
 - 서명되지 않은 프로그램이라 처음 실행할 때 윈도우 SmartScreen 의 [추가 정보 → 실행]이 필요할 수 있습니다.
+
+## 8. 보안 점검 (2026-12-15, 백신·보안 검색기에서 문제 되지 않게)
+
+- 빌드: **UPX 압축 안 씀**(백신 오탐의 흔한 원인), 한 파일 압축형(onefile) 대신 **폴더형**, exe 에 **버전 정보**(회사 DATANEX·제품·설명·버전) 넣음.
+- 설치: 관리자 권한 없이 사용자 계정의 정상 경로(`%LOCALAPPDATA%\Programs\MRS Collector`)에 설치, [앱 및 기능]에서 제거. **자동 실행 등록·서비스·레지스트리 변경 없음.**
+- 키 입력: 제목에 MobaXterm 이 있는 창에만, **글자마다 맨 앞 창을 확인**해 다른 프로그램에 글자가 들어가지 않게 함. 키보드 훅(키로거로 보이는 동작)·다른 프로그램 메모리 접근 없음.
+- 통신: MRS 주소는 **https 만**(인증서 확인 그대로). 열쇠·장비 비밀번호는 프로그램 비밀번호로 AES-256-GCM 암호화(PBKDF2 60만 번).
+- 고객 압축 파일: 폴더 밖(`../`, 절대 경로)을 가리키는 파일·링크는 풀지 않고, 16GB 넘게 풀리는 압축은 거절.
+- 시험: `tests/test_security.py`, `bandit`(파이썬 보안 검사) 중간 이상 0건, GitHub 윈도우 PC 에서 **Windows Defender 로 설치 파일·exe 검사**.
+- 남는 것: 코드 서명 인증서가 없으면 처음 실행할 때 SmartScreen 경고가 뜰 수 있음 (서명하면 사라짐).
