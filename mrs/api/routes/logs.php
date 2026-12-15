@@ -215,46 +215,53 @@ route('DELETE', 'logs/(\d+)', function ($id) {
 
 /* ===== 성능 아카이브 (perf_archive.7z) ===== */
 route('GET', 'perf/config', function () { need_login(); out(['chunk_size' => perf_chunk_size(), 'keep_days' => PERF_KEEP_DAYS, 'max_bytes' => PERF_MAX_BYTES, 'ai_enabled' => (bool)conf('anthropic_key')]); });
-route('POST', 'equipment/(\d+)/perf', function ($eid) use ($in) {
-    $me = need('log.upload'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$eid]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+// 성능 아카이브 받기 시작 (화면·MRS 수집기 공용, 2026-12-15 수집기에서도 씀)
+function perf_start_one($me, $e, $in) {
     if ($e['disposed_at']) fail('파기된 장비입니다.');
+    $eid = (int)$e['id'];
     $name = s($in['name'] ?? '', 300); $size = (int)($in['size'] ?? 0); $upload = b($in['upload'] ?? true);
     if (!preg_match('/\.(7z|zip|tgz|gz|tar)$/i', $name)) fail('perf_archive.7z 같은 압축 파일만 올릴 수 있습니다.');
     if ($size <= 0 || $size > PERF_MAX_BYTES) fail('파일 크기가 올바르지 않거나 4GB 를 넘습니다.');
     // 같은 장비에 이름·크기가 같은 성능 아카이브가 이미 있으면 만들지 않고 알림 (force_dup 이면 새로 보관)
-    if (!b($in['force_dup'] ?? false) && ($same = one("SELECT * FROM mrs_perf_archive WHERE equipment_id=? AND original_name=? AND size_bytes=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$eid, $name, $size]))) out(['duplicate' => perf_out($same)]);
+    if (!b($in['force_dup'] ?? false) && ($same = one("SELECT * FROM mrs_perf_archive WHERE equipment_id=? AND original_name=? AND size_bytes=? AND status<>'uploading' ORDER BY id DESC LIMIT 1", [$eid, $name, $size]))) return ['duplicate' => perf_out($same)];
     $rel = "perf/c{$e['customer_id']}/e$eid/" . date('Ymd_His') . '_' . bin2hex(random_bytes(3)) . '_' . safe_name($name);
     protect_dir(data_dir() . '/perf'); $dir = dirname(data_dir() . '/' . $rel); if (!is_dir($dir)) mkdir($dir, 0755, true);
-    $id = ins('mrs_perf_archive', ['customer_id' => (int)$e['customer_id'], 'equipment_id' => (int)$eid, 'original_name' => $name, 'stored_path' => $upload ? $rel : '', 'size_bytes' => $upload ? $size : 0,
+    $id = ins('mrs_perf_archive', ['customer_id' => (int)$e['customer_id'], 'equipment_id' => $eid, 'original_name' => $name, 'stored_path' => $upload ? $rel : '', 'size_bytes' => $upload ? $size : 0,
         'received_bytes' => 0, 'status' => $upload ? 'uploading' : 'uploaded', 'expires_at' => date('Y-m-d H:i:s', time() + PERF_KEEP_DAYS * 86400), 'keep_forever' => 0,
         'file_deleted_at' => $upload ? null : now(), 'uploaded_by' => $me['id'], 'created_at' => now(), 'updated_at' => now()]);
     audit('perf.start', $e['name'], $name);
-    out(perf_out(perf_get($id)) + ['chunk_size' => perf_chunk_size()]);
+    return perf_out(perf_get($id)) + ['chunk_size' => perf_chunk_size()];
+}
+route('POST', 'equipment/(\d+)/perf', function ($eid) use ($in) {
+    $me = need('log.upload'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$eid]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
+    out(perf_start_one($me, $e, $in));
 });
-route('POST', 'perf/(\d+)/chunk', function ($id) {
-    need('log.upload'); $r = perf_get($id);
+function perf_chunk_one($id) {
+    $r = perf_get($id);
     if ($r['status'] !== 'uploading') fail('이미 올리기가 끝난 파일입니다.');
     $off = (int)g('offset', -1); $f = $_FILES['chunk'] ?? null;
     if (!$f || $f['error'] !== UPLOAD_ERR_OK) fail('조각 업로드 실패: ' . upload_err($f['error'] ?? UPLOAD_ERR_NO_FILE));
     $have = (int)$r['received_bytes'];
-    if ($off < $have) out(perf_out($r)); // 재시도로 같은 조각이 다시 온 경우
+    if ($off < $have) return perf_out($r); // 재시도로 같은 조각이 다시 온 경우
     if ($off !== $have) fail("조각 순서가 맞지 않습니다. ($off / $have)", 409);
     $path = data_dir() . '/' . $r['stored_path'];
     $in_ = fopen($f['tmp_name'], 'rb'); $outf = fopen($path, 'ab'); if (!$in_ || !$outf) fail('저장할 수 없습니다. data 폴더 쓰기 권한을 확인하세요.', 500);
     $n = stream_copy_to_stream($in_, $outf); fclose($in_); fclose($outf);
     $have += (int)$n;
     $d = ['received_bytes' => $have, 'updated_at' => now()];
-    if ($have >= (int)$r['size_bytes']) $d['status'] = jd($r['summary'], []) ? 'uploaded' : 'uploaded';
+    if ($have >= (int)$r['size_bytes']) $d['status'] = 'uploaded';
     upd('mrs_perf_archive', $d, $id);
-    out(perf_out(perf_get($id)));
-});
-route('POST', 'perf/(\d+)/summary', function ($id) use ($in) {
-    need('log.upload'); $r = perf_get($id); $sum = perf_clean_summary($in['summary'] ?? []);
+    return perf_out(perf_get($id));
+}
+route('POST', 'perf/(\d+)/chunk', function ($id) { need('log.upload'); out(perf_chunk_one($id)); });
+function perf_summary_one($id, $in) {
+    $r = perf_get($id); $sum = perf_clean_summary($in['summary'] ?? []);
     $pf = $sum['period']['from'] ?: null; $pt = $sum['period']['to'] ?: null;
     upd('mrs_perf_archive', ['summary' => je($sum), 'period_from' => $pf, 'period_to' => $pt, 'updated_at' => now()], $id);
-    if ($r['status'] === 'uploading' && (int)$r['received_bytes'] < (int)$r['size_bytes']) out(perf_out(perf_get($id), true)); // 원본이 다 올라오면 분석
-    out(perf_out(perf_analyze($id, b($in['ai'] ?? true)), true));
-});
+    if ($r['status'] === 'uploading' && (int)$r['received_bytes'] < (int)$r['size_bytes']) return perf_out(perf_get($id), true); // 원본이 다 올라오면 분석
+    return perf_out(perf_analyze($id, b($in['ai'] ?? true)), true);
+}
+route('POST', 'perf/(\d+)/summary', function ($id) use ($in) { need('log.upload'); out(perf_summary_one($id, $in)); });
 route('POST', 'perf/(\d+)/analyze', function ($id) use ($in) { need('log.upload'); perf_get($id); out(perf_out(perf_analyze($id, b($in['ai'] ?? true)), true)); });
 route('GET', 'perf/(\d+)', function ($id) { need('customer.view'); out(perf_out(perf_get($id), true)); });
 route('PUT', 'perf/(\d+)', function ($id) use ($in) {

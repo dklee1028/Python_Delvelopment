@@ -170,13 +170,13 @@ async function pageCollect(v, arg) {
   listItems();
   if ($("#col-app")) collectorApp($("#col-app"));
 }
-// MRS 수집기(윈도우 프로그램, 2026-12-15): 시리얼·MobaXterm 으로 명령어를 하나씩 보내 수집 → 수집기 안 보관 → 인터넷 되면 자동으로 올림
+// MRS 수집기(윈도우 프로그램, 2026-12-15): MobaXterm 으로 명령어를 하나씩 보내 수집 → 수집기 안 보관 → 인터넷 되면 자동으로 올림
 // (고객·장비가 MRS 에 없으면 그때 자동 등록). 여기서는 받기 안내와 이 계정에 연결된 수집기 목록·끊기만.
 async function collectorApp(el) {
   let d; try { d = await api("collect/tokens"); } catch (e) { el.innerHTML = `<div class="missing">${esc(e.message)}</div>`; return; }
   el.innerHTML = `<div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">🖥️ MRS 수집기 (윈도우 프로그램)</h3><span class="right"></span>
-      ${d.app ? `<a class="btn primary sm" href="${esc(d.app.url)}" download>⬇ 수집기 받기 <span class="small">(${fmtSize(d.app.size)} · ${esc(d.app.at)})</span></a>` : '<span class="small muted">수집기 설치 파일이 아직 서버에 없습니다. 관리자가 download/MRS_Collector.exe 로 올리면 여기서 받습니다.</span>'}</div>
-    <p class="small muted" style="margin:8px 0">MobaXterm(또는 직접 시리얼)에 명령어를 하나씩 보내고 프롬프트가 다시 나오면 다음 명령어를 보내 로그가 섞이지 않습니다. 명령어는 MRS 정기점검·특별점검 목록을 그대로 씁니다.
+      ${d.app ? `<a class="btn primary sm" href="${esc(d.app.url)}" download>⬇ 수집기 ${d.app.setup ? "설치 파일 " : ""}받기 <span class="small">(${fmtSize(d.app.size)} · ${esc(d.app.at)})</span></a>` : '<span class="small muted">수집기 설치 파일이 아직 서버에 없습니다. 관리자가 download/MRS_Collector_Setup.exe 로 올리면 여기서 받습니다.</span>'}</div>
+    <p class="small muted" style="margin:8px 0">MobaXterm 창에 명령어를 하나씩 보내고 프롬프트가 다시 나오면 다음 명령어를 보내 로그가 섞이지 않습니다. 명령어는 MRS 정기점검·특별점검 목록을 그대로 씁니다.
       로그는 수집기 안에 보관했다가 <b>인터넷이 연결되면 자동으로</b> 이 MRS에 올리고, MRS에 없는 고객·장비는 그때 <b>자동 등록</b>합니다(같은 로그가 이미 있으면 새로 저장하지 않음). 수집기에서 [MRS 연결]로 한 번 로그인하면 됩니다.</p>
     <b class="small">이 계정에 연결된 수집기</b>
     ${d.items.length ? `<table class="t" style="margin-top:6px"><thead><tr><th>PC 이름</th><th>연결한 때</th><th>마지막 사용</th><th></th></tr></thead><tbody>${d.items.map((t) => `<tr><td>💻 ${esc(t.device)}</td><td class="small">${esc(t.created_at)}</td><td class="small">${esc(t.last_used_at || "-")} <span class="muted">${esc(t.last_ip || "")}</span></td>

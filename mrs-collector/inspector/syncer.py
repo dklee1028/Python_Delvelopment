@@ -24,7 +24,10 @@ def run(cli, put, want_catalog=True, only=None, manual=False):
             box.mark_uploading(jp, meta)
             put("uploading", meta)
             try:
-                res = cli.sync(box.log_path(jp), meta)
+                if meta.get("upload") == "perf":       # 성능 아카이브: 원본 나눠 올리기 + PC 에서 만든 요약
+                    res = cli.sync_perf(box.log_path(jp), meta, meta.get("perf_summary"))
+                else:
+                    res = cli.sync(box.log_path(jp), meta)
             except Offline as e:
                 box.mark_waiting(jp, meta, f"인터넷이 끊겨 멈춤: {e}")
                 raise

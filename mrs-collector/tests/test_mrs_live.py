@@ -103,7 +103,42 @@ box.add(log4, {"customer": "파이썬수집고객", "device": "py-cl1", "mode": 
 events.clear()
 syncer.run(cli, put, want_catalog=False)
 out["hold_kept"] = [m["state"] for _, m in box.items("pending")] == ["hold"] and not [1 for k, _ in events if k == "sent"]
-# 연결 끊기 → 열쇠가 더 이상 안 됨
+# PC 폴더의 NetApp 자료 파일 등록 (2026-12-15): AutoSupport · 성능 아카이브 · perfstat → 보관함 → MRS (고객·장비 자동 등록)
+box.delete(box.items("pending")[0][0])
+import tempfile as _tf  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sample_files as SF  # noqa: E402
+from inspector import files as F  # noqa: E402
+fs = SF.make_all(_tf.mkdtemp())
+base = {"customer": "파일등록고객", "device": SF.HOST, "mode": "cdot", "nodes": [{"node": SF.HOST, "ip": "10.7.7.1"}]}
+for k in ("asup", "perf", "text"):
+    dst, info = F.prepare(fs[k], box_dir("pending"))
+    m = dict(base)
+    m.update(info)
+    box.add(dst, m)
+events.clear()
+syncer.run(cli, put, want_catalog=False)
+fsent = [d for k, d in events if k == "sent"]
+out["files_sent"] = sorted(m.get("kind") for m, _ in fsent)
+out["files_errors"] = [d[1] for k, d in events if k == "item_error"]
+fr = {m.get("kind"): r for m, r in fsent}
+out["files_ids"] = {"customer": (fr.get("asup") or {}).get("customer", {}).get("id"), "equipment": (fr.get("asup") or {}).get("equipment", {}).get("id"),
+                    "asup_log": ((fr.get("asup") or {}).get("log") or {}).get("id"), "text_log": ((fr.get("text") or {}).get("log") or {}).get("id"),
+                    "perf": ((fr.get("perf") or {}).get("perf") or {}).get("id")}
+out["files_same_equipment"] = len({(r.get("equipment") or {}).get("id") for _, r in fsent}) == 1
+out["files_created"] = [(fr.get("asup") or fr.get("perf") or {}).get("customer", {}).get("created"), (fr.get("asup") or fr.get("perf") or {}).get("equipment", {}).get("created")]
+out["perf_status"] = ((fr.get("perf") or {}).get("perf") or {}).get("status")
+out["files_box_state"] = sorted(m["state"] for _, m in box.items("sent") if m.get("kind"))
+# 같은 성능 아카이브를 다시 등록하면 MRS 규칙대로 '이미 있음'
+dst, info = F.prepare(fs["perf"], box_dir("pending"))
+m = dict(base)
+m.update(info)
+m["customer_mrs_id"], m["device_mrs_id"] = out["files_ids"]["customer"], out["files_ids"]["equipment"]
+box.add(dst, m)
+events.clear()
+syncer.run(cli, put, want_catalog=False)
+out["perf_again_dup"] = [r.get("duplicate") for k, (mm, r) in [(k, d) for k, d in events if k == "sent"]]
+
 cli.revoke_self()
 events.clear()
 syncer.run(cli, put, want_catalog=False)

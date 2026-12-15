@@ -1,4 +1,4 @@
-"""화면 (Tkinter: Windows / Mac 공통, 별도 설치 필요 없음).
+"""화면 (Tkinter, 윈도우 전용 프로그램).
 
 2026-12-15 MRS 수집기: 로그 저장 위치(바탕화면·경로 선택)를 없애고 수집기 보관함에 저장,
 인터넷이 되면 MRS 에 자동 등록·올리기 (아래 MRS 줄, [보관함] 창, [MRS 연결] 창)."""
@@ -14,16 +14,106 @@ import time
 from . import APP_TITLE, VERSION, box, commands, preview, settings as settings_mod, syncer
 from .engine import Runner
 from .mrs import Client, MrsError
-from .paths import IS_MAC, IS_WINDOWS, box_dir, commands_dir, open_in_editor
+from .paths import IS_WINDOWS, box_dir, commands_dir, config_dir, open_in_editor
 from .registry import MAX_CONTROLLERS, Registry, WrongPassword, controller_label
 from .transport_moba import MobaTransport, list_moba_windows
-from .transport_serial import SerialTransport, list_serial_ports
 
 NO_DEVICE = "(선택 안 함)"
-BAUDS = ["9600", "19200", "38400", "57600", "115200"]
-FONT = ("Malgun Gothic", 10) if IS_WINDOWS else (("Apple SD Gothic Neo", 13) if IS_MAC else ("TkDefaultFont", 10))
-MONO = ("Consolas", 10) if IS_WINDOWS else (("Menlo", 12) if IS_MAC else ("Monospace", 10))
+FONT = ("Malgun Gothic", 10) if IS_WINDOWS else ("TkDefaultFont", 10)
+MONO = ("Consolas", 10) if IS_WINDOWS else ("Monospace", 10)
 CONSOLE_MAX_LINES = 3000
+
+
+def _modal(win):
+    """대화 창을 맨 앞에 보이게 한 뒤 다른 창 입력을 막음 (2026-12-15 장비 등록 멈춤 고침).
+    윈도우에서는 창이 그려지기 전에 입력을 막으면 창이 뒤에 숨어, 아무것도 누를 수 없는 '먹통'처럼 보였다.
+    → 창을 먼저 그리고 앞으로 가져와 초점을 준 뒤 막고, 닫히면 앞서 막고 있던 창(예: 관리 창)에 되돌려 줌."""
+    prev = win.grab_current()
+    try:
+        win.update_idletasks()
+        win.deiconify()
+        win.lift()
+        win.wait_visibility()
+    except tk.TclError:
+        pass
+    try:
+        win.attributes("-topmost", True)
+        win.after(300, lambda: win.winfo_exists() and win.attributes("-topmost", False))
+    except tk.TclError:
+        pass
+    win.focus_force()
+    try:
+        win.grab_set()
+    except tk.TclError:          # 다른 프로그램이 막고 있으면 막지 않고 그냥 씀
+        pass
+
+    def restore(e):
+        if e.widget is win and prev is not None and prev is not win:
+            try:
+                if prev.winfo_exists():
+                    prev.grab_set()
+                    prev.focus_force()
+            except tk.TclError:
+                pass
+    win.bind("<Destroy>", restore, add="+")
+
+
+def _log_path(name):
+    try:
+        return os.path.join(config_dir(), name)
+    except OSError:
+        return os.path.join(os.path.expanduser("~"), name)
+
+
+def write_error(where, exc_type, exc, tb):
+    """화면 없이 도는 exe 에서도 오류를 볼 수 있게 %APPDATA%\\MRSCollector\\error.log 에 남김."""
+    import traceback
+    text = "".join(traceback.format_exception(exc_type, exc, tb))
+    try:
+        with open(_log_path("error.log"), "a", encoding="utf-8") as f:
+            f.write(f"===== {_dt.datetime.now():%Y-%m-%d %H:%M:%S} {where} (v{VERSION})\n{text}\n")
+    except OSError:
+        pass
+    return text
+
+
+def install_error_handlers(root):
+    import sys
+    import faulthandler
+
+    def on_tk(exc_type, exc, tb):
+        write_error("화면", exc_type, exc, tb)
+        try:
+            messagebox.showerror(APP_TITLE, f"오류가 발생했습니다.\n{exc}\n\n"
+                                 f"자세한 내용: {_log_path('error.log')}", parent=root)
+        except tk.TclError:
+            pass
+    root.report_callback_exception = on_tk
+    sys.excepthook = lambda t, e, tb: write_error("프로그램", t, e, tb)
+    threading.excepthook = lambda a: write_error(f"작업({a.thread.name if a.thread else '-'})",
+                                                  a.exc_type, a.exc_value, a.exc_traceback)
+    # 화면이 15초 넘게 응답하지 않으면 그때 어디서 멈췄는지를 hang.log 에 남김 (원인 찾기용)
+    state = {"t": time.monotonic(), "dumped": False}
+
+    def beat():
+        state["t"] = time.monotonic()
+        state["dumped"] = False
+        root.after(1000, beat)
+
+    def watch():
+        while True:
+            time.sleep(3)
+            if not state["dumped"] and time.monotonic() - state["t"] > 15:
+                state["dumped"] = True
+                try:
+                    with open(_log_path("hang.log"), "a", encoding="utf-8") as f:
+                        f.write(f"===== {_dt.datetime.now():%Y-%m-%d %H:%M:%S} 화면 응답 없음 (v{VERSION})\n")
+                        f.flush()
+                        faulthandler.dump_traceback(file=f, all_threads=True)
+                except OSError:
+                    pass
+    root.after(1000, beat)
+    threading.Thread(target=watch, name="hang-watch", daemon=True).start()
 
 
 class App:
@@ -32,7 +122,6 @@ class App:
         self.s = settings_mod.load()
         self.reg = reg
         self.events = queue.Queue()
-        self.serial = None              # 직접 연결 중인 SerialTransport
         self.runner = None
         self.busy = False
         self._moba_hwnds = {}
@@ -58,13 +147,10 @@ class App:
 
         self._build()
         self._refresh_customers()
-        self._on_connection_change()
-        self._refresh_ports()
         self._refresh_moba()
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         root.after(100, self._poll_events)
         self._health_ok = None
-        self._alert = None
         root.after(800, self._monitor)
         root.after(1500, self._sync_tick)
 
@@ -96,35 +182,10 @@ class App:
         # ---- 연결
         f2 = ttk.LabelFrame(top, text=" 연결 ")
         f2.pack(fill="x", pady=(6, 0))
-        self.var_conn = tk.StringVar(value=self.s["connection"])
-        r = ttk.Frame(f2)
-        r.pack(fill="x")
-        ttk.Radiobutton(r, text="직접 시리얼 연결", value="serial", variable=self.var_conn,
-                        command=self._on_connection_change).pack(side="left", **pad)
-        rb = ttk.Radiobutton(r, text="MobaXterm 연동 (Windows)", value="moba",
-                             variable=self.var_conn, command=self._on_connection_change)
-        rb.pack(side="left", **pad)
-        # 상태 표시: MobaXterm 실행 여부 / 시리얼 연결 상태 (3초마다 확인)
-        self.lbl_health = tk.Label(r, text="", font=(FONT[0], FONT[1] + 1, "bold"), padx=10)
-        self.lbl_health.pack(side="right", padx=6, pady=2)
-        if not IS_WINDOWS:
-            rb.state(["disabled"])
-            self.var_conn.set("serial")
-
-        self.fr_serial = ttk.Frame(f2)
-        ttk.Label(self.fr_serial, text="포트").pack(side="left", **pad)
-        self.cb_port = ttk.Combobox(self.fr_serial, width=26)
-        self.cb_port.pack(side="left")
-        ttk.Button(self.fr_serial, text="↻", width=3, command=self._refresh_ports).pack(side="left", padx=2)
-        ttk.Label(self.fr_serial, text="속도").pack(side="left", **pad)
-        self.cb_baud = ttk.Combobox(self.fr_serial, values=BAUDS, width=8)
-        self.cb_baud.set(str(self.s["baudrate"]))
-        self.cb_baud.pack(side="left")
-        self.btn_connect = ttk.Button(self.fr_serial, text="연결", command=self._toggle_serial)
-        self.btn_connect.pack(side="left", **pad)
-
+        # 2026-12-15 사용자 지시: 직접 시리얼 연결은 없앰 → MobaXterm 연동만 (윈도우 전용)
         self.fr_moba = ttk.Frame(f2)
-        ttk.Label(self.fr_moba, text="창").pack(side="left", **pad)
+        self.fr_moba.pack(fill="x", pady=(0, 4))
+        ttk.Label(self.fr_moba, text="MobaXterm 창").pack(side="left", **pad)
         self.cb_moba = ttk.Combobox(self.fr_moba, state="readonly", width=30)
         self.cb_moba.pack(side="left")
         ttk.Button(self.fr_moba, text="↻", width=3, command=self._refresh_moba).pack(side="left", padx=2)
@@ -132,6 +193,14 @@ class App:
         self.var_mobalog = tk.StringVar(value=self.s["moba_log_dir"])
         ttk.Entry(self.fr_moba, textvariable=self.var_mobalog, width=22).pack(side="left")
         ttk.Button(self.fr_moba, text="찾기", command=self._pick_moba_dir).pack(side="left", padx=2)
+        # 상태 표시: MobaXterm 실행 여부 (3초마다). 알림 창을 띄우지 않음 → 다른 창을 가리거나 막지 않음
+        r = ttk.Frame(f2)
+        r.pack(fill="x")
+        self.lbl_health = tk.Label(r, text="", font=(FONT[0], FONT[1], "bold"), padx=10)
+        self.lbl_health.pack(side="left", padx=6, pady=2)
+        self.btn_launch = ttk.Button(r, text="MobaXterm 실행", command=self._launch_moba)
+        self.lbl_health_hint = ttk.Label(r, text="", foreground="#8a5a00")
+        self.lbl_health_hint.pack(side="left", padx=4)
 
         # ---- 점검 버튼
         f3 = ttk.LabelFrame(top, text=" 점검 ")
@@ -185,27 +254,19 @@ class App:
         sb.pack(side="right", fill="y")
         self.console.pack(side="left", fill="both", expand=True)
 
-        fi = ttk.Frame(self.root, padding=(8, 2, 8, 0))
-        fi.pack(fill="x")
-        ttk.Label(fi, text="수동 입력").pack(side="left")
-        self.var_input = tk.StringVar()
-        self.ent_input = ttk.Entry(fi, textvariable=self.var_input)
-        self.ent_input.pack(side="left", fill="x", expand=True, padx=4)
-        self.ent_input.bind("<Return>", self._send_manual)
-        self.btn_ctrlc = ttk.Button(fi, text="Ctrl+C", width=7, command=self._send_ctrl_c)
-        self.btn_ctrlc.pack(side="left")
-
         # ---- MRS 연결 · 수집기 보관함 (저장 위치를 묻지 않음: 수집기 안에 보관 → 인터넷이 되면 MRS 에 자동 등록)
-        fb = ttk.Frame(self.root, padding=(8, 4, 8, 8))
+        # 버튼을 먼저 붙여 창이 좁아도 버튼이 가려지지 않게, 상태 글은 아래 줄에
+        fb = ttk.Frame(self.root, padding=(8, 4, 8, 0))
         fb.pack(fill="x")
+        ttk.Button(fb, text="수집한 로그", command=self._open_box).pack(side="right")
+        ttk.Button(fb, text="파일 등록", command=self._open_files).pack(side="right", padx=4)
+        self.btn_sync = ttk.Button(fb, text="지금 올리기", command=lambda: self._sync_now(manual=True))
+        self.btn_sync.pack(side="right")
+        ttk.Button(fb, text="MRS 연결", command=self._open_mrs).pack(side="right", padx=4)
         self.lbl_mrs = tk.Label(fb, text="", font=(FONT[0], FONT[1], "bold"), padx=8)
         self.lbl_mrs.pack(side="left")
-        self.lbl_box = ttk.Label(fb, text="", foreground="#1a4fa0")
-        self.lbl_box.pack(side="left", padx=6)
-        ttk.Button(fb, text="수집한 로그", command=self._open_box).pack(side="right")
-        self.btn_sync = ttk.Button(fb, text="지금 올리기", command=lambda: self._sync_now(manual=True))
-        self.btn_sync.pack(side="right", padx=4)
-        ttk.Button(fb, text="MRS 연결", command=self._open_mrs).pack(side="right")
+        self.lbl_box = ttk.Label(self.root, text="", foreground="#1a4fa0", padding=(10, 2, 10, 8))
+        self.lbl_box.pack(fill="x")
         self._show_mrs()
 
     # ============================================================ 고객/장비
@@ -265,35 +326,6 @@ class App:
         RegistryDialog(self.root, self.reg, on_close=lambda: self._refresh_customers(self.cb_customer.get()))
 
     # ================================================================= 연결
-    def _on_connection_change(self):
-        if self.var_conn.get() == "moba":
-            self.fr_serial.pack_forget()
-            self.fr_moba.pack(fill="x", pady=(0, 4))
-            if self.serial:
-                self._toggle_serial()
-        else:
-            self.fr_moba.pack_forget()
-            self.fr_serial.pack(fill="x", pady=(0, 4))
-        self._update_buttons()
-        if hasattr(self, "_health_ok"):
-            self._health_ok = None
-            self._monitor_tick()
-
-    def _refresh_ports(self):
-        ports = list_serial_ports()
-        self._port_map = {f"{dev}  {desc}".strip(): dev for dev, desc in ports}
-        self.cb_port["values"] = list(self._port_map)
-        saved = self.s.get("serial_port", "")
-        match = next((k for k, v in self._port_map.items() if v == saved), None)
-        if match:
-            self.cb_port.set(match)
-        elif self._port_map and not self.cb_port.get():
-            self.cb_port.set(next(iter(self._port_map)))
-
-    def _port_value(self):
-        text = self.cb_port.get().strip()
-        return self._port_map.get(text, text.split()[0] if text else "")
-
     def _refresh_moba(self):
         wins = list_moba_windows()
         self._moba_hwnds = {t: h for h, t in wins}
@@ -319,76 +351,34 @@ class App:
         self.lbl_health.config(text=text, fg=fg, bg=bg)
 
     def _monitor_tick(self):
-        if self.var_conn.get() == "moba":
-            wins = list_moba_windows()
-            titles = [t for _, t in wins]
-            if list(self.cb_moba["values"]) != titles:
-                cur = self.cb_moba.get()
-                self._moba_hwnds = {t: h for h, t in wins}
-                self.cb_moba["values"] = titles
-                if cur not in titles:
-                    self.cb_moba.set(titles[0] if titles else "")
-            log_ok = bool(self.var_mobalog.get()) and os.path.isdir(self.var_mobalog.get())
-            if not wins:
-                self._set_health(False, "● MobaXterm 실행 안 됨")
-                if self._health_ok is not False:
-                    self._show_alert(
-                        "MobaXterm 이 실행되어 있지 않습니다.",
-                        "점검은 MobaXterm 시리얼 창을 통해 진행됩니다.\n"
-                        "MobaXterm 을 실행하고 스토리지 시리얼 세션을 연결해 주세요.",
-                        launch=True)
-                self._health_ok = False
-            elif not log_ok:
+        """MobaXterm 상태를 연결 칸 아래 한 줄에만 표시 (2026-12-15: 맨 위 알림 창을 없앰 —
+        알림 창이 장비 등록 창·비밀번호 창을 가려 프로그램이 멈춘 것처럼 보였음)."""
+        wins = list_moba_windows()
+        titles = [t for _, t in wins]
+        if list(self.cb_moba["values"]) != titles:
+            cur = self.cb_moba.get()
+            self._moba_hwnds = {t: h for h, t in wins}
+            self.cb_moba["values"] = titles
+            if cur not in titles:
+                self.cb_moba.set(titles[0] if titles else "")
+        log_ok = bool(self.var_mobalog.get()) and os.path.isdir(self.var_mobalog.get())
+        if not wins:
+            self._set_health(False, "● MobaXterm 실행 안 됨")
+            self.lbl_health_hint.config(text="MobaXterm 을 실행하고 스토리지 시리얼 세션을 연결해 주세요.")
+            if not self.btn_launch.winfo_ismapped():
+                self.btn_launch.pack(side="left", padx=4, before=self.lbl_health_hint)
+            self._health_ok = False
+        else:
+            if self.btn_launch.winfo_ismapped():
+                self.btn_launch.pack_forget()
+            if not log_ok:
                 self._set_health(False, "● 로그 폴더 확인 필요")
+                self.lbl_health_hint.config(text="MobaXterm 이 세션 로그를 쓰는 폴더를 '로그 폴더'에 지정해 주세요.")
                 self._health_ok = None
             else:
                 self._set_health(True, "● MobaXterm 정상")
+                self.lbl_health_hint.config(text="")
                 self._health_ok = True
-                self._close_alert()
-        else:
-            t = self.serial
-            if t is None:
-                self._set_health(None, "● 시리얼 연결 안 됨")
-                self._health_ok = None
-                return
-            ports = [d for d, _ in list_serial_ports()]
-            alive = t.is_open and t.error is None and (t.port in ports or not ports)
-            if alive:
-                self._set_health(True, f"● 정상 ({os.path.basename(t.port)})")
-                self._health_ok = True
-                self._close_alert()
-            else:
-                self._set_health(False, "● 시리얼 연결 끊김")
-                if self._health_ok is not False:
-                    self._show_alert("시리얼 연결이 끊어졌습니다.",
-                                     "USB-시리얼 케이블을 확인한 뒤 [해제] → [연결] 을 눌러 주세요.")
-                self._health_ok = False
-
-    def _show_alert(self, title, body, launch=False):
-        self._close_alert()
-        self.root.bell()
-        w = tk.Toplevel(self.root)
-        w.title("알림")
-        w.transient(self.root)
-        w.resizable(False, False)
-        w.attributes("-topmost", True)
-        tk.Label(w, text="⚠ " + title, font=(FONT[0], FONT[1] + 3, "bold"), fg="#c62828").pack(
-            padx=16, pady=(14, 4), anchor="w")
-        ttk.Label(w, text=body, justify="left").pack(padx=16, anchor="w")
-        bf = ttk.Frame(w)
-        bf.pack(pady=12)
-        if launch:
-            ttk.Button(bf, text="MobaXterm 실행", command=self._launch_moba).pack(side="left", padx=4)
-        ttk.Button(bf, text="닫기", command=self._close_alert).pack(side="left", padx=4)
-        self._alert = w
-
-    def _close_alert(self):
-        if self._alert is not None:
-            try:
-                self._alert.destroy()
-            except tk.TclError:
-                pass
-            self._alert = None
 
     def _launch_moba(self):
         import subprocess
@@ -405,7 +395,6 @@ class App:
             self.s["moba_exe"] = exe
             settings_mod.save(self.s)
             subprocess.Popen([exe])
-            self._close_alert()
 
     def _pick_moba_dir(self):
         d = filedialog.askdirectory(title="MobaXterm 로그 폴더 선택",
@@ -413,41 +402,8 @@ class App:
         if d:
             self.var_mobalog.set(d)
 
-    def _toggle_serial(self):
-        if self.serial:
-            self.serial.close()
-            self.serial = None
-            self.btn_connect.config(text="연결")
-            self._monitor_tick()
-            self._update_buttons()
-            return
-        port = self._port_value()
-        if not port:
-            messagebox.showwarning(APP_TITLE, "시리얼 포트를 선택해 주세요.\n"
-                                   "(USB-시리얼 케이블을 꽂은 뒤 ↻ 를 누르세요)")
-            return
-        t = SerialTransport(port, self.cb_baud.get() or 9600)
-        try:
-            t.open()
-        except Exception as e:
-            messagebox.showerror(APP_TITLE, f"포트를 열 수 없습니다: {port}\n\n{e}\n\n"
-                                 "다른 프로그램(MobaXterm, screen 등)이 이 포트를 쓰고 있으면 "
-                                 "먼저 닫아 주세요.")
-            return
-        t.listeners.append(lambda text: self.events.put(("console", text)))
-        self.serial = t
-        self.s["serial_port"] = port
-        self.s["baudrate"] = int(self.cb_baud.get() or 9600)
-        self.btn_connect.config(text="해제")
-        self._monitor_tick()
-        self._update_buttons()
-
     def _make_transport(self):
-        """점검/접속에 쓸 연결 객체. 실패하면 None."""
-        if self.var_conn.get() == "serial":
-            if not self.serial:
-                self._toggle_serial()
-            return self.serial
+        """점검/접속에 쓸 연결 객체 (MobaXterm). 실패하면 None."""
         title = self.cb_moba.get()
         if not title:
             messagebox.showwarning(APP_TITLE, "MobaXterm 창을 선택해 주세요.\n"
@@ -522,11 +478,9 @@ class App:
         ctrl = self._current_controller()
         self._set_busy(True, login_only=level is None)
         self.progress["value"] = 0
-        is_moba = self.var_conn.get() == "moba"
+        is_moba = True
 
         def on_event(kind, data):
-            if kind == "raw" and not is_moba:
-                return                  # 직접 연결은 콘솔에 이미 표시됨
             self.events.put((kind, data))
 
         def work():
@@ -562,9 +516,7 @@ class App:
     def _set_busy(self, busy, login_only=False):
         self.busy = busy
         if busy:
-            moba = self.var_conn.get() == "moba"
-            text = ("접속 중" if login_only else "점검 중") + \
-                   (" - 키보드·마우스 사용 금지 (MobaXterm 입력 중)" if moba else " - 입력 금지")
+            text = ("접속 중" if login_only else "점검 중") + " - 키보드·마우스 사용 금지 (MobaXterm 입력 중)"
             self.banner.config(text=text, bg="#c62828", fg="white")
             self.btn_cancel.state(["!disabled"])
         else:
@@ -578,27 +530,11 @@ class App:
         for (mode, _level), b in self.run_buttons.items():
             ok = not self.busy and (dev is None or dev["mode"] == mode)
             b.state(["!disabled"] if ok else ["disabled"])
-        for w in (self.btn_login, self.btn_edit, self.cb_customer, self.cb_device, self.cb_ctrl,
-                  self.btn_connect):
+        for w in (self.btn_login, self.btn_edit, self.cb_customer, self.cb_device, self.cb_ctrl):
             w.state(["disabled"] if self.busy else ["!disabled"])
-        manual = not self.busy and self.serial is not None and self.var_conn.get() == "serial"
-        self.ent_input.state(["!disabled"] if manual else ["disabled"])
-        self.btn_ctrlc.state(["!disabled"] if manual else ["disabled"])
         for w in (self.cb_customer, self.cb_device, self.cb_ctrl):
             if not self.busy:
                 w.state(["readonly"])
-
-    def _send_manual(self, _e=None):
-        if self.serial and not self.busy:
-            try:
-                self.serial.send_line(self.var_input.get())
-            except Exception as e:
-                messagebox.showerror(APP_TITLE, str(e))
-            self.var_input.set("")
-
-    def _send_ctrl_c(self):
-        if self.serial and not self.busy:
-            self.serial.send_ctrl_c()
 
     # ============================================================ 이벤트 처리
     def _poll_events(self):
@@ -775,6 +711,9 @@ class App:
     def _open_mrs(self):
         MrsDialog(self.root, self)
 
+    def _open_files(self):
+        FileAddDialog(self.root, self)
+
     def _open_box(self):
         BoxDialog(self.root, self)
 
@@ -783,18 +722,8 @@ class App:
         SettingsDialog(self.root, self.s, on_save=self._save_settings, reg=self.reg)
 
     def _save_settings(self):
-        self.s["connection"] = self.var_conn.get()
-        if self.var_conn.get() == "serial":
-            p = self._port_value()
-            if p:
-                self.s["serial_port"] = p
-            try:
-                self.s["baudrate"] = int(self.cb_baud.get())
-            except ValueError:
-                pass
-        else:
-            self.s["moba_window"] = self.cb_moba.get() or self.s["moba_window"]
-            self.s["moba_log_dir"] = self.var_mobalog.get()
+        self.s["moba_window"] = self.cb_moba.get() or self.s["moba_window"]
+        self.s["moba_log_dir"] = self.var_mobalog.get()
         try:
             settings_mod.save(self.s)
         except OSError:
@@ -807,8 +736,6 @@ class App:
             self.runner.cancel()
         self.s["geometry"] = self.root.geometry()
         self._save_settings()
-        if self.serial:
-            self.serial.close()
         self.root.destroy()
 
 
@@ -827,7 +754,7 @@ class RegistryDialog(tk.Toplevel):
         self.title("고객사 / 시스템 / 컨트롤러 관리 (MRS 목록 + 이 PC 에서 추가)")
         self.geometry("980x600")
         self.transient(master)
-        self.grab_set()
+        _modal(self)
         self.protocol("WM_DELETE_WINDOW", self._close)
 
         left = ttk.LabelFrame(self, text=" 고객사 ", padding=6)
@@ -1188,7 +1115,7 @@ class SimpleInput(tk.Toplevel):
         bf.pack(pady=10)
         ttk.Button(bf, text="확인", command=self._ok).pack(side="left", padx=4)
         ttk.Button(bf, text="취소", command=self.destroy).pack(side="left", padx=4)
-        self.grab_set()
+        _modal(self)
 
     def _ok(self):
         self.value = self.v.get().strip()
@@ -1220,7 +1147,7 @@ class PasswordPrompt(tk.Toplevel):
         bf.pack(pady=12)
         ttk.Button(bf, text="확인", command=self._ok).pack(side="left", padx=4)
         ttk.Button(bf, text="취소", command=self.destroy).pack(side="left", padx=4)
-        self.grab_set()
+        _modal(self)
         e.focus_set()
 
     def _ok(self):
@@ -1347,7 +1274,7 @@ class ChangeMasterDialog(tk.Toplevel):
         bf.grid(row=9, column=0, columnspan=2, pady=(10, 0), sticky="e")
         ttk.Button(bf, text="변경", command=self._ok).pack(side="left", padx=4)
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="left")
-        self.grab_set()
+        _modal(self)
 
     def _ok(self):
         old, new, new2 = (v.get() for v in self.vs)
@@ -1405,7 +1332,7 @@ class MrsDialog(tk.Toplevel):
             ttk.Button(bf, text="연결 끊기", command=self._disconnect).pack(side="left", padx=4)
         ttk.Button(bf, text="연결" if not on else "다시 연결", command=self._connect).pack(side="left", padx=4)
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="left")
-        self.grab_set()
+        _modal(self)
         e.focus_set()
 
     def _say(self, text):
@@ -1602,6 +1529,166 @@ class BoxDialog(tk.Toplevel):
         self._load()
 
 
+class FileAddDialog(tk.Toplevel):
+    """PC 폴더의 NetApp 자료(AutoSupport · 성능 아카이브 · perfstat/perf_status 텍스트)를 골라 보관함에 담음 → 인터넷이 되면 MRS 에 자동으로.
+    2026-12-15 사용자 요청: "로컬 디렉토리에서 로컬MRS수집기에 넷앱스토리지에서 나오는 perf_status나 아카이브 자료, 오토서포트자료 들을 등록"."""
+
+    COLS = (("file", "파일 / 폴더", 300), ("kind", "종류 (자동 판단)", 230), ("size", "크기", 90), ("st", "상태", 260))
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.title("NetApp 자료 파일 등록")
+        self.geometry("940x460")
+        self.transient(master)
+        self.paths, self.busy, self.q = [], False, queue.Queue()
+        top = ttk.Frame(self, padding=(10, 10, 10, 0))
+        top.pack(fill="x")
+        ttk.Label(top, text="AutoSupport(body.7z 또는 푼 폴더) · 성능 아카이브(perf_archive.7z 등) · perfstat / perf_status 텍스트를 "
+                            "골라 아래 고객·시스템의 자료로 수집기 보관함에 담습니다. 인터넷이 연결되면 MRS 에 자동으로 올립니다.",
+                  foreground="#1a4fa0", wraplength=900, justify="left").pack(anchor="w")
+        f1 = ttk.Frame(top)
+        f1.pack(fill="x", pady=(8, 0))
+        ttk.Label(f1, text="고객사").pack(side="left")
+        self.cb_c = ttk.Combobox(f1, state="readonly", width=22, values=app.reg.customers())
+        self.cb_c.pack(side="left", padx=4)
+        self.cb_c.bind("<<ComboboxSelected>>", lambda e: self._devs())
+        ttk.Label(f1, text="시스템").pack(side="left", padx=(10, 0))
+        self.cb_d = ttk.Combobox(f1, state="readonly", width=22)
+        self.cb_d.pack(side="left", padx=4)
+        cust, dev = app._current_device()
+        if cust:
+            self.cb_c.set(cust)
+            self._devs(dev["name"] if dev else None)
+        ttk.Label(f1, text="(목록에 없으면 메인 화면 [관리]에서 추가)", foreground="#666").pack(side="left", padx=8)
+        f = ttk.Frame(self, padding=10)
+        f.pack(fill="both", expand=True)
+        self.tv = ttk.Treeview(f, columns=[c[0] for c in self.COLS], show="headings", selectmode="extended")
+        for key, text, w in self.COLS:
+            self.tv.heading(key, text=text)
+            self.tv.column(key, width=w, anchor="e" if key == "size" else "w")
+        self.tv.tag_configure("err", foreground="#b00020")
+        self.tv.tag_configure("done", foreground="#1b7f1b")
+        self.tv.pack(fill="both", expand=True)
+        bf = ttk.Frame(self, padding=(10, 0, 10, 10))
+        bf.pack(fill="x")
+        self.btn_files = ttk.Button(bf, text="파일 고르기", command=self._pick_files)
+        self.btn_files.pack(side="left")
+        self.btn_dir = ttk.Button(bf, text="AutoSupport 폴더 고르기", command=self._pick_dir)
+        self.btn_dir.pack(side="left", padx=4)
+        ttk.Button(bf, text="빼기", command=self._remove).pack(side="left")
+        ttk.Button(bf, text="닫기", command=self.destroy).pack(side="right")
+        self.btn_go = ttk.Button(bf, text="보관함에 담기", command=self.start)
+        self.btn_go.pack(side="right", padx=4)
+        self.lbl = ttk.Label(bf, text="", foreground="#555")
+        self.lbl.pack(side="left", padx=10)
+        _modal(self)
+
+    def _devs(self, select=None):
+        names = [d["name"] for d in self.app.reg.devices(self.cb_c.get())]
+        self.cb_d["values"] = names
+        self.cb_d.set(select if select in names else (names[0] if len(names) == 1 else ""))
+
+    def _pick_files(self):
+        ps = filedialog.askopenfilenames(parent=self, title="NetApp 자료 파일 고르기",
+                                         filetypes=[("NetApp 자료", "*.7z *.zip *.tgz *.gz *.tar *.txt *.log *.out *.csv"), ("모든 파일", "*.*")])
+        self.add_paths(ps)
+
+    def _pick_dir(self):
+        d = filedialog.askdirectory(parent=self, title="푼 AutoSupport 폴더 고르기 (X-HEADER-DATA.TXT 가 있는 폴더)")
+        if d:
+            self.add_paths([d])
+
+    def add_paths(self, ps):
+        from . import files
+        for p in ps or []:
+            p = os.path.normpath(p)
+            if p in self.paths:
+                continue
+            try:
+                kind, why = files.classify(p)
+                label, tag = f"{files.KINDS[kind]} · {why}", ""
+            except Exception as e:
+                label, tag = f"등록 안 함: {e}", "err"
+            size = "폴더" if os.path.isdir(p) else f"{os.path.getsize(p):,}"
+            self.paths.append(p)
+            self.tv.insert("", "end", iid=p, values=(os.path.basename(p), label, size, "대기" if not tag else "-"), tags=(tag,))
+
+    def _remove(self):
+        if self.busy:
+            return
+        for i in self.tv.selection():
+            self.tv.delete(i)
+            self.paths.remove(i)
+
+    def start(self):
+        if self.busy:
+            return
+        cust, devname = self.cb_c.get(), self.cb_d.get()
+        dev = self.app.reg.device(cust, devname) if cust and devname else None
+        if not dev:
+            messagebox.showwarning("파일 등록", "고객사와 시스템을 골라 주세요.", parent=self)
+            return
+        todo = [p for p in self.paths if self.tv.set(p, "st") == "대기"]
+        if not todo:
+            messagebox.showinfo("파일 등록", "담을 파일을 먼저 골라 주세요.", parent=self)
+            return
+        c = self.app.reg.customer(cust) or {}
+        base = {"customer": cust, "customer_mrs_id": c.get("mrs_id"), "customer_address": c.get("address", ""),
+                "device": dev["name"], "device_mrs_id": dev.get("mrs_id") if c.get("mrs_id") else None, "mode": dev["mode"],
+                "model": dev.get("model", ""), "serial": dev.get("serial", ""), "nodes": dev.get("controllers", []),
+                "controller": {}, "run_status": "파일 등록"}
+        self.busy = True
+        for w in (self.btn_go, self.btn_files, self.btn_dir):
+            w.state(["disabled"])
+        threading.Thread(target=self._work, args=(todo, base), daemon=True).start()
+        self.after(150, self._poll)
+
+    def _work(self, todo, base):
+        from . import files
+        n_ok = 0
+        for p in todo:
+            self.q.put((p, "준비 중...", ""))
+            try:
+                dst, info = files.prepare(p, box_dir("pending"),
+                                          progress=lambda st, pc=None, p=p: self.q.put((p, f"{st}" + (f" {pc}%" if pc else ""), "")))
+                meta = dict(base)
+                meta.update(info)
+                if not meta.get("serial") and info.get("serial"):
+                    meta["serial"] = info["serial"]
+                if not meta.get("model") and info.get("model"):
+                    meta["model"] = info["model"]
+                box.add(dst, meta)
+                n_ok += 1
+                self.q.put((p, "보관함에 담음 (인터넷이 되면 MRS 에 올림)", "done"))
+            except Exception as e:
+                write_error("파일 등록", type(e), e, e.__traceback__)
+                self.q.put((p, f"실패: {e}", "err"))
+        self.q.put((None, n_ok, "end"))
+
+    def _poll(self):
+        try:
+            while True:
+                p, msg, tag = self.q.get_nowait()
+                if p is None:
+                    self.busy = False
+                    for w in (self.btn_go, self.btn_files, self.btn_dir):
+                        w.state(["!disabled"])
+                    self.lbl.config(text=f"{msg}건을 보관함에 담았습니다.")
+                    self.app._show_mrs()
+                    if msg:
+                        self.app._sync_now()
+                    return
+                if self.tv.exists(p):
+                    self.tv.set(p, "st", msg)
+                    if tag:
+                        self.tv.item(p, tags=(tag,))
+        except queue.Empty:
+            pass
+        if self.winfo_exists():
+            self.after(150, self._poll)
+
+
 class PreviewDialog(tk.Toplevel):
     """로그 미리보기: 수집이 제대로 됐는지 요약(판정·명령어별 상태·보고서에 쓰는 값) + 원문.
     2026-12-15 사용자 지시: "제대로 수집이 됐는지 눈으로 확인할 수 있도록 미리보기 제공"."""
@@ -1612,9 +1699,17 @@ class PreviewDialog(tk.Toplevel):
         self.title(f"로그 미리보기 - {os.path.basename(path)}")
         self.geometry("1060x640")
         try:
-            self.sm = preview.summarize(path)
-            self.text = open(path, encoding="utf-8-sig", errors="replace").read()
-        except OSError as e:
+            self.meta = {}
+            if os.path.exists(path + ".json"):
+                import json
+                with open(path + ".json", encoding="utf-8") as f:
+                    self.meta = json.load(f)
+            self.sm = preview.summarize_item(path, self.meta)
+            if self.meta.get("kind") == "perf":         # 성능 아카이브는 압축 원본 대신 PC 에서 만든 요약을 보여 줌
+                self.text = preview.perf_text(self.meta.get("perf_summary") or {})
+            else:
+                self.text = open(path, encoding="utf-8-sig", errors="replace").read()
+        except (OSError, ValueError) as e:
             messagebox.showerror("미리보기", f"로그를 읽지 못했습니다.\n{e}", parent=master)
             self.destroy()
             return
@@ -1629,8 +1724,10 @@ class PreviewDialog(tk.Toplevel):
         tk.Label(band, text=("✔ " if ok else "⚠ ") + sm["verdict"], bg=band["bg"], fg="#1b7f1b" if ok else "#8a5a00",
                  font=(FONT[0], FONT[1] + 3, "bold")).pack(side="left")
         cnt = sm["count"]
-        tk.Label(band, bg=band["bg"], text=f"   명령어 {sm['done']} / {sm['total']} 실행 · 정상 {cnt['ok']} · 출력 없음 {cnt['empty']}"
-                 f" · 응답 없음 {cnt['timeout']} · 장비 오류 {cnt['error']} · 끊김 {cnt['cut']}   |   결과: {sm['result'] or '없음'}"
+        item = sm.get("kind") in ("asup", "perf", "text")
+        tk.Label(band, bg=band["bg"], text=(f"   {self.meta.get('kind_label', '')} · {sm['result']}" if item else
+                 f"   명령어 {sm['done']} / {sm['total']} 실행 · 정상 {cnt['ok']} · 출력 없음 {cnt['empty']}"
+                 f" · 응답 없음 {cnt['timeout']} · 장비 오류 {cnt['error']} · 끊김 {cnt['cut']}   |   결과: {sm['result'] or '없음'}")
                  ).pack(side="left")
         self.lbl_state = tk.Label(band, bg=band["bg"], font=(FONT[0], FONT[1], "bold"))
         self.lbl_state.pack(side="right")
@@ -1638,8 +1735,8 @@ class PreviewDialog(tk.Toplevel):
         info = ttk.Frame(self, padding=(10, 6, 10, 0))
         info.pack(fill="x")
         h = sm["head"]
-        facts = [("고객/장비", h.get("고객/장비", "")), ("점검", h.get("NetApp 점검 로그", "")),
-                 ("컨트롤러", h.get("컨트롤러", ""))] + list(sm["facts"].items())
+        facts = [("고객/장비", h.get("고객/장비", "")), ("종류" if item else "점검", h.get("NetApp 점검 로그", "")),
+                 ("원래 파일" if item else "컨트롤러", h.get("컨트롤러", ""))] + list(sm["facts"].items())
         for i, (k, v) in enumerate(facts):
             ttk.Label(info, text=k, foreground="#555").grid(row=i // 4, column=(i % 4) * 2, sticky="w", padx=(0, 4))
             ttk.Label(info, text=v or "없음", foreground="#000" if v else "#b00020").grid(
@@ -1652,7 +1749,8 @@ class PreviewDialog(tk.Toplevel):
         pw.pack(fill="both", expand=True, padx=10, pady=8)
         lf = ttk.Frame(pw)
         self.tv = ttk.Treeview(lf, columns=("n", "cmd", "lines", "st"), show="headings", selectmode="browse")
-        for key, text, w in (("n", "#", 36), ("cmd", "명령어", 220), ("lines", "출력 줄", 60), ("st", "상태", 80)):
+        heads = {"asup": ("묶은 파일", "줄 수"), "perf": ("성능 지표", "값 수"), "text": ("-", "-")}.get(sm.get("kind"), ("명령어", "출력 줄"))
+        for key, text, w in (("n", "#", 36), ("cmd", heads[0], 220), ("lines", heads[1], 60), ("st", "상태", 80)):
             self.tv.heading(key, text=text)
             self.tv.column(key, width=w, anchor="e" if key in ("n", "lines") else "w")
         colors = {"ok": "#1b7f1b", "empty": "#8a5a00", "timeout": "#b00020", "error": "#b00020", "cut": "#b00020"}
@@ -1767,7 +1865,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(bf, text="기본값", command=self._defaults).pack(side="left", padx=4)
         ttk.Button(bf, text="저장", command=self._save).pack(side="left", padx=4)
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="left")
-        self.grab_set()
+        _modal(self)
 
     def _change_master(self):
         ChangeMasterDialog(self, self.reg)
@@ -1810,6 +1908,7 @@ def _set_icon(root):
 
 def main():
     root = tk.Tk()
+    install_error_handlers(root)
     root.withdraw()
     root.option_add("*Font", FONT)
     _set_icon(root)

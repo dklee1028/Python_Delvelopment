@@ -49,8 +49,8 @@ def add(log_path, info, hold=False):
                  "error": "중간에 끊긴 로그라 자동으로 올리지 않습니다. 필요하면 [보관함]에서 [올리기]." if hold else ""})
     try:                                     # 미리보기 한 줄 요약 (목록에 표시)
         from . import preview
-        sm = preview.summarize(log_path)
-        meta["check"], meta["check_ok"] = preview.short(sm), sm["ok"]
+        sm = preview.summarize_item(log_path, meta)
+        meta["check"], meta["check_ok"] = preview.short_item(sm), sm["ok"]
     except Exception as e:                   # 요약을 못 만들어도 보관은 함
         meta["check"], meta["check_ok"] = f"요약 못 함: {e}", False
     jp = log_path + ".json"
@@ -149,6 +149,8 @@ def mark_sent(jp, meta, result):
     meta["sent_at"] = _now()
     meta["result"] = {"customer": result.get("customer"), "equipment": result.get("equipment"),
                       "log_id": (result.get("log") or {}).get("id"), "duplicate": bool(result.get("duplicate")),
+                      "perf_id": (result.get("perf") or {}).get("id"),
+                      "perf_status": (result.get("perf") or {}).get("status_label") or (result.get("perf") or {}).get("status"),
                       "warnings": result.get("warnings") or []}
     src = log_path(jp)
     dst_dir = box_dir("sent")

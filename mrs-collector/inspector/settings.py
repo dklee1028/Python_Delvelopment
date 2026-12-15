@@ -2,12 +2,9 @@
 import json
 import os
 
-from .paths import IS_WINDOWS, config_dir
+from .paths import config_dir
 
 DEFAULTS = {
-    "connection": "moba" if IS_WINDOWS else "serial",   # serial = 직접 연결, moba = MobaXterm 연동
-    "serial_port": "",
-    "baudrate": 9600,
     "moba_window": "",
     "moba_log_dir": "",
     "mrs_url": "https://www.datanex.io.kr/mrs",   # MRS 주소 (설정에서 바꿈)

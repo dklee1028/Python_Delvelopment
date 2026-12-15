@@ -47,10 +47,12 @@ route('POST', 'collect/token', function () use ($in) {
 });
 route('GET', 'collect/me', function () { $u = need('log.upload'); out(['user' => user_out($u), 'at' => now(), 'collector' => (int)($GLOBALS['MRS_COLLECTOR_TOKEN'] ?? 0)]); });
 // 내 수집기 목록 · 끊기 (MRS 화면의 오프라인 수집함, 또는 수집기의 [MRS 연결 끊기])
-const COLLECTOR_APP = 'download/MRS_Collector.exe'; // 윈도우 수집기 설치 파일 (GitHub 자동 빌드에서 받아 이 자리에 올림)
-route('GET', 'collect/tokens', function () { $u = need('log.upload'); $f = dirname(__DIR__, 2) . '/' . COLLECTOR_APP;
-    out(['items' => array_map('collector_tok_out', all("SELECT * FROM mrs_collector_token WHERE user_id=? AND revoked_at IS NULL ORDER BY id DESC", [$u['id']])),
-        'app' => is_file($f) ? ['url' => COLLECTOR_APP, 'size' => filesize($f), 'at' => date('Y-m-d H:i', filemtime($f))] : null]); });
+// 윈도우 수집기 설치 파일 (GitHub 자동 빌드에서 받아 이 자리에 올림). 2026-12-15: 시작 메뉴·바탕화면 바로가기를 만드는 설치 프로그램
+// MRS_Collector_Setup.exe 를 먼저 찾고, 없으면 예전 단일 실행 파일 MRS_Collector.exe
+const COLLECTOR_APPS = ['download/MRS_Collector_Setup.exe', 'download/MRS_Collector.exe'];
+route('GET', 'collect/tokens', function () { $u = need('log.upload'); $app = null;
+    foreach (COLLECTOR_APPS as $rel) { $f = dirname(__DIR__, 2) . '/' . $rel; if (is_file($f)) { $app = ['url' => $rel, 'name' => basename($rel), 'size' => filesize($f), 'at' => date('Y-m-d H:i', filemtime($f)), 'setup' => strpos($rel, '_Setup') !== false]; break; } }
+    out(['items' => array_map('collector_tok_out', all("SELECT * FROM mrs_collector_token WHERE user_id=? AND revoked_at IS NULL ORDER BY id DESC", [$u['id']])), 'app' => $app]); });
 route('DELETE', 'collect/tokens/(\d+)', function ($id) {
     $u = need('log.upload'); $t = one("SELECT * FROM mrs_collector_token WHERE id=? AND revoked_at IS NULL", [$id]);
     if (!$t || ((int)$t['user_id'] !== (int)$u['id'] && !can_manage_user($u, (int)$t['user_id']))) fail('수집기 연결을 찾을 수 없습니다.', 404);
@@ -116,3 +118,20 @@ route('POST', 'collect/sync', function () {
     out(['customer' => ['id' => $cid, 'name' => $cust['name'], 'created' => $cmade], 'equipment' => ['id' => (int)$eq['id'], 'name' => $eq['name'], 'created' => $emade],
         'duplicate' => $one['dup'], 'log' => log_out(one("SELECT * FROM mrs_log_file WHERE id=?", [$one['id']]), $names), 'warnings' => $one['warn']]);
 });
+// 수집기 → MRS: 성능 아카이브(perf_archive.7z 등) 원본을 나눠 올리고, 수집기가 PC 에서 풀어 만든 요약을 보냄 (2026-12-15 사용자 요청
+// "넷앱스토리지에서 나오는 perf_status나 아카이브 자료, 오토서포트자료 들을 등록"). 화면의 성능 아카이브 올리기와 같은 규칙(이름·크기 같으면 중복).
+// 고객·장비가 MRS 에 없으면 로그와 같은 규칙으로 자동 등록.
+function collector_perf_own($id, $u) {
+    $r = perf_get($id);
+    if ((int)$r['uploaded_by'] !== (int)$u['id']) fail('이 수집기가 시작한 성능 아카이브가 아닙니다.', 403);
+    return $r;
+}
+route('POST', 'collect/perf', function () use ($in) {
+    $u = need('log.upload');
+    $cust = collector_customer($in, $u, $cmade); $cid = (int)$cust['id'];
+    $eq = collector_equipment($cid, $in, $emade);
+    $r = perf_start_one($u, $eq, $in);
+    out(['customer' => ['id' => $cid, 'name' => $cust['name'], 'created' => $cmade], 'equipment' => ['id' => (int)$eq['id'], 'name' => $eq['name'], 'created' => $emade], 'perf' => $r]);
+});
+route('POST', 'collect/perf/(\d+)/chunk', function ($id) { $u = need('log.upload'); collector_perf_own($id, $u); out(perf_chunk_one($id)); });
+route('POST', 'collect/perf/(\d+)/summary', function ($id) use ($in) { $u = need('log.upload'); collector_perf_own($id, $u); out(perf_summary_one($id, $in)); });

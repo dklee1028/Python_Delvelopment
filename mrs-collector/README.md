@@ -2,7 +2,7 @@
 
 ![아이콘](assets/icon_256.png)
 
-현장(인터넷이 안 되는 곳 포함)에서 NetApp 스토리지(cDOT / 7-Mode)의 점검 로그를 모으는 윈도우(맥) 프로그램입니다.
+현장(인터넷이 안 되는 곳 포함)에서 NetApp 스토리지(cDOT / 7-Mode)의 점검 로그를 모으는 **윈도우 전용** 프로그램입니다 (2026-12-15: 맥·직접 시리얼 연결 삭제, MobaXterm 연동만).
 예전 **NetAppInspector** 를 그대로 바탕으로 하고(2026-12-15), MRS 와 이어 붙였습니다.
 
 - 명령어를 **하나씩 보내고 프롬프트가 다시 나올 때까지 기다린 뒤** 다음 명령어를 보냅니다. 출력이 섞이지 않습니다.
@@ -11,24 +11,24 @@
 - 고객·장비는 **MRS 에 있으면 MRS 목록**을 쓰고, 없으면 수집기에서 입력합니다.
 - 명령어는 **MRS 의 정기점검·특별점검 명령어**를 받아 씁니다(MRS 보고서가 읽는 명령어와 같음).
 
-## 1. 연결 방식 (MobaXterm 은 윈도우 전용)
+## 1. 연결 방식: MobaXterm 연동만
 
-| 방식 | 쓰는 곳 | 동작 |
-|---|---|---|
-| **MobaXterm 연동** | 윈도우 | MobaXterm 이 COM 포트를 그대로 잡고(평소 작업도 그대로), 수집기는 '리모컨'처럼 MobaXterm 창에 명령어를 입력하고 MobaXterm 세션 로그 파일을 읽어 프롬프트를 확인합니다. |
-| **직접 시리얼 연결** | 맥 (윈도우도 가능) | 수집기가 USB-시리얼 포트를 직접 엽니다. 아래 검은 콘솔 창과 [수동 입력] 칸으로 점검 외 작업도 할 수 있습니다. |
+MobaXterm 이 COM 포트를 그대로 잡고(평소 작업도 그대로), 수집기는 '리모컨'처럼 MobaXterm 창에 명령어를 입력하고
+MobaXterm 세션 로그 파일을 읽어 프롬프트를 확인합니다. 연결 칸 아래 한 줄에 MobaXterm 상태(정상 / 실행 안 됨 / 로그 폴더 확인 필요)가
+보이고, 실행 안 됐으면 그 옆에 [MobaXterm 실행] 단추가 생깁니다. (예전의 맨 앞 알림 창은 다른 창을 가려 멈춘 것처럼 보여서 없앴습니다.)
 
-브라우저(MRS 화면)는 시리얼 포트를 열거나 MobaXterm 창에 입력할 수 없어서, 이 기능은 설치형 프로그램으로 만들었습니다.
+브라우저(MRS 화면)는 MobaXterm 창에 입력할 수 없어서, 이 기능은 설치형 프로그램으로 만들었습니다.
 
 ## 2. 처음 한 번
 
-1. `MRS_Collector.exe` 실행 → 프로그램 비밀번호 정하기 (장비 ID·비밀번호와 MRS 열쇠를 AES-256 으로 암호화하는 데 씀)
+0. `MRS_Collector_Setup.exe` 설치 → **시작 메뉴·바탕화면에 'MRS 수집기'** 바로가기가 생깁니다 (관리자 권한 필요 없음, [앱 및 기능]에서 제거).
+1. 'MRS 수집기' 실행 → 프로그램 비밀번호 정하기 (장비 ID·비밀번호와 MRS 열쇠를 AES-256 으로 암호화하는 데 씀)
    - 예전 NetAppInspector 를 쓰던 PC 면 그 고객·장비·암호화된 계정·명령어를 처음 한 번 그대로 가져옵니다(같은 프로그램 비밀번호).
 2. 아래 **[MRS 연결]** → MRS 주소(기본 `https://www.datanex.io.kr/mrs`)·MRS 아이디·비밀번호 → 메일로 온 인증 코드
    - MRS 비밀번호는 저장하지 않습니다. MRS 가 주는 **수집기 열쇠**만 암호화해 보관합니다.
    - 연결하면 MRS 의 고객·장비·명령어 목록을 받아 옵니다 (그 뒤 10분마다, [지금 올리기]를 누를 때마다).
    - MRS 화면 [오프라인 수집함] 맨 아래에서 이 PC 연결을 끊을 수 있습니다.
-3. MobaXterm 로그 설정 (윈도우, MobaXterm 연동일 때)
+3. MobaXterm 로그 설정
    - MobaXterm → Settings → Configuration → Terminal → 터미널 출력 로그 저장(Log terminal output) 켜고 폴더 지정 (예: `C:\MobaLogs`)
    - 수집기의 **로그 폴더** 칸에 같은 폴더를 지정
 
@@ -36,9 +36,9 @@
 
 1. 고객사 → 시스템 → 컨트롤러 고르기
    - 목록에 없으면 **[관리]** 에서 추가 (고객사 → 새 시스템 → 모드·ID·비밀번호·컨트롤러 노드명/IP). 화면에 "MRS 미등록 → 올릴 때 자동 등록" 으로 보입니다.
-2. MobaXterm 접속(또는 직접 연결 [연결]) → **[접속(자동 로그인)]** 또는 바로 점검 버튼
+2. MobaXterm 에서 장비 시리얼 세션 접속 → **[접속(자동 로그인)]** 또는 바로 점검 버튼
    - **평시 점검** = MRS 정기점검 명령어, **상세 점검** = MRS 특별점검(평시 + 상세) 명령어
-   - 빨간 "점검 중 - 입력 금지" 동안 키보드·마우스를 건드리지 마세요 (MobaXterm 연동은 실제 키 입력처럼 보냄)
+   - 빨간 "점검 중 - 입력 금지" 동안 키보드·마우스를 건드리지 마세요 (실제 키 입력처럼 보냄)
    - **[■ 취소]** 를 누르면 바로 멈추고 Ctrl+C 를 보냅니다. 끊긴 로그는 '보류'로 두고 자동으로 올리지 않습니다.
 3. 끝나면 로그가 **수집기 보관함**에 저장되고 **미리보기 창**이 바로 뜹니다. 저장 위치를 묻지 않습니다.
 4. 인터넷이 되면 1분마다(설정에서 바꿈) 자동으로 MRS 에 올립니다. 아래 줄에 "● MRS 연결됨 · 수집한 로그: 대기 N건 · 올리는 중 N건 · 실패 N건 · 올림 완료 N건" 이 보입니다.
@@ -49,6 +49,19 @@
 - 보고서에 쓰는 값이 로그에 있는지: 수집 일시(`cluster date show`/`date`), 장비 이름, 시리얼, 모델, OS(NetApp Release). 없으면 빨간 '없음'.
 - 확인할 점: 응답 없음·출력 없음·장비 오류(명령어를 모름 등)·취소로 끊김·결과 줄 없음·명령어 일부만 실행·시리얼/수집 일시 못 찾음.
 - 왼쪽 명령어 목록(번호·명령어·출력 줄 수·상태)을 누르면 오른쪽 원문에서 그 위치로 갑니다.
+
+### PC 폴더의 NetApp 자료 등록 ([파일 등록])
+
+perfstat / perf_status 텍스트, 성능 아카이브(perf_archive .7z/.zip/.tgz), AutoSupport(body.7z 또는 푼 폴더)를 골라 고객·시스템의 자료로 보관함에 담습니다.
+인터넷이 되면 점검 로그와 똑같이 MRS 에 자동으로 올리고, 고객·장비가 없으면 자동 등록합니다.
+
+| 종류 (자동 판단) | MRS 에 들어가는 곳 (MRS 화면에서 올릴 때와 같은 규칙) |
+|---|---|
+| AutoSupport | 그 장비의 로그. 압축을 PC 에서 풀어 MRS 가 읽는 텍스트 묶음(헤더·SYSCONFIG·EMS 오류 줄)으로 만들어 올림. 수집 일시 = AutoSupport 생성 시각 |
+| 성능 아카이브 | 그 장비의 성능 자료(성능 보관함). 원본은 나눠 올리고, PC 에서 읽은 지표 요약을 함께 보내 MRS 가 분석. 같은 파일(이름·크기)이 이미 있으면 "이미 MRS 에 있음" |
+| 로그·perfstat 텍스트 | 그 장비의 로그 (같은 내용이면 새로 저장 안 함) |
+
+미리보기에서 종류·읽은 값(AutoSupport 장비·시리얼·생성 시각 / 성능 지표 수·기간)과 '정상 등록 / 확인 필요'를 볼 수 있습니다.
 
 ## 4. MRS 에 올릴 때 (자동 등록 규칙, MRS 서버가 정함)
 
@@ -83,23 +96,27 @@
 | `%APPDATA%\MRSCollector\settings.json` | 화면·연결·MRS 주소 (비밀번호 없음) |
 | `%APPDATA%\MRSCollector\commands\` | `mrs_*.txt` = MRS 에서 받은 명령어(연결할 때마다 덮어씀), `*_normal/detail.txt` = MRS 에 한 번도 연결 못 했을 때 쓰는 기본 목록 |
 
-맥: `~/Library/Application Support/MRSCollector/`
+| `%APPDATA%\MRSCollector\error.log`, `hang.log` | 프로그램 오류, 화면이 15초 넘게 응답하지 않았을 때 멈춘 위치 (문제 생기면 이 두 파일을 보내 주세요) |
 
 ## 6. 시험
 
 ```bash
 cd mrs-collector
-pip install -r requirements.txt
+pip install -r requirements.txt pyserial   # pyserial 은 시험용 가상 장비 연결에만 씀
 python tests/test_engine.py          # 가상 NetApp 장비로 순서·구역·취소·자동 로그인 (socat 필요)
 python tests/test_moba_like.py       # MobaXterm 로그 방식 흉내
 python tests/test_preview.py         # 미리보기 요약(정상/확인 필요)·올림 상태(대기→올리는 중→올림 완료/실패)
 xvfb-run -a python tests/test_gui_smoke.py   # 화면 (화면 없는 서버)
-php ../tests/mrs/e2e_tests.php       # MRS 전 과정 시험 안에서 tests/test_mrs_live.py 로 실제 MRS API 와 주고받기
+php ../tests/mrs/e2e_tests.php       # MRS 전 과정 시험 안에서 tests/test_mrs_live.py 로 실제 MRS API 와 주고받기 (파일 등록 포함)
 ```
+
+윈도우: `python tests/win_e2e.py` — 진짜 마우스·키보드로 비밀번호 설정 → MRS 연결 → [관리] 장비 등록 → 시험용 MobaXterm 창으로 점검 → [파일 등록] →
+임시 MRS(SQLite) 에 고객·장비 자동 등록·로그·성능 자료가 들어갔는지 확인, 창마다 맨 앞에 떠서 입력 가능한지(먹통 아님) 확인. GitHub 에서도 매번 돕니다.
+`python tests/win_install_check.py MRS_Collector_Setup.exe` — 설치 → 시작 메뉴·바탕화면 바로가기 → 실행 확인.
 
 ## 7. 실행 파일 만들기
 
-- GitHub: 저장소의 `.github/workflows/mrs-collector.yml` 이 `mrs-collector/` 가 바뀔 때마다 시험 후 **윈도우 exe**(MRS_Collector-windows)와 맥 앱을 만듭니다. Actions → 실행 결과 → Artifacts 에서 내려받습니다.
-- 받은 `MRS_Collector.exe` 를 MRS 서버 `mrs/download/MRS_Collector.exe` 로 올리면 MRS [오프라인 수집함] 화면에 **[⬇ 수집기 받기]** 단추가 생깁니다.
-- 직접: 윈도우 PC 에서 `scripts\build_windows.bat`, 맥에서 `./scripts/build_mac.sh`.
-- 서명되지 않은 프로그램이라 처음 실행할 때 윈도우 SmartScreen 의 [추가 정보 → 실행], 맥은 [오른쪽 클릭 → 열기]가 필요할 수 있습니다.
+- GitHub: 저장소의 `.github/workflows/mrs-collector.yml` 이 바뀔 때마다 시험 → 윈도우 실제 시험 → **설치 파일** `MRS_Collector_Setup.exe` (Artifacts 의 MRS_Collector-windows) 를 만들고 설치 시험까지 합니다.
+- 받은 `MRS_Collector_Setup.exe` 를 MRS 서버 `mrs/download/MRS_Collector_Setup.exe` 로 올리면 MRS [오프라인 수집함] 화면에 **[⬇ 수집기 설치 파일 받기]** 단추가 생깁니다.
+- 직접: 윈도우 PC 에서 `scripts\build_windows.bat` (Python 3.12 + Inno Setup 6).
+- 서명되지 않은 프로그램이라 처음 실행할 때 윈도우 SmartScreen 의 [추가 정보 → 실행]이 필요할 수 있습니다.

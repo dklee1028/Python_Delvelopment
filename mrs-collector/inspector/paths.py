@@ -1,4 +1,4 @@
-"""운영체제(Windows / Mac)별 경로 처리."""
+"""경로 처리 (윈도우 전용 프로그램. 리눅스 분기는 개발·시험용)."""
 import os
 import shutil
 import sys
@@ -6,7 +6,6 @@ import sys
 from . import APP_NAME, OLD_APP_NAME
 
 IS_WINDOWS = sys.platform.startswith("win")
-IS_MAC = sys.platform == "darwin"
 
 
 def resource_dir():
@@ -21,8 +20,6 @@ def _base_dir():
         return os.environ["MRS_COLLECTOR_HOME"]
     if IS_WINDOWS:
         return os.environ.get("APPDATA") or os.path.expanduser("~")
-    if IS_MAC:
-        return os.path.expanduser("~/Library/Application Support")
     return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 
 
@@ -94,10 +91,5 @@ def open_in_editor(path):
     import subprocess
     if IS_WINDOWS:
         os.startfile(path)  # noqa: S606
-    elif IS_MAC:
-        if os.path.isdir(path):
-            subprocess.Popen(["open", path])
-        else:
-            subprocess.Popen(["open", "-t", path])
     else:
         subprocess.Popen(["xdg-open", path])

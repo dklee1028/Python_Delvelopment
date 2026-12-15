@@ -1782,8 +1782,17 @@ else {
     ok('수집기: 같은 로그 다시 → 이미 MRS 에 있음', is_array($PJ) && $PJ['again_dup'] === true && in_array('dup', $PJ['again_state'], true), $pyo);
     ok('수집기: 인터넷 안 되면 보관함에 그대로 (다음에 다시)', is_array($PJ) && $PJ['offline_event'] === 'offline' && $PJ['offline_state'] === ['pending'], $pyo);
     ok('수집기: 중간에 끊긴 로그(보류)는 자동으로 안 올림', is_array($PJ) && $PJ['hold_kept'] === true, $pyo);
+    ok('수집기: PC 폴더 파일 등록 — AutoSupport·성능 아카이브·perfstat 텍스트를 MRS 에 올리고 고객·장비 자동 등록', is_array($PJ) && ($PJ['files_sent'] ?? null) === ['asup', 'perf', 'text'] && !$PJ['files_errors'] && $PJ['files_same_equipment'] && $PJ['files_created'] === [true, true] && $PJ['files_box_state'] === ['sent', 'sent', 'sent'], $pyo);
+    ok('수집기: 성능 아카이브는 MRS 성능 보관함으로 (요약까지 끝)', is_array($PJ) && ($PJ['perf_status'] ?? '') === 'done', $pyo);
+    ok('수집기: 같은 성능 아카이브 다시 → 이미 MRS 에 있음', is_array($PJ) && ($PJ['perf_again_dup'] ?? null) === [true], $pyo);
     ok('수집기: 연결 끊은 열쇠는 더 못 씀', is_array($PJ) && $PJ['after_revoke'] === 'auth', $pyo);
 }
+// 2026-12-15 "설치 후 PC에 앱이 안보인다" → 시작 메뉴·바탕화면 바로가기를 만드는 설치 파일(MRS_Collector_Setup.exe)을 먼저 내려 줌
+(function () { global $E2E; $dd = $E2E['dir'] . '/mrs/download'; @mkdir($dd, 0700, true);
+    file_put_contents("$dd/MRS_Collector.exe", 'MZold'); $a1 = get('collect/tokens', 'eng1')[1]['app'] ?? null;
+    file_put_contents("$dd/MRS_Collector_Setup.exe", 'MZsetup'); $a2 = get('collect/tokens', 'eng1')[1]['app'] ?? null;
+    ok('수집기 받기: 설치 파일(MRS_Collector_Setup.exe)이 있으면 그것을, 없으면 예전 exe 를 내려 줌', ($a1['url'] ?? '') === 'download/MRS_Collector.exe' && empty($a1['setup']) && ($a2['url'] ?? '') === 'download/MRS_Collector_Setup.exe' && $a2['setup'] === true && $a2['size'] === 7 && substr(page('download/MRS_Collector_Setup.exe')[1], -7) === 'MZsetup', [$a1, $a2]);
+    unlink("$dd/MRS_Collector.exe"); unlink("$dd/MRS_Collector_Setup.exe"); })();
 $r = del('collect/tokens/' . (int)($tl[0]['id'] ?? 0), [], 'eng1'); ok('MRS 화면에서 수집기 연결 끊기', $r[0] === 200, detail($r));
 eq('끊은 열쇠는 거절', $ctok('GET', 'collect/me', $TK)[0], 401);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (수집기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');

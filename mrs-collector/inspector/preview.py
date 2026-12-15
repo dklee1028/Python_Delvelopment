@@ -6,6 +6,7 @@
   · 판정: '정상 수집' 또는 '확인 필요' + 이유
 값은 로그에 적힌 그대로만 보여 주고, 없으면 '없음'으로 둔다 (MRS 사실만 기록 원칙과 같음).
 """
+import os
 import re
 
 HEAD_RE = re.compile(r"^# \[(\d+)/(\d+)\] (.*)$")
@@ -151,3 +152,98 @@ def short(s):
         return ""
     bad = ", ".join(f"{CMD_STATES[k]} {v}" for k, v in s["count"].items() if k != "ok" and v)
     return f"{s['verdict']} · 명령어 {s['count']['ok']}/{s['total']} 정상" + (f" · {bad}" if bad else "")
+
+
+# ---------------------------------------------------------------- PC 폴더에서 등록한 파일 (2026-12-15)
+def _blank(total, ok=0):
+    return {k: 0 for k in CMD_STATES} | {"ok": ok}
+
+
+def perf_text(s):
+    """성능 아카이브 요약을 사람이 읽는 글로 (미리보기 오른쪽 칸)."""
+    p = s.get("period") or {}
+    out = [f"성능 아카이브: {s.get('archive', '')}",
+           f"압축 안 파일 {s.get('files_total', 0)}개 (텍스트 {s.get('text_files', 0)}개, {s.get('bytes_total', 0):,} 바이트)",
+           f"형식: {', '.join(s.get('formats') or []) or '-'}   기간: {p.get('from') or '-'} ~ {p.get('to') or '-'}   노드: {', '.join(s.get('nodes') or []) or '-'}",
+           ""]
+    if s.get("note"):
+        out += ["※ " + s["note"], ""]
+    if s.get("metrics"):
+        out.append(f"{'그룹':<10} {'대상':<16} {'지표':<26} {'평균':>12} {'95%':>12} {'최대':>12} 단위")
+        for m in s["metrics"]:
+            f = (lambda v: "" if v is None else f"{v:,.2f}")
+            out.append(f"{m['group']:<10} {m['object'][:16]:<16} {m['counter'][:26]:<26} {f(m['avg']):>12} {f(m['p95']):>12} {f(m['max']):>12} {m['unit']}")
+    a = s.get("asup")
+    if a:
+        out += ["", f"AutoSupport 정보: {a.get('hostname', '')} · {a.get('model', '')} · 시리얼 {a.get('serial', '')} · 스페어 {a.get('spare')}"
+                f" · 고장 디스크 {len(a.get('failed_disks') or [])}"]
+    out += ["", "압축 안 파일 (앞 60개):"] + [f"  {f['path']}  ({f['size']:,} B, {f['kind']})" for f in s.get("files") or []]
+    return "\n".join(out) + "\n"
+
+
+def summarize_item(path, meta=None):
+    """수집 로그면 summarize(), PC 에서 등록한 파일이면 종류별 요약 (같은 모양의 dict)."""
+    meta = meta or {}
+    kind = meta.get("kind")
+    if kind not in ("asup", "perf", "text"):
+        return summarize(path)
+    problems, facts, cmds, text_lines = [], {}, [], 0
+    if kind == "asup":
+        H = meta.get("asup") or {}
+        facts = {"장비 이름": H.get("hostname", ""), "시리얼": H.get("serial", ""), "모델": H.get("model", ""),
+                 "OS": H.get("os", ""), "수집 일시(date)": meta.get("collected_at", ""), "제목": H.get("subject", "")}
+        lines = _read(path).split("\n")
+        text_lines = len(lines)
+        for i, ln in enumerate(lines):
+            m = re.match(r"^===== ASUP FILE: (.*) =====$", ln)
+            if m:
+                if cmds:
+                    cmds[-1]["end"] = i
+                cmds.append({"n": len(cmds) + 1, "cmd": m.group(1), "lines": 0, "state": "ok", "start": i, "end": len(lines)})
+        for c in cmds:
+            c["lines"] = max(0, c["end"] - c["start"] - 1)
+        for k in ("시리얼", "장비 이름"):
+            if not facts[k]:
+                problems.append(f"AutoSupport 헤더에 {k}이(가) 없습니다.")
+        if not facts["수집 일시(date)"]:
+            problems.append("AutoSupport 생성 시각을 읽지 못했습니다.")
+        result = f"묶은 파일 {len(cmds)}개"
+    elif kind == "perf":
+        s = meta.get("perf_summary") or {}
+        p = s.get("period") or {}
+        facts = {"기간": f"{p.get('from') or '-'} ~ {p.get('to') or '-'}", "노드": ", ".join(s.get("nodes") or []),
+                 "압축 안 파일": f"{s.get('files_total', 0)}개", "성능 지표": f"{len(s.get('metrics') or [])}개",
+                 "형식": ", ".join(s.get("formats") or [])}
+        for i, m in enumerate(s.get("metrics") or [], 1):
+            cmds.append({"n": i, "cmd": f"{m['object']}:{m['counter']}", "lines": m["n"], "state": "ok", "start": 0, "end": 0})
+        if not s.get("metrics") and not s.get("asup"):
+            problems.append(s.get("note") or "성능 지표를 찾지 못했습니다.")
+        result = f"성능 지표 {len(s.get('metrics') or [])}개"
+    else:
+        txt = _read(path)
+        lines = txt.split("\n")
+        text_lines = len(lines)
+        nonblank = sum(1 for x in lines if x.strip())
+        facts = {"줄 수": f"{nonblank:,}", "크기": f"{os.path.getsize(path):,} B", "파일 시각": meta.get("file_mtime", "")}
+        if not nonblank:
+            problems.append("내용이 비어 있습니다.")
+        m = re.search(r"NetApp Release\s+([^\s:]+)", txt)
+        if m:
+            facts["OS"] = m.group(1)
+        result = "텍스트"
+    n = len(cmds)
+    return {"ok": not problems, "verdict": "정상 등록" if not problems else "확인 필요", "problems": problems,
+            "result": result, "run": f"{n} / {n}", "total": n, "done": n, "count": _blank(n, n), "facts": facts,
+            "head": {"고객/장비": f"{meta.get('customer', '')} / {meta.get('device', '')}", "NetApp 점검 로그": meta.get("kind_label", ""),
+                     "컨트롤러": meta.get("file_name", "")},
+            "cmds": cmds, "text_lines": text_lines, "kind": kind}
+
+
+def short_item(s):
+    if not s:
+        return ""
+    if s.get("kind") in ("perf", "asup"):
+        return f"{s['verdict']} · {s['result']}"
+    if s.get("kind") == "text":
+        return f"{s['verdict']} · 텍스트 {s['facts'].get('줄 수', '')}줄"
+    return short(s)

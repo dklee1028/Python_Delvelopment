@@ -130,9 +130,10 @@ class Client:
         if me.get("collector"):
             self._send("DELETE", f"collect/tokens/{int(me['collector'])}")
 
-    def sync(self, path, meta):
-        """로그 한 개 올리기 (필요하면 MRS 가 고객·장비를 자동 등록)."""
-        fields = {
+    @staticmethod
+    def _ident(meta):
+        """고객·장비를 MRS 가 찾거나 자동 등록할 때 쓰는 값."""
+        return {
             "customer_id": meta.get("customer_mrs_id") or "",
             "customer_name": meta.get("customer", ""),
             "customer_address": meta.get("customer_address", ""),
@@ -145,11 +146,15 @@ class Client:
             "collected_at": meta.get("collected_at", ""),
             "kind": meta.get("kind_label", ""),
         }
+
+    def sync(self, path, meta):
+        """로그 한 개 올리기 (필요하면 MRS 가 고객·장비를 자동 등록). AutoSupport 는 풀어 묶은 텍스트, perfstat 은 그대로."""
+        fields = self._ident(meta)
         boundary = "----MRSCollector" + uuid.uuid4().hex
         parts = []
         for k, v in fields.items():
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8"))
-        name = os.path.basename(path)
+        name = meta.get("file_name") or os.path.basename(path)    # PC 폴더에서 등록한 파일은 원래 이름(AutoSupport 는 ASUP_호스트_시각.txt)
         ct = mimetypes.guess_type(name)[0] or "text/plain"
         with open(path, "rb") as f:
             content = f.read()
@@ -159,3 +164,48 @@ class Client:
         parts.append(f"--{boundary}--\r\n".encode("utf-8"))
         return self._send("POST", "collect/sync", raw=b"".join(parts),
                           ctype=f"multipart/form-data; boundary={boundary}", timeout=300)
+
+    def _multipart(self, path, query, field, name, content, timeout=300):
+        boundary = "----MRSCollector" + uuid.uuid4().hex
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
+                f"Content-Type: application/octet-stream\r\n\r\n").encode("utf-8") + content + \
+            f"\r\n--{boundary}--\r\n".encode("utf-8")
+        return self._send("POST", path, raw=body, ctype=f"multipart/form-data; boundary={boundary}",
+                          query=query, timeout=timeout)
+
+    def sync_perf(self, path, meta, summary, progress=None, chunk_max=8 * 1048576):
+        """성능 아카이브 올리기: 시작(고객·장비 자동 등록·중복 확인) → 원본을 조각으로 → PC 에서 만든 요약.
+        같은 장비에 이름·크기가 같은 것이 이미 있으면 올리지 않고 duplicate=True (MRS 화면과 같은 규칙)."""
+        name = meta.get("file_name") or os.path.basename(path)
+        size = os.path.getsize(path)
+        body = self._ident(meta)
+        body.update({"name": name, "size": size, "upload": True})
+        r = self._send("POST", "collect/perf", body)
+        p = r.get("perf") or {}
+        out = {"customer": r.get("customer"), "equipment": r.get("equipment"), "duplicate": False, "perf": p,
+               "warnings": []}
+        if p.get("duplicate"):
+            out["duplicate"] = True
+            out["perf"] = p["duplicate"]
+            return out
+        pid = int(p["id"])
+        cs = max(65536, min(int(p.get("chunk_size") or chunk_max), chunk_max))
+        with open(path, "rb") as f:
+            off = 0
+            while off < size:
+                f.seek(off)
+                data = f.read(cs)
+                for t in range(4):
+                    try:
+                        self._multipart(f"collect/perf/{pid}/chunk", {"offset": str(off)}, "chunk", "chunk.bin", data)
+                        break
+                    except Offline:
+                        raise
+                    except MrsError:
+                        if t == 3:
+                            raise
+                off += len(data)
+                if progress:
+                    progress(min(100, int(off * 100 / size)))
+        out["perf"] = self._send("POST", f"collect/perf/{pid}/summary", {"summary": summary or {}}, timeout=300)
+        return out

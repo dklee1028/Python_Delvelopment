@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import test_engine  # noqa: E402
-from inspector.transport_serial import SerialTransport  # noqa: E402
+from transport_serial import SerialTransport  # noqa: E402
 
 
 class LineBufferedTransport(SerialTransport):

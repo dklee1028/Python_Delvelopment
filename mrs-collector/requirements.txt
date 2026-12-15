@@ -1,2 +1,2 @@
-pyserial>=3.5
 cryptography>=41
+py7zr>=0.20

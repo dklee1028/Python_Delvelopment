@@ -131,10 +131,51 @@ assert "올림 완료" in pv.state_text, pv.state_text
 pv.destroy()
 shot(b, "2_box.png")
 b.destroy()
+# PC 폴더의 NetApp 자료 파일 등록 (AutoSupport · 성능 아카이브 · perfstat) → 보관함 → 미리보기
+import sample_files as SF  # noqa: E402
+import time  # noqa: E402
+fs = SF.make_all(tempfile.mkdtemp())
+app.cb_customer.set("현장고객(수집기 입력)")
+app._refresh_devices("fas2750")
+fd = gui.FileAddDialog(root, app)
+fd.add_paths([fs["asup"], fs["perf"], fs["text"]])
+kinds = [fd.tv.set(i, "kind") for i in fd.tv.get_children()]
+assert kinds[0].startswith("AutoSupport") and kinds[1].startswith("성능 아카이브") and kinds[2].startswith("로그·perfstat"), kinds
+assert fd.cb_c.get() == "현장고객(수집기 입력)" and fd.cb_d.get() == "fas2750"
+before = len(box.items("pending"))
+app.sync_running = True
+fd.start()
+t0 = time.time()
+while fd.busy and time.time() - t0 < 60:
+    root.update()
+    time.sleep(0.05)
+root.update()
+assert not fd.busy and len(box.items("pending")) == before + 3, (fd.lbl.cget("text"), [fd.tv.set(i, "st") for i in fd.tv.get_children()])
+shot(fd, "7_file_add.png")
+fd.destroy()
+app.sync_running = False
+items = {m.get("kind"): (jp, m) for jp, m in box.items("pending") if m.get("kind")}
+assert items["asup"][1]["collected_at"] and items["asup"][1]["file_name"].startswith("ASUP_fas-asup-01_"), items["asup"][1]
+assert items["perf"][1]["upload"] == "perf" and items["perf"][1]["perf_summary"]["metrics"], items["perf"][1]
+for k in ("asup", "perf"):
+    pv = gui.PreviewDialog(root, app, box.log_path(items[k][0]))
+    root.update()
+    assert pv.sm["verdict"] == "정상 등록", (k, pv.sm["problems"])
+    assert len(pv.tv.get_children()) >= 3, k
+    shot(pv, f"8_preview_{k}.png")
+    pv.destroy()
+b = gui.BoxDialog(root, app)
+root.update()
+vals = [b.tv.item(i)["values"] for i in b.tv.get_children()]
+assert any(str(v[3]) == "성능 아카이브" for v in vals) and any(str(v[3]) == "AutoSupport" for v in vals), vals
+shot(b, "9_list_files.png")
+b.destroy()
+
 m = gui.MrsDialog(root, app)
 root.update()
 shot(m, "3_mrs.png")
 m.destroy()
+shot(root, "0_main_end.png")
 r = gui.RegistryDialog(root, reg, on_close=lambda: None)
 root.update()
 r.destroy()

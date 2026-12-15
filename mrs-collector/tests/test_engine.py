@@ -12,7 +12,7 @@ os.environ.setdefault("MRS_COLLECTOR_HOME", tempfile.mkdtemp())   # 이 PC 설�
 
 from inspector import commands, settings  # noqa: E402
 from inspector.engine import Runner  # noqa: E402
-from inspector.transport_serial import SerialTransport  # noqa: E402
+from transport_serial import SerialTransport  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
