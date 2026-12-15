@@ -165,7 +165,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 13; // 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
+const PARSE_V = 14; // 14: 시스템 로그 이벤트를 이름별로 묶어 건수·처음·마지막 시각·노드·대표 메시지 (진단 항목 설명, 2026-12-15) / 13: 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
 // aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
 function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
@@ -327,7 +327,7 @@ function parse_text($txt) {
     if (preg_match_all('#^(/vol/[^/\s]+/?)\s+\d+\s+\d+\s+(\d+)%#m', $txt, $mm, PREG_SET_ORDER))
         foreach ($mm as $x) { $p = explode('/', trim($x[1], '/')); $inode[end($p)] = (int)$x[2]; }
 
-    $section = ''; $nodes = []; $aggrSeen = []; $volSeen = []; $failedSeen = []; $ev = [];
+    $section = ''; $nodes = []; $aggrSeen = []; $volSeen = []; $failedSeen = []; $ev = []; $evi = [];
     $allLines = preg_split('/\r\n|\n|\r/', $txt);
     parse_header_tables($allLines, $res, $aggrSeen, $volSeen);
     foreach ($allLines as $raw) {
@@ -401,11 +401,12 @@ function parse_text($txt) {
         }
         if (preg_match('/[Ll]ink (?:is )?down on (?:port )?((?:e|a)\d+[a-z](?:-\d+)?)/', $line, $m) && !in_array($m[1], $res['ports_down'], true)) $res['ports_down'][] = $m[1];
         if (preg_match('/\b(EMERGENCY|ALERT|ERROR)\s+([\w.]+)\s*:?\s*(.*)$/', $line, $m)) {
-            $sev = strtolower($m[1]); $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1; continue;
+            $sev = strtolower($m[1]); $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1;
+            ev_note($evi, $k, $line, preg_match('/\d{1,2}:\d{2}:\d{2}\s+(\S+)\s+(?:EMERGENCY|ALERT|ERROR)\b/', $line, $nm) ? $nm[1] : '', $m[3]); continue;
         }
         if (preg_match('/\[([\w-]+):([\w.]+):(emergency|alert|critical|error)\]:?\s*(.*)$/i', $line, $m)) {
             $sev = strtolower($m[3]); if ($sev === 'critical') $sev = 'alert';
-            $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1; continue;
+            $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1; ev_note($evi, $k, $line, $m[1], $m[4]); continue;
         }
         if (preg_match('/\b(PANIC|panic string|Kernel panic)\b/', $line)) $res['events']['panic']++;
     }
@@ -415,7 +416,7 @@ function parse_text($txt) {
     arsort($ev);
     $top = [];
     foreach (array_slice($ev, 0, 12, true) as $k => $c) { [$s, $e] = explode('|', $k, 2); $top[] = ['severity' => $s, 'event' => $e, 'count' => $c]; }
-    $res['events']['top'] = $top;
+    $res['events']['top'] = $top; $res['events']['groups'] = ev_groups($ev, $evi);
     $res['system'] = $sys ?: new stdClass();
     $res['ha'] = $ha ?: new stdClass();
     // cDOT 점검 명령어별 결과 (정기=평시 / 특별=평시+상세)
@@ -558,7 +559,7 @@ function disk_layout_combine($Ls) {
     return $out + ['rows' => $rows, 'node' => count($Ls) === 1 ? ($Ls[0]['node'] ?? '') : '', 'total' => $sum['total'], 'os' => $osNull ? null : $sum['os'], 'data' => $sum['data'], 'spare' => $sum['spare'], 'broken' => $sum['broken']];
 }
 function merge_parsed($list) {
-    $out = empty_parsed(); $sys = []; $ha = []; $acc = []; $aggr = []; $vols = []; $failed = []; $top = []; $files = []; $layouts = [];
+    $out = empty_parsed(); $sys = []; $ha = []; $acc = []; $aggr = []; $vols = []; $failed = []; $top = []; $grp = []; $files = []; $layouts = [];
     foreach ($list as $p) {
         foreach ((array)($p['system'] ?? []) as $k => $v) if ($v) $sys[$k] = $v;
         // 시리얼·OS 버전은 덮어쓰지 않고 모음 (컨트롤러마다 따로 받은 로그·AutoSupport 두 개를 한 장비에 쓰는 경우 C#1·C#2 둘 다)
@@ -571,6 +572,7 @@ function merge_parsed($list) {
         foreach ($p['ports_down'] ?? [] as $x) if (!in_array($x, $out['ports_down'], true)) $out['ports_down'][] = $x;
         foreach (['emergency', 'alert', 'error', 'panic'] as $k) $out['events'][$k] += (int)($p['events'][$k] ?? 0);
         foreach ($p['events']['top'] ?? [] as $e) $top[] = $e;
+        foreach ($p['events']['groups'] ?? [] as $g) $grp[] = $g;
         if (array_key_exists('autosupport', $p) && $p['autosupport'] !== null) $out['autosupport'] = $p['autosupport'];
         $out['lines'] += (int)($p['lines'] ?? 0);
         if (!empty($p['file'])) $files[] = $p['file'];
@@ -599,6 +601,44 @@ function merge_parsed($list) {
     foreach ($acc as $k => $v) $sys[$k] = implode(' / ', array_slice(array_keys($v), 0, 2));
     $out['system'] = $sys ?: new stdClass(); $out['ha'] = $ha ?: new stdClass();
     $out['aggregates'] = $aggr; $out['volumes'] = $vols; $out['disks']['failed'] = array_values($failed);
-    $out['events']['top'] = array_slice($top, 0, 12); $out['files'] = $files;
+    $out['events']['top'] = array_slice($top, 0, 12); $out['events']['groups'] = ev_groups_merge($grp); $out['files'] = $files;
     return $out;
 }
+
+/* ── 시스템 로그 이벤트: 이름별 실제 내용 (사용자 지시 2026-12-15 "에러 내용을 조금 설명이 있어야 구분 가능") ──
+   로그에 적힌 값만 모읍니다: 시각(로그에 연도가 없으면 연도 없이), 노드, 메시지 원문. 없으면 빈칸 */
+function ev_time($line) {
+    if (preg_match('~\b(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})~', $line, $m)) return sprintf('%04d-%02d-%02d %02d:%s:%s', $m[3], $m[1], $m[2], $m[4], $m[5], $m[6]);
+    if (preg_match('/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\s+[A-Z]{2,5})?(?:\s+(\d{4}))?/', $line, $m)) {
+        $mo = array_search($m[1], ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], true);
+        return (!empty($m[6]) ? $m[6] . '-' : '') . sprintf('%02d-%02d %s:%s:%s', $mo, $m[2], $m[3], $m[4], $m[5]);
+    }
+    if (preg_match('/\b(\d{4})[-.](\d{2})[-.](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/', $line, $m)) return "$m[1]-$m[2]-$m[3] $m[4]:$m[5]:$m[6]";
+    return '';
+}
+function ev_note(&$evi, $k, $line, $node, $msg) {
+    $t = ev_time($line); $i = $evi[$k] ?? ['first' => '', 'last' => '', 'nodes' => [], 'msg' => ''];
+    if ($t !== '') { if ($i['first'] === '' || strcmp($t, $i['first']) < 0) $i['first'] = $t; if (strcmp($t, $i['last']) > 0) $i['last'] = $t; }
+    $node = trim((string)$node); if ($node !== '' && count($i['nodes']) < 4 && !in_array($node, $i['nodes'], true)) $i['nodes'][] = $node;
+    $msg = trim(preg_replace('/\s+/', ' ', (string)$msg)); if ($i['msg'] === '' && $msg !== '') $i['msg'] = mb_substr($msg, 0, 200);
+    $evi[$k] = $i;
+}
+/* 이름별 묶음: 많은 순서, EMERGENCY·ALERT 는 건수가 적어도 앞에 (최대 60종) */
+function ev_groups($ev, $evi) {
+    $o = []; foreach ($ev as $k => $c) { [$s, $e] = explode('|', $k, 2); $o[] = ['severity' => $s, 'event' => $e, 'count' => $c] + ($evi[$k] ?? ['first' => '', 'last' => '', 'nodes' => [], 'msg' => '']); }
+    usort($o, function ($a, $b) { return [$a['severity'] === 'error', $b['count'], $a['event']] <=> [$b['severity'] === 'error', $a['count'], $b['event']]; });
+    return array_slice($o, 0, 60);
+}
+function ev_groups_merge($list) {
+    $ev = []; $evi = [];
+    foreach ($list as $g) {
+        $k = ($g['severity'] ?? '') . '|' . ($g['event'] ?? ''); $ev[$k] = ($ev[$k] ?? 0) + (int)($g['count'] ?? 0);
+        $i = $evi[$k] ?? ['first' => '', 'last' => '', 'nodes' => [], 'msg' => ''];
+        foreach (['first' => -1, 'last' => 1] as $f => $dir) { $v = (string)($g[$f] ?? ''); if ($v !== '' && ($i[$f] === '' || strcmp($v, $i[$f]) * $dir > 0)) $i[$f] = $v; }
+        foreach ((array)($g['nodes'] ?? []) as $n) if (count($i['nodes']) < 4 && !in_array($n, $i['nodes'], true)) $i['nodes'][] = $n;
+        if ($i['msg'] === '' && !empty($g['msg'])) $i['msg'] = $g['msg'];
+        $evi[$k] = $i;
+    }
+    return ev_groups($ev, $evi);
+}
+

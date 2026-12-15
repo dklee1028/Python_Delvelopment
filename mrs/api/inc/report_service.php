@@ -71,7 +71,7 @@ function run_analysis($r, $keepAuto = true) {
         if ($fill) upd('mrs_equipment', $fill + ['updated_at' => now()], $eq['id']);
         $extra = array_merge($perf['findings'] ?? [], log_extra_findings($parsed, $r['report_type']));
         $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
-        $a['visual_hints'] = visual_hints($parsed, $a, $perf);
+        $a['visual_hints'] = visual_hints($parsed, $a, $perf); $a['ev_v'] = EV_V; // 진단 근거 형식 번호
         $a['parts'] = parts_enrich($parsed); // 로그에 나온 디스크 모델을 부품 기준 자료(DB)에서 조회 (보고서 디스크 정보)
         $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']); // 장애·이상 진단에 관련 부품 P/N (AI 진단이 조치 방법에 씀)
         // 고객 양식의 성능 칸(CPU·지연·IOPS 등)에 쓸 성능 아카이브: 특별점검이 아니어도 고객 양식을 쓰면 읽음 (표준 보고서 내용은 그대로)

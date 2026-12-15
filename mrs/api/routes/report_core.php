@@ -36,7 +36,11 @@ function report_revisions($rid) {
         all("SELECT * FROM mrs_report_revision WHERE report_id=? ORDER BY revision DESC", [$rid]));
 }
 function report_detail($rid) {
-    $r = report_get($rid); $d = report_brief($r); $an = jd($r['analysis'], []); $eqs = [];
+    $r = report_get($rid); $an = jd($r['analysis'], []); $eqs = [];
+    // 진단 항목 근거(이벤트 이름별 내용 등, 2026-12-15) 이전에 분석한 보고서: 아직 고칠 수 있는 보고서만 한 번 다시 분석 (확정·서명 끝난 보고서는 그대로)
+    $old = false; foreach ($an as $x) if (is_array($x) && isset($x['analysis']) && (int)($x['analysis']['ev_v'] ?? 0) < EV_V) $old = true;
+    if ($old && !report_locked($r) && !sign_locked($r)) { run_analysis($r); $r = report_get($rid); $an = jd($r['analysis'], []); }
+    $d = report_brief($r);
     foreach (report_eq_links($rid) as $i => $e) {
         $a = $an[(string)$e['id']] ?? []; $p = $a['parsed'] ?? [];
         $eqs[] = ['id' => (int)$e['id'], 'seq' => $i + 1, 'name' => $e['name'], 'model' => $e['model'], 'serial' => $e['serial'], 'os_version' => log_os($p), 'analysis' => $a['analysis'] ?? null,

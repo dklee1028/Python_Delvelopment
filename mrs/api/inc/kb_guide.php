@@ -165,3 +165,173 @@ function kb_clean_urls($text, $ok) {
         return preg_match('~netapp\.com~i', $u) ? '(kb.netapp.com 에서 검색 필요)' : $m[0];
     }, $text);
 }
+
+/* ── 이벤트 설명 (사용자 지시 2026-12-15 "에러 내용이 뭔지 모르겠다, 설명이 있어야 구분 가능") ──
+   - ems_catalog.json : NetApp 공식 EMS 설명서(NetAppDocs/ontap-ems, docs.netapp.com/us-en/ontap-ems 의 원문)에서
+     EMERGENCY·ALERT·ERROR 이벤트만 뽑은 것. e[이름] = [등급 첫 글자, Description, Corrective Action], g[그룹] = 그룹 설명. 원문 그대로(영문), 길면 문장 단위로 자름.
+   - 한글 설명 = 아래 그룹별 한글 뜻(공식 그룹 설명을 우리말로 줄인 것) + 등급 뜻. 이벤트 원문 해석은 공식 설명(영문)과 AI 조언이 함께 맡음.
+   - 등급 뜻은 ONTAP event log show 설명서의 -severity 정의(EMERGENCY = Disruption, ALERT = Single point of failure, ERROR = Degradation)를 옮긴 것 */
+const EV_V = 1; // 진단 근거(evidence) 형식 번호: 올리면 고칠 수 있는 보고서는 열 때 다시 분석
+const EMS_SEV_KO = ['emergency' => '서비스 중단 (Disruption)', 'alert' => '이중화가 깨져 한 번 더 고장 나면 중단 (Single point of failure)', 'error' => '기능·성능 저하 (Degradation)', 'panic' => '시스템 Panic (재부팅)'];
+function ems_catalog() {
+    static $c = null;
+    if ($c === null) { $f = __DIR__ . '/ems_catalog.json'; $c = is_file($f) ? (json_decode((string)file_get_contents($f), true) ?: []) : []; $c += ['e' => [], 'g' => []]; }
+    return $c;
+}
+/* 이벤트 이름 앞부분 → 한글 뜻 (긴 것부터 맞춤) */
+function ems_group_ko() {
+    return [
+        'callhome.battery' => 'NVRAM/NVMEM 배터리 이상 알림', 'callhome.shlf' => '디스크 쉘프 부품(전원·팬·모듈) 이상 알림', 'callhome.disk' => '디스크 고장·교체 필요 알림',
+        'callhome.raid' => 'RAID 구성 이상 알림', 'callhome.aggr' => '애그리거트 손상·오프라인 알림', 'callhome.vol' => '볼륨 이상 알림', 'callhome.sfo' => 'HA(스토리지 페일오버) 이상 알림',
+        'callhome.hm' => '헬스 모니터 경고 알림', 'callhome.sp' => '서비스 프로세서(SP) 이상 알림', 'callhome.ch' => '섀시 부품 이상 알림', 'callhome.fans' => '팬 고장 알림', 'callhome.psu' => '전원 공급 장치(PSU) 이상 알림',
+        'callhome' => 'AutoSupport 콜홈: 장비가 스스로 문제를 감지해 NetApp 지원으로 보낸 알림',
+        'raid.disk' => 'RAID 그룹 안 디스크 상태 이상', 'raid.rg' => 'RAID 그룹 상태 이상 (degraded·재구성)', 'raid.vol' => 'RAID 볼륨·애그리거트 상태 이상', 'raid.config' => 'RAID 구성 정보 이상',
+        'raid.mirror' => 'SyncMirror 상태 이상', 'raid.scrub' => 'RAID 스크럽(정합성 검사) 결과', 'raid' => 'RAID(디스크 묶음) 관련',
+        'wafl.vol' => '볼륨 공간·상태 이상 (예: 가득 참)', 'wafl.aggr' => '애그리거트 공간·상태 이상', 'wafl.snap' => '스냅샷 관련 이상', 'wafl.iron' => 'WAFL 파일시스템 검사·복구(wafliron)', 'wafl.inconsistent' => 'WAFL 파일시스템 불일치',
+        'wafl.memory' => 'WAFL 메모리 부족', 'wafl.dir' => '디렉터리 크기·구조 한도', 'wafl' => 'WAFL 파일시스템(볼륨·애그리거트 공간과 정합성)',
+        'disk' => '디스크 장치 오류', 'diskown' => '디스크 소유권(어느 노드 디스크인지) 문제', 'shm' => '디스크 상태 감시(Storage Health Monitor) 경고', 'dfu' => '디스크 펌웨어 업데이트',
+        'ses' => '쉘프 엔클로저 서비스: 쉘프 전원·팬·온도·모듈 상태', 'esh' => '쉘프 모듈(ESH) 상태', 'sas' => 'SAS 연결(컨트롤러↔쉘프 케이블·포트) 이상', 'acp' => '쉘프 관리 경로(ACP) 이상', 'shelf' => '디스크 쉘프 상태',
+        'scsi' => 'SCSI 장치 경로·명령 오류', 'scsiblade' => 'SAN(SCSI) 블레이드 상태', 'scsitarget' => 'FC/iSCSI 타깃 포트 오류', 'fci' => 'FC 어댑터(이니시에이터) 오류', 'fcp' => 'FC 프로토콜 오류', 'fc' => 'FC 연결 오류', 'fcvi' => 'MetroCluster FC-VI 연결 오류',
+        'monitor' => '환경 감시: 전원·팬·온도·배터리 등 하드웨어 상태', 'nvram' => 'NVRAM(쓰기 보호 메모리) 이상', 'nvmem' => 'NVMEM(쓰기 보호 메모리·배터리) 이상', 'nv' => 'NVRAM 관련', 'nvdimm' => 'NVDIMM 이상',
+        'sp' => '서비스 프로세서(SP, 원격 관리 장치) 이상', 'rlm' => '원격 관리 모듈(RLM) 이상', 'platform' => '플랫폼(컨트롤러 하드웨어) 상태', 'hm' => '헬스 모니터 경고',
+        'cf' => 'HA 페어(클러스터 페일오버) 상태', 'sfo' => 'HA 스토리지 페일오버', 'ha' => 'HA 구성 상태', 'arl' => 'HA 애그리거트 넘기기(ARL)', 'ic' => 'HA 인터커넥트',
+        'mcc' => 'MetroCluster 상태', 'cluster' => '클러스터 상태', 'clam' => '클러스터 노드 생존 감시(CLAM)', 'rdb' => '클러스터 복제 데이터베이스(RDB)', 'nodewatchdog' => '노드 워치독(응답 없음 감시)',
+        'vifmgr' => '네트워크 LIF·포트 관리 (LIF 이동·포트 down 등)', 'netif' => '네트워크 인터페이스(포트) 이상', 'net' => '네트워크 이상', 'netinet' => 'IPv4 네트워크', 'netinet6' => 'IPv6 네트워크', 'ifgrp' => '포트 묶음(ifgrp) 이상',
+        'mgmt' => '관리 기능 이상', 'mgmtgwd' => '관리 데몬(mgwd) 이상', 'config' => '구성 백업·복원', 'configbr' => '구성 백업·복원', 'spm' => '프로세스 관리(데몬 재시작 등)', 'cmd' => '관리 명령 실행',
+        'snapmirror' => 'SnapMirror 복제 실패·지연', 'sms' => 'SnapMirror 동기 복제', 'replication' => '복제 엔진', 'repl' => '복제 엔진', 'snapvault' => 'SnapVault 백업 복제', 'vsdr' => 'SVM 재해 복구(SVM DR)', 'sm' => 'SnapMirror 관련',
+        'Nblade' => 'NAS 프로토콜(NFS·SMB) 처리 계층 오류', 'nblade' => 'NAS 프로토콜(NFS·SMB) 처리 계층 오류', 'secd' => '인증·권한(보안 데몬): AD·LDAP·Kerberos 연결', 'cifs' => 'SMB(CIFS) 서비스', 'smbc' => 'SMB 서비스', 'nfs' => 'NFS 서비스',
+        'exports' => 'NFS 내보내기 규칙', 'nameserv' => '이름 서비스(DNS·LDAP·NIS)', 'nis' => 'NIS 이름 서비스', 'dns' => 'DNS', 'fpolicy' => 'FPolicy 파일 감시 연동', 'vscan' => '바이러스 검사 연동',
+        'san' => 'SAN 구성', 'LUN' => 'LUN 상태', 'lun' => 'LUN 상태', 'iscsi' => 'iSCSI', 'nvme' => 'NVMe 프로토콜', 'nvmf' => 'NVMe over Fabrics', 'nvmeof' => 'NVMe over Fabrics',
+        'license' => '라이선스 만료·누락', 'lic' => '라이선스', 'coredump' => '코어 덤프(장애 기록 파일)', 'dump' => 'NDMP 덤프 백업', 'ndmp' => 'NDMP 백업', 'tape' => '테이프 장치', 'tapemc' => '테이프 장치', 'smtape' => 'SMTape 백업',
+        'sis' => '중복 제거·압축(효율화)', 'vserver' => 'SVM 상태', 'vs' => 'SVM 상태', 'flexcache' => 'FlexCache', 'cpeer' => '클러스터 피어링', 'gb' => '글로벌 버퍼', 'qos' => 'QoS 성능 제한', 'quota' => '쿼터 한도',
+        'km' => '암호화 키 관리', 'kmip2' => '외부 키 관리(KMIP)', 'ekmip' => '외부 키 관리(KMIP)', 'crypto' => '암호화', 'certificate' => '인증서 만료·오류', 'security' => '보안 설정',
+        'cloud' => 'FabricPool·클라우드 계층', 'object' => '오브젝트 스토어(FabricPool)', 'fabricpool' => 'FabricPool', 's3' => 'S3 서비스', 'aws' => 'AWS 연동', 'snaplock' => 'SnapLock(WORM)', 'arw' => '랜섬웨어 자동 탐지(ARP)',
+        'asup' => 'AutoSupport 전송', 'mlm' => '로그 관리', 'boot' => '부팅', 'kern' => '커널', 'sk' => '커널', 'usb' => 'USB 장치', 'image' => 'OS 이미지·업그레이드', 'revert' => 'OS 되돌리기', 'sysmgr' => 'System Manager',
+        'fg' => 'FlexGroup', 'vol' => '볼륨', 'aggr' => '애그리거트', 'ds' => '데이터 서비스', 'app' => '애플리케이션', 'reg' => '레지스트리(설정 저장소)', 'lmgr' => '잠금 관리', 'pha' => '하드웨어 상태', 'adt' => '자동 진단',
+        'snmp' => 'SNMP', 'ssh' => 'SSH 접속', 'sshd' => 'SSH 접속', 'openssh' => 'SSH 접속', 'telnet' => 'Telnet 접속', 'useradmin' => '사용자 계정', 'ems' => '이벤트 관리 시스템(EMS)', 'perf' => '성능 수집',
+    ];
+}
+/* 자주 보는 이벤트의 한글 뜻 (공식 Description 을 우리말로 줄인 것). 이름은 EMS 설명서에 있는 것만 */
+function ems_event_ko() {
+    return [
+        'wafl.vol.full' => '볼륨이 가득 차 쓰기 요청을 처리하지 못함', 'wafl.vol.outOfInodes' => '볼륨의 inode(파일 개수 한도)가 다 참', 'wafl.vol.runningOutOfInodes' => '볼륨의 inode(파일 개수 한도)가 거의 다 참',
+        'wafl.vol.fsp.full' => '볼륨 공간 부족', 'callhome.battery.low' => 'NVRAM/NVMEM 배터리 충전량 부족 (AutoSupport 알림)', 'callhome.battery.failure' => 'NVRAM/NVMEM 배터리 고장 (AutoSupport 알림)',
+        'callhome.battery.warning' => 'NVRAM/NVMEM 배터리 경고 (AutoSupport 알림)', 'monitor.fan.critical' => '컨트롤러 팬 속도가 위험 범위', 'monitor.fan.failed' => '컨트롤러 팬 고장',
+        'monitor.chassisPower.degraded' => '섀시 전원 공급 저하 (PSU 한쪽 이상)', 'monitor.chassisFan.degraded' => '섀시 팬 성능 저하', 'monitor.chassisFan.stop' => '섀시 팬 멈춤', 'monitor.chassisFan.removed' => '섀시 팬이 빠져 있음',
+        'monitor.chassisTemperature.warm' => '섀시 온도 높음', 'monitor.globalStatus.critical' => '컨트롤러 전체 상태 위험 (하드웨어 경고 있음)', 'monitor.globalStatus.nonCritical' => '컨트롤러 전체 상태 주의 (하드웨어 경고 있음)',
+        'monitor.globalStatus.nonRecoverable' => '컨트롤러 전체 상태 복구 불가', 'callhome.shlf.fan' => '쉘프 팬 고장 (AutoSupport 알림)', 'callhome.shlf.ps.fault' => '쉘프 전원 공급 장치 고장 (AutoSupport 알림)',
+        'callhome.shlf.fault' => '쉘프 부품 고장 (AutoSupport 알림)', 'callhome.shlf.overtemp' => '쉘프 온도 높음 (AutoSupport 알림)', 'callhome.dsk.redun.fault' => '디스크 경로 이중화가 깨짐 (AutoSupport 알림)',
+        'callhome.dsk.fault' => '디스크 고장 (AutoSupport 알림)', 'callhome.dsk.missing' => '디스크가 보이지 않음 (AutoSupport 알림)', 'callhome.dsk.predict' => '디스크 고장 예측 (AutoSupport 알림)',
+        'ses.status.psError' => '쉘프 전원 공급 장치 오류', 'ses.status.fanError' => '쉘프 팬 오류', 'ses.status.temperatureError' => '쉘프 온도 오류', 'sas.link.error' => 'SAS 링크(케이블·포트) 오류',
+        'sas.adapter.failed' => 'SAS 어댑터 고장', 'sas.device.timeout' => 'SAS 장치 응답 시간 초과', 'disk.senseError' => '디스크가 오류 응답(sense) 을 보냄', 'disk.writeVerifyError' => '디스크 쓰기 검증 오류',
+        'vifmgr.lifs.noredundancy' => 'LIF 가 옮겨 갈 포트가 없어 이중화가 없음', 'vifmgr.lifs.lowredundancy' => 'LIF 이중화 부족', 'vifmgr.lifdown.noports' => '쓸 수 있는 포트가 없어 LIF 가 down',
+        'vifmgr.port.monitor.failed' => '포트 상태 감시에서 이상 감지', 'vifmgr.portspeed.err' => '포트 속도 불일치', 'vifmgr.port.mtumismatch' => '포트 MTU 불일치',
+        'sms.status.out.of.sync' => 'SnapMirror 동기 복제가 맞지 않음(out of sync)', 'asup.post.drop' => 'AutoSupport HTTPS 전송 실패로 버림', 'asup.smtp.drop' => 'AutoSupport 메일 전송 실패로 버림',
+        'secd.ldap.noServers' => '연결할 수 있는 LDAP 서버가 없음', 'secd.dns.srv.lookup.failed' => 'DNS SRV 조회 실패 (도메인 컨트롤러를 찾지 못함)', 'secd.cifsAuth.problem' => 'SMB(CIFS) 인증 문제',
+        'sp.network.link.down' => '서비스 프로세서(SP) 네트워크 링크 down', 'sp.dup.ip' => '서비스 프로세서(SP) IP 중복', 'sp.notConfigured' => '서비스 프로세서(SP) 미설정',
+        'mgmtgwd.certificate.expired' => '관리용 인증서 만료', 'mgmtgwd.rootvolrec.low.space' => '루트 볼륨 여유 공간 부족', 'nvmem.battery.capLowWarn' => 'NVMEM 배터리 용량 낮음 경고',
+        'nvmem.battery.capacity.low' => 'NVMEM 배터리 용량 낮음', 'nvram.battery.capacityLow' => 'NVRAM 배터리 용량 낮음', 'nvram.battery.fault' => 'NVRAM 배터리 고장', 'cf.takeover.disabled' => 'HA Takeover 가 꺼져 있음',
+    ];
+}
+function ems_explain($name, $sev = '') {
+    $name = (string)$name; $cat = ems_catalog(); $e = $cat['e'][$name] ?? null;
+    $ko = ems_event_ko()[$name] ?? ''; $parts = explode('.', $name); $G = ems_group_ko();
+    for ($n = count($parts) - 1; $n >= 1 && $ko === ''; $n--) { $p = implode('.', array_slice($parts, 0, $n)); if (isset($G[$p])) $ko = $G[$p]; }
+    $grp = implode('.', array_slice($parts, 0, 2));
+    return ['ko' => $ko, 'sev_ko' => EMS_SEV_KO[strtolower($sev)] ?? '', 'desc' => $e[1] ?? '', 'action' => $e[2] ?? '', 'group_desc' => $cat['g'][$grp] ?? '',
+        'url' => count($parts) >= 3 && preg_match('/^[a-zA-Z0-9]+$/', $parts[0] . $parts[1]) ? KB_EMS . strtolower($parts[0] . '-' . $parts[1]) . '-events.html' : ''];
+}
+/* 진단 항목 근거(evidence): 화면·PDF·PPT·엑셀·AI 가 같은 내용을 씀. cols·rows = 표, line = 한 줄 요약, note = 표 아래 설명 */
+function ev_evidence_events($ev, $sevs) {
+    $g = array_values(array_filter((array)($ev['groups'] ?? []), function ($x) use ($sevs) { return in_array($x['severity'] ?? '', $sevs, true); }));
+    if (!$g) { // 예전 형식(이름·건수만) 저장본
+        $g = array_values(array_filter((array)($ev['top'] ?? []), function ($x) use ($sevs) { return in_array($x['severity'] ?? '', $sevs, true); }));
+        if (!$g) return null;
+    }
+    $total = 0; foreach ($sevs as $s) $total += (int)($ev[$s] ?? 0);
+    $rows = []; $short = [];
+    foreach ($g as $x) {
+        $X = ems_explain($x['event'], $x['severity']);
+        $when = ($x['first'] ?? '') === '' ? '' : (($x['first'] ?? '') === ($x['last'] ?? '') ? $x['first'] : $x['first'] . ' ~ ' . $x['last']);
+        $rows[] = ['event' => $x['event'], 'severity' => strtoupper($x['severity']), 'count' => (int)$x['count'], 'ko' => $X['ko'], 'when' => $when, 'nodes' => implode(', ', (array)($x['nodes'] ?? [])),
+            'msg' => (string)($x['msg'] ?? ''), 'desc' => $X['desc'], 'action' => $X['action'], 'url' => $X['url']];
+        if (count($short) < 3) $short[] = $x['event'] . " {$x['count']}건" . ($X['ko'] !== '' ? ": {$X['ko']}" : '');
+    }
+    $shown = array_sum(array_column($rows, 'count'));
+    $line = implode(' / ', $short) . (count($rows) > 3 ? ' / 외 ' . (count($rows) - 3) . '종' : '');
+    return ['kind' => 'events', 'line' => $line, 'rows' => $rows, 'kinds' => count($rows), 'total' => $total,
+        'note' => '이벤트 이름별로 묶어 많은 순서로 보여 줍니다.' . ($total > $shown ? " 표에 없는 " . ($total - $shown) . "건은 이름을 읽지 못했거나 60종을 넘은 것입니다." : '') . ' 등급 뜻: ' . implode(' · ', array_map(function ($s) { return strtoupper($s) . ' = ' . EMS_SEV_KO[$s]; }, array_intersect(['emergency', 'alert', 'error'], $sevs))) . '. 설명은 NetApp EMS 설명서 원문입니다.'];
+}
+function ev_evidence_volumes($hot) {
+    $rows = []; foreach ($hot as $v) $rows[] = ['name' => $v['name'], 'svm' => (string)($v['node'] ?? ''), 'aggr' => (string)($v['aggr'] ?? ''), 'pct' => $v['pct'],
+        'size' => isset($v['total_gb']) && $v['total_gb'] !== null ? sprintf('%s / %s GB (남은 %s GB)', round((float)$v['used_gb'], 1), round((float)$v['total_gb'], 1), round((float)($v['avail_gb'] ?? 0), 1)) : ''];
+    return ['kind' => 'volumes', 'line' => implode(', ', array_map(function ($v) { return "{$v['name']} {$v['pct']}%"; }, array_slice($hot, 0, 4))) . (count($hot) > 4 ? ' 외 ' . (count($hot) - 4) . '개' : ''), 'rows' => $rows,
+        'note' => '로그의 볼륨 용량 출력에서 사용률 90% 이상인 볼륨입니다. 가득 차면 그 볼륨에 쓰기가 멈춥니다(wafl.vol.full).'];
+}
+/* system health alert show 결과 → 알림마다 노드·모니터·알림 ID·대상·원인·설명·조치 (출력에 있는 칸만) */
+function ev_evidence_alerts($lines) {
+    $lines = (array)$lines; $rows = []; $cur = null;
+    $map = ['Node' => 'node', 'Monitor' => 'monitor', 'Alert ID' => 'id', 'Alerting Resource' => 'resource', 'Subsystem' => 'subsystem', 'Indication Time' => 'time', 'Perceived Severity' => 'severity',
+        'Probable Cause' => 'cause', 'Description' => 'desc', 'Corrective Actions' => 'action', 'Possible Effect' => 'effect', 'Alerting Resource Name' => 'resource'];
+    $last = '';
+    foreach ($lines as $l) {
+        if (preg_match('/^\s*([A-Z][A-Za-z ]+?)\s*:\s*(.*)$/', $l, $m) && isset($map[trim($m[1])])) {
+            $k = $map[trim($m[1])]; if ($k === 'node' && $cur) { $rows[] = $cur; $cur = null; }
+            $cur = $cur ?? []; $cur[$k] = trim(($cur[$k] ?? '') . ' ' . trim($m[2])); $last = $k; continue;
+        }
+        if ($cur && $last !== '' && preg_match('/^\s{6,}(\S.*)$/', $l, $m) && in_array($last, ['desc', 'action', 'cause', 'effect'], true)) { $cur[$last] .= ' ' . trim($m[1]); continue; }
+    }
+    if ($cur) $rows[] = $cur;
+    if (!$rows) { // 표 형식: Node  Monitor  Alert ID  Alerting Resource  Severity
+        foreach ($lines as $l) if (preg_match('/^\s*(\S+)\s+(\S+)\s+(\S+)\s+(.+?)\s+(Critical|Major|Minor|Warning|Unknown)\s*$/i', $l, $m) && strtolower($m[1]) !== 'node')
+            $rows[] = ['node' => $m[1], 'monitor' => $m[2], 'id' => $m[3], 'resource' => trim($m[4]), 'severity' => $m[5]];
+    }
+    if (!$rows) return null;
+    foreach ($rows as &$r) foreach ($r as &$v) $v = mb_substr(trim(preg_replace('/\s+/', ' ', $v)), 0, 300);
+    unset($r, $v);
+    return ['kind' => 'alerts', 'line' => implode(', ', array_map(function ($r) { return trim(($r['id'] ?? '') . (!empty($r['resource']) ? " ({$r['resource']})" : '')); }, array_slice($rows, 0, 3))), 'rows' => $rows,
+        'note' => 'system health alert show 출력에 있는 내용입니다. 알림 ID 로 NetApp 설명서·KB 를 찾을 수 있습니다. 표 형식(-instance 아님)으로 받은 로그는 원인·조치 칸이 없습니다.'];
+}
+/* 점검 명령어 결과에서 이상으로 본 줄 (원문) */
+function ev_evidence_lines($cmd, $hits) {
+    $hits = array_values(array_filter(array_map(function ($l) { return mb_substr(rtrim($l), 0, 200); }, (array)$hits), 'strlen'));
+    if (!$hits) return null;
+    return ['kind' => 'lines', 'line' => '', 'rows' => array_slice($hits, 0, 12), 'note' => "명령어 $cmd 출력에서 이상으로 판단한 줄입니다 (원문)."];
+}
+/* 근거를 한 덩어리 글로 (PDF·PPT·엑셀·규칙 기반 초안용). $max = 표 줄 수 한도 */
+function ev_evidence_text($v, $max = 8) {
+    if (!$v) return '';
+    $L = [];
+    if ($v['kind'] === 'events') foreach (array_slice($v['rows'], 0, $max) as $r) {
+        $L[] = "· {$r['event']} [{$r['severity']}] {$r['count']}건" . ($r['ko'] !== '' ? " – {$r['ko']}" : '') . ($r['when'] !== '' ? " · {$r['when']}" : '') . ($r['nodes'] !== '' ? " · {$r['nodes']}" : '');
+        if ($r['msg'] !== '') $L[] = "   메시지: {$r['msg']}";
+    }
+    elseif ($v['kind'] === 'volumes') foreach (array_slice($v['rows'], 0, $max) as $r) $L[] = "· {$r['name']} {$r['pct']}%" . ($r['svm'] !== '' ? " · {$r['svm']}" : '') . ($r['aggr'] !== '' ? " · {$r['aggr']}" : '') . ($r['size'] !== '' ? " · {$r['size']}" : '');
+    elseif ($v['kind'] === 'alerts') foreach (array_slice($v['rows'], 0, $max) as $r) {
+        $L[] = '· ' . trim(($r['id'] ?? '') . (!empty($r['resource']) ? " ({$r['resource']})" : '') . (!empty($r['node']) ? " · {$r['node']}" : '') . (!empty($r['severity']) ? " · {$r['severity']}" : '') . (!empty($r['time']) ? " · {$r['time']}" : ''));
+        foreach (['cause' => '원인', 'desc' => '설명', 'action' => '조치'] as $k => $t) if (!empty($r[$k])) $L[] = "   $t: {$r[$k]}";
+    }
+    else foreach (array_slice($v['rows'], 0, $max) as $r) $L[] = "· $r";
+    $more = count($v['rows']) - $max; if ($more > 0) $L[] = "… 외 {$more}" . ($v['kind'] === 'events' ? '종' : '줄');
+    return implode("\n", $L);
+}
+/* 근거 → 표 (머리줄 + 줄). $full = 엑셀처럼 공식 설명 원문까지 */
+function ev_evidence_table($v, $max = 10, $full = false) {
+    if (!$v || empty($v['rows'])) return [];
+    $rs = array_slice($v['rows'], 0, $max); $o = [];
+    if ($v['kind'] === 'events') {
+        $o[] = $full ? ['이벤트', '등급', '건수', '뜻', '처음 ~ 마지막', '노드', '대표 메시지 (원문)', 'NetApp 설명 (원문)', 'NetApp 조치 (원문)'] : ['이벤트 · 뜻', '건수', '처음 ~ 마지막 · 노드', '대표 메시지 (원문)'];
+        foreach ($rs as $r) $o[] = $full ? [$r['event'], $r['severity'], (string)$r['count'], $r['ko'], $r['when'], $r['nodes'], $r['msg'], $r['desc'], $r['action']]
+            : [$r['event'] . " [{$r['severity']}]" . ($r['ko'] !== '' ? "\n{$r['ko']}" : ''), (string)$r['count'], trim($r['when'] . ($r['nodes'] !== '' ? "\n{$r['nodes']}" : '')), $r['msg']];
+    } elseif ($v['kind'] === 'volumes') {
+        $o[] = ['볼륨', '사용률', 'SVM/노드', '애그리거트', '사용 / 전체'];
+        foreach ($rs as $r) $o[] = [$r['name'], $r['pct'] . '%', $r['svm'], $r['aggr'], $r['size']];
+    } elseif ($v['kind'] === 'alerts') {
+        $o[] = ['알림 ID · 대상', '노드 · 등급 · 시각', '원인 · 설명 · 조치 (원문)'];
+        foreach ($rs as $r) $o[] = [trim(($r['id'] ?? '') . (!empty($r['resource']) ? "\n{$r['resource']}" : '')), trim(implode("\n", array_filter([$r['node'] ?? '', $r['severity'] ?? '', $r['time'] ?? '']))),
+            implode("\n", array_filter([!empty($r['cause']) ? "원인: {$r['cause']}" : '', !empty($r['desc']) ? "설명: {$r['desc']}" : '', !empty($r['action']) ? "조치: {$r['action']}" : '']))];
+    } else { $o[] = ['이상으로 본 줄 (원문)']; foreach ($rs as $r) $o[] = [$r]; }
+    return $o;
+}
+/* 장비 한 대의 근거 있는 진단 목록 (info 제외) */
+function ev_findings($e) { return array_values(array_filter((array)($e['analysis']['findings'] ?? []), function ($f) { return !empty($f['evidence']['rows']) && ($f['severity'] ?? '') !== 'info'; })); }
