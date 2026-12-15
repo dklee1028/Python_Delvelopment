@@ -1,0 +1,69 @@
+# MRS 수집기 (mrs-collector/) : 시험 → Windows exe · Mac 앱 자동 빌드
+# Actions 탭 → 실행 결과 → Artifacts 에서 MRS_Collector-windows (MRS_Collector.exe) 를 내려받아
+# MRS 서버의 mrs/download/MRS_Collector.exe 로 올리면 MRS [오프라인 수집함] 화면에서 받을 수 있습니다.
+name: mrs-collector
+
+on:
+  push:
+    paths: ["mrs-collector/**", ".github/workflows/mrs-collector.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: mrs-collector
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y socat xvfb python3-tk
+      - run: pip install -r requirements.txt
+      - run: python tests/test_engine.py
+      - run: python tests/test_moba_like.py
+      - run: xvfb-run -a python tests/test_gui_smoke.py
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-build.txt
+      - run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --name MRS_Collector
+          --icon assets/icon.ico
+          --add-data "default_commands;default_commands"
+          --add-data "assets;assets"
+          main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MRS_Collector-windows
+          path: mrs-collector/dist/MRS_Collector.exe
+
+  mac:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-build.txt
+      - run: >
+          pyinstaller --noconfirm --clean --windowed --name MRS_Collector
+          --icon assets/icon.icns
+          --add-data "default_commands:default_commands"
+          --add-data "assets:assets"
+          --osx-bundle-identifier kr.datanex.mrs.collector
+          main.py
+      - run: cd dist && ditto -c -k --keepParent MRS_Collector.app MRS_Collector-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MRS_Collector-mac
+          path: mrs-collector/dist/MRS_Collector-mac.zip

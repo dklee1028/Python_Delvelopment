@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '42';
+const SCHEMA_V = '43';
 
 function cfg() {
     static $c = false;
@@ -190,6 +190,9 @@ function schema_sql($driver) {
     // 고객에 붙여 둔 스캔 (v28): 보고서가 아직 없을 때 올린 현장 점검표·빈 양식 스캔. 나중에 보고서에 연결하면 mrs_report_file(kind=sheet) 로 옮겨 갑니다
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_customer_scan (id $pk, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
         pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19))$end";
+    // v43: MRS 수집기(윈도우 프로그램) 전용 열쇠. 수집기에서 한 번 로그인(메일 인증 코드 포함)하면 받는 열쇠로 collect/ 길만 씀. token_hash = sha256, 원래 값은 저장 안 함 (2026-12-15)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_collector_token (id $pk, user_id INT NOT NULL, token_hash VARCHAR(64) NOT NULL, device VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), last_used_at VARCHAR(19), last_ip VARCHAR(45), revoked_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX idx_coltok_hash ON mrs_collector_token (token_hash)";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',

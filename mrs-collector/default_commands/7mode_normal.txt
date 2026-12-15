@@ -1,0 +1,75 @@
+# ==========================================================================
+#  7-Mode 평시 점검 명령어  (출처: CDOT_7mode 점검 명령어.docx, 평시 1~37번)
+#  - 한 줄에 명령어 하나. '#' 으로 시작하는 줄은 설명(실행 안 함)
+#  - 문서의 '수정명령어'가 있는 항목은 수정명령어로 넣었습니다.
+#  - '!wait 30' 은 30초 기다리라는 뜻입니다.
+# ==========================================================================
+
+# --- 버전·시스템 정보
+version
+sysconfig -a
+
+# --- 구성 점검
+sysconfig -c
+route -s
+rdfile /etc/rc
+rdfile /etc/exports
+rdfile /etc/passwd
+rdfile /etc/hosts
+rdfile /etc/usermap.cfg
+
+# --- 하드웨어 / HA
+environment status all
+cf status
+
+# --- 디스크·RAID
+sysconfig -r
+vol status -f
+vol status -s
+
+# --- Aggregate·볼륨  (문서: aggr status / aggr status -r)
+aggr status
+aggr status -r
+# 문서 수정명령어: vol status → vol status -v
+vol status -v
+qtree
+
+# --- 사용량  (문서 수정명령어: df -h → df -g, df -Ah → df -Ag)
+df -g
+df -Ag
+df -i
+
+# --- 네트워크  (ONTAP 8.0 미만은 ifgrp status 대신 vif status)
+ifconfig -a
+ifgrp status
+
+# --- FC / iSCSI SAN
+fcadmin config
+fcp show initiator
+# 문서의 'iscsi show initator' 는 7-Mode 정식 명령어 형태로 바꿨습니다
+iscsi initiator show
+fcp show adapters
+lun show
+lun show -v
+lun show -m
+igroup show -v
+
+# --- 이벤트 로그  (지난 로그가 필요하면 아래 # 을 지우세요. 0~5, 약 1달치)
+rdfile /etc/messages
+# rdfile /etc/messages.0
+# rdfile /etc/messages.1
+# rdfile /etc/messages.2
+# rdfile /etc/messages.3
+# rdfile /etc/messages.4
+# rdfile /etc/messages.5
+
+# --- 스냅샷 / 복제
+snap list
+snap reserve
+snapmirror status
+snapvault status
+
+# --- AutoSupport / 시간·라이선스  (문서: date / license)
+options autosupport
+date
+license

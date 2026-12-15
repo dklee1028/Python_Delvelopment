@@ -1,0 +1,43 @@
+"""MRS 자동 올리기 한 바퀴 (화면 없이도 돌도록 따로 둠 → 시험에서 그대로 씀).
+
+순서: MRS 확인(collect/me) → 필요하면 고객·장비·명령어 목록 받기 → 보관함 '올릴 것'을 오래된 것부터 한 개씩 올림.
+  · 인터넷·MRS 에 닿지 않으면(Offline) 바로 멈추고 다음 바퀴에 다시 (파일은 그대로 pending)
+  · 열쇠가 끊겼으면(401) 멈춤 → 화면이 'MRS 로그인 필요' 표시
+  · 그 밖의 거절(장비 파기 등)은 그 로그만 '올리지 못함'으로 두고 다음 로그로
+put(kind, data) 로 알림: online, catalog, sent, item_error, offline, auth, error, done, end
+"""
+from . import box
+from .mrs import MrsError, Offline
+
+
+def run(cli, put, want_catalog=True, only=None, manual=False):
+    try:
+        put("online", cli.me())
+        if want_catalog:
+            put("catalog", cli.catalog())
+        for jp, meta in box.items("pending"):
+            if only and jp != only:
+                continue
+            if meta.get("state") == "hold":
+                continue
+            try:
+                res = cli.sync(box.log_path(jp), meta)
+            except Offline:
+                raise
+            except MrsError as e:
+                if e.status == 401:
+                    raise
+                box.mark_error(jp, meta, e)
+                put("item_error", (meta, str(e)))
+                continue
+            box.mark_sent(jp, meta, res)
+            put("sent", (meta, res))
+        put("done", manual)
+    except Offline as e:
+        put("offline", str(e))
+    except MrsError as e:
+        put("auth" if e.status in (401, 403) else "error", str(e))
+    except Exception as e:          # 예상 못 한 오류도 자동 올리기를 멈추지 않게
+        put("error", f"{type(e).__name__}: {e}")
+    finally:
+        put("end", None)

@@ -1,0 +1,138 @@
+"""수집기 보관함 (2026-12-15, 사용자 지시: 바탕화면·경로 선택 대신 수집기 안에 보관, 인터넷이 되면 자동 등록).
+
+  box/pending/<파일>.log + <파일>.log.json   MRS 에 아직 안 올린 로그와 그 정보
+  box/sent/...                               MRS 에 올린 로그 (지우지 않고 남김. [보관함]에서 열어 볼 수 있음)
+
+정보(json): 고객·장비 이름과 MRS 번호(있으면), 모드·점검 종류, 수집 시각, 상태·마지막 오류, 올린 결과.
+점검이 끝나 로그 파일이 닫힌 뒤에만 pending 에 정보 파일을 만든다 → 점검 중인 파일을 올리는 일이 없음.
+"""
+import datetime as _dt
+import hashlib
+import json
+import os
+import shutil
+
+from .paths import box_dir
+
+STATES = {"pending": "올릴 것", "hold": "보류 (중간에 끊김)", "error": "올리지 못함", "sent": "MRS 에 올림", "dup": "이미 MRS 에 있음"}
+
+
+def _now():
+    return _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def add(log_path, info, hold=False):
+    """점검이 끝난 로그를 보관함에 등록. info: customer, customer_mrs_id, device, device_mrs_id, mode, level,
+    collected_at, model, serial, nodes, controller.  돌려주는 값: 정보 파일 경로."""
+    meta = dict(info)
+    meta.update({"file": os.path.basename(log_path), "size": os.path.getsize(log_path), "sha256": sha256(log_path),
+                 "saved_at": _now(), "state": "hold" if hold else "pending", "tries": 0, "result": None,
+                 "error": "중간에 끊긴 로그라 자동으로 올리지 않습니다. 필요하면 [보관함]에서 [올리기]." if hold else ""})
+    jp = log_path + ".json"
+    _write_json(jp, meta)
+    return jp
+
+
+def items(kind="pending"):
+    """[(정보 파일 경로, 정보)] 오래된 것부터."""
+    d = box_dir(kind)
+    out = []
+    for name in sorted(os.listdir(d)):
+        if not name.endswith(".json") or name.endswith(".tmp"):
+            continue
+        jp = os.path.join(d, name)
+        try:
+            with open(jp, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if os.path.exists(jp[:-5]):
+            out.append((jp, meta))
+    out.sort(key=lambda x: x[1].get("saved_at", ""))
+    return out
+
+
+def pending_count():
+    """자동으로 올릴 것 (보류 제외)."""
+    return sum(1 for _, m in items("pending") if m.get("state") != "hold")
+
+
+def hold_count():
+    return sum(1 for _, m in items("pending") if m.get("state") == "hold")
+
+
+def release(jp, meta):
+    """보류한 로그를 올릴 것으로."""
+    meta["state"] = "pending"
+    meta["error"] = ""
+    _write_json(jp, meta)
+
+
+def delete(jp):
+    for p in (log_path(jp), jp):
+        if os.path.exists(p):
+            os.remove(p)
+
+
+def log_path(jp):
+    return jp[:-5]
+
+
+def mark_error(jp, meta, msg):
+    meta["state"] = "error"
+    meta["error"] = str(msg)[:500]
+    meta["tries"] = int(meta.get("tries", 0)) + 1
+    meta["last_try"] = _now()
+    _write_json(jp, meta)
+
+
+def mark_sent(jp, meta, result):
+    """올림 끝 → sent 폴더로 옮김 (같은 이름이 있으면 뒤에 번호)."""
+    meta["state"] = "dup" if result.get("duplicate") else "sent"
+    meta["error"] = ""
+    meta["sent_at"] = _now()
+    meta["result"] = {"customer": result.get("customer"), "equipment": result.get("equipment"),
+                      "log_id": (result.get("log") or {}).get("id"), "duplicate": bool(result.get("duplicate")),
+                      "warnings": result.get("warnings") or []}
+    src = log_path(jp)
+    dst_dir = box_dir("sent")
+    base = os.path.basename(src)
+    dst = os.path.join(dst_dir, base)
+    k = 1
+    while os.path.exists(dst):
+        k += 1
+        stem, ext = os.path.splitext(base)
+        dst = os.path.join(dst_dir, f"{stem}_{k}{ext}")
+    shutil.move(src, dst)
+    _write_json(dst + ".json", meta)
+    os.remove(jp)
+    return dst
+
+
+def remap(old_customer, new_customer=None, customer_mrs_id=None, device=None, device_mrs_id=None):
+    """고객·장비가 MRS 에 등록되어 번호가 생기면, 아직 안 올린 같은 고객·장비 로그에도 그 번호를 적어 둠."""
+    for jp, meta in items("pending"):
+        if meta.get("customer") != old_customer:
+            continue
+        if customer_mrs_id:
+            meta["customer_mrs_id"] = customer_mrs_id
+        if new_customer:
+            meta["customer"] = new_customer
+        if device and device_mrs_id and meta.get("device") == device:
+            meta["device_mrs_id"] = device_mrs_id
+        _write_json(jp, meta)

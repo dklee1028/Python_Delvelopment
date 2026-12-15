@@ -746,6 +746,15 @@ const section = (t) => console.log('\n[' + t + ']');
       await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove()));
     }
 
+    section('MRS 수집기(윈도우 프로그램) 안내와 연결된 수집기 목록 (2026-12-15 "netappinspecter를 오프라인시 로그 수집을 위한 수집기 안에 기능으로 구현")');
+    {
+      await go(page, '#/collect');
+      await page.waitForSelector('#col-app h3', { timeout: 8000 }).catch(() => {});
+      const ct = await page.evaluate(() => (document.querySelector('#col-app') || {}).innerText || '');
+      ok('오프라인 수집함 맨 아래에 MRS 수집기 칸: 자동 올리기·자동 등록 안내와 연결된 수집기 목록', /MRS 수집기/.test(ct) && /자동 등록/.test(ct) && /연결된 수집기/.test(ct), ct.slice(0, 300));
+      await shot3(page, '101_오프라인수집함_MRS수집기.png').catch(() => {});
+    }
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));
