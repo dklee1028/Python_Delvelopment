@@ -78,6 +78,15 @@ jobs:
       - name: 설치 시험 (시작 메뉴·바탕화면 바로가기, 실행)
         env: { MRS_SHOT_PRINT: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
         run: python tests/win_install_check.py installer/Output/MRS_Collector_Setup.exe
+      - name: 설치 파일을 기록에 함께 남김 (base64, 프로젝트에서 바로 꺼내 쓰기용)
+        shell: pwsh
+        run: |
+          $f = "installer\Output\MRS_Collector_Setup.exe"
+          Write-Host "SETUP_SHA256 $((Get-FileHash $f -Algorithm SHA256).Hash) $((Get-Item $f).Length)"
+          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+          Write-Host "=====SETUP_B64====="
+          for ($i = 0; $i -lt $b.Length; $i += 8000) { Write-Host $b.Substring($i, [Math]::Min(8000, $b.Length - $i)) }
+          Write-Host "=====SETUP_END====="
       - uses: actions/upload-artifact@v4
         with:
           name: MRS_Collector-windows
