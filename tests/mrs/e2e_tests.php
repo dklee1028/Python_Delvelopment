@@ -1778,6 +1778,7 @@ else {
     ok('수집기: MRS 로그인·열쇠 받기·암호화 보관 (파일에 열쇠 원문 없음)', is_array($PJ) && $PJ['login'] === 'ok' && $PJ['token_len'] === 64 && $PJ['token_saved'] && !$PJ['token_plain_in_file'], $pyo);
     ok('수집기: MRS 고객·장비 목록과 MRS 명령어를 받아 씀', is_array($PJ) && ($PJ['catalog'][0] ?? 0) > 0 && $PJ['mrs_cmd_file'] && $PJ['mrs_cmd_has_df'], $pyo);
     ok('수집기: 수집기에서 넣은 고객·장비 → 보관함에서 자동으로 올리며 MRS 자동 등록, 번호 기록', is_array($PJ) && $PJ['sent'] === 1 && $PJ['created'] === [true, true] && $PJ['ids'] === $PJ['res_ids'] && $PJ['pending_after'] === 0 && $PJ['sent_box'] === ['sent'], $pyo);
+    ok('수집기: 로그마다 MRS 올림 상태 — 올리는 중 → 올림 완료, 수집 확인 요약 유지', is_array($PJ) && $PJ['uploading_before_sent'] === true && $PJ['sent_label'] === ['올림 완료'] && $PJ['sent_check'] === [true], $pyo);
     ok('수집기: 같은 로그 다시 → 이미 MRS 에 있음', is_array($PJ) && $PJ['again_dup'] === true && in_array('dup', $PJ['again_state'], true), $pyo);
     ok('수집기: 인터넷 안 되면 보관함에 그대로 (다음에 다시)', is_array($PJ) && $PJ['offline_event'] === 'offline' && $PJ['offline_state'] === ['pending'], $pyo);
     ok('수집기: 중간에 끊긴 로그(보류)는 자동으로 안 올림', is_array($PJ) && $PJ['hold_kept'] === true, $pyo);

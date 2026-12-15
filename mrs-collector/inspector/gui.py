@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 import datetime as _dt
 import time
 
-from . import APP_TITLE, VERSION, box, commands, settings as settings_mod, syncer
+from . import APP_TITLE, VERSION, box, commands, preview, settings as settings_mod, syncer
 from .engine import Runner
 from .mrs import Client, MrsError
 from .paths import IS_MAC, IS_WINDOWS, box_dir, commands_dir, open_in_editor
@@ -42,6 +42,8 @@ class App:
         self.last_sent = ""
         self.catalog_at = 0.0              # 마지막으로 MRS 목록을 받은 시각 (monotonic)
         self.run_info = None               # 점검 시작할 때의 고객·장비 (끝났을 때 보관함 정보로 씀)
+        self.uploading = None              # 지금 MRS 에 올리는 로그 정보 (올리는 중 표시)
+        box.reset_uploading()              # 지난번에 올리다 멈춘 것은 다시 대기로
 
         root.title(f"{APP_TITLE}  v{VERSION}")
         # A4 가로 용지의 반 크기 (210 x 148 mm ≒ 820 x 580 화면점)
@@ -200,7 +202,7 @@ class App:
         self.lbl_mrs.pack(side="left")
         self.lbl_box = ttk.Label(fb, text="", foreground="#1a4fa0")
         self.lbl_box.pack(side="left", padx=6)
-        ttk.Button(fb, text="보관함", command=self._open_box).pack(side="right")
+        ttk.Button(fb, text="수집한 로그", command=self._open_box).pack(side="right")
         self.btn_sync = ttk.Button(fb, text="지금 올리기", command=lambda: self._sync_now(manual=True))
         self.btn_sync.pack(side="right", padx=4)
         ttk.Button(fb, text="MRS 연결", command=self._open_mrs).pack(side="right")
@@ -651,10 +653,9 @@ class App:
                      "인터넷이 연결되면 MRS 에 자동으로 올립니다." if self.reg.mrs_token() else
                      "아래 [MRS 연결]에서 한 번 로그인해 두면, 인터넷이 될 때 MRS 에 자동으로 올립니다.")
             self.lbl_status.config(text=f"{status}  →  수집기 보관함에 저장")
-            if messagebox.askyesno(APP_TITLE, f"점검 {status}\n\n"
-                                   f"{info.get('customer', '')} / {info.get('device', '')} 로그를 수집기 보관함에 저장했습니다.\n"
-                                   + ("" if status.startswith("중단") else where) + "\n\n로그 파일을 열어 볼까요?"):
-                open_in_editor(path)
+            # 수집이 제대로 됐는지 바로 눈으로 확인하도록 미리보기 창을 띄움 (2026-12-15 사용자 지시)
+            PreviewDialog(self.root, self, path, note=f"점검 {status} · {info.get('customer', '')} / {info.get('device', '')} "
+                          "로그를 수집기 보관함에 저장했습니다. " + ("" if status.startswith("중단") else where))
             if not status.startswith("중단"):
                 self._sync_now()
         elif kind == "mrs":
@@ -662,7 +663,7 @@ class App:
 
     # ============================================================ MRS 연결 · 자동 올리기
     def _show_mrs(self):
-        n, h = box.pending_count(), box.hold_count()
+        h = box.hold_count()
         if not self.reg.mrs_token():
             text, fg, bg = "MRS 연결 안 함", "#666", "#eee"
         elif self.mrs_state:
@@ -672,9 +673,16 @@ class App:
         else:
             text, fg, bg = "MRS 확인 중...", "#666", "#eee"
         self.lbl_mrs.config(text=text, fg=fg, bg=bg)
-        parts = [f"보관함: 올릴 것 {n}건"]
+        c = box.counts()
+        parts = [f"수집한 로그: 대기 {c['pending']}건"]
+        if c["uploading"] or self.uploading:
+            u = self.uploading or {}
+            parts.append(f"올리는 중 {max(1, c['uploading'])}건" + (f" ({u.get('device', '')})" if u else ""))
         if h:
             parts.append(f"보류 {h}건")
+        if c["error"]:
+            parts.append(f"실패 {c['error']}건")
+        parts.append(f"올림 완료 {c['sent']}건")
         if self.last_sent:
             parts.append(f"최근 올림 {self.last_sent}")
         if self.mrs_msg:
@@ -729,8 +737,12 @@ class App:
                     self.lbl_status.config(text=f"MRS 목록을 받았습니다: 새 고객 {nc} · 새 장비 {nd}")
                 if not self.busy:
                     self._refresh_customers(self.cb_customer.get())
+        elif kind == "uploading":
+            self.uploading = data
+            self.lbl_status.config(text=f"MRS 에 올리는 중: {data.get('customer', '')} / {data.get('device', '')}")
         elif kind == "sent":
             meta, res = data
+            self.uploading = None
             c, e = res.get("customer") or {}, res.get("equipment") or {}
             # MRS 번호를 이 PC 목록과 아직 안 올린 같은 고객·장비 로그에 적어 둠
             self.reg.set_mrs_ids(meta.get("customer"), c.get("id"), meta.get("device"), e.get("id"))
@@ -744,6 +756,7 @@ class App:
                 self._on_device_change()
         elif kind == "item_error":
             meta, msg = data
+            self.uploading = None
             self.mrs_msg = f"올리지 못함: {meta.get('device', '')} - {msg}"
         elif kind == "offline":
             self.mrs_state = False
@@ -756,6 +769,7 @@ class App:
                 self.lbl_status.config(text="MRS 와 맞추기 끝")
         elif kind == "end":
             self.sync_running = False
+            self.uploading = None
         self._show_mrs()
 
     def _open_mrs(self):
@@ -1458,53 +1472,65 @@ class MrsDialog(tk.Toplevel):
 
 # =============================================================== 수집기 보관함 창
 class BoxDialog(tk.Toplevel):
-    """수집기 보관함: 올릴 것(보류·오류 포함)과 MRS 에 올린 것."""
+    """수집한 로그 목록 (수집기 보관함): 로그마다 MRS 올림 상태와 수집 확인 요약. 더블클릭 = 미리보기.
+    2026-12-15 사용자 지시: "수집된 로그 리스트도 볼수 있게", "업로드 되었는지 안되었는지 진행중인지도 표시"."""
 
-    COLS = (("state", "상태", 120), ("cust", "고객", 130), ("dev", "장비", 120), ("kind", "점검", 150),
-            ("at", "수집 시각", 130), ("note", "결과 / 오류", 300))
+    COLS = (("state", "MRS 올림 상태", 150), ("cust", "고객", 120), ("dev", "장비", 110), ("kind", "점검", 120),
+            ("at", "수집 시각", 130), ("check", "수집 확인", 230), ("note", "결과 / 오류", 260))
 
     def __init__(self, master, app):
         super().__init__(master)
         self.app = app
-        self.title("수집기 보관함")
-        self.geometry("1000x460")
+        self.title("수집한 로그")
+        self.geometry("1120x500")
         self.transient(master)
         top = ttk.Frame(self, padding=(8, 8, 8, 0))
         top.pack(fill="x")
-        ttk.Label(top, text="점검 로그는 이 PC 의 수집기 안에 보관됩니다. 인터넷이 연결되면 '올릴 것'을 MRS 에 자동으로 올리고 "
-                            "'올림'으로 옮깁니다 (올린 로그도 지우지 않고 남김).", foreground="#1a4fa0").pack(anchor="w")
+        ttk.Label(top, text="점검 로그는 이 PC 의 수집기 안에 보관됩니다. 인터넷이 연결되면 '대기' 로그를 MRS 에 자동으로 올립니다. "
+                            "줄을 두 번 누르면 미리보기로 수집 내용을 확인할 수 있습니다.", foreground="#1a4fa0").pack(anchor="w")
+        self.lbl_count = tk.Label(top, text="", anchor="w", font=(FONT[0], FONT[1], "bold"))
+        self.lbl_count.pack(anchor="w", pady=(4, 0))
         f = ttk.Frame(self, padding=8)
         f.pack(fill="both", expand=True)
         self.tv = ttk.Treeview(f, columns=[c[0] for c in self.COLS], show="headings", selectmode="extended")
         for key, text, w in self.COLS:
             self.tv.heading(key, text=text)
             self.tv.column(key, width=w, anchor="w")
+        for st, color in box.STATE_COLORS.items():
+            self.tv.tag_configure(st, foreground=color)
+        self.tv.tag_configure("uploading", foreground=box.STATE_COLORS["uploading"], background="#e8f0ff")
         sb = ttk.Scrollbar(f, command=self.tv.yview)
         self.tv["yscrollcommand"] = sb.set
         sb.pack(side="right", fill="y")
         self.tv.pack(fill="both", expand=True)
-        self.tv.bind("<Double-1>", lambda e: self._open_file())
+        self.tv.bind("<Double-1>", lambda e: self._preview())
         bf = ttk.Frame(self, padding=(8, 0, 8, 8))
         bf.pack(fill="x")
-        ttk.Button(bf, text="로그 열기", command=self._open_file).pack(side="left")
-        ttk.Button(bf, text="폴더 열기", command=lambda: open_in_editor(os.path.dirname(box_dir("pending")))).pack(side="left", padx=4)
+        ttk.Button(bf, text="미리보기", command=self._preview).pack(side="left")
+        ttk.Button(bf, text="로그 열기", command=self._open_file).pack(side="left", padx=4)
+        ttk.Button(bf, text="폴더 열기", command=lambda: open_in_editor(os.path.dirname(box_dir("pending")))).pack(side="left")
         ttk.Button(bf, text="올리기", command=self._upload).pack(side="left", padx=4)
-        ttk.Button(bf, text="삭제", command=self._delete).pack(side="left", padx=4)
+        ttk.Button(bf, text="삭제", command=self._delete).pack(side="left")
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="right")
         ttk.Button(bf, text="새로 고침", command=self._load).pack(side="right", padx=4)
         self.rows = {}
         self._load()
-        self.after(3000, self._auto)
+        self.after(2000, self._auto)
 
     def _auto(self):
         if self.winfo_exists():
             self._load()
-            self.after(3000, self._auto)
+            self.after(2000, self._auto)
 
     def _load(self):
         sel = set(self.tv.selection())
         self.tv.delete(*self.tv.get_children())
         self.rows = {}
+        c = box.counts()
+        busy = self.app.sync_running
+        self.lbl_count.config(text=f"대기 {c['pending']}건   ·   올리는 중 {c['uploading']}건   ·   보류 {c['hold']}건   ·   "
+                                   f"실패 {c['error']}건   ·   올림 완료 {c['sent']}건"
+                                   + ("      (지금 MRS 와 맞추는 중...)" if busy else ""))
         for kind in ("pending", "sent"):
             its = box.items(kind)
             if kind == "sent":
@@ -1513,20 +1539,33 @@ class BoxDialog(tk.Toplevel):
                 st = m.get("state", "pending")
                 res = m.get("result") or {}
                 if st in ("sent", "dup"):
-                    c, e = res.get("customer") or {}, res.get("equipment") or {}
-                    made = [x for x, y in (("고객", c), ("장비", e)) if y.get("created")]
+                    cu, e = res.get("customer") or {}, res.get("equipment") or {}
+                    made = [x for x, y in (("고객", cu), ("장비", e)) if y.get("created")]
                     note = f"{m.get('sent_at', '')} 올림" + (f" · {'·'.join(made)} 자동 등록" if made else "") + \
                            ("" if not res.get("warnings") else " · " + " / ".join(res["warnings"])[:200])
+                elif st == "uploading":
+                    note = f"{m.get('last_try', '')} 부터 올리는 중"
                 else:
                     note = m.get("error", "")
-                self.tv.insert("", "end", iid=jp, values=(box.STATES.get(st, st), m.get("customer", ""), m.get("device", ""),
-                                                         m.get("kind_label", ""), m.get("collected_at", ""), note))
+                label = box.STATES.get(st, st)
+                if st == "pending" and m.get("tries"):
+                    label += f" · {m['tries']}번 시도"
+                self.tv.insert("", "end", iid=jp, tags=(st,),
+                               values=(("⟳ " if st == "uploading" else "✔ " if st in ("sent", "dup") else "") + label,
+                                       m.get("customer", ""), m.get("device", ""), m.get("kind_label", ""),
+                                       m.get("collected_at", ""), m.get("check", ""), note))
                 self.rows[jp] = (kind, m)
         for i in sel & set(self.rows):
             self.tv.selection_add(i)
 
     def _picked(self):
         return [(jp, *self.rows[jp]) for jp in self.tv.selection() if jp in self.rows]
+
+    def _preview(self):
+        for jp, _k, _m in self._picked()[:1]:
+            PreviewDialog(self, self.app, box.log_path(jp))
+            return
+        messagebox.showinfo("수집한 로그", "미리 볼 로그를 골라 주세요.", parent=self)
 
     def _open_file(self):
         for jp, _k, _m in self._picked()[:1]:
@@ -1535,7 +1574,7 @@ class BoxDialog(tk.Toplevel):
     def _upload(self):
         p = [(jp, m) for jp, k, m in self._picked() if k == "pending"]
         if not p:
-            messagebox.showinfo("보관함", "올릴 것(보류·오류 포함)을 골라 주세요.", parent=self)
+            messagebox.showinfo("수집한 로그", "아직 안 올린 로그(대기·보류·실패)를 골라 주세요.", parent=self)
             return
         for jp, m in p:
             if m.get("state") in ("hold", "error"):
@@ -1547,9 +1586,12 @@ class BoxDialog(tk.Toplevel):
         p = self._picked()
         if not p:
             return
+        if any(m.get("state") == "uploading" for _jp, _k, m in p):
+            messagebox.showinfo("수집한 로그", "지금 MRS 에 올리는 중인 로그는 지울 수 없습니다.", parent=self)
+            return
         unsent = [1 for _jp, k, _m in p if k == "pending"]
         msg = f"고른 {len(p)}건을 이 PC 에서 지울까요?" + ("\n\nMRS 에 아직 올리지 않은 로그가 있습니다. 지우면 되살릴 수 없습니다." if unsent else "")
-        if not messagebox.askyesno("보관함 삭제", msg, parent=self):
+        if not messagebox.askyesno("수집한 로그 삭제", msg, parent=self):
             return
         if unsent and not self.app.reg.verify(PasswordPrompt.ask(self, "프로그램 비밀번호 확인",
                                                                  "올리지 않은 로그를 지웁니다.\n프로그램 비밀번호를 입력하세요.") or ""):
@@ -1558,6 +1600,124 @@ class BoxDialog(tk.Toplevel):
             box.delete(jp)
         self.app._show_mrs()
         self._load()
+
+
+class PreviewDialog(tk.Toplevel):
+    """로그 미리보기: 수집이 제대로 됐는지 요약(판정·명령어별 상태·보고서에 쓰는 값) + 원문.
+    2026-12-15 사용자 지시: "제대로 수집이 됐는지 눈으로 확인할 수 있도록 미리보기 제공"."""
+
+    def __init__(self, master, app, path, note=""):
+        super().__init__(master)
+        self.app, self.path = app, path
+        self.title(f"로그 미리보기 - {os.path.basename(path)}")
+        self.geometry("1060x640")
+        try:
+            self.sm = preview.summarize(path)
+            self.text = open(path, encoding="utf-8-sig", errors="replace").read()
+        except OSError as e:
+            messagebox.showerror("미리보기", f"로그를 읽지 못했습니다.\n{e}", parent=master)
+            self.destroy()
+            return
+        self.sha = box.sha256(path)
+        sm = self.sm
+        if note:
+            ttk.Label(self, text=note, foreground="#1a4fa0", padding=(10, 8, 10, 0), wraplength=1000).pack(anchor="w")
+        # ---- 판정 띠
+        ok = sm["ok"]
+        band = tk.Frame(self, bg="#e3f4e3" if ok else "#fff3d6", padx=10, pady=6)
+        band.pack(fill="x", padx=10, pady=(8, 0))
+        tk.Label(band, text=("✔ " if ok else "⚠ ") + sm["verdict"], bg=band["bg"], fg="#1b7f1b" if ok else "#8a5a00",
+                 font=(FONT[0], FONT[1] + 3, "bold")).pack(side="left")
+        cnt = sm["count"]
+        tk.Label(band, bg=band["bg"], text=f"   명령어 {sm['done']} / {sm['total']} 실행 · 정상 {cnt['ok']} · 출력 없음 {cnt['empty']}"
+                 f" · 응답 없음 {cnt['timeout']} · 장비 오류 {cnt['error']} · 끊김 {cnt['cut']}   |   결과: {sm['result'] or '없음'}"
+                 ).pack(side="left")
+        self.lbl_state = tk.Label(band, bg=band["bg"], font=(FONT[0], FONT[1], "bold"))
+        self.lbl_state.pack(side="right")
+        # ---- 보고서에 쓰는 값 + 확인할 점
+        info = ttk.Frame(self, padding=(10, 6, 10, 0))
+        info.pack(fill="x")
+        h = sm["head"]
+        facts = [("고객/장비", h.get("고객/장비", "")), ("점검", h.get("NetApp 점검 로그", "")),
+                 ("컨트롤러", h.get("컨트롤러", ""))] + list(sm["facts"].items())
+        for i, (k, v) in enumerate(facts):
+            ttk.Label(info, text=k, foreground="#555").grid(row=i // 4, column=(i % 4) * 2, sticky="w", padx=(0, 4))
+            ttk.Label(info, text=v or "없음", foreground="#000" if v else "#b00020").grid(
+                row=i // 4, column=(i % 4) * 2 + 1, sticky="w", padx=(0, 18))
+        if sm["problems"]:
+            ttk.Label(self, text="확인할 점: " + "  /  ".join(sm["problems"]), foreground="#8a5a00",
+                      padding=(10, 4, 10, 0), wraplength=1020).pack(anchor="w")
+        # ---- 명령어 목록 | 원문
+        pw = ttk.PanedWindow(self, orient="horizontal")
+        pw.pack(fill="both", expand=True, padx=10, pady=8)
+        lf = ttk.Frame(pw)
+        self.tv = ttk.Treeview(lf, columns=("n", "cmd", "lines", "st"), show="headings", selectmode="browse")
+        for key, text, w in (("n", "#", 36), ("cmd", "명령어", 220), ("lines", "출력 줄", 60), ("st", "상태", 80)):
+            self.tv.heading(key, text=text)
+            self.tv.column(key, width=w, anchor="e" if key in ("n", "lines") else "w")
+        colors = {"ok": "#1b7f1b", "empty": "#8a5a00", "timeout": "#b00020", "error": "#b00020", "cut": "#b00020"}
+        for k, c in colors.items():
+            self.tv.tag_configure(k, foreground=c)
+        for c in sm["cmds"]:
+            self.tv.insert("", "end", iid=str(c["n"]), tags=(c["state"],),
+                           values=(c["n"], c["cmd"], c["lines"], preview.CMD_STATES[c["state"]]))
+        sb1 = ttk.Scrollbar(lf, command=self.tv.yview)
+        self.tv["yscrollcommand"] = sb1.set
+        sb1.pack(side="right", fill="y")
+        self.tv.pack(fill="both", expand=True)
+        self.tv.bind("<<TreeviewSelect>>", self._jump)
+        pw.add(lf, weight=1)
+        rf = ttk.Frame(pw)
+        self.txt = tk.Text(rf, font=MONO, wrap="none", bg="#fbfbfb")
+        sy = ttk.Scrollbar(rf, command=self.txt.yview)
+        sx = ttk.Scrollbar(rf, orient="horizontal", command=self.txt.xview)
+        self.txt.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+        sy.pack(side="right", fill="y")
+        sx.pack(side="bottom", fill="x")
+        self.txt.pack(fill="both", expand=True)
+        self.txt.insert("1.0", self.text)
+        self.txt.tag_configure("cmd", background="#fff1b8")
+        self.txt.tag_configure("warn", foreground="#b00020")
+        for i, ln in enumerate(self.text.split("\n"), 1):
+            if ln.startswith("***"):
+                self.txt.tag_add("warn", f"{i}.0", f"{i}.end")
+        self.txt.configure(state="disabled")
+        pw.add(rf, weight=3)
+        bf = ttk.Frame(self, padding=(10, 0, 10, 10))
+        bf.pack(fill="x")
+        ttk.Button(bf, text="로그 파일 열기", command=lambda: open_in_editor(self.path)).pack(side="left")
+        ttk.Button(bf, text="수집한 로그 목록", command=lambda: BoxDialog(self.app.root, self.app)).pack(side="left", padx=4)
+        ttk.Button(bf, text="닫기", command=self.destroy).pack(side="right")
+        self._state()
+
+    def _jump(self, _e=None):
+        sel = self.tv.selection()
+        if not sel:
+            return
+        c = next(x for x in self.sm["cmds"] if str(x["n"]) == sel[0])
+        self.txt.tag_remove("cmd", "1.0", "end")
+        self.txt.tag_add("cmd", f"{c['start'] + 1}.0", f"{c['start'] + 6}.0")
+        self.txt.see(f"{min(c['end'], c['start'] + 40) + 1}.0")
+        self.txt.see(f"{c['start'] + 1}.0")
+
+    def _state(self):
+        """이 로그의 MRS 올림 상태 (2초마다 다시 읽음: 대기 → 올리는 중 → 올림 완료)."""
+        if not self.winfo_exists():
+            return
+        st, m = "none", None
+        for kind in ("pending", "sent"):
+            for _jp, meta in box.items(kind):
+                if meta.get("sha256") == self.sha:
+                    st, m = meta.get("state", "pending"), meta
+        if m is None:
+            text, fg = "MRS 올림 상태: 보관함에 없음", "#666"
+        else:
+            text, fg = "MRS 올림 상태: " + box.STATES.get(st, st), box.STATE_COLORS.get(st, "#000")
+            if st in ("sent", "dup") and m.get("sent_at"):
+                text += f" ({m['sent_at']})"
+        self.lbl_state.config(text=text, fg=fg)
+        self.state_text = text
+        self.after(2000, self._state)
 
 
 # =================================================================== 설정 창

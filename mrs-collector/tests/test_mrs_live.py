@@ -65,6 +65,11 @@ if sent:
     out["res_ids"] = [res["customer"]["id"], res["equipment"]["id"]]
 out["pending_after"] = box.pending_count()
 out["sent_box"] = [m["state"] for _, m in box.items("sent")]
+# 올림 상태: 보내기 전에 '올리는 중' 알림 → 올림 완료, 수집 확인 요약 유지 (2026-12-15)
+kinds = [k for k, _ in events]
+out["uploading_before_sent"] = "uploading" in kinds and kinds.index("uploading") < kinds.index("sent") if "sent" in kinds else False
+out["sent_label"] = [box.STATES[m["state"]] for _, m in box.items("sent")]
+out["sent_check"] = [bool(m.get("check")) for _, m in box.items("sent")]
 out["mrs_cmd_file"] = os.path.exists(commands.mrs_path("cdot", "regular"))
 out["mrs_cmd_has_df"] = any(v == "df -h" for k, v in commands.load("cdot", "regular"))
 

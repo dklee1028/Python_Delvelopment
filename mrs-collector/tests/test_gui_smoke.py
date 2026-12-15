@@ -13,6 +13,7 @@ import tkinter as tk  # noqa: E402
 from inspector import box, gui  # noqa: E402
 from inspector.paths import box_dir  # noqa: E402
 from inspector.registry import Registry  # noqa: E402
+import sample_logs as S  # noqa: E402
 
 SHOT = os.environ.get("MRS_SHOT")
 
@@ -56,15 +57,55 @@ gui.messagebox.showwarning = lambda *a, **k: None
 app.run_info = {"customer": "현장고객(수집기 입력)", "device": "fas2750", "mode": "cdot", "level": "regular",
                 "nodes": [], "kind_label": "cDOT 평시 (정기점검)"}
 p = os.path.join(box_dir("pending"), "t.log")
-open(p, "w").write("x")
+open(p, "w", encoding="utf-8-sig").write(S.make(S.GOOD))
 app.sync_running = True                 # 실제 MRS 로 보내지 않게
 app._handle("finished", ("완료", p, None))
 assert box.pending_count() == 1
-assert "올릴 것 1건" in app.lbl_box.cget("text"), app.lbl_box.cget("text")
+assert "대기 1건" in app.lbl_box.cget("text") and "올림 완료 0건" in app.lbl_box.cget("text"), app.lbl_box.cget("text")
 shot(root, "1_main.png")
+# 점검이 끝나면 미리보기 창이 바로 뜸 (수집이 제대로 됐는지 확인)
+pv = [w for w in root.winfo_children() if isinstance(w, gui.PreviewDialog)]
+assert len(pv) == 1, root.winfo_children()
+pv = pv[0]
+root.update()
+assert pv.sm["verdict"] == "정상 수집" and len(pv.tv.get_children()) == 4
+assert "대기" in pv.state_text, pv.state_text
+pv.tv.selection_set("3")
+root.update()
+assert pv.txt.tag_ranges("cmd"), "명령어를 고르면 원문 위치를 표시"
+shot(pv, "4_preview.png")
+pv.destroy()
+
+# 올리는 중 표시 (목록·아래 줄)
+jp, meta = box.items("pending")[0]
+box.mark_uploading(jp, meta)
+app._mrs_event("uploading", meta)
+assert "올리는 중 1건" in app.lbl_box.cget("text"), app.lbl_box.cget("text")
+b = gui.BoxDialog(root, app)
+root.update()
+row = b.tv.item(b.tv.get_children()[0])
+assert "올리는 중" in row["values"][0] and "uploading" in row["tags"], row
+assert str(row["values"][5]).startswith("정상 수집"), row
+assert "올리는 중 1건" in b.lbl_count.cget("text")
+shot(b, "5_list_uploading.png")
+b.destroy()
+pv = gui.PreviewDialog(root, app, p)
+root.update()
+assert "올리는 중" in pv.state_text, pv.state_text
+pv.destroy()
+
+# 문제 있는 로그도 하나 (확인 필요)
+p2 = os.path.join(box_dir("pending"), "t2.log")
+open(p2, "w", encoding="utf-8-sig").write(S.make(S.BAD, result="완료 (응답 없음 1건)"))
+box.add(p2, {"customer": "MRS고객A", "device": "aff-a250", "kind_label": "cDOT 평시 (정기점검)"})
+pv2 = gui.PreviewDialog(root, app, p2)
+root.update()
+assert pv2.sm["verdict"] == "확인 필요"
+shot(pv2, "6_preview_bad.png")
+pv2.destroy()
 
 # 올림 결과가 온 것처럼
-jp, meta = box.items("pending")[0]
+jp, meta = [x for x in box.items("pending") if x[1].get("device") == "fas2750"][0]
 res = {"customer": {"id": 9, "name": "현장고객(수집기 입력)", "created": True},
        "equipment": {"id": 90, "name": "fas2750", "created": True}, "duplicate": False, "log": {"id": 1}}
 box.mark_sent(jp, meta, res)
@@ -79,7 +120,15 @@ assert "오프라인" in app.lbl_mrs.cget("text")
 
 b = gui.BoxDialog(root, app)
 root.update()
-assert len(b.tv.get_children()) == 1
+rows = [b.tv.item(i) for i in b.tv.get_children()]
+assert len(rows) == 2, rows
+st = sorted(str(r["values"][0]) for r in rows)
+assert any("대기" in x for x in st) and any("올림 완료" in x for x in st), st
+assert "올림 완료 1건" in b.lbl_count.cget("text") and "대기 1건" in b.lbl_count.cget("text"), b.lbl_count.cget("text")
+pv = gui.PreviewDialog(root, app, os.path.join(box_dir("sent"), "t.log"))
+root.update()
+assert "올림 완료" in pv.state_text, pv.state_text
+pv.destroy()
 shot(b, "2_box.png")
 b.destroy()
 m = gui.MrsDialog(root, app)
@@ -93,4 +142,5 @@ s = gui.SettingsDialog(root, app.s, on_save=lambda: None)
 root.update()
 s.destroy()
 root.destroy()
-print("[OK] 화면: MRS 목록 합치기·보관함 저장·올림 결과 반영·보관함/MRS 연결/관리/설정 창")
+print("[OK] 화면: MRS 목록 합치기·보관함 저장·미리보기(정상/확인 필요)·올림 상태(대기/올리는 중/올림 완료)·"
+      "수집한 로그 목록/MRS 연결/관리/설정 창")

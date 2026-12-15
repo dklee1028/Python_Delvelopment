@@ -4,7 +4,8 @@
   · 인터넷·MRS 에 닿지 않으면(Offline) 바로 멈추고 다음 바퀴에 다시 (파일은 그대로 pending)
   · 열쇠가 끊겼으면(401) 멈춤 → 화면이 'MRS 로그인 필요' 표시
   · 그 밖의 거절(장비 파기 등)은 그 로그만 '올리지 못함'으로 두고 다음 로그로
-put(kind, data) 로 알림: online, catalog, sent, item_error, offline, auth, error, done, end
+  · 올리기 직전에 그 로그를 '올리는 중'으로 적어 둠 → 화면 목록에 진행 상태가 보임. 끊기면 다시 '대기'
+put(kind, data) 로 알림: online, catalog, uploading, sent, item_error, offline, auth, error, done, end
 """
 from . import box
 from .mrs import MrsError, Offline
@@ -20,16 +21,23 @@ def run(cli, put, want_catalog=True, only=None, manual=False):
                 continue
             if meta.get("state") == "hold":
                 continue
+            box.mark_uploading(jp, meta)
+            put("uploading", meta)
             try:
                 res = cli.sync(box.log_path(jp), meta)
-            except Offline:
+            except Offline as e:
+                box.mark_waiting(jp, meta, f"인터넷이 끊겨 멈춤: {e}")
                 raise
             except MrsError as e:
                 if e.status == 401:
+                    box.mark_waiting(jp, meta, "MRS 로그인이 필요합니다.")
                     raise
                 box.mark_error(jp, meta, e)
                 put("item_error", (meta, str(e)))
                 continue
+            except Exception as e:
+                box.mark_error(jp, meta, f"{type(e).__name__}: {e}")
+                raise
             box.mark_sent(jp, meta, res)
             put("sent", (meta, res))
         put("done", manual)

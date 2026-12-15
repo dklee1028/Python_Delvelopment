@@ -78,6 +78,14 @@ def main(port, mode="cdot", user="admin", password="netapp1!"):
         n = random.randint(2, 30)
         if "messages" in line:
             n = 300
+        # 보고서에 쓰는 값 (미리보기 시험용): 수집 일시·OS·시리얼·모델
+        if line in ("cluster date show", "date"):
+            w("Mon Dec 15 10:20:30 KST 2026\r\n" if mode == "7mode" else
+              "Node      Date                      Time zone\r\ncluster1-01 12/15/2026 10:20:30 +09:00 Asia/Seoul\r\n")
+        elif line == "version":
+            w("NetApp Release 9.13.1P5: Tue Nov 07 2023\r\n")
+        elif line.startswith("sysconfig") or line.startswith("system node show"):
+            w("System Serial Number: 721234000111\r\nSystem Model: FAS8200\r\n")
         for i in range(n):
             w(f"{line} output line {i + 1:03d}  " + "x" * random.randint(0, 40) + "\r\n")
             if random.random() < 0.1:

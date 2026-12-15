@@ -14,7 +14,11 @@ import shutil
 
 from .paths import box_dir
 
-STATES = {"pending": "올릴 것", "hold": "보류 (중간에 끊김)", "error": "올리지 못함", "sent": "MRS 에 올림", "dup": "이미 MRS 에 있음"}
+# MRS 올림 상태 (2026-12-15, 사용자 지시: "업로드 되었는지 안되었는지 진행중인지도 표시")
+STATES = {"pending": "대기 (아직 안 올림)", "uploading": "올리는 중", "hold": "보류 (중간에 끊김)",
+          "error": "실패 (올리지 못함)", "sent": "올림 완료", "dup": "올림 완료 (이미 MRS 에 있음)"}
+STATE_COLORS = {"pending": "#8a5a00", "uploading": "#1a4fa0", "hold": "#666666", "error": "#b00020",
+                "sent": "#1b7f1b", "dup": "#1b7f1b"}
 
 
 def _now():
@@ -43,6 +47,12 @@ def add(log_path, info, hold=False):
     meta.update({"file": os.path.basename(log_path), "size": os.path.getsize(log_path), "sha256": sha256(log_path),
                  "saved_at": _now(), "state": "hold" if hold else "pending", "tries": 0, "result": None,
                  "error": "중간에 끊긴 로그라 자동으로 올리지 않습니다. 필요하면 [보관함]에서 [올리기]." if hold else ""})
+    try:                                     # 미리보기 한 줄 요약 (목록에 표시)
+        from . import preview
+        sm = preview.summarize(log_path)
+        meta["check"], meta["check_ok"] = preview.short(sm), sm["ok"]
+    except Exception as e:                   # 요약을 못 만들어도 보관은 함
+        meta["check"], meta["check_ok"] = f"요약 못 함: {e}", False
     jp = log_path + ".json"
     _write_json(jp, meta)
     return jp
@@ -74,6 +84,37 @@ def pending_count():
 
 def hold_count():
     return sum(1 for _, m in items("pending") if m.get("state") == "hold")
+
+
+def counts():
+    """상태별 건수 {'pending':, 'uploading':, 'hold':, 'error':, 'sent':} (올린 것은 sent 폴더 전체)."""
+    c = {k: 0 for k in ("pending", "uploading", "hold", "error", "sent")}
+    for _, m in items("pending"):
+        st = m.get("state", "pending")
+        c[st if st in c else "pending"] += 1
+    c["sent"] = len(items("sent"))
+    return c
+
+
+def mark_uploading(jp, meta):
+    meta["state"] = "uploading"
+    meta["error"] = ""
+    meta["last_try"] = _now()
+    _write_json(jp, meta)
+
+
+def mark_waiting(jp, meta, msg=""):
+    """올리다 인터넷이 끊기는 등으로 멈춤 → 다시 대기 (다음 바퀴에 또 올림)."""
+    meta["state"] = "pending"
+    meta["error"] = str(msg)[:500]
+    _write_json(jp, meta)
+
+
+def reset_uploading():
+    """수집기를 끄는 중에 올리다 멈춘 것 → 대기로 (수집기 시작할 때)."""
+    for jp, m in items("pending"):
+        if m.get("state") == "uploading":
+            mark_waiting(jp, m, "지난번에 올리다 멈춤 → 다시 올립니다.")
 
 
 def release(jp, meta):
