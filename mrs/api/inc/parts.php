@@ -161,6 +161,7 @@ function disk_cell_nodes($L, $map = []) {
             // 파티션으로 나눈 디스크가 있는 종류 줄에 표시: ADP(루트·데이터 파티션) / 스토리지 풀(Flash Pool SSD 파티션, HA 두 노드가 나눠 씀)
             foreach (['p' => 'ADP', 'sp' => '스토리지 풀'] as $pk => $t) foreach ((array)($r['dk'][$pk] ?? []) as $key) $tag[$label($key, (array)($r['dt'] ?? []))][$t] = 1;
         } else $g['디스크'] = ['o' => (int)$r['os'], 'd' => (int)$r['data'], 'h' => (int)$r['spare'], 'b' => (int)$r['broken']];
+        if (!empty($r['pt']) || !empty($r['wc'])) { $out[] = ['node' => $r['node'] ?? '', 'lines' => disk_part_lines($r, $label, $tag)]; continue; } // PARSE_V 13 이후: 파티션별·패리티 구분
         if (!empty($r['adp']) && !$tag) foreach (array_keys($g) as $x) $tag[$x]['ADP'] = 1; // 예전 분석 결과(파티션 자리 정보 없음)
         uasort($g, function ($a, $b) { return array_sum($b) <=> array_sum($a); });
         $ln = [];
@@ -173,6 +174,44 @@ function disk_cell_nodes($L, $map = []) {
     }
     return $out;
 }
+/* 한 노드의 Disk 칸 줄 (2026-12-15 사용자 지시): 디스크 종류마다
+   - 파티션 없는 종류: 'X336A-R6(4000GB) 107개 : 3(OS)+98(D)+3(P)+3(H)' — D·P·H 는 늘, OS·고장은 있을 때만
+   - 파티션(ADP P1~P4·스토리지 풀) 있는 종류: 머리줄 'X357A(3.84TB) 24개 [ADP]' 다음에 파티션마다 한 줄 'P1⇥20(D)⇥2(P)⇥1(H)'
+     (⇥ = 탭: PDF·PPT·엑셀이 세로줄을 맞춰 그림), 파티션 없는 같은 종류 디스크는 '비파티션' 줄.
+   값은 로그 RAID 구성표의 역할 칸(data/parity/dparity/tparity/spare/failed)과 애그리거트 이름(aggr0·root = OS)에서만 */
+const DISK_CAT = ['o' => 'OS', 'd' => 'D', 'p' => 'P', 'h' => 'H', 'b' => '고장'];
+function disk_part_lines($r, $label, $tag) {
+    $dt = (array)($r['dt'] ?? []); $g = [];
+    $z = function () { return ['o' => 0, 'd' => 0, 'p' => 0, 'h' => 0, 'b' => 0]; };
+    foreach ((array)($r['wc'] ?? []) as $key => $c) { $x = $label($key, $dt); $g[$x] = $g[$x] ?? ['n' => 0, 'w' => null, 'p' => []]; $g[$x]['n']++; $g[$x]['w'] = $g[$x]['w'] ?? $z(); $g[$x]['w'][$c]++; }
+    foreach ((array)($r['pt'] ?? []) as $key => $ps) { $x = $label($key, $dt); $g[$x] = $g[$x] ?? ['n' => 0, 'w' => null, 'p' => []]; $g[$x]['n']++;
+        foreach ((array)$ps as $n => $c) { $g[$x]['p'][$n] = $g[$x]['p'][$n] ?? $z(); $g[$x]['p'][$n][$c]++; } }
+    uasort($g, function ($a, $b) { return $b['n'] <=> $a['n']; });
+    $ln = [];
+    foreach ($g as $x => $c) {
+        $name = ($x === '디스크' ? '' : "$x ") . $c['n'] . '개';
+        $tg = !empty($tag[$x]) ? ' [' . implode('·', array_keys($tag[$x])) . ']' : '';
+        if (!$c['p']) { $w = $c['w']; $p = [];
+            foreach (DISK_CAT as $k => $t) if (in_array($k, ['d', 'p', 'h'], true) || $w[$k]) $p[] = $w[$k] . "($t)";
+            $ln[] = "$name : " . implode('+', $p) . $tg; continue; }
+        ksort($c['p']); $rows = []; foreach ($c['p'] as $n => $v) $rows['P' . $n] = $v; if ($c['w']) $rows['비파티션'] = $c['w'];
+        $cols = []; foreach (DISK_CAT as $k => $t) foreach ($rows as $v) if (in_array($k, ['d', 'p', 'h'], true) || $v[$k]) { $cols[$k] = $t; break; }
+        $ln[] = $name . ($tg ?: ' [파티션]');
+        foreach ($rows as $lab => $v) $ln[] = $lab . "\t" . implode("\t", array_map(function ($k, $t) use ($v) { return in_array($k, ['d', 'p', 'h'], true) || $v[$k] ? $v[$k] . "($t)" : ''; }, array_keys($cols), $cols));
+    }
+    return $ln;
+}
+/* 탭으로 나눈 줄(Disk 칸의 파티션 줄)의 칸 시작 위치. $w(글자) = 폭, $gap = 칸 사이. 반환 [두 번째 칸 시작, 세 번째 칸 시작, …] */
+function tab_stops($lines, $w, $gap) {
+    $mx = [];
+    foreach ($lines as $l) { if (strpos((string)$l, "\t") === false) continue; $sg = explode("\t", (string)$l); array_pop($sg); foreach ($sg as $i => $t) $mx[$i] = max($mx[$i] ?? 0, $w($t)); }
+    $o = []; $x = 0; foreach ($mx as $i => $v) { $x += $v + $gap; $o[] = $x; }
+    return $o;
+}
+/* 탭 줄을 그렸을 때의 폭 */
+function tab_width($l, $stops, $w) { $l = (string)$l; if (strpos($l, "\t") === false) return $w($l); $sg = explode("\t", $l); $n = count($sg) - 1; return ($stops[$n - 1] ?? 0) + $w($sg[$n]); }
+/* 표의 한 열에서 탭 줄 모두 */
+function tab_lines($rows, $col) { $o = []; foreach ($rows as $r) foreach (explode("\n", cell_v($r[$col] ?? '')) as $l) if (strpos($l, "\t") !== false) $o[] = $l; return $o; }
 /* 장비 정보 표의 S/N·OS·Disk 칸을 컨트롤러마다 한 줄(표의 행)로: [['sn','os','disk','span'], …].
    디스크 종류가 여럿인 노드는 그만큼 줄을 더하고, 그 노드의 S/N·OS 칸은 그 줄들을 합친 한 칸(span). span 0 = 위 칸에 합쳐짐 */
 function equip_cells($parsed, $serial, $os, $diskInfo) {
@@ -235,6 +274,7 @@ function disk_report_rows($e) {
     $miss = array_values(array_filter($rows, function ($r) { return !empty($r['missing']); }));
     $o['note'] = "근거: 로그의 $src · $rule"
         . ($miss ? ' · ' . implode(', ', array_map(function ($r) { return ($r['node'] ?: 'HA 상대 노드') . " 디스크 {$r['total']}개는 이 로그에 'partner' 로만 나와 OS·데이터·Hot Spare 구분은 그 노드 로그를 올리면 표시"; }, $miss)) : '')
-        . ($pn ? ' · 파트넘버·용량: 내부 부품 DB' : '');
+        . ($pn ? ' · 파트넘버·용량: 내부 부품 DB' : '')
+        . ' · 장비 현황 Disk 칸: (D) 데이터 · (P) 패리티 · (H) Hot Spare' . ($adp ? ', ADP 디스크는 파티션(P1~P4)마다 한 줄' : '');
     return $o;
 }

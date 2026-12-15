@@ -350,6 +350,16 @@ const section = (t) => console.log('\n[' + t + ']');
     const g3 = await toInsp([]);
     ok('장비를 고르지 않고 넘어가면 장비가 모두 보이고 아무것도 체크되어 있지 않음 (예전 로그로 미리 체크하지 않음)', g3.boxes.length === 2 && g3.on.length === 0 && (await page.$('#wz-eqall')) === null, g3);
     await go(page, '#/new/' + info.customer); await page.waitForTimeout(1200); await page.click('#wz-next'); await page.waitForTimeout(1500);
+    { // 2026-12-15 "드레그 해서 올리면 올라갔다는 느낌", "드레그 해서 올리라는 창도 너무 강한 느낌… 간단하게"
+      const dz = await page.evaluate(() => { const d = document.querySelector('.drop[data-drop]'); if (!d) return null; const c = getComputedStyle(d); return { calm: d.classList.contains('calm'), bw: c.borderTopWidth, h: Math.round(d.getBoundingClientRect().height), bold: !!d.querySelector('b'), t: d.innerText.trim() }; });
+      ok('점검 시작 장비 칸의 끌어놓기 칸: 한 줄·얇은 점선·굵은 글씨 없음', dz && dz.calm && dz.bw === '1px' && dz.h <= 48 && !dz.bold && /끌어 놓거나/.test(dz.t), dz);
+      const eid = await page.$eval('.drop[data-drop]', (d) => d.dataset.drop);
+      await page.setInputFiles(`.drop[data-drop="${eid}"] input[type=file]`, [{ name: 'UIDROP_올림확인.txt', mimeType: 'text/plain', buffer: Buffer.from('UIA::> version\nNetApp Release 9.13.1P10: Wed Jun 19 12:23:45 UTC 2024\n# drop-test ' + Date.now() + '\n') }]); // 내용이 같은 파일이 있으면 '이미 있는 파일' 창이 뜨므로 내용을 다르게
+      await page.waitForSelector('.up-done', { timeout: 15000 }).catch(() => {});
+      const up = await page.evaluate(() => ({ done: (document.querySelector(`.up-done`) || {}).innerText || '', row: [...document.querySelectorAll('.file-row.just-up')].map((x) => x.innerText.replace(/\s+/g, ' ')) }));
+      ok('파일을 올리면 장비 칸에 "✓ 1개 파일 올림 완료"와, 이번 점검 로그 줄에 "✓ 방금 올림" 이 잠깐 보임', /1개 파일 올림 완료/.test(up.done) && up.row.some((t) => /UIDROP_올림확인\.txt/.test(t) && /방금 올림/.test(t)), up);
+      await shot3(page, '95_로그올림_완료표시.png').catch(() => {});
+    }
     ok('[점검 시작]을 직접 열었을 때는 전처럼 최근 이번 점검 로그가 있는 장비가 미리 체크됨', (await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e))).includes(info.equipment2), [curLog, await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e))]);
 
     section('사이트별 이력 · 컴팩트 보기 · 한 번에 고르기 (2026-12-10 "사이트별로도 이력이 남아야", "컴팩트하게 보여지게 하고 펼치기를 적극적으로", "전체선택 버튼", "세로 넓이 절반")');
@@ -691,6 +701,25 @@ const section = (t) => console.log('\n[' + t + ']');
       ok('대장이 없는 고객에서 과거 이력 저장: "요청한 기능을 찾을 수 없습니다" 없이 \'기본\' 대장을 만들고 저장됨', nh.err.length === 0 && nh.sites.join() === '기본' && nh.rows.includes('첫 과거 이력'), nh);
       await page.evaluate(() => document.querySelectorAll('.modal').forEach((x) => x.remove())); await page.waitForTimeout(200);
       ok('hidden 속성이 붙은 버튼은 화면에서 숨겨짐 (.btn 모양이 숨김을 덮지 않음)', await page.evaluate(() => { const b = document.createElement('button'); b.className = 'btn'; b.hidden = true; document.body.appendChild(b); const d = getComputedStyle(b).display; b.remove(); return d === 'none'; })); }
+
+    section('최종 확정 뒤 맨 위 메일 보내기 (2026-12-15 "최종 확정하면 맨위 화면으로 이동하여 메일을 보낼수 있는 화면으로")');
+    { const rid = await page.evaluate(async (inf) => { const r = await api('reports', { method: 'POST', body: { customer_id: inf.customer, report_type: 'regular', equipment_ids: [inf.equipment] } });
+        await api(`reports/${r.id}/ai-advice`, { method: 'POST', body: {} }); const x = await api('reports/' + r.id); await api(`reports/${r.id}/diagnosis`, { method: 'PUT', body: { diagnosis: x.ai_advice, reviewed: true } }); await api(`reports/${r.id}/generate`, { method: 'POST', body: {} }); return r.id; }, info);
+      await go(page, '#/reports'); await go(page, '#/report/' + rid); await page.waitForSelector('#fin-btn', { timeout: 8000 }).catch(() => {});
+      await page.$$eval('[data-allok]', (bs) => bs.forEach((b) => b.click())); await page.fill('#final', '화면 시험 최종 의견');
+      await page.evaluate(() => document.querySelector('#fin-btn').scrollIntoView()); const y0 = await page.evaluate(() => scrollY);
+      await page.evaluate(() => { document.querySelectorAll('.toast').forEach((t) => t.remove()); document.querySelector('#fin-btn').click(); }); // 알림 글이 버튼을 가리지 않게
+      for (let i = 0; i < 6; i++) { await page.waitForTimeout(900); const cf = await page.$('.modal #cf-ok'); if (cf) { await page.click('.modal [data-close]').catch(() => {}); continue; } if (await page.$('.modal #go')) break; }
+      await page.waitForTimeout(900);
+      const st = await page.evaluate(() => ({ y: Math.round(scrollY), bar: (document.querySelector('#fin-next') || {}).innerText || '', mail: !!document.querySelector('.modal #go'), mailH: (document.querySelector('.modal h3') || {}).innerText || '' }));
+      ok('최종 확정하면 화면 맨 위로 올라가고, 맨 위에 "최종본이 완성되었습니다 · ✉️ 메일 보내기" 칸', y0 > 300 && st.y < 40 && /최종본이 완성되었습니다/.test(st.bar) && /메일 보내기/.test(st.bar), { y0, ...st });
+      ok('최종 확정 뒤 메일 보내기 창이 바로 열림', st.mail && /메일 발송/.test(st.mailH), st);
+      await shot3(page, '96_최종확정_맨위_메일.png').catch(() => {});
+      await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove())); await page.waitForTimeout(200);
+      await page.evaluate(() => { document.querySelectorAll('.toast').forEach((t) => t.remove()); document.querySelector('#fin-mail').click(); }); await page.waitForTimeout(500);
+      ok('맨 위 [✉️ 메일 보내기]를 누르면 메일 보내기 창', !!(await page.$('.modal #go')));
+      await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove()));
+    }
 
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }

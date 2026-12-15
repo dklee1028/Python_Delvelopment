@@ -136,9 +136,10 @@ function sign_cell($name) { $name = trim((string)$name); return ['v' => $name ==
 function sign_when($at) { return (string)$at !== '' ? '서명 일시 ' . $at : '서명 일시          년      월      일'; }
 function sign_when_v($at) { return (string)$at !== "" ? (string)$at : "        년      월      일"; } // 표 칸용: 머리말 없이 값만
 function customer_signer($ctx) { if (!empty($ctx['sign_signer'])) return $ctx['sign_signer']; return trim(($ctx['customer']['contact_name'] ?? '') . ' ' . ($ctx['customer']['contact_position'] ?? '')); }
-function para_xml($t, $size, $bold, $color, $align = 'l', $ls = 1.15) {
+function para_xml($t, $size, $bold, $color, $align = 'l', $ls = 1.15, $tabs = null) {
     $al = ['l' => 'l', 'c' => 'ctr', 'r' => 'r'][$align] ?? 'l';
-    $p = '<a:p><a:pPr algn="' . $al . '"><a:lnSpc><a:spcPct val="' . (int)round($ls * 100000) . '"/></a:lnSpc></a:pPr>';
+    $tl = ''; if ($tabs && strpos((string)$t, "\t") !== false) { $tl = '<a:tabLst>'; foreach ($tabs as $pos) $tl .= '<a:tab pos="' . (int)$pos . '" algn="l"/>'; $tl .= '</a:tabLst>'; } // 탭 줄 = 세로줄 맞춤 (Disk 칸 파티션 줄)
+    $p = '<a:p><a:pPr algn="' . $al . '"><a:lnSpc><a:spcPct val="' . (int)round($ls * 100000) . '"/></a:lnSpc>' . $tl . '</a:pPr>';
     $p .= ($t === '' ? '' : run_xml($t, $size, $bold, $color));
     return $p . '<a:endParaRPr lang="ko-KR" sz="' . (int)round($size * 100) . '"><a:latin typeface="' . xe(FONT) . '"/><a:ea typeface="' . xe(FONT) . '"/></a:endParaRPr></a:p>';
 }
@@ -241,7 +242,7 @@ function k_table($s, $x, $y, $w, $rows, $o = []) {
             if (!$head && $o['tint'] && ($t = ($o['tint'])($ri, $c, $v))) { $color = $t; $bold = true; }
             if (is_array($cell)) { if (isset($cell['color'])) $color = $cell['color']; if (isset($cell['bold'])) $bold = $cell['bold']; if (isset($cell['fill'])) $fill = $cell['fill']; }
             $al = is_array($cell) && isset($cell['align']) ? $cell['align'] : ($o['align'][$c] ?? 'c');
-            $ps = ''; foreach (explode("\n", $v) as $ln) $ps .= para_xml($ln === '' ? ' ' : $ln, $size, $bold, $color, $al, 1.0);
+            $ps = ''; foreach (explode("\n", $v) as $ln) $ps .= para_xml($ln === '' ? ' ' : $ln, $size, $bold, $color, $al, 1.0, is_array($cell) ? ($cell['tabs'] ?? null) : null);
             $bd = ''; foreach (['lnL', 'lnR', 'lnT', 'lnB'] as $e) $bd .= '<a:' . $e . ' w="6350" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="' . C_LINE . '"/></a:solidFill></a:' . $e . '>';
             if (is_array($cell) && !empty($cell['cont'])) { $tcs .= '<a:tc vMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR" sz="' . (int)($size * 100) . '"/></a:p></a:txBody><a:tcPr/></a:tc>'; continue; } // 위 칸에 합쳐짐
             $rs = is_array($cell) ? (int)($cell['rs'] ?? 1) : 1;

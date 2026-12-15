@@ -165,7 +165,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 12; // 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
+const PARSE_V = 13; // 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
 // aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
 function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
@@ -217,7 +217,7 @@ function log_serial_nodes($txt) {
     return $o;
 }
 function disk_layout_one($txt) {
-    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0; $hyb = []; $pAdp = []; $pPool = [];
+    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0; $hyb = []; $pAdp = []; $pPool = []; $ptc = []; $whc = []; $pSp = [];
     $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = []; $info = []; $loc = []; $dty = [];
     $phys = function ($d) { return preg_replace('/P\d$/', '', $d); };
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
@@ -241,6 +241,10 @@ function disk_layout_one($txt) {
             $q = preg_match('/^\s*\S+\s+(\d+)\s+(\d+)\s/', $m[3], $q) ? $q : [null, null, null];
             $loc[$phys($dev)] = disk_loc($phys($dev), $q[1], $q[2]);
             $dty[$phys($dev)] = trim(strtoupper($tm[1] ?? '') . '|' . (preg_match('/(\d+)\/\d+\s*$/', $m[3], $sz) ? $sz[1] : ''), '|');
+            // 디스크·파티션마다 쓰임 (보고서 Disk 칸: 파티션별 줄 / 파티션 없는 디스크는 OS·D·P·H). 루트(OS) 애그리거트에 든 것은 역할과 관계없이 OS
+            $cat = ($role === 'partner' || $sect === 'partner') ? '' : ($role === 'spare' ? 'h' : (in_array($role, ['failed', 'broken', 'admin removed', 'admin failed', 'bypassed', 'not responding'], true) || $sect === 'broken' ? 'b'
+                : ($cur === null ? '' : (is_os_aggr_name($cur) ? 'o' : (in_array($role, ['parity', 'dparity', 'tparity'], true) ? 'p' : 'd')))));
+            if ($cat !== '') { if (preg_match('/P(\d)$/', $dev, $pm2)) { $ptc[$phys($dev)][(int)$pm2[1]] = $cat; if ($cur === null && $cat === 'h' && empty($pPool[$phys($dev)])) $pSp[$phys($dev)] = 1; } else $whc[$phys($dev)] = $whc[$phys($dev)] ?? $cat; }
             if ($role === 'partner' || $sect === 'partner') $partner[$phys($dev)] = 1;
             elseif ($role === 'spare') $spare[$phys($dev)] = 1;
             elseif (in_array($role, ['failed', 'broken', 'admin removed', 'admin failed', 'bypassed', 'not responding'], true) || $sect === 'broken') $broken[$phys($dev)] = 1;
@@ -248,7 +252,7 @@ function disk_layout_one($txt) {
             continue;
         }
         // cDOT show-spare-disks 표
-        if ($sect === 'cspare' && preg_match("/^\s*($D)\s+(SAS|BSAS|FSAS|MSATA|SATA|ATA|SSD|SSD-NVM|SSD-CAP|FCAL|LUN|VMDISK)\b/i", $l, $m)) { $spare[$phys($m[1])] = 1; $types[strtoupper($m[2])] = 1; continue; }
+        if ($sect === 'cspare' && preg_match("/^\s*($D)\s+(SAS|BSAS|FSAS|MSATA|SATA|ATA|SSD|SSD-NVM|SSD-CAP|FCAL|LUN|VMDISK)\b/i", $l, $m)) { $spare[$phys($m[1])] = 1; $types[strtoupper($m[2])] = 1; $whc[$phys($m[1])] = $whc[$phys($m[1])] ?? 'h'; continue; }
         // RAID 표가 없을 때만 쓰는 storage disk show 표 (Container Type 칸)
         if (preg_match('/Container\s+Container/i', $l) || preg_match('/^\s*Disk\s+Size\s+Shelf\s+Bay\s+Type\s+Type\s+Name/i', $l)) { $dsHdr = true; continue; }
         if ($dsHdr && preg_match("/^\s*($D)\s+\S+\s+(?:\d+|-)\s+(?:\d+|-)\s+(\S+)\s+(aggregate|spare|shared|broken|unassigned|remote|maintenance|unknown|labelmaint|foreign|unsupported)\b\s*(\S+)?/i", $l, $m)) $ds[$m[1]] = [strtolower($m[3]), $m[4] ?? '', strtoupper($m[2])];
@@ -280,14 +284,17 @@ function disk_layout_one($txt) {
     $osSet = (!$adp && isset($osDisks)) ? $osDisks : [];
     $k = function ($set) use ($loc) { $o = []; foreach (array_keys($set) as $d) $o[] = $loc[$d] ?? disk_loc($d); return $o; };
     $dk = ['o' => $k($osSet), 'd' => $k(array_diff_key($inAgg, $osSet)), 'h' => $k($spare), 'b' => $k($broken),
-        'p' => $k(array_intersect_key($pAdp, $own)), 'sp' => $k(array_diff_key(array_intersect_key($pPool, $own), $pAdp))]; // 파티션 디스크 자리: ADP / SSD 스토리지 풀
+        'p' => $k(array_intersect_key($pAdp + ($adp ? $pSp : []), $own)), 'sp' => $k(array_diff_key(array_intersect_key($pPool, $own), $pAdp))]; // 파티션 디스크 자리: ADP(스페어 파티션만 있는 디스크 포함) / SSD 스토리지 풀
     $dt = []; foreach ($dty as $d => $t) $dt[$loc[$d] ?? disk_loc($d)] = $t;
+    // 디스크 자리 => 파티션 번호 => 쓰임 (o OS · d 데이터 · p 패리티 · h 스페어 · b 고장) / 파티션 없는 디스크 자리 => 쓰임. 이 노드가 가진 것만 (상대 노드 소유 파티션은 빠짐)
+    $pt = []; foreach ($ptc as $d => $ps) if (isset($own[$d])) { ksort($ps); $pt[$loc[$d] ?? disk_loc($d)] = $ps; }
+    $wc = []; foreach ($whc as $d => $c) if (isset($own[$d]) && !isset($ptc[$d])) $wc[$loc[$d] ?? disk_loc($d)] = $c;
     foreach ($aggN as $a => $n) $info[$a] = ($info[$a] ?? ['state' => '', 'raid' => '']) + ['disks' => $n];
     // 이 노드와 HA 상대 노드 이름 (sysconfig -a 'System ID: … (이름); partner ID: … (이름)' 또는 AutoSupport 머리글)
     $node = preg_match('/System ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     $pnode = preg_match('/partner ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-partner-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     return ['source' => $src, 'node' => $node, 'partner_node' => $pnode, 'aggr_info' => $info, 'adp' => $adp, 'types' => array_keys($types), 'total' => count($own), 'aggrs' => $aggN, 'os_aggrs' => $osAggrs,
-        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'pool' => count($dk['sp']), 'dk' => $dk, 'dt' => $dt];
+        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'pool' => count($dk['sp']), 'dk' => $dk, 'dt' => $dt, 'pt' => $pt, 'wc' => $wc];
 }
 /* 부품 조회용 목록: 어댑터(slot 줄 + Part number / Model Name), 셸프(셸프 번호별 모델) */
 function parts_inventory($txt) {
@@ -530,7 +537,7 @@ function disk_layout_combine($Ls) {
     $out = ['source' => $Ls[0]['source'], 'adp' => '', 'types' => [], 'aggrs' => [], 'os_aggrs' => [], 'aggr_info' => [], 'unassigned' => 0, 'partner' => 0];
     foreach ($Ls as $L) {
         $known[strtolower($L['node'] ?? '')] = 1;
-        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? '', 'dk' => $L['dk'] ?? null, 'dt' => $L['dt'] ?? null];
+        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? '', 'dk' => $L['dk'] ?? null, 'dt' => $L['dt'] ?? null, 'pt' => $L['pt'] ?? null, 'wc' => $L['wc'] ?? null];
         foreach (['total', 'data', 'spare', 'broken'] as $k) $sum[$k] += (int)$L[$k];
         if ($L['os'] === null) $osNull = true; else $sum['os'] += $L['os'];
         if (!empty($L['adp'])) $out['adp'] = $L['adp'] === 'rdd' || $out['adp'] === 'rdd' ? 'rdd' : 'rd';

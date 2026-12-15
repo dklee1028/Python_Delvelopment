@@ -219,7 +219,7 @@ foreach (['PDF' => $pdf, 'PPT' => $ppt, '엑셀' => $xls] as $nm => $t) {
     has("$nm: 엔지니어가 고친 진단 의견이 들어감", $q, '엔지니어가 고친 문장');
     has("$nm: 엔지니어 최종 Comment", $q, 'TESTC 증설 필요');
     has("$nm: 육안 점검 결과", $q, '비정상');
-    has("$nm: 디스크 구성 표기 3(OS)+8(D)+1(H)", $q, '3(OS)+8(D)+1(H)');
+    has("$nm: 디스크 구성 표기 3(OS)+6(D)+2(P)+1(H) — 파티션 없는 디스크는 데이터·패리티·스페어 구분 (2026-12-15)", $q, '3(OS)+6(D)+2(P)+1(H)');
     has("$nm: 컨트롤러별 시리얼 C#1", $q, 'C#1');
     foreach (['1대용', '2~3대용', '4대 이상용', '평시', '로그에 있는 명령어'] as $ban) hasnt("$nm: '$ban' 문구는 넣지 않음 (2026-12-01)", $q, $ban);
     hasnt("$nm: 진단 의견 기호(#, **)가 그대로 찍히지 않음", $q, '**엔지니어');
@@ -1645,5 +1645,24 @@ $rid = (int)($G1[$tSys]['ignored']['id'] ?? 0); eq('무시 해제', del("ignore-
 ok('해제하면 다시 진단과 PDF·PPT·엑셀에 들어감', isset($F2[$tSys]) && mb_strpos($p2, $tSys) !== false && mb_strpos($s2, $tSys) !== false && mb_strpos($x2, $tSys) !== false, array_keys($F2));
 ok('해제하면 조견표는 다시 Critical, 엑셀 Top Events 에 이벤트가 다시 나옴', mb_strpos($p2, '무시 설정 (배터리 교체 완료)') === false && mb_strpos($x2, 'callhome.battery.low') !== false && mb_strpos($p2, 'Critical EMERGENCY/ALERT') !== false, '');
 hasnt('서버 기록에 PHP 경고·오류가 없음 (장애 유형 무시)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+section('ADP 파티션별 Disk 표기 (사용자 지시 2026-12-15 "ADP 의 파티션별 구별… P1~4 세로 줄을 맞추어")');
+$r = post('customers', ['name' => 'ADP고객', 'address' => '서울 파티션로 1']); $cP = (int)$r[1]['id'];
+$eP = (int)$mkEq($cP, 'ADPC', ['serial' => 'SN-ADP', 'model' => 'AFF-A250'])[1]['id'];
+$adpLog = function () { $P = "ADPC::*> "; $ag = function ($n, $rows) { $o = "Aggregate $n (online, raid_dp) (block checksums)\n  Plex /$n/plex0 (online, normal, active, pool0)\n    RAID group /$n/plex0/rg0 (normal, block checksums)\n\n" . fx_raid_hdr() . "\n"; foreach ($rows as $x) $o .= fx_raid_row($x[0], $x[1], 0, $x[2]) . "\n"; return $o . "\n"; };
+    $role = function ($b) { return $b === 0 ? 'dparity' : ($b === 1 ? 'parity ' : 'data   '); }; $p1 = $p2 = $p3 = [];
+    for ($b = 0; $b < 8; $b++) { $p1[] = [$role($b), "0a.00.{$b}P1", $b]; $p2[] = [$role($b), "0a.00.{$b}P2", $b]; if ($b < 5) $p3[] = [$role($b), "0a.00.{$b}P3", $b]; }
+    $t = "{$P}version\nNetApp Release 9.13.1P5: Wed Jun 19 12:23:45 UTC 2024\n\n{$P}run -node * vol status -r\n1 entry was acted on.\n\nNode: ADPC-01\n" . $ag('aggr0_ADPC_01', $p3) . $ag('aggr1_ssd', array_merge($p1, $p2))
+        . "Pool0 spare disks\n\n" . fx_raid_hdr() . "\nSpare disks for block checksum\n" . fx_raid_row('spare  ', '0a.00.8P1', 0, 8) . "\n" . fx_raid_row('spare  ', '0a.00.8P2', 0, 8) . "\n" . fx_raid_row('spare  ', '0a.00.8P3', 0, 8) . "\n\n";
+    return str_replace("\n", "\r\n", $t); };
+$r = upload("customers/$cP/logs", ['equipment_id' => $eP], 'ADPC_20261215.txt', $adpLog()); ok('ADP 로그 올림', $r[0] === 200, detail($r));
+$RP = (int)post('reports', ['customer_id' => $cP, 'report_type' => 'regular', 'equipment_ids' => [$eP]], 'eng1')[1]['id'];
+$g = $mkDocs($RP, [$eP]); $f = array_column($g[1]['files'] ?? [], null, 'format');
+$raw = function ($b) use ($E2E) { $tmp = $E2E['dir'] . '/adp_' . bin2hex(random_bytes(4)); file_put_contents($tmp, (string)$b); $z = new ZipArchive(); $t = ''; if ($z->open($tmp) === true) { for ($i = 0; $i < $z->numFiles; $i++) $t .= $z->getFromIndex($i); $z->close(); } @unlink($tmp); return $t; };
+$pp = $raw(file_bytes($RP, $f['pptx']['id'] ?? 0)); $xx = $raw(file_bytes($RP, $f['xlsx']['id'] ?? 0)); $pd = pdf_text(file_bytes($RP, $f['pdf']['id'] ?? 0));
+ok('PPT: 머리줄 9개 [ADP] 와 P1·P2·P3 줄 (탭 위치로 세로줄)', mb_strpos($pp, '9개 [ADP]') !== false && mb_strpos($pp, "P1\t\t6(D)\t2(P)\t1(H)") !== false && mb_strpos($pp, "P3\t5(OS)\t0(D)\t0(P)\t1(H)") !== false && mb_strpos($pp, '<a:tabLst><a:tab pos=') !== false);
+ok('엑셀: P1~P3 줄이 고정폭 글꼴(Consolas)로 칸이 맞춰짐', (bool)preg_match('/P1 +6\(D\) +2\(P\) +1\(H\)/', $xx) && (bool)preg_match('/P3 +5\(OS\) +0\(D\) +0\(P\) +1\(H\)/', $xx) && mb_strpos($xx, 'Consolas') !== false);
+if ($pd !== null) { $q = squash($pd); ok('PDF: P1~P3 줄과 각 값이 들어감', mb_strpos($q, '9개 [ADP]') !== false && (bool)preg_match('/P1 6\(D\) 2\(P\) 1\(H\)/', $q) && (bool)preg_match('/P3 5\(OS\) 0\(D\) 0\(P\) 1\(H\)/', $q), mb_substr($q, mb_strpos($q, 'ADP]') ?: 0, 200)); }
+hasnt('서버 기록에 PHP 경고·오류가 없음 (ADP 표기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 e2e_done();
