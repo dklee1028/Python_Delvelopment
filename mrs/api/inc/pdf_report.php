@@ -336,7 +336,21 @@ function pdf_eq_part($F, $e, $ctx, $k) {
     if ($k === 'disks') pdf_disks($F, $e);
     elseif ($k === 'aggr') { $F->section('Aggregate 현황'); $F->table(p_aggr_rows($e, 12), ['col_w' => [1.3, 1.8, 1.0, 1.0, 0.8, 1.0], 'size' => 7.5, 'align' => ['l', 'l', 'r', 'r', 'r', 'r']]); }
     elseif ($k === 'vol') { $F->section('볼륨 현황 (사용률 상위)'); $F->table(p_vol_rows($e, 10), ['col_w' => [1.2, 1.8, 1.0, 1.0, 0.8, 0.8, 1.0], 'size' => 7.5, 'status_col' => 6, 'align' => ['l', 'l', 'r', 'r', 'r', 'r', 'c']]); }
-    elseif ($k === 'findings') { $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]); }
+    elseif ($k === 'findings') { $F->section('로그 분석 진단 (Diagnostic Findings)'); $F->table(pdf_find_rows($e), ['col_w' => [0.8, 0.9, 4.2, 2.8], 'size' => 7.5, 'status_col' => 0, 'align' => ['c', 'c', 'l', 'l']]); pdf_evidence($F, $e); }
+}
+/* 진단 근거: 진단마다 로그에서 확인한 실제 내용 (이벤트 이름별 건수·시각·노드·메시지, 볼륨, 헬스 알림). 2026-12-15 */
+function pdf_evidence($F, $e) {
+    $fs = ev_findings($e); if (!$fs) return;
+    $F->gap(2); $F->para('진단 근거 (로그에서 확인한 내용)', 9, C_NAVY);
+    $W = ['events' => [[2.6, 0.6, 1.7, 3.8], ['l', 'c', 'l', 'l']], 'volumes' => [[2.2, 0.8, 1.5, 1.5, 2.2], ['l', 'r', 'l', 'l', 'l']], 'alerts' => [[2.2, 1.6, 4.9], ['l', 'l', 'l']], 'lines' => [[1], ['l']]];
+    foreach ($fs as $f) {
+        $v = $f['evidence']; $rows = ev_evidence_table($v, 10); if (!$rows) continue;
+        $F->para('■ ' . $f['title'], 8, C_INK);
+        [$cw, $al] = $W[$v['kind']] ?? $W['lines'];
+        $F->table($rows, ['col_w' => $cw, 'size' => 7.5, 'align' => $al]);
+        $more = count($v['rows']) - 10; $note = trim(($more > 0 ? "외 {$more}" . ($v['kind'] === 'events' ? '종' : '줄') . '은 엑셀 보고서에 있습니다. ' : '') . ($v['note'] ?? ''));
+        if ($note !== '') $F->para($note, 7, C_GREY_T);
+    }
 }
 function pdf_eq_data($F, $e, $ctx) { foreach (inc_seq($ctx, ['disks', 'aggr', 'vol', 'findings']) as $k) pdf_eq_part($F, $e, $ctx, $k); } // 고른 순서대로
 /* 기본 현황 표 (모든 장비): 첫 칸 = 장비, 판정 칸은 색 */

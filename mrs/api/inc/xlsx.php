@@ -394,6 +394,8 @@ function x_system($x, $ctx, $e, $ws = null, $r = 0, $only = null) {
     foreach ($e['analysis']['findings'] as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], $f['title'], $f['detail'], $f['recommendation']];
     if (count($rows) === 1) $rows[] = ['Normal', '-', '주요 이상 징후 없음', '', '정기 모니터링 유지'];
     $r = x_table($x, $ws, $r, $rows, ['status_col' => 0]);
+    // 진단 근거: 로그에서 확인한 실제 내용 전부 (이벤트는 이름별, NetApp 설명 원문 포함). 2026-12-15
+    foreach (ev_findings($e) as $f) { $r = x_section($x, $ws, $r, '진단 근거 – ' . $f['title']); $r = x_table($x, $ws, $r, ev_evidence_table($f['evidence'], 60, true)); if (!empty($f['evidence']['note'])) $r = x_note($x, $ws, $r, $f['evidence']['note']); }
     // 진단별 조치 방법 (간단 = 단계, 복잡 = 공식 문서 URL). 같은 조치는 한 번만
     $seen = []; $gs = [];
     foreach ($e['analysis']['findings'] as $f) { $g = $f['guide'] ?? null; if (!$g || $f['severity'] === 'info' || isset($seen[$g['id']])) continue; $seen[$g['id']] = 1; $gs[] = '■ ' . $f['title'] . ($g['level'] === 'docs' ? ' (공식 문서 참고)' : '') . "\n" . x_guide_text($g); }

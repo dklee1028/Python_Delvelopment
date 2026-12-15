@@ -721,6 +721,22 @@ const section = (t) => console.log('\n[' + t + ']');
       await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove()));
     }
 
+    section('진단 항목에 실제 에러 내용 (2026-12-15 "로그 에러 내용이 뭔지 잘 모르겠다.. 설명이 있어야 구분 가능")');
+    await go(page, '#/report/' + info.evreport); await page.waitForSelector('.ev-line', { timeout: 8000 }).catch(() => {});
+    const evs = await page.evaluate(() => [...document.querySelectorAll('.finding')].map((f) => ({ t: (f.querySelector('b') || {}).innerText || '', line: (f.querySelector('.ev-line') || {}).innerText || '', box: !!f.querySelector('details.ev-box'), open: !!f.querySelector('details.ev-box[open]') })));
+    const er = evs.find((x) => /^ERROR 이벤트 5건/.test(x.t)) || {};
+    ok('ERROR 이벤트 항목 아래에 이벤트 이름·한글 뜻·건수 한 줄이 바로 보임', /wafl\.vol\.full 4건: 볼륨이 가득 차 쓰기 요청을 처리하지 못함 \//.test(er.line) && /secd\.dns\.srv\.lookup\.failed/.test(er.line), evs);
+    ok('EMERGENCY/ALERT·헬스 알림 항목에도 한 줄 요약, [로그 근거 보기]는 처음에 접혀 있음', evs.filter((x) => /EMERGENCY|헬스 알림|^ERROR/.test(x.t)).every((x) => x.line && x.box && !x.open) && evs.filter((x) => /EMERGENCY|헬스 알림|^ERROR/.test(x.t)).length === 3, evs);
+    await shot3(page, '97_진단항목_한줄요약.png').catch(() => {});
+    await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /^ERROR 이벤트/.test(x.querySelector('b').innerText)); f.querySelector('details.ev-box summary').click(); f.scrollIntoView({ block: 'start' }); window.scrollBy(0, -60); }); await page.waitForTimeout(300);
+    const eo = await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /^ERROR 이벤트/.test(x.querySelector('b').innerText)); const d = f.querySelector('details.ev-box'); return { open: d.open, txt: d.innerText.replace(/\s+/g, ' ') }; });
+    ok('[로그 근거 보기]를 누르면 이름별 건수·처음~마지막 시각·노드·대표 메시지(원문)·NetApp 설명', eo.open && /wafl\.vol\.full ERROR 4건 · 2026-12-10 09:00:00 ~ 2026-12-13 09:00:00 · UIE-01, UIE-02/.test(eo.txt) && /Insufficient space on volume data01/.test(eo.txt) && /NetApp 설명 \(원문\)/.test(eo.txt), eo.txt.slice(0, 400));
+    await shot3(page, '98_로그근거_펼침_ERROR.png').catch(() => {});
+    await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /헬스 알림/.test(x.querySelector('b').innerText)); f.querySelector('details.ev-box summary').click(); f.scrollIntoView({ block: 'start' }); window.scrollBy(0, -60); }); await page.waitForTimeout(300);
+    const ho = await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /헬스 알림/.test(x.querySelector('b').innerText)); return f.querySelector('details.ev-box').innerText.replace(/\s+/g, ' '); });
+    ok('헬스 알림 근거: 알림 ID·대상·원인·설명·조치', /DualPathToDiskShelf_Alert/.test(ho) && /원인: Connection_establishment_error/.test(ho) && /조치: 1\. Connect disk shelf 2/.test(ho), ho.slice(0, 300));
+    await shot3(page, '99_로그근거_펼침_헬스알림.png').catch(() => {});
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));

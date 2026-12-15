@@ -4,7 +4,7 @@
    규칙 출처: 이동구 지시 2026-12-01 — OS 는 'NetApp Release' 옆 값만, 시리얼은 System Serial Number, 디스크 구성은 vol status -r 기준, 모르면 빈칸 */
 $api = dirname(__DIR__, 2) . '/mrs/api';
 require $api . '/lib.php';
-foreach (['catalog', 'parser', 'log_values', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'pptx_kit', 'include', 'report_service', 'done_report', 'xlsx'] as $f) require_once "$api/inc/$f.php";
+foreach (['catalog', 'parser', 'log_values', 'analyzer', 'util', 'perf', 'cdot_checks', 'mode7_checks', 'os_risk', 'firmware', 'kb_guide', 'parts', 'ai', 'pptx_kit', 'include', 'report_service', 'done_report', 'xlsx'] as $f) require_once "$api/inc/$f.php";
 if (!function_exists('has_table')) { function has_table($t) { return false; } }
 /* 서버 길은 api/index.php + api/routes/*.php, 화면은 assets/js/*.js 로 나뉘어 있어 글자 확인은 모두 이어 붙인 것으로 합니다 */
 function api_route_files($api) { return preg_match('/foreach \(\[([^\]]+)\] as \$rf\)/', file_get_contents("$api/index.php"), $m) ? array_map(function ($x) { return trim($x, " '"); }, explode(',', $m[1])) : []; }
@@ -673,5 +673,39 @@ t('보고서 화면: ⑥ 엔지니어 의견(필수) 제목, 서명·발송은 �
 t('높이: 진단 의견 칸 420→272(서식 줄 포함 30% 낮게), 엔지니어 의견 칸 90→108(20% 높게), AI 조언 칸은 진단 의견 칸 높이를 따라감', [strpos($css5, '.pair .dx-ed, .pair .dx #diag.dx-raw { height: 272px;') !== false, strpos($css5, '#sec-5 #final { height: 108px;') !== false, strpos($js5, 'sec.style.setProperty("--pair-box-h"') !== false], [true, true, true]);
 t('확정 체크와 [저장]이 한 줄, [보고서 생성]은 버튼 줄(.foot)에 혼자 (AI 조언 받기와 같은 선)', [strpos($js5, '<div class="row diag-okrow">') !== false, strpos($js5, '<div class="foot"><button class="btn primary" id="gen-btn"') !== false, strpos($css5, '.pair > .card > .foot { margin-top: auto;') !== false], [true, true, true]);
 t('MRS 모양 양식 크게 보기 = 양식 전체(모든 쪽) PDF 미리보기', [strpos($js5, 'id="fpv-pdf"') !== false, strpos($js5, 'apiUrl("forms/preview"), { method: "POST"') !== false], [true, true]);
+echo "\n[진단 항목 실제 내용 (2026-12-15 \"로그 에러 내용이 뭔지 잘 모르겠다.. 설명이 있어야 구분 가능\")]\n";
+$EVL = "C::*> event log show\nTime                Node             Severity      Event\n------------------- ---------------- ------------- ---------------------------\n"
+    . "12/14/2026 10:00:00 C-01             EMERGENCY     callhome.battery.low: Call home for BATTERY LOW.\n"
+    . "12/10/2026 09:00:00 C-02             ERROR         wafl.vol.full: Insufficient space on volume v1@vserver:abc to perform operation.\n"
+    . "12/12/2026 09:00:00 C-01             ERROR         wafl.vol.full: Insufficient space on volume v2@vserver:abc to perform operation.\n"
+    . "12/11/2026 08:00:00 C-02             ERROR         wafl.vol.full: Insufficient space on volume v1@vserver:abc to perform operation.\n"
+    . "12/09/2026 01:00:00 C-01             ERROR         secd.dns.srv.lookup.failed: DNS SRV lookup failed\n\n"
+    . "Mon Dec 14 10:23:45 KST [fas01:raid.disk.missing:error]: Disk 0a.00.1 is missing\n";
+$EP = merge_parsed([parse_text($EVL)]); $G = array_column($EP['events']['groups'] ?? [], null, 'event');
+t('이벤트를 이름별로 묶어 건수·처음·마지막 시각·노드·대표 메시지(원문)를 모음', [$G['wafl.vol.full']['count'] ?? 0, $G['wafl.vol.full']['first'] ?? '', $G['wafl.vol.full']['last'] ?? '', $G['wafl.vol.full']['nodes'] ?? [], mb_substr($G['wafl.vol.full']['msg'] ?? '', 0, 28)],
+    [3, '2026-12-10 09:00:00', '2026-12-12 09:00:00', ['C-02', 'C-01'], 'Insufficient space on volume']);
+t('7-Mode 메시지: 연도가 없으면 연도 없이(지어내지 않음), 노드는 [노드:이벤트:등급] 의 노드', [$G['raid.disk.missing']['first'] ?? '', $G['raid.disk.missing']['nodes'] ?? []], ['12-14 10:23:45', ['fas01']]);
+t('EMERGENCY·ALERT 는 건수가 적어도 앞에, ERROR 는 많은 순서', array_column($EP['events']['groups'], 'event'), ['callhome.battery.low', 'wafl.vol.full', 'raid.disk.missing', 'secd.dns.srv.lookup.failed']);
+$X = ems_explain('wafl.vol.full', 'error');
+t('이벤트 설명: 한글 뜻 + NetApp EMS 설명서 원문(설명·조치) + 설명서 주소', [$X['ko'], strpos($X['desc'], 'This message occurs') === 0, $X['action'] !== '', $X['url']], ['볼륨이 가득 차 쓰기 요청을 처리하지 못함', true, true, 'https://docs.netapp.com/us-en/ontap-ems/wafl-vol-events.html']);
+t('목록에 없는 이벤트는 앞부분(그룹)으로 한글 뜻, 원문이 없으면 빈칸', [ems_explain('raid.disk.missing', 'error')['ko'], ems_explain('raid.disk.missing', 'error')['desc'], ems_explain('zz.unknown.thing')['ko']], ['RAID 그룹 안 디스크 상태 이상', '', '']);
+t('공식 설명서에서 뽑은 이벤트 목록이 들어 있음 (EMERGENCY·ALERT·ERROR 3천 종 이상)', count(ems_catalog()['e']) > 3000, true);
+$anz = function ($p, $x = []) { $er = error_reporting(E_ALL & ~E_WARNING); $a = analyze([], $p, $x); error_reporting($er); return $a; }; // 시험에는 DB 설정이 없어 생기는 경고만 숨김
+$EA = $anz($EP); $EF = array_column($EA['findings'], null, 'title');
+t('진단 제목은 그대로 (무시 키가 바뀌지 않음): EMERGENCY/ALERT 이벤트 N건, ERROR 이벤트 N건', [isset($EF['EMERGENCY/ALERT 이벤트 1건']), isset($EF['ERROR 이벤트 5건']), finding_key($EF['ERROR 이벤트 5건'] ?? [])], [true, true, '시스템 로그|ERROR 이벤트 #건']);
+$EV = $EF['ERROR 이벤트 5건']['evidence'] ?? [];
+t('ERROR 진단 근거: 이름별 3종, 많은 순서, 한 줄 요약에 이름·뜻·건수', [$EV['kind'] ?? '', $EV['kinds'] ?? 0, array_column($EV['rows'] ?? [], 'event'), mb_strpos($EF['ERROR 이벤트 5건']['detail'] ?? '', 'wafl.vol.full 3건: 볼륨이 가득 차 쓰기 요청을 처리하지 못함 / ') === 0],
+    ['events', 3, ['wafl.vol.full', 'raid.disk.missing', 'secd.dns.srv.lookup.failed'], true]);
+$HA = "C::*> system health alert show -instance\n                  Node: C-01\n               Monitor: node-connect\n              Alert ID: DualPathToDiskShelf_Alert\n     Alerting Resource: 50:05:0c:c1:02:00:aa:bb\n    Perceived Severity: Major\n        Probable Cause: Connection_establishment_error\n           Description: Disk shelf 2 does not have two paths to controller C-01.\n    Corrective Actions: 1. Halt controller C-01.\n                        2. Connect disk shelf 2 via two paths.\n\n";
+$HP = parse_text($HA); $HF = $anz($HP, log_extra_findings($HP))['findings']; $HE = null; foreach ($HF as $x) if (($x['evidence']['kind'] ?? '') === 'alerts') $HE = $x['evidence']['rows'][0];
+t('헬스 알림 진단 근거: 알림 ID·대상·노드·원인·설명·조치 (여러 줄 조치도 이어 붙임)', [$HE['id'] ?? '', $HE['resource'] ?? '', $HE['node'] ?? '', $HE['cause'] ?? '', $HE['action'] ?? ''],
+    ['DualPathToDiskShelf_Alert', '50:05:0c:c1:02:00:aa:bb', 'C-01', 'Connection_establishment_error', '1. Halt controller C-01. 2. Connect disk shelf 2 via two paths.']);
+$VP = parse_text("C::*> vol show\nVserver   Volume       Aggregate    State      Type       Size  Available Used%\n--------- ------------ ------------ ---------- ---- ---------- ---------- -----\nsvm01     data01       aggr1        online     RW         10TB    0.5TB   95%\n1 entries were displayed.\n");
+$VE = (array_column($anz($VP)['findings'], null, 'title')['고사용률 볼륨 1개 (90% 이상)']['evidence'] ?? []);
+t('고사용률 볼륨 진단 근거: 볼륨·사용률·SVM·애그리거트·사용/전체', $VE['rows'][0] ?? null, ['name' => 'data01', 'svm' => 'svm01', 'aggr' => 'aggr1', 'pct' => 95, 'size' => '9728 / 10240 GB (남은 512 GB)']);
+t('보고서 표(PDF·PPT 4칸, 엑셀 9칸 원문 포함)와 AI 입력(15줄로 줄임)', [count(ev_evidence_table($EV)[0]), count(ev_evidence_table($EV, 60, true)[0]), count(ai_slim_evidence(['rows' => array_fill(0, 40, ['event' => 'x', 'desc' => str_repeat('a', 500)])])['rows']), mb_strlen(ai_slim_evidence(['rows' => [['desc' => str_repeat('a', 500)]]])['rows'][0]['desc'])], [4, 9, 15, 240]);
+$jsE = js_src($api);
+t('화면: 한 줄 요약은 늘 보이고, [로그 근거 보기]는 접혀 있음 (보고서·장비·로그 화면 모두)', [substr_count($jsE, '${evLine(f)}'), substr_count($jsE, '${evidenceHtml(f.evidence)}'), strpos($jsE, '<details class="kb-guide ev-box"><summary') !== false, strpos($jsE, '<details class="kb-guide ev-box" open') === false], [3, 3, true, true]);
+t('고칠 수 있는 예전 보고서는 열 때 한 번 다시 분석 (확정·서명 끝난 보고서는 그대로)', strpos(api_src($api), "if (\$old && !report_locked(\$r) && !sign_locked(\$r)) { run_analysis(\$r);") !== false, true);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

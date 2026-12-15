@@ -1396,3 +1396,19 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 /* 최종 확정 뒤 화면 맨 위 '메일 보내기' 칸 (사용자 요청 2026-12-15) */
 .fin-next { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding: 12px 14px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--green) 35%, white); background: color-mix(in srgb, var(--green) 8%, white); animation: up-in .3s ease-out both; }
 .fin-next .fin-ck { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: #fff; font-weight: 700; animation: up-pop .5s cubic-bezier(.3,1.6,.5,1) both; }
+
+/* ===== 진단 항목의 실제 내용 (2026-12-15): 한 줄 요약 + [로그 근거 보기] 펼침 ===== */
+.ev-line { margin: 2px 0 1px; color: var(--text, #1f2937); word-break: break-word; }
+.ev-acts { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: flex-start; }
+.ev-acts > details { min-width: 0; }
+.ev-acts > details[open] { flex-basis: 100%; }
+.ev-box > div { margin-top: 6px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 6px; max-height: 420px; overflow: auto; }
+.ev-item { padding: 6px 0; border-bottom: 1px dashed #e5e7eb; line-height: 1.55; word-break: break-word; }
+.ev-item:last-of-type { border-bottom: 0; }
+.ev-msg { color: #475569; background: #fff; border-left: 3px solid #cbd5e1; padding: 2px 6px; margin: 2px 0; font-size: 12px; }
+.ev-doc summary { cursor: pointer; font-size: 12px; }
+.ev-doc > div, .ev-doc > a { margin: 2px 0 2px 12px; font-size: 12px; color: #475569; display: block; }
+.ev-tbl { border-collapse: collapse; width: 100%; }
+.ev-tbl th, .ev-tbl td { border-bottom: 1px solid #e5e7eb; padding: 4px 6px; text-align: left; white-space: nowrap; }
+.ev-pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.ev-note { margin-top: 6px; font-size: 11.5px; }
