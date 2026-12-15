@@ -27,6 +27,9 @@ def shot(win, name):
 
 
 root = tk.Tk()
+gui.setup_fonts(root)
+from tkinter import font as _tkf  # noqa: E402
+assert _tkf.nametofont("TkTextFont").actual("family") == _tkf.Font(font=gui.FONT).actual("family"), "입력 칸 글꼴 통일"
 reg = Registry()
 reg.set_master("1234")
 reg.add_customer("현장고객(수집기 입력)")
@@ -176,12 +179,37 @@ root.update()
 shot(m, "3_mrs.png")
 m.destroy()
 shot(root, "0_main_end.png")
+# 장비 등록·컨트롤러 추가·수정 때 비밀번호를 묻는 규칙 (2026-12-15 사용자 지시)
+asked = []
+gui.PasswordPrompt.ask = classmethod(lambda cls, m, t, msg: asked.append(msg) or "1234")
 r = gui.RegistryDialog(root, reg, on_close=lambda: None)
 root.update()
+reg.add_customer("등록규칙고객")
+r._load_customers("등록규칙고객")
+r.v_mode.set("7mode")
+assert "root" in r.lbl_login_hint.cget("text"), "7-Mode 는 ID 없이 비밀번호만 가능 안내"
+r.v_name.set("filer-a"); r.v_user.set(""); r.v_pw.set("pw7")
+r.v_cnode.set("filer-a"); r.v_cip.set("10.7.7.1")       # [추가] 없이 바로 저장해도 컨트롤러가 들어감
+r._save_device()
+d = reg.device("등록규칙고객", "filer-a")
+assert d and d["controllers"] == [{"node": "filer-a", "ip": "10.7.7.1"}] and not asked, ("새 등록은 비밀번호 안 물음, 7-Mode 1대도 됨", d, asked)
+assert reg.credentials("등록규칙고객", "filer-a") == ("", "pw7")
+# 등록된 장비에 컨트롤러 추가: 비밀번호 없이, 계정은 그대로
+assert str(r.btn_cadd.cget("state")) != "disabled" and r.add_only
+r.v_cnode.set("filer-b"); r.v_cip.set("10.7.7.2")
+r._ctrl_add(); r._save_device()
+d = reg.device("등록규칙고객", "filer-a")
+assert len(d["controllers"]) == 2 and not asked and reg.credentials("등록규칙고객", "filer-a") == ("", "pw7"), (d, asked)
+# 내용 수정(ID·비밀번호): [보기 / 수정]에서 한 번만 비밀번호 확인
+r._unlock_device()
+assert len(asked) == 1 and r.v_pw.get() == "pw7"
+r.v_user.set("root2"); r.v_pw.set("pw8"); r._save_device()
+assert len(asked) == 1 and reg.credentials("등록규칙고객", "filer-a") == ("root2", "pw8"), asked
 r.destroy()
 s = gui.SettingsDialog(root, app.s, on_save=lambda: None)
 root.update()
 s.destroy()
 root.destroy()
+print("[OK] 장비 등록: 새 등록·컨트롤러 추가는 비밀번호 없이, 수정은 [보기 / 수정]에서 한 번 확인, 7-Mode ID 비워도 됨")
 print("[OK] 화면: MRS 목록 합치기·보관함 저장·미리보기(정상/확인 필요)·올림 상태(대기/올리는 중/올림 완료)·"
       "수집한 로그 목록/MRS 연결/관리/설정 창")

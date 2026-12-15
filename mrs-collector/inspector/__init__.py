@@ -8,4 +8,4 @@ NetAppInspector(현장 점검 도구)를 바탕으로 2026-12-15 MRS 오프라�
 APP_NAME = "MRSCollector"
 OLD_APP_NAME = "NetAppInspector"          # 예전 도구의 고객·계정·명령어를 처음 한 번 가져옴
 APP_TITLE = "MRS 수집기"
-VERSION = "2.2.0"
+VERSION = "2.2.1"

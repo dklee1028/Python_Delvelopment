@@ -151,6 +151,10 @@ class Runner:
             if LOGIN_FAIL_RE.search(buf[-200:]) and logins >= 1:
                 raise LoginError("로그인 실패: ID 또는 비밀번호를 확인해 주세요.")
             if LOGIN_RE.search(last):
+                if not self.username and self.mode == "7mode":
+                    # 7-Mode 콘솔은 root 만 있으면 'Password:' 만 묻고, 다른 관리자 계정이 있으면 'login:' 을 먼저 묻는다
+                    # (NetApp 7-Mode 관리 안내서 '콘솔 접속'). ID 를 비워 둔 7-Mode 는 root 로 로그인.
+                    self.username = "root"
                 if not self.username:
                     raise LoginError("스토리지가 로그인을 요구하지만 등록된 ID가 없습니다.\n"
                                      "장비 관리에서 ID/비밀번호를 등록하거나 직접 로그인해 주세요.")

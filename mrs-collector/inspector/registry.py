@@ -21,8 +21,8 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from .paths import config_dir
 
 KDF_ITERATIONS = 600_000
-MAX_CONTROLLERS = {"cdot": 24, "7mode": 2}    # cDOT 최대 24개, 7-Mode 는 2개(HA 쌍)
-MIN_CONTROLLERS = {"cdot": 1, "7mode": 2}
+MAX_CONTROLLERS = {"cdot": 24, "7mode": 2}    # cDOT 최대 24개, 7-Mode 는 1대(단일) 또는 2대(HA 쌍)
+MIN_CONTROLLERS = {"cdot": 1, "7mode": 1}     # 2026-12-15: 7-Mode 단일 컨트롤러 장비도 있어 1개부터, 나중에 더 추가 가능
 CHECK_TEXT = b"NetAppInspector-vault-check"
 
 
@@ -216,7 +216,7 @@ class Registry:
             raise ValueError(f"{label} 시스템은 컨트롤러를 최대 {hi}개까지 등록할 수 있습니다.")
         if len(out) < lo:
             raise ValueError(f"{label} 시스템은 컨트롤러를 " +
-                             ("2개 등록해야 합니다." if mode == "7mode" else "1개 이상 등록해야 합니다."))
+                             "1개 이상 등록해야 합니다.")
         return out
 
     def save_device(self, customer, name, mode, username=None, password=None, memo="",

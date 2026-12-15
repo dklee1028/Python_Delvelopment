@@ -17,7 +17,7 @@ from transport_serial import SerialTransport  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def run_case(mode, level, password="netapp1!", cancel_after=None, controller=None):
+def run_case(mode, level, password="netapp1!", cancel_after=None, controller=None, username="admin", fake_args=()):
     tmp = tempfile.mkdtemp()
     a, b = os.path.join(tmp, "ttyA"), os.path.join(tmp, "ttyB")
     socat = subprocess.Popen(["socat", f"pty,raw,echo=0,link={a}", f"pty,raw,echo=0,link={b}"],
@@ -26,7 +26,7 @@ def run_case(mode, level, password="netapp1!", cancel_after=None, controller=Non
         if os.path.exists(a) and os.path.exists(b):
             break
         time.sleep(0.1)
-    fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_netapp.py"), b, mode])
+    fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_netapp.py"), b, mode, *fake_args])
     time.sleep(0.5)
     t = SerialTransport(a, 9600)
     t.open()
@@ -35,7 +35,7 @@ def run_case(mode, level, password="netapp1!", cancel_after=None, controller=Non
     events = []
     items = commands.load(mode, level)
     r = Runner(t, mode, level, items, tmp, s, lambda k, d: events.append((k, d)),
-               username="admin", password=password, label="테스트고객_장비1",
+               username=username, password=password, label="테스트고객_장비1",
                controller=controller)
     if cancel_after:
         import threading
@@ -84,4 +84,11 @@ if __name__ == "__main__":
     text = open(path, encoding="utf-8-sig").read()
     assert "컨트롤러     : filer2  (IP 10.0.0.2)" in text and "확인 필요" in text
     print("[OK] 7-Mode 컨트롤러 이름 불일치 경고 기록")
+    # 7-Mode 콘솔 로그인 방식 (2026-12-15 사용자: "7모드시에는 패스워드만 입력하게 되어 있지 않나?")
+    path, ev, items, tmp = run_case("7mode", "regular", username="", fake_args=("root", "netapp1!", "1"))
+    assert path and "결과 : 완료" in open(path, encoding="utf-8-sig").read(), ev[-3:]
+    print("[OK] 7-Mode root 만 있는 콘솔(Password: 만 물음): ID 없이 비밀번호로 로그인")
+    path, ev, items, tmp = run_case("7mode", "regular", username="", fake_args=("root", "netapp1!"))
+    assert path and "결과 : 완료" in open(path, encoding="utf-8-sig").read(), ev[-3:]
+    print("[OK] 7-Mode login: 을 묻는 콘솔 + ID 비움 → root 로 로그인")
     print("모든 테스트 통과")

@@ -24,6 +24,64 @@ MONO = ("Consolas", 10) if IS_WINDOWS else ("Monospace", 10)
 CONSOLE_MAX_LINES = 3000
 
 
+def setup_fonts(root):
+    """글꼴 통일 (2026-12-15 사용자: "입력시 윈도우에서 서체가 맨끝이 입력 중간에 달라보인다").
+    ① Tk 기본 글꼴(TkDefaultFont·TkTextFont 등)을 모두 맑은 고딕으로 — ttk 칸마다 글꼴이 섞이지 않게.
+    ② 한글 입력 중(조합 중) 글자는 윈도우 입력기(IME)가 따로 그리는데, Tk 는 그 글꼴을 알려 주지 않아 굴림 같은
+       시스템 글꼴로 보였다 → 입력 칸에 들어갈 때마다 입력기 조합 글꼴을 맑은 고딕(같은 크기)으로 정해 줌."""
+    from tkinter import font as tkfont
+    fam, size = FONT
+    for n in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont",
+              "TkSmallCaptionFont", "TkIconFont", "TkTooltipFont"):
+        try:
+            tkfont.nametofont(n).configure(family=fam, size=size)
+        except tk.TclError:
+            pass
+    if not IS_WINDOWS:
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class LOGFONTW(ctypes.Structure):
+        _fields_ = [("lfHeight", wintypes.LONG), ("lfWidth", wintypes.LONG), ("lfEscapement", wintypes.LONG),
+                    ("lfOrientation", wintypes.LONG), ("lfWeight", wintypes.LONG), ("lfItalic", wintypes.BYTE),
+                    ("lfUnderline", wintypes.BYTE), ("lfStrikeOut", wintypes.BYTE), ("lfCharSet", wintypes.BYTE),
+                    ("lfOutPrecision", wintypes.BYTE), ("lfClipPrecision", wintypes.BYTE), ("lfQuality", wintypes.BYTE),
+                    ("lfPitchAndFamily", wintypes.BYTE), ("lfFaceName", wintypes.WCHAR * 32)]
+    try:
+        imm = ctypes.WinDLL("imm32")
+        user32 = ctypes.WinDLL("user32")
+        imm.ImmGetContext.restype = wintypes.HANDLE
+        imm.ImmGetContext.argtypes = [wintypes.HWND]
+        imm.ImmSetCompositionFontW.argtypes = [wintypes.HANDLE, ctypes.POINTER(LOGFONTW)]
+        imm.ImmReleaseContext.argtypes = [wintypes.HWND, wintypes.HANDLE]
+        user32.GetFocus.restype = wintypes.HWND
+    except (OSError, AttributeError):
+        return
+
+    def on_focus(e):
+        w = e.widget
+        try:
+            if not isinstance(w, tk.Misc) or w.winfo_class() not in ("TEntry", "Entry", "Text", "TCombobox", "Spinbox", "TSpinbox"):
+                return
+            f = tkfont.Font(root=root, font=w.cget("font") or "TkTextFont")
+            pt = int(f.actual("size"))                 # 양수 = 포인트, 음수 = 화면점
+            px = pt if pt < 0 else -round(pt * root.winfo_fpixels("1i") / 72)
+            lf = LOGFONTW()
+            lf.lfHeight, lf.lfWeight, lf.lfCharSet, lf.lfQuality = px, 400, 129, 5     # 129 = 한글, 5 = ClearType
+            lf.lfFaceName = f.actual("family")[:31]
+            for hwnd in {user32.GetFocus(), w.winfo_id()}:
+                if not hwnd:
+                    continue
+                himc = imm.ImmGetContext(hwnd)
+                if himc:
+                    imm.ImmSetCompositionFontW(himc, ctypes.byref(lf))
+                    imm.ImmReleaseContext(hwnd, himc)
+        except (tk.TclError, ValueError, OSError):
+            pass
+    root.bind_all("<FocusIn>", on_focus, add="+")
+
+
 def _center(win, master):
     """작은 입력 창을 부른 창 한가운데에 (화면 구석에 떠서 못 찾는 일이 없게)."""
     try:
@@ -859,6 +917,11 @@ class RegistryDialog(tk.Toplevel):
         self.e_user = ttk.Entry(right, textvariable=self.v_user)
         self.e_user.grid(row=r, column=1, columnspan=2, sticky="ew", pady=3)
         r += 1
+        # 콘솔 로그인 방식 안내 (2026-12-15 사용자: "7모드시에는 패스워드만 입력하게 되어 있지 않나?")
+        #  cDOT: 항상 login: → Password:  /  7-Mode: root 만 있으면 Password: 만, 관리자 계정이 더 있으면 login: → Password:
+        self.lbl_login_hint = ttk.Label(right, text="", foreground="#666", wraplength=420)
+        self.lbl_login_hint.grid(row=r, column=1, columnspan=2, sticky="w")
+        r += 1
         ttk.Label(right, text="비밀번호").grid(row=r, column=0, sticky="w", pady=3)
         self.e_pw = ttk.Entry(right, textvariable=self.v_pw, show="●")
         self.e_pw.grid(row=r, column=1, sticky="ew", pady=3)
@@ -891,6 +954,8 @@ class RegistryDialog(tk.Toplevel):
         ttk.Label(cf, text="IP").grid(row=1, column=2, sticky="w", padx=(6, 0), pady=(4, 0))
         self.e_cip = ttk.Entry(cf, textvariable=self.v_cip, width=15)
         self.e_cip.grid(row=1, column=3, sticky="ew", pady=(4, 0))
+        for e in (self.e_cnode, self.e_cip):
+            e.bind("<Return>", lambda _e: self._ctrl_add())
         cbf = ttk.Frame(cf)
         cbf.grid(row=2, column=0, columnspan=7, sticky="w", pady=(4, 0))
         self.btn_cadd = ttk.Button(cbf, text="추가", width=6, command=self._ctrl_add)
@@ -904,7 +969,7 @@ class RegistryDialog(tk.Toplevel):
         cf.columnconfigure(3, weight=1)
         cf.rowconfigure(0, weight=1)
         self.ctrls = []
-        self.v_mode.trace_add("write", lambda *_: self._ctrl_refresh())
+        self.v_mode.trace_add("write", lambda *_: (self._ctrl_refresh(), self._login_hint()))
         r += 1
         self.lbl_state = ttk.Label(right, text="", foreground="#666", wraplength=300)
         self.lbl_state.grid(row=r, column=0, columnspan=3, sticky="w", pady=(4, 8))
@@ -922,6 +987,8 @@ class RegistryDialog(tk.Toplevel):
                                                               sticky="w", pady=(8, 0))
         self.editing = None       # 수정 중인 기존 장비 이름 (None = 새 장비)
         self.unlocked = False     # 이 장비에 대해 비밀번호 확인을 마쳤는지
+        self.add_only = False     # 등록된 장비: 비밀번호 없이 컨트롤러 추가만 가능
+        self._login_hint()
         self._load_customers()
 
     # ------------------------------------------------------------ 공용
@@ -933,6 +1000,14 @@ class RegistryDialog(tk.Toplevel):
             messagebox.showerror("비밀번호 확인", "비밀번호가 맞지 않습니다.", parent=self)
             return False
         return True
+
+    def _login_hint(self):
+        if not hasattr(self, "lbl_login_hint"):
+            return
+        self.lbl_login_hint.config(text=(
+            "7-Mode 콘솔: root 만 있으면 비밀번호만 묻습니다 → ID 는 비워 두어도 됩니다(물으면 root 로 로그인). "
+            "다른 관리자 계정으로 들어가려면 ID 를 넣으세요." if self.v_mode.get() == "7mode" else
+            "cDOT 콘솔: login: 과 Password: 를 모두 묻습니다 → ID(보통 admin)와 비밀번호를 넣으세요."))
 
     def _sel(self, lb):
         s = lb.curselection()
@@ -982,7 +1057,7 @@ class RegistryDialog(tk.Toplevel):
         return {"node": node, "ip": ip}
 
     def _ctrl_add(self):
-        if not getattr(self, "ctrl_editable", False):
+        if not (getattr(self, "ctrl_editable", False) or self.add_only):
             return
         hi = MAX_CONTROLLERS.get(self.v_mode.get(), 24)
         if len(self.ctrls) >= hi:
@@ -1060,13 +1135,19 @@ class RegistryDialog(tk.Toplevel):
             self.v_pw.set(MASK if has else "")
             self.ctrls = [dict(c) for c in d.get("controllers", [])]
             self._set_fields(editable=False, secret_visible=False)
+            # 등록된 장비에도 컨트롤러(노드)는 비밀번호 없이 계속 추가 가능 (2026-12-15 사용자 지시).
+            # 이름·모드·ID·비밀번호·메모를 바꾸거나 컨트롤러를 바꾸고 지울 때만 [보기 / 수정]에서 비밀번호 확인.
+            self.add_only = True
+            for w in (self.e_cnode, self.e_cip, self.btn_cadd, self.btn_save):
+                w.state(["!disabled"])
             self.btn_unlock.state(["!disabled"])
             c = self.reg.customer(cust) or {}
             mrs = (f"MRS 장비 #{d['mrs_id']}" if d.get("mrs_id") and c.get("mrs_id") else
                    "MRS 미등록 (이 장비 로그를 올릴 때 MRS 에 자동 등록)")
             self.lbl_state.config(text=("계정 등록됨 (암호화되어 가려져 있음)" if has else "계정 미등록")
-                                  + " - 보거나 고치려면 [보기 / 수정]\n" + mrs)
+                                  + " - 컨트롤러 추가는 바로, 내용을 고치려면 [보기 / 수정]\n" + mrs)
         else:
+            self.add_only = False
             for v in (self.v_name, self.v_user, self.v_pw, self.v_memo):
                 v.set("")
             self.ctrls = []
@@ -1085,6 +1166,7 @@ class RegistryDialog(tk.Toplevel):
         self.v_user.set(user)
         self.v_pw.set(pw)
         self.unlocked = True
+        self.add_only = False
         self._set_fields(editable=True, secret_visible=True)
         self._ctrl_refresh()
         self.lbl_state.config(text="확인됨: 수정 후 [저장] 하세요. (창을 닫거나 다른 장비를 고르면 다시 가려집니다)")
@@ -1125,14 +1207,37 @@ class RegistryDialog(tk.Toplevel):
             self._load_devices()
 
     def _save_device(self):
+        """새 장비 등록·컨트롤러 추가는 비밀번호를 묻지 않음. 내용 수정은 [보기 / 수정]에서 비밀번호 확인을 한 번 거친 뒤에만.
+        (2026-12-15 사용자 지시: "등록시에는 패스워드 입력 없게 / 아이디 또는 패스워드 변경시와 내용 수정시에는 패스워드 입력")"""
         cust = self._sel(self.lb_cust)
         if not cust:
             return
+        # 노드명·IP 를 넣고 [추가] 없이 바로 [저장]을 눌러도 그 컨트롤러를 넣어 줌
+        if self.v_cnode.get().strip() or self.v_cip.get().strip():
+            n = len(self.ctrls)
+            self._ctrl_add()
+            if len(self.ctrls) == n:
+                return
         is_edit = self.editing is not None
         if is_edit and not self.unlocked:
-            return
-        if not self._confirm("장비 정보를 저장합니다." if not is_edit else
-                             f"'{self.editing}' 장비 정보를 수정합니다."):
+            if not self.add_only:
+                return
+            d = self.reg.device(cust, self.editing) or {}
+            old = d.get("controllers", [])
+            if self.ctrls[:len(old)] != old:          # 추가가 아닌 변경은 [보기 / 수정] 필요
+                messagebox.showinfo("장비 저장", "컨트롤러를 바꾸거나 지우려면 [보기 / 수정]을 눌러 주세요.", parent=self)
+                return
+            if self.ctrls == old:
+                self.lbl_state.config(text="바뀐 것이 없습니다. 노드명과 IP 를 넣고 [추가] 또는 [저장]을 누르세요.")
+                return
+            try:
+                self.reg.save_device(cust, d["name"], d["mode"], memo=d.get("memo", ""), old_name=self.editing,
+                                     controllers=self.ctrls)              # ID·비밀번호는 그대로 (None)
+            except Exception as e:
+                messagebox.showwarning("장비 저장", str(e), parent=self)
+                return
+            self._load_devices(d["name"])
+            self.lbl_state.config(text=f"컨트롤러를 추가했습니다 ({len(self.ctrls)}개). 계속 추가할 수 있습니다.")
             return
         try:
             self.reg.save_device(cust, self.v_name.get(), self.v_mode.get(),
@@ -1142,7 +1247,10 @@ class RegistryDialog(tk.Toplevel):
         except Exception as e:
             messagebox.showwarning("장비 저장", str(e), parent=self)
             return
-        self._load_devices(self.v_name.get().strip())
+        name = self.v_name.get().strip()
+        self._load_devices(name)
+        self.lbl_state.config(text=("저장했습니다. " if is_edit else "등록했습니다. ") +
+                              "컨트롤러(노드)는 비밀번호 없이 계속 추가할 수 있습니다. 내용을 바꾸려면 [보기 / 수정].")
 
     def _close(self):
         for v in (self.v_user, self.v_pw):
@@ -1973,6 +2081,7 @@ def main():
     install_error_handlers(root)
     root.withdraw()
     root.option_add("*Font", FONT)
+    setup_fonts(root)
     _set_icon(root)
     commands_dir()                      # 처음 실행 시 기본 명령어 파일 복사
     reg = Registry()

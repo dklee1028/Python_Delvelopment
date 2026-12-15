@@ -44,9 +44,11 @@ SHOTS = os.environ.get("MRS_SHOT") or os.path.join(WORK, "shots")
 os.makedirs(SHOTS, exist_ok=True)
 MASTER = "Win!e2e-1234"
 CUST, DEV, NODE, IP = "윈도우시험고객", "fas-e2e", "fas-e2e-01", "10.9.9.11"
+NODE2, IP2 = "fas-e2e-02", "10.9.9.12"
 
 from PIL import ImageGrab  # noqa: E402
 import tkinter as tk  # noqa: E402
+from tkinter import font as tkfont  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 RESULTS, FAILS, SHOT_LIST = [], [], []
@@ -317,6 +319,32 @@ def wait_until(fn, timeout, what):
     return v
 
 
+class LOGFONTW(ctypes.Structure):
+    _fields_ = [("lfHeight", wintypes.LONG), ("lfWidth", wintypes.LONG), ("lfEscapement", wintypes.LONG),
+                ("lfOrientation", wintypes.LONG), ("lfWeight", wintypes.LONG), ("lfItalic", wintypes.BYTE),
+                ("lfUnderline", wintypes.BYTE), ("lfStrikeOut", wintypes.BYTE), ("lfCharSet", wintypes.BYTE),
+                ("lfOutPrecision", wintypes.BYTE), ("lfClipPrecision", wintypes.BYTE), ("lfQuality", wintypes.BYTE),
+                ("lfPitchAndFamily", wintypes.BYTE), ("lfFaceName", wintypes.WCHAR * 32)]
+
+
+def ime_face():
+    """지금 입력 칸의 한글 입력기 조합 글꼴 이름 (Tk 쪽 스레드에서 불러야 함)"""
+    imm = ctypes.WinDLL("imm32")
+    imm.ImmGetContext.restype = wintypes.HANDLE
+    imm.ImmGetContext.argtypes = [wintypes.HWND]
+    imm.ImmGetCompositionFontW.argtypes = [wintypes.HANDLE, ctypes.POINTER(LOGFONTW)]
+    imm.ImmReleaseContext.argtypes = [wintypes.HWND, wintypes.HANDLE]
+    user32.GetFocus.restype = wintypes.HWND
+    h = user32.GetFocus()
+    himc = imm.ImmGetContext(h)
+    if not himc:
+        return f"입력기 없음(hwnd={h})"
+    lf = LOGFONTW()
+    ok = imm.ImmGetCompositionFontW(himc, ctypes.byref(lf))
+    imm.ImmReleaseContext(h, himc)
+    return lf.lfFaceName if ok else "조합 글꼴 없음"
+
+
 def lbl(widget_name):
     return tk_do(lambda: str(getattr(STATE["app"], widget_name).cget("text")))
 
@@ -379,6 +407,9 @@ def scenario(site, moba_dir, files):
         check("고객사 추가 창 닫힘", wait_gone(si))
         check("고객사가 목록에 생기고 골라짐", wait_until(lambda: tk_do(lambda: r._sel(r.lb_cust)) == CUST, 10, "고객 선택"))
         type_into(r.e_name, DEV)
+        face = tk_do(ime_face)
+        check("한글 입력 중(조합 중) 글자도 맑은 고딕 (입력기 조합 글꼴)", face == "Malgun Gothic", face)
+        check("입력 칸 글꼴 = 맑은 고딕", tk_do(lambda: tkfont.Font(font=r.e_name.cget("font") or "TkTextFont").actual("family")) == "Malgun Gothic")
         type_into(r.e_user, "admin")
         type_into(r.e_pw, "netapp1!")
         type_into(r.e_cnode, NODE)
@@ -387,15 +418,30 @@ def scenario(site, moba_dir, files):
         check("컨트롤러 추가됨", tk_do(lambda: len(r.ctrls)) == 1)
         shot("device_form")
         click(lambda: r.btn_save)
+        check("새 장비 등록: 비밀번호를 묻지 않음", wait_top("PasswordPrompt", 3) is None)
+        check("장비 저장됨 (목록에 보임)", wait_until(lambda: DEV in tk_do(lambda: list(r.lb_dev.get(0, "end"))), 15, "장비 목록"))
+        # 등록한 장비에 노드 계속 추가 ([추가] 없이 바로 [저장]), 비밀번호 없이
+        type_into(r.e_cnode, NODE2)
+        type_into(r.e_cip, IP2)
+        click(lambda: r.btn_save)
+        check("등록된 장비에 노드 추가: 비밀번호를 묻지 않음", wait_top("PasswordPrompt", 3) is None)
+        check("노드 2개가 됨", wait_until(lambda: len((app.reg.device(CUST, DEV) or {}).get("controllers", [])) == 2, 10, "노드 추가"))
+        shot("node_added")
+        # 내용 수정: [보기 / 수정] → 비밀번호 한 번 → 메모 고치고 저장 (또 묻지 않음)
+        click(lambda: r.btn_unlock)
         pp = wait_top("PasswordPrompt")
-        check("저장 → 프로그램 비밀번호 확인 창", pp is not None)
+        check("수정: [보기 / 수정] 에서 프로그램 비밀번호 확인 창", pp is not None)
         if pp:
-            front_is(pp, "저장 비밀번호 확인")
-            shot("save_password")
+            front_is(pp, "수정 비밀번호 확인")
+            shot("edit_password")
             type_into(entries(pp)[0], MASTER)
             click_text(pp, "확인")
             wait_gone(pp)
-        check("장비 저장됨 (목록에 보임)", wait_until(lambda: DEV in tk_do(lambda: list(r.lb_dev.get(0, "end"))), 15, "장비 목록"))
+        check("비밀번호 확인 뒤 ID·비밀번호 보임", tk_do(lambda: (r.v_user.get(), r.v_pw.get())) == ("admin", "netapp1!"))
+        type_into(r.e_memo, "현장 메모")
+        click(lambda: r.btn_save)
+        check("수정 저장: 비밀번호를 두 번 묻지 않음", wait_top("PasswordPrompt", 3) is None)
+        check("메모 저장됨", wait_until(lambda: (app.reg.device(CUST, DEV) or {}).get("memo") == "현장 메모", 10, "메모"))
         check("관리 창이 다시 입력 가능 (멈춤 없음)", tk_do(lambda: str(r.grab_current()) == str(r)) and fg()[1] == tk_do(lambda: r.title()),
               f"grab={tk_do(lambda: str(r.grab_current()))} fg={fg()[1]}")
         shot("device_saved")
@@ -403,7 +449,8 @@ def scenario(site, moba_dir, files):
         check("관리 창 닫기", wait_gone(r))
         reg = app.reg
         dv = reg.device(CUST, DEV) or {}
-        check("이 PC 목록에 장비·컨트롤러·계정 저장(암호화)", dv.get("controllers") == [{"node": NODE, "ip": IP}] and reg.credentials(CUST, DEV) == ("admin", "netapp1!"), dv)
+        check("이 PC 목록에 장비·컨트롤러 2개·계정 저장(암호화)", dv.get("controllers") == [{"node": NODE, "ip": IP}, {"node": NODE2, "ip": IP2}]
+              and reg.credentials(CUST, DEV) == ("admin", "netapp1!"), dv)
 
         # 4) MobaXterm(시험용) 으로 cDOT 평시 점검
         def pick():

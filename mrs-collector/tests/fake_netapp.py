@@ -11,11 +11,14 @@ import time
 import serial
 
 
-def main(port, mode="cdot", user="admin", password="netapp1!"):
+def main(port, mode="cdot", user="admin", password="netapp1!", pwonly=""):
+    """pwonly=1: 7-Mode 에서 root 만 있을 때처럼 'login:' 없이 'Password:' 만 묻는다."""
     ser = serial.Serial(port, 9600, timeout=0.05)
+    first = "password" if pwonly else "login"
+    login_user = user if pwonly else None
     host = "cluster1" if mode == "cdot" else "filer1"
     priv = ""
-    state = "login"
+    state = first
     buf = b""
 
     def w(text):
@@ -60,14 +63,14 @@ def main(port, mode="cdot", user="admin", password="netapp1!"):
                 w("\r\nLast login time: now\r\n")
             else:
                 w("Login incorrect\r\n")
-                state = "login"
+                state = first
             prompt()
             continue
         if not line:
             prompt()
             continue
         if line == "exit" or line == "logout":
-            state = "login"
+            state = first
             prompt()
             continue
         if line.startswith("priv set advanced") or line.startswith("set -privilege advanced"):
