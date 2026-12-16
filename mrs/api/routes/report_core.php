@@ -36,13 +36,17 @@ function report_revisions($rid) {
         all("SELECT * FROM mrs_report_revision WHERE report_id=? ORDER BY revision DESC", [$rid]));
 }
 function report_detail($rid) {
-    $r = report_get($rid); $d = report_brief($r); $an = jd($r['analysis'], []); $eqs = [];
+    $r = report_get($rid); $an = jd($r['analysis'], []); $eqs = [];
+    // 진단 항목 근거(이벤트 이름별 내용 등, 2026-12-15) 이전에 분석한 보고서: 아직 고칠 수 있는 보고서만 한 번 다시 분석 (확정·서명 끝난 보고서는 그대로)
+    $old = false; foreach ($an as $x) if (is_array($x) && isset($x['analysis']) && (int)($x['analysis']['ev_v'] ?? 0) < EV_V) $old = true;
+    if ($old && !report_locked($r) && !sign_locked($r)) { run_analysis($r); $r = report_get($rid); $an = jd($r['analysis'], []); }
+    $d = report_brief($r);
     foreach (report_eq_links($rid) as $i => $e) {
         $a = $an[(string)$e['id']] ?? []; $p = $a['parsed'] ?? [];
         $eqs[] = ['id' => (int)$e['id'], 'seq' => $i + 1, 'name' => $e['name'], 'model' => $e['model'], 'serial' => $e['serial'], 'os_version' => log_os($p), 'analysis' => $a['analysis'] ?? null,
             'log_ids' => $a['log_ids'] ?? [], 'aggregates' => array_slice($p['aggregates'] ?? [], 0, 12), 'volumes' => array_slice($p['volumes'] ?? [], 0, 12), 'events' => $p['events'] ?? null,
             'ha' => $p['ha'] ?? null, 'ports_down' => $p['ports_down'] ?? [], 'failed_disks' => $p['disks']['failed'] ?? [], 'spare' => $p['disks']['spare'] ?? 0,
-            'visual_hints' => (object)($a['analysis']['visual_hints'] ?? []), 'os_mode' => $p['os_mode'] ?? '',
+            'visual_hints' => (object)($a['analysis']['visual_hints'] ?? []), 'os_mode' => $p['os_mode'] ?? '', 'repair_line' => eq_repair_line(['parsed' => $p]), // 로그 보정 한 줄 (2026-12-15)
             'cmd_summary' => array_count_values(array_map(function ($c) { return $c['status']; }, cmd_check_rows($p, $r['report_type']))),
             'volumes_hidden' => $p['volumes_hidden'] ?? 0, 'auto_logs' => $a['auto_logs'] ?? false, 'util' => $p['util'] ?? null, 'perf' => isset($a['perf']) ? ['id' => $a['perf']['id'], 'file' => $a['perf']['file'], 'uploaded' => $a['perf']['uploaded'], 'status' => $a['perf']['status'], 'findings' => count($a['perf']['findings'])] : null];
     }
@@ -64,6 +68,7 @@ function report_detail($rid) {
     $d['can_log_reset'] = can_log_reset(me(), $r);
     $d['log_reset'] = (int)val("SELECT COUNT(*) FROM mrs_log_file WHERE used_report_id=?", [$rid]); // 초기화로 넘긴 로그 수
     $fsp = $fm ? report_form_spec($r) : null; $fx = jd($r['form_extra'] ?? '', []); $feq = $fsp ? report_form_eqs($rid) : [];
+    if ($fsp) $fx = lv_effective($fsp, $fx, lv_report_eqs($r)); // 로그 값을 기본값으로 (화면에 '로그' 표시)
     $d['form_tables'] = $fsp ? fb_extra_tables($fsp, $fx, $feq) : []; $d['form_inputs'] = $fsp ? fb_inputs_out($fsp, $fx, $feq) : ['report' => [], 'eq' => []];
     $d['form_carried'] = $fsp ? (string)(((array)$fx)['_from'] ?? '') : '';
     $d['revisions'] = report_revisions($rid); $d['approval'] = approval_info($r, me()); $d['sign'] = sign_info($r);

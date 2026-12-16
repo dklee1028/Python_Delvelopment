@@ -84,8 +84,20 @@ function asupTime(g) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 }
 // 장비 칸에 넣은 파일: AutoSupport(body.7z)는 로그로, perf_archive.7z 는 성능 분석으로, 나머지는 그 장비의 로그로 보관
+/* 방금 올린 파일 표시 (사용자 요청 2026-12-15 "올리면 올라갔다는 느낌"): 올린 로그 id·장비별 요약을 잠깐 기억해 다시 그린 화면에도 ✓ 를 보임 */
+const UPJ = { ids: new Map(), eq: {} };
+const justUp = (id) => { const t = UPJ.ids.get(id); return !!t && Date.now() - t < 20000; };
+const justUpTag = (id) => justUp(id) ? ' <span class="chip up-new">✓ 방금 올림</span>' : "";
+function upDoneHtml(eid) { const d = UPJ.eq[eid]; if (!d || Date.now() - d.at > 8000) return "";
+  return `<div class="up-done" role="status"><span class="up-ck" aria-hidden="true">✓</span><b>${d.n}개 파일 올림 완료</b><span class="small muted grow">${esc(d.names)}</span></div>`; }
 async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
-  const row = (name, msg) => `<div class="file-row">${SPIN}<b class="grow small">${esc(name)}</b><span class="small muted">${esc(msg)}</span></div>`;
+  // 파일마다 한 줄: 올리는 중(돌아가는 표시) → 끝나면 ✓ 올라감 (짧은 튀어오름). 지금 하는 일은 맨 아래 한 줄
+  const st = new Map(files.map((f) => [f, "wait"])); let msg = "";
+  const paint = () => { box.innerHTML = `<div class="up-list">${files.slice(0, 30).map((f) => { const s = st.get(f);
+      return `<div class="up-f ${s}">${s === "ok" ? '<span class="up-ck" aria-hidden="true">✓</span>' : SPIN}<span class="grow small">${esc(f.name)}</span><span class="small muted">${s === "ok" ? "올라감" : fmtSize(f.size)}</span></div>`; }).join("")}${files.length > 30 ? `<div class="small muted">외 ${files.length - 30}개</div>` : ""}</div>${msg ? `<div class="small muted up-msg">${esc(msg)}</div>` : ""}`; };
+  const row = (name, m) => { msg = `${name} · ${m}`; paint(); return box.innerHTML; };
+  const okf = (fs) => { fs.forEach((f) => st.set(f, "ok")); msg = ""; paint(); };
+  paint();
   const z7 = files.filter(isPerfFile), asups = [];
   for (const f of z7) if (/\.7z$/i.test(f.name) && f.size <= 300 * 1048576) {
     box.innerHTML = row(f.name, "AutoSupport 파일인지 확인 중…");
@@ -127,11 +139,11 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
     const name = `ASUP_${(H.hostname || "node").replace(/[^\w.-]/g, "_")}_${(at || nowLocal()).replace(/[-:T]/g, "").slice(0, 12)}.txt`;
     box.innerHTML = row(f.name, "AutoSupport 분석 중…");
     const up = await sendLogs([new File([r.text], name, { type: "text/plain" })], at, [note, `AutoSupport ${f.name}${H.subject ? " · " + H.subject : ""}`].filter(Boolean).join(" · ").slice(0, 480));
-    done.logs.push(...up); if (!up.some((l) => !l.duplicate)) continue; toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
+    done.logs.push(...up); okf([f]); if (!up.some((l) => !l.duplicate)) continue; toast(`${f.name}: AutoSupport (${H.hostname || "-"} · ${H.model || "-"} · ${(at || "").replace("T", " ")})를 이 장비 로그로 보관했습니다.`, "ok");
   }
   if (logs.length) {
     box.innerHTML = row(logs.length > 3 ? `${logs[0].name} 외 ${logs.length - 1}개` : logs.map((f) => f.name).join(", "), "로그 분석 중…");
-    const up = await sendLogs(logs, collectedAt, note); done.logs.push(...up);
+    const up = await sendLogs(logs, collectedAt, note); done.logs.push(...up); okf(logs);
     if (up.length && !up.some((l) => l.serial_check)) toastWarnings(up[0]);
     const nl = up.filter((l) => !l.duplicate && !l.etc).length, ne = up.filter((l) => !l.duplicate && l.etc).length;
     if (nl || ne) toast(`${[nl ? `로그 ${nl}개` : "", ne ? `기타 파일 ${ne}개` : ""].filter(Boolean).join(", ")}를 이 장비에 보관했습니다.`, "ok");
@@ -139,9 +151,11 @@ async function dropToEquipment(cid, eid, files, collectedAt, box, note) {
   for (const f of perf) {
     box.innerHTML = row(f.name, "준비 중…");
     const r = await uploadPerf(eid, f, (msg) => { box.innerHTML = row(f.name, msg); });
-    if (!r) continue; done.perf.push(r); toast(`${f.name}: ${r.status_label}${r.findings_count ? ` · 진단 ${r.findings_count}건` : ""}`, r.status === "done" ? "ok" : "");
+    if (!r) continue; done.perf.push(r); okf([f]); toast(`${f.name}: ${r.status_label}${r.findings_count ? ` · 진단 ${r.findings_count}건` : ""}`, r.status === "done" ? "ok" : "");
   }
-  box.innerHTML = "";
+  const now = Date.now(); done.logs.forEach((l) => UPJ.ids.set(l.id, now));
+  UPJ.eq[eid] = { at: now, n: files.length, names: files.length > 3 ? `${files[0].name} 외 ${files.length - 1}개` : files.map((f) => f.name).join(", ") };
+  box.innerHTML = upDoneHtml(eid);
   return done;
 }
 // 오프라인 수집함 자료 1건을 그 장비 로그·성능 아카이브로 올리고 수집함에서 지움 (보관함·수집 화면·[점검 시작] 3단계에서 씀)
@@ -178,7 +192,7 @@ async function perfDetail(id, reload) {
     ${kp.length ? `<div class="grid g4" style="margin-top:12px">${kp.map(([x, l, u]) => `<div class="card kpi"><div class="l">${l}</div><div class="v" style="font-size:20px">${nfmt(k[x])}${u}</div></div>`).join("")}</div>` : ""}
     ${sm.note ? `<div class="missing" style="margin-top:10px">${esc(sm.note)}</div>` : ""}
     <h3 style="margin-top:14px">분석 의견 ${p.ai_model ? `<span class="chip gray">${esc(p.ai_model)}</span>` : ""}</h3><div class="ai-box">${esc(a.text || "아직 분석 결과가 없습니다.")}</div>
-    ${(a.findings || []).length ? `<h3 style="margin-top:14px">진단 ${a.findings.length}건</h3>${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b class="small">${esc(f.title)}</b><div class="small muted">${esc(f.detail || "")}</div><div class="small">→ ${esc(f.recommendation || "")}</div>${guideHtml(f.guide)}</div></div>`).join("")}` : ""}
+    ${(a.findings || []).length ? `<h3 style="margin-top:14px">진단 ${a.findings.length}건</h3>${a.findings.map((f) => `<div class="finding"><span class="sev ${f.severity}"></span><div><b class="small">${esc(f.title)}</b>${evLine(f)}<div class="small">→ ${esc(f.recommendation || "")}</div><div class="ev-acts">${evidenceHtml(f.evidence)}${guideHtml(f.guide)}</div></div></div>`).join("")}` : ""}
     ${(sm.metrics || []).length ? `<h3 style="margin-top:14px">성능 지표 (상위 ${Math.min(40, sm.metrics.length)}개)</h3><div style="overflow:auto;max-height:300px"><table class="t"><thead><tr><th>구분</th><th>개체</th><th>카운터</th><th>평균</th><th>P95</th><th>최대</th></tr></thead><tbody>
       ${sm.metrics.slice(0, 40).map((x) => `<tr><td>${esc(PERF_KO[x.group] || x.group)}</td><td class="small">${esc(x.object)}</td><td class="mono small">${esc(x.counter)}${x.unit ? ` (${esc(x.unit)})` : ""}</td><td>${nfmt(x.avg)}</td><td>${nfmt(x.p95)}</td><td>${nfmt(x.max)}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <p class="small muted" style="margin-top:12px">원본 보관: ${p.file_available ? (p.keep_forever ? "<b>계속 보관</b> (자동 삭제 안 함)" : `<b>${esc(p.expires_at)}</b>까지 · 이후 원본만 자동 삭제되고 분석 결과는 남습니다`) : p.file_deleted_at ? `원본 삭제됨 (${esc(p.file_deleted_at)}) · 분석 결과는 남아 있습니다` : "원본 없음"}</p>

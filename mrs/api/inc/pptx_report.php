@@ -98,17 +98,25 @@ function p_customer($s, $ctx, $y, $sw) {
     return k_table($s, M_(), $y, $W, $rows, ['col_w' => [1.3, 3.2, 1.0, 2.5], 'header' => false, 'label_cols' => [0, 2], 'align' => ['c', 'l', 'c', 'l']]) + cm(0.35);
 }
 function p_equipment_list($s, $ctx, $y, $sw, $compact = false) {
-    $y = k_section($s, M_(), $y, $sw - 2 * M_(), '점검 장비 정보 (Equipment Info)');
+    $y = k_section($s, M_(), $y, $sw - 2 * M_(), '장비 현황 (Equipment Status)');
     $rows = array_merge([['No.', 'System', 'Model', 'System S/N', 'OS Ver', 'Disk', 'Status']], equip_rows($ctx['equipments']));
     $W = $sw - 2 * M_();
     // 모든 칸이 가장 긴 줄 그대로 한 줄에 들어가는 폭(EMU). 표 너비를 넘으면 글자를 조금씩 줄이고, 남는 폭은 Disk 칸에
-    for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) { $cw = []; for ($c = 0; $c < 7; $c++) $cw[$c] = p_col_need($rows, $c, $sz); if (array_sum($cw) <= $W) break; }
+    // Disk 칸의 ADP 파티션 줄(P1~P4)은 탭 칸: 단락 탭 위치(EMU)로 세로줄을 맞춤
+    $tl = tab_lines($rows, 5); $stops = [];
+    for ($sz = 7.5; $sz > 5.4; $sz -= 0.5) {
+        $mw = function ($t) use ($sz) { return text_pt($t, $sz) * 1.04; }; $stops = tab_stops($tl, $mw, $sz * 0.9);
+        $cw = []; for ($c = 0; $c < 7; $c++) $cw[$c] = p_col_need($rows, $c, $sz, $c === 5 ? function ($l) use ($stops, $mw) { return tab_width($l, $stops, $mw); } : null);
+        if (array_sum($cw) <= $W) break;
+    }
     $cw[5] += max(0, $W - array_sum($cw));
+    if ($tl) { $te = array_map(function ($v) { return (int)round($v * 12700); }, $stops);
+        foreach ($rows as $i => &$rw) if ($i > 0 && is_string($rw[5]) && strpos($rw[5], "\t") !== false) $rw[5] = ['v' => $rw[5], 'tabs' => $te, 'align' => 'l']; unset($rw); }
     return k_table($s, M_(), $y, $W, $rows, ['col_w' => array_values($cw), 'size' => $sz, 'row_h' => cm(0.5), 'status_col' => 6, 'zebra' => false, 'align' => ['c', 'l', 'l', 'l', 'l', 'l', 'c']]) + cm(0.35);
 }
 /* 표 칸의 가장 긴 줄이 한 줄에 들어가는 폭 (EMU): 글자 폭 + 칸 안쪽 여백 */
-function p_col_need($rows, $c, $sz) {
-    $w = 0; foreach ($rows as $r) foreach (explode("\n", cell_v($r[$c] ?? '')) as $ln) $w = max($w, text_pt($ln, $sz));
+function p_col_need($rows, $c, $sz, $fw = null) {
+    $w = 0; foreach ($rows as $r) foreach (explode("\n", cell_v($r[$c] ?? '')) as $ln) $w = max($w, $fw ? $fw($ln) : text_pt($ln, $sz));
     return (int)(($w * 1.04 + 10) * 12700);
 }
 function p_aggr_rows($e, $lim) {
@@ -129,7 +137,7 @@ function p_vol_rows($e, $lim) {
 function p_ov_color($ctx) { return ($ctx['report']['judged'] ?? true) ? STATUS_COLOR[$ctx['report']['overall_status'] ?: 'normal'] : C_GREY; } // 판정하지 못한 보고서는 초록이 아니라 회색
 function p_find_rows($e, $lim) {
     $rows = [['등급', '구분', '진단 내용', '권고 조치']];
-    foreach (array_slice($e['analysis']['findings'], 0, $lim) as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], clip($f['title'] . ' - ' . $f['detail'], 60), clip($f['recommendation'], 44)];
+    foreach (array_slice($e['analysis']['findings'], 0, $lim) as $f) $rows[] = [STATUS_TEXT[$f['severity']], $f['category'], clip($f['title'] . ' - ' . $f['detail'], 90), clip($f['recommendation'], 44)];
     if (count($rows) === 1) $rows[] = no_finding_row($e);
     return $rows;
 }
@@ -162,7 +170,7 @@ function p_domain_chips($s, $e, $x, $y, $w) {
 /* 첫 장: 종합 판정 카드 + 주의 영역 + 장비 × 영역 신호등 표 */
 function p_health($s, $ctx, $y, $sw) {
     $m = M_(); $W = $sw - 2 * $m; $B = health_board($ctx); $st = $B['status'];
-    $y = k_section($s, $m, $y, $W, '종합 판정 및 장비 헬스 (Health Overview)');
+    $y = k_section($s, $m, $y, $W, '현재 장비 운영 건전성 평가 (Health Overview)');
     $col = $st === 'na' ? C_GREY : STATUS_COLOR[$st]; $cw = cm(4.6); $ch = cm(2.9);
     k_rect($s, $m, $y, $cw, $ch, $st === 'na' ? C_PALE : SOFT_OF[$col], null, 'roundRect', 0.08);
     k_rect($s, $m, $y + cm(0.2), cm(0.14), $ch - cm(0.4), $col);
@@ -373,11 +381,26 @@ function p_service($s, $ctx, $y, $sw) {
     return $y;
 }
 /* 시스템 사용률 (CPU · 디스크 · 네트워크) — 정기·특별 공통, 로그의 sysstat/ifstat 출력 기준 */
+function p_hw($s, $ctx, $e, $y, $sw) {
+    if (!inc_on($ctx, 'hw') || !($t = lv_hw_table($e))) return $y;
+    $m = M_(); $W = $sw - 2 * $m;
+    $y = k_section($s, $m, $y, $W, "하드웨어 사양 (sysconfig -a)" . k_sys_tag($ctx, $e));
+    $y = k_table($s, $m, $y, $W, $t, ['col_w' => [1.3, 0.9, 0.8, 1.0, 0.9, 3.1], 'size' => 7, 'row_h' => cm(0.45), 'align' => ['l', 'c', 'c', 'r', 'r', 'l']]) + cm(0.1);
+    if (($n = lv_hw_note($e)) !== '') { k_text($s, $m, $y - cm(0.05), $W, cm(0.4), $n, 6.5, false, C_GREY); $y += cm(0.45); }
+    return $y + cm(0.1);
+}
+function p_lun($s, $ctx, $e, $y, $sw, $lim = 20) {
+    if (!inc_on($ctx, 'lun')) return $y;
+    [$t, $n] = lv_lun_table($e, $lim); if (!$t) return $y;
+    $m = M_(); $W = $sw - 2 * $m;
+    $y = k_section($s, $m, $y, $W, 'LUN 현황 ' . ($n > $lim ? "({$lim}/{$n}개)" : "({$n}개)") . k_sys_tag($ctx, $e));
+    return k_table($s, $m, $y, $W, $t, ['col_w' => [1.0, 3.0, 0.8, 0.8, 1.7, 0.7], 'size' => 6.5, 'row_h' => cm(0.42), 'align' => ['l', 'l', 'r', 'c', 'l', 'c']]) + cm(0.25);
+}
 function p_util($s, $ctx, $e, $y, $sw, $lim = 8) {
     $u = $e['util'] ?? null; if (!$u) return $y;
     [$n, $i] = util_tables($u, $lim); if (!$n && !$i) return $y;
     $m = M_(); $W = $sw - 2 * $m;
-    $y = k_section($s, $m, $y, $W, "시스템 사용률 (CPU · Disk · Network) – System {$e['seq']}");
+    $y = k_section($s, $m, $y, $W, "시스템 사용률 (CPU · Disk · Network)" . k_sys_tag($ctx, $e));
     if ($n) $y = k_table($s, $m, $y, $W, $n, ['col_w' => [1.6, 1.4, 1.4, 1.9, 0.8], 'size' => 7, 'row_h' => cm(0.45), 'status_col' => 4, 'align' => ['l', 'c', 'c', 'c', 'c']]) + cm(0.15);
     if ($i) $y = k_table($s, $m, $y, $W, $i, ['col_w' => [1.5, 1.4, 0.7, 1.0, 1.0, 0.8, 0.8], 'size' => 7, 'row_h' => cm(0.42), 'status_col' => 6, 'align' => ['l', 'l', 'c', 'r', 'r', 'r', 'c']]) + cm(0.1);
     k_text($s, $m, $y - cm(0.05), $W, cm(0.4), '※ 60% 이상 요주의, 80% 이상 위험 · 네트워크 사용률 = max(수신, 송신) ÷ 링크 속도', 6.5, false, C_GREY);
@@ -386,7 +409,7 @@ function p_util($s, $ctx, $e, $y, $sw, $lim = 8) {
 function p_perf($s, $ctx, $e, $y, $sw, $rowsLim = 10, $textLines = 14) {
     $pf = $e['perf']; if (!$pf) return $y;
     $m = M_(); $W = $sw - 2 * $m;
-    $y = k_section($s, $m, $y, $W, "성능 세부 분석 (Performance Archive) – System {$e['seq']}");
+    $y = k_section($s, $m, $y, $W, "성능 세부 분석 (Performance Archive)" . k_sys_tag($ctx, $e));
     $per = ($pf['period']['from'] ?? '') ? ' · 수집 기간 ' . substr($pf['period']['from'], 0, 16) . ' ~ ' . substr($pf['period']['to'] ?? '', 0, 16) : '';
     k_text($s, $m, $y - cm(0.05), $W - cm(3.2), cm(0.45), clip($pf['file'], 50) . " (업로드 {$pf['uploaded']})" . $per, 7.5, false, C_GREY);
     $st = $pf['status'];
@@ -426,6 +449,7 @@ function p_perf($s, $ctx, $e, $y, $sw, $rowsLim = 10, $textLines = 14) {
     return max($b, $y + $box) + cm(0.35);
 }
 /* 점검 매트릭스: cDOT 로그면 고객 점검 명령어 기준 결과표(평시 / 평시+상세), 아니면 기존 자동 매트릭스 */
+/* 로그 보정 참고 한 줄 (2026-12-15): 잘리거나 뒤섞인 로그를 바로잡아 읽었거나 뺀 조각이 있을 때 */
 function flow_checks(&$F, $ctx, $sw) {
     if (!has_cmd_checks($ctx)) { flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_check_matrix($s, $ctx, $y, $sw); }); return; }
     $base = cmd_check_base($ctx['equipments'], $ctx['inc_order'] ?? null);
@@ -469,6 +493,19 @@ function flow_new(&$F) {
     $s = $F['prs']->slide(); $F['pages'][] = $s; $F['s'] = $s;
     $F['y'] = p_page_header($s, $F['ctx'], $F['title'], $F['sw']);
 }
+/* 진단 근거 (2026-12-15): 진단마다 로그에서 확인한 실제 내용. PPT 는 칸이 좁아 진단당 6줄·글자 줄임, 전부는 엑셀 */
+function p_evidence($s, $f, $y, $sw) {
+    $m = M_(); $W = $sw - 2 * $m; $v = $f['evidence']; $rows = ev_evidence_table($v, 6);
+    $rows = array_map(function ($r) { return array_map(function ($c) { return clip((string)$c, 110); }, $r); }, $rows);
+    $W8 = ['events' => [[2.6, 0.6, 1.7, 3.8], ['l', 'c', 'l', 'l']], 'volumes' => [[2.2, 0.8, 1.5, 1.5, 2.2], ['l', 'r', 'l', 'l', 'l']], 'alerts' => [[2.2, 1.6, 4.9], ['l', 'l', 'l']], 'lines' => [[1], ['l']]];
+    [$cw, $al] = $W8[$v['kind']] ?? $W8['lines'];
+    $y = k_section($s, $m, $y, $W, '진단 근거 – ' . clip($f['title'], 50));
+    $y = k_table($s, $m, $y, $W, $rows, ['col_w' => $cw, 'size' => 7, 'row_h' => cm(0.5), 'align' => $al]);
+    $more = count($v['rows']) - 6;
+    if ($more > 0) { k_text($s, $m, $y + cm(0.05), $W, cm(0.45), "외 {$more}" . ($v['kind'] === 'events' ? '종' : '줄') . '은 엑셀 보고서에 있습니다.', 7, false, C_GREY_T); $y += cm(0.5); }
+    return $y + cm(0.3);
+}
+function flow_evidence(&$F, $ctx, $e, $sw) { if (!inc_on($ctx, 'findings')) return; foreach (ev_findings($e) as $f) flow_put($F, function ($s, $y) use ($f, $sw) { return p_evidence($s, $f, $y, $sw); }); }
 function flow_put(&$F, $fn, $gap = 0) {
     $h = measure_h($F['sw'], $F['sh'], $fn);
     if ($F['y'] + $h > $F['bottom']) flow_new($F);
@@ -510,6 +547,29 @@ function p_fleet_dash($s, $ctx, $y, $sw, $sh) {
     return $y + $ch + cm(0.3);
 }
 
+/* 공용 기본 현황 (모든 장비 한 표, 2026-12-11): 표가 길면 16줄씩 끊어 다음 장으로 (머리줄 반복) */
+const PPT_STD_W = ['sum_disk' => [1.5, 1.4, 0.8, 0.5, 0.6, 0.7, 0.5, 1.2, 0.9], 'sum_aggr' => [1.5, 1.4, 1.9, 1.0, 1.0, 0.8, 1.0], 'sum_vol' => [1.5, 1.2, 1.9, 0.9, 0.9, 0.7, 0.9],
+    'sum_inode' => [1.6, 1.6, 2.6, 1.0, 1.0], 'sum_net' => [1.4, 0.7, 1.2, 2.0, 2.0, 1.1]];
+function flow_std(&$F, $ctx, $sw) {
+    $m = M_(); $W = $sw - 2 * $m;
+    foreach (std_sections($ctx, 40) as $x) {
+        if (!$x['rows']) { flow_put($F, function ($s, $y) use ($x, $m, $W) { $y = k_section($s, $m, $y, $W, $x['title']); k_text($s, $m, $y, $W, cm(0.45), $x['note'], 8, false, C_GREY); return $y + cm(0.7); }); continue; }
+        $head = array_map(function ($c) { return str_replace("\n", ' ', (string)$c); }, $x['rows'][0]);
+        $body = array_map(function ($r) { return array_map(function ($c) { return clip(str_replace("\n", ', ', (string)$c), 48); }, $r); }, array_slice($x['rows'], 1));
+        $chunks = array_chunk($body, $x['key'] === 'sum_cmd' ? 22 : 16); $st = ['sum_vol' => 6, 'sum_inode' => 4][$x['key']] ?? null;
+        $n = count($head) - 3; $cw = $x['key'] === 'sum_cmd' ? array_merge([1.2, 2.2, 2.6], array_fill(0, $n, max(0.5, min(1.1, 3.4 / max(1, $n))))) : PPT_STD_W[$x['key']];
+        $tint = $x['key'] === 'sum_cmd' ? function ($r, $c, $v) { $k = std_ck_tint($v); return $c >= 3 && $k ? STATUS_COLOR[$k] : null; } : null;
+        foreach ($chunks as $i => $ch) {
+            $last = $i === count($chunks) - 1;
+            flow_put($F, function ($s, $y) use ($x, $m, $W, $head, $ch, $i, $last, $st, $cw, $tint) {
+                $y = k_section($s, $m, $y, $W, $x['title'] . ($i ? ' (계속)' : ''));
+                $y = k_table($s, $m, $y, $W, array_merge([$head], $ch), ['col_w' => $cw, 'size' => 6.8, 'row_h' => cm(0.42), 'status_col' => $st, 'tint' => $tint]) + cm(0.1);
+                if ($last && $x['note'] !== '') { k_text($s, $m, $y - cm(0.05), $W, cm(0.4), $x['note'], 6.5, false, C_GREY); $y += cm(0.45); }
+                return $y + cm(0.15);
+            });
+        }
+    }
+}
 /* 구성: 1) 종합(고객·장비·요약·주요 이슈·육안·종합 의견) 2) 장비마다 새 장에서 그 장비만(1~2장) 3) 마지막 장에 최종 Comment·점검자 서명 */
 function build_inspection($ctx, $path) {
     $prs = new Pptx(A4_W, A4_H); $sw = A4_W; $sh = A4_H; $m = M_(); $W = $sw - 2 * $m;
@@ -528,8 +588,22 @@ function build_inspection($ctx, $path) {
     // 1) 종합
     if ($variant === 'single') {
         $e = $eqs[0];
-        $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw) - cm(0.05);
+        // 공용 기본 구성 (2026-12-11): 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크·AGGR·볼륨·inode·네트워크 현황
         if (inc_on($ctx, 'health')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
+        flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_equipment_list($s, $ctx, $y, $sw) - cm(0.05); });
+        $one = std_one($ctx); // 1대 공용 보고서 (2026-12-12): 장비별 장 없이 한 흐름. 겹치는 표(장비별 디스크·AGGR·볼륨, 명령어 조견표)는 한 번만
+        $piece = function ($k) use (&$F, $ctx, $e, $sw, $SEC) { if (!($SEC['system'] ?? false) || !inc_on($ctx, $k)) return;
+            $c1 = $ctx; $c1['_part'] = true; $c1['inc'] = [$k => true] + ['kpi' => false, 'aggr' => false, 'vol' => false, 'findings' => false] + $ctx['inc'];
+            flow_put($F, function ($s, $y) use ($c1, $e, $sw) { return p_system_detail($s, $c1, $e, $y, $sw, 8, 6, 12); }); };
+        if ($one) { $piece('kpi'); if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_hw($s, $ctx, $e, $y, $sw); }); }
+        flow_std($F, $ctx, $sw);
+        if ($one) {
+            if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_lun($s, $ctx, $e, $y, $sw); });
+            if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); });
+            if (!empty($e['perf'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_perf($s, $ctx, $e, $y, $sw, 10, 14); });
+            if (($SEC['checks'] ?? false) && !empty($e['cmd_checks'])) { $c1 = $ctx; $c1['equipments'] = [$e]; flow_checks($F, $c1, $sw); }
+            $piece('findings'); if ($SEC['system'] ?? false) flow_evidence($F, $ctx, $e, $sw);
+        }
         $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로
         if ($ordA) flow_zone_a($F, $ctx, $sw, $SEC, true);
         elseif (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
@@ -548,11 +622,13 @@ function build_inspection($ctx, $path) {
             flow_new($F); $text = $rest; $first = false;
         }
     } else {
-        $F['y'] = p_equipment_list($s, $ctx, $F['y'], $sw, $variant === 'fleet');
-        $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로 (육안 점검은 전체 폭 표로 따로)
-        if ($variant === 'multi') { if (!$ordA && inc_on($ctx, 'scope')) $F['y'] = p_scope($s, $ctx, $F['y'], $sw); }
-        else $F['y'] = p_fleet_dash($s, $ctx, $F['y'], $sw, $sh);
+        // 공용 기본 구성 (2026-12-11): 고객 정보 → 운영 건전성 평가 → 장비 현황 → 디스크·AGGR·볼륨·inode·네트워크 현황
         if (inc_on($ctx, 'health')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health($s, $ctx, $y, $sw); });
+        flow_put($F, function ($s, $y) use ($ctx, $sw, $variant) { return p_equipment_list($s, $ctx, $y, $sw, $variant === 'fleet'); });
+        if ($variant === 'fleet') flow_put($F, function ($s, $y) use ($ctx, $sw, $sh) { return p_fleet_dash($s, $ctx, $y, $sw, $sh); });
+        flow_std($F, $ctx, $sw);
+        $ordA = !empty($ctx['inc_order']); // 순서를 골랐으면 판정 기준·점검 범위·육안 점검을 번호 순서대로 (육안 점검은 전체 폭 표로 따로)
+        if ($variant === 'multi' && !$ordA && inc_on($ctx, 'scope')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_scope($s, $ctx, $y, $sw); });
         if ($ordA) { flow_zone_a($F, $ctx, $sw, $SEC, false); $ctx['_novis'] = true; }
         elseif (inc_on($ctx, 'criteria')) flow_put($F, function ($s, $y) use ($ctx, $sw) { return p_health_criteria($s, $ctx, $y, $sw); });
         foreach ($ctx['report']['service'] as $sv) flow_put($F, function ($s, $y) use ($ctx, $sv, $sw) { $c = $ctx; $c['report']['service'] = [$sv]; return p_service($s, $c, $y, $sw); });
@@ -561,24 +637,30 @@ function build_inspection($ctx, $path) {
         if ($F['y'] + min($need, cm(9)) > $F['bottom']) flow_new($F);
         $F['y'] = p_result_side($F['s'], $ctx, $F['y'], $sw, $F['bottom'], false);
     }
-    // 2) 장비별: 장비마다 새 장
-    foreach ($eqs as $e) {
+    // 2) 장비별: 장비마다 새 장 (1대 공용 보고서는 위 한 흐름에 이미 넣음)
+    foreach (std_one($ctx) ? [] : $eqs as $e) {
         $F['title'] = "System {$e['seq']} · " . clip($e['name'], 30) . ' 점검 결과';
         flow_new($F);
         if (!empty($ctx['inc_order'])) { // 고른 순서대로: 머리띠 → 번호 순서대로 구역
             $off = ['kpi' => false, 'aggr' => false, 'vol' => false, 'findings' => false];
             if ($SEC['system'] ?? false) { $c0 = $ctx; $c0['inc'] = $off + $ctx['inc']; flow_put($F, function ($s, $y) use ($c0, $e, $sw) { return p_system_detail($s, $c0, $e, $y, $sw, 8, 6, 6); }); }
-            foreach (inc_seq($ctx, ['kpi', 'disks', 'aggr', 'vol', 'findings', 'util']) as $k) {
+            foreach (inc_seq($ctx, ['kpi', 'hw', 'disks', 'aggr', 'vol', 'lun', 'findings', 'util']) as $k) {
+                if ($k === 'hw') { if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_hw($s, $ctx, $e, $y, $sw); }); continue; }
+                if ($k === 'lun') { if ($SEC['system'] ?? false) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_lun($s, $ctx, $e, $y, $sw); }); continue; }
                 if ($k === 'util') { if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); }); continue; }
                 if (!($SEC['system'] ?? false) || empty($ctx['inc'][$k])) continue;
                 if ($k === 'disks') { flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); }); continue; }
                 $c1 = $ctx; $c1['_part'] = true; $c1['inc'] = [$k => true] + $off + $ctx['inc'];
                 flow_put($F, function ($s, $y) use ($c1, $e, $sw) { return p_system_detail($s, $c1, $e, $y, $sw, 8, 6, 6); });
+                if ($k === 'findings') flow_evidence($F, $ctx, $e, $sw);
             }
         } else {
         if ($SEC['system'] ?? false) {
             flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_system_detail($s, $ctx, $e, $y, $sw, 8, 6, 6); });
+            flow_evidence($F, $ctx, $e, $sw);
             if (inc_on($ctx, 'disks')) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_disks($s, $ctx, $e, $y, $sw); });
+            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_hw($s, $ctx, $e, $y, $sw); });
+            flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_lun($s, $ctx, $e, $y, $sw); });
         }
         if (($SEC['util'] ?? false) && !empty($e['util'])) flow_put($F, function ($s, $y) use ($ctx, $e, $sw) { return p_util($s, $ctx, $e, $y, $sw, 6); });
         }
@@ -728,3 +810,5 @@ function build_workplan($ctx, $path) {
     $prs->save($path);
 }
 function build_pptx($ctx, $path) { $ctx['diagnosis'] = diag_plain($ctx['diagnosis'] ?? '', true); /* 기호 없이, 제목 줄은 굵게 */ !empty($ctx['report']['done']) ? build_done_pptx($ctx, $path) : ($ctx['report']['type'] === 'workplan' ? build_workplan($ctx, $path) : build_inspection($ctx, $path)); }
+/* 장 제목 꼬리 ' – System N' (1대 공용 보고서는 장비가 하나뿐이라 붙이지 않음) */
+function k_sys_tag($ctx, $e) { return std_one($ctx) ? '' : " – System {$e['seq']}"; }

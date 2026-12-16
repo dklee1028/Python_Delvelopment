@@ -6,7 +6,7 @@ header('X-Frame-Options: SAMEORIGIN'); // 다른 사이트가 MRS 화면을 몰�
 header('Referrer-Policy: same-origin');
 header('X-Content-Type-Options: nosniff');
 /* 화면 코드는 기능별 파일입니다. 아래 순서대로 부릅니다 (core 가 맨 앞, boot 가 맨 뒤). 새 화면은 파일을 만들고 이 목록과 sw.js 의 JS 목록에 이름을 넣습니다. */
-$JS = ['core', 'nav', 'worklog', 'incident', 'auth', 'dashboard', 'wizard', 'report', 'reports', 'customers', 'equipment', 'logs', 'forms', 'users', 'settings', 'collect', 'boot'];
+$JS = ['core', 'nav', 'worklog', 'incident', 'auth', 'dashboard', 'wizard', 'report', 'reports', 'customers', 'sitesplit', 'equipment', 'logs', 'forms', 'users', 'settings', 'collect', 'boot'];
 $v = @filemtime(__DIR__ . '/assets/app.css') ?: 1; foreach ($JS as $j) $v = max($v, (int)@filemtime(__DIR__ . "/assets/js/$j.js")); // 파일 하나만 바뀌어도 새로 받게
 /* 화면에 보이는 프로그램 버전 (사용자 지시 2026-12-11 "버전정보를 수정할때마다 갱신"): 1.0.<sw.js 의 캐시 번호> 와 가장 늦게 바뀐 파일의 시각.
    번호는 수정할 때마다 sw.js 에서 올리고(안 올리면 시험이 실패), 시각은 서버에 올린 파일 시각에서 저절로 나옵니다. */

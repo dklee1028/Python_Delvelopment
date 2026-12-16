@@ -1,8 +1,18 @@
 <?php
 /* MRS - API 진입점.  호출: api/index.php?p=리소스/경로&쿼리...
    일부 웹호스팅은 PUT/DELETE/PATCH 를 막으므로 화면은 항상 POST + X-HTTP-Method-Override 헤더로 보냅니다. */
+// 올린 파일이 빠졌거나 호스팅 PHP 에서 읽지 못하는 파일이 있으면, 빈 500 대신 어떤 파일인지 화면에 알려 줌 (2026-12-11 업데이트 뒤 로그인 500)
+register_shutdown_function(function () {
+    $e = error_get_last(); if (!$e || !in_array($e['type'], [E_ERROR, E_PARSE, E_COMPILE_ERROR, E_CORE_ERROR], true)) return;
+    while (ob_get_level()) @ob_end_clean();
+    if (!headers_sent()) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); }
+    echo json_encode(['detail' => '서버 PHP 오류: ' . basename((string)$e['file']) . ' ' . (int)$e['line'] . '번째 줄 - ' . mb_substr(preg_replace('/\s+/', ' ', (string)$e['message']), 0, 200, 'UTF-8') . ' (PHP ' . PHP_VERSION . ')'], JSON_UNESCAPED_UNICODE);
+});
+$MRS_INC = ['lib.php', 'routes'];
+foreach ($MRS_INC as $__f) if (!file_exists(__DIR__ . "/$__f")) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); echo json_encode(['detail' => "서버에 파일이 빠져 있습니다: api/$__f. 전체 묶음 zip 을 다시 올려 주세요."], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
 require __DIR__ . '/lib.php';
-foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'done_report', 'worklog', 'incident', 'wlextra'] as $f) require __DIR__ . "/inc/$f.php";
+$__miss = []; foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'form_fill', 'pdf_read', 'layout_form', 'log_values', 'vision_form', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'done_report', 'worklog', 'incident', 'wlextra'] as $f) if (is_file(__DIR__ . "/inc/$f.php")) require __DIR__ . "/inc/$f.php"; else $__miss[] = "api/inc/$f.php";
+if ($__miss) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); echo json_encode(['detail' => '서버에 파일이 빠져 있습니다: ' . implode(', ', $__miss) . '. 전체 묶음 zip 을 다시 올려 주세요.'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
 @set_time_limit(300);
@@ -49,7 +59,7 @@ if (is_dir($sdir) && is_writable($sdir)) { session_save_path($sdir); @ini_set('s
 @ini_set('session.use_strict_mode', '1');
 session_name('MRSSESS');
 session_set_cookie_params(['lifetime' => 0, 'path' => $base, 'httponly' => true, 'samesite' => 'Lax', 'secure' => $https]);
-if (!$public) session_start();
+if (!$public && !(!empty($_SERVER['HTTP_X_MRS_COLLECTOR']) && empty($_COOKIE['MRSSESS']))) session_start(); // MRS 수집기 열쇠로 온 요청은 세션 파일을 만들지 않음
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 if ($method === 'POST' && !empty($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'])) $method = strtoupper($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE']);
@@ -84,6 +94,9 @@ function me() {
                 $u = one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [$_SESSION['uid']]);
                 if ($u) $u['perms'] = effective_perms($u);
             }
+        } elseif (($tk = (string)($_SERVER['HTTP_X_MRS_COLLECTOR'] ?? '')) !== '' && strpos((string)($GLOBALS['path'] ?? ''), 'collect/') === 0) {
+            $u = collector_user($tk); // MRS 수집기(윈도우 프로그램): 수집기 열쇠로 collect/ 길만 (2026-12-15)
+            if ($u) $u['perms'] = effective_perms($u);
         }
     }
     return $u;
@@ -108,7 +121,7 @@ function route($m, $pat, $fn) { global $R; $R[] = [$m, '#^' . $pat . '$#', $fn];
 
 /* 길(route)은 기능별 파일에 있습니다. 위에서부터 차례로 등록하고, 먼저 등록한 길이 먼저 맞습니다.
    새 기능은 routes/ 에 파일을 하나 더 만들고 아래 목록에 이름만 넣으면 됩니다. */
-foreach (['auth_users', 'customers', 'logs', 'forms', 'collect', 'report_core', 'report_parts', 'reports', 'sign_sheet', 'settings'] as $rf) require __DIR__ . "/routes/$rf.php";
+foreach (['auth_users', 'customers', 'logs', 'forms', 'collect', 'pms_sync', 'site_split', 'report_core', 'report_parts', 'reports', 'sign_sheet', 'settings'] as $rf) require __DIR__ . "/routes/$rf.php";
 worklog_routes($in); incident_routes($in); wlextra_routes($in); // 작업 일지 (v31) · 장애 건과 벤더 케이스 (v32)
 
 /* ---------- 실행 ---------- */

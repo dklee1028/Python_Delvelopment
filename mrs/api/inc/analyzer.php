@@ -51,8 +51,8 @@ function analyze($eq, $p, $extra = []) {
     }
     $vols = $p['volumes'] ?? [];
     $hot = array_values(array_filter($vols, function ($v) { return $v['pct'] >= 90; }));
-    if ($hot) $add('warning', '용량', '고사용률 볼륨 ' . count($hot) . '개 (90% 이상)', implode(', ', array_map(function ($v) { return "{$v['name']}({$v['pct']}%)"; }, array_slice($hot, 0, 6))),
-        '볼륨 자동 증가(Autosize) 설정 확인 및 스냅샷 보존 정책 검토를 권장합니다.');
+    if ($hot) { $add('warning', '용량', '고사용률 볼륨 ' . count($hot) . '개 (90% 이상)', implode(', ', array_map(function ($v) { return "{$v['name']}({$v['pct']}%)"; }, array_slice($hot, 0, 6))),
+        '볼륨 자동 증가(Autosize) 설정 확인 및 스냅샷 보존 정책 검토를 권장합니다.'); $f[count($f) - 1]['evidence'] = ev_evidence_volumes($hot); }
     $ino = array_values(array_filter($vols, function ($v) { return ($v['inode_pct'] ?? 0) >= 85; }));
     if ($ino) $add('warning', '용량', 'Inode 사용률 높은 볼륨 ' . count($ino) . '개', implode(', ', array_map(function ($v) { return "{$v['name']}({$v['inode_pct']}%)"; }, array_slice($ino, 0, 6))),
         'maxfiles 상향 또는 파일 정리를 검토하십시오.');
@@ -71,9 +71,11 @@ function analyze($eq, $p, $extra = []) {
     $ev = $p['events'] ?? [];
     $names = function ($sevs) use ($ev) { return mb_substr(implode(', ', array_column(array_filter($ev['top'] ?? [], function ($e) use ($sevs) { return in_array($e['severity'], $sevs, true); }), 'event')), 0, 200); };
     if (!empty($ev['panic'])) $add('critical', '시스템 로그', "Panic 흔적 {$ev['panic']}건", '시스템 Panic 관련 로그가 발견되었습니다.', '코어 덤프 수집 및 벤더 기술지원 케이스 오픈을 권장합니다.');
-    if (!empty($ev['emergency']) || !empty($ev['alert'])) $add('critical', '시스템 로그', 'EMERGENCY/ALERT 이벤트 ' . (($ev['emergency'] ?? 0) + ($ev['alert'] ?? 0)) . '건',
-        $names(['emergency', 'alert']), '해당 이벤트의 원인 분석 및 조치가 필요합니다.');
-    if (!empty($ev['error'])) $add('warning', '시스템 로그', "ERROR 이벤트 {$ev['error']}건", $names(['error']), '반복 발생 이벤트를 중심으로 원인을 확인하십시오.');
+    // 이벤트는 이름별로 묶어 한글 뜻·건수·시각·노드·메시지를 근거(evidence)로 붙임. 제목은 그대로 (무시 키 finding_key 가 바뀌지 않게)
+    $evAdd = function ($sev, $title, $sevs, $rec) use (&$f, $add, $ev, $names) {
+        $v = ev_evidence_events($ev, $sevs); $add($sev, '시스템 로그', $title, $v ? $v['line'] : $names($sevs), $rec); if ($v) $f[count($f) - 1]['evidence'] = $v; };
+    if (!empty($ev['emergency']) || !empty($ev['alert'])) $evAdd('critical', 'EMERGENCY/ALERT 이벤트 ' . (($ev['emergency'] ?? 0) + ($ev['alert'] ?? 0)) . '건', ['emergency', 'alert'], '해당 이벤트의 원인 분석 및 조치가 필요합니다.');
+    if (!empty($ev['error'])) $evAdd('warning', "ERROR 이벤트 {$ev['error']}건", ['error'], '반복 발생 이벤트를 중심으로 원인을 확인하십시오.');
     $sys = (array)($p['system'] ?? []);
     $ver = (string)($sys['os_version'] ?? ''); // 로그의 NetApp Release 값만. 없으면 버전 판단을 하지 않음
     // OS 버전 위험 목록(지원 종료일·알려진 위험)과 대조. 목록에 없는 버전이면 예전 기준(9.8 미만·7-Mode)으로만 봄
@@ -110,6 +112,44 @@ function analyze($eq, $p, $extra = []) {
     return ['os_risk' => ['version' => $os['version'] ?? $ver, 'family' => $os['family'] ?? '', 'facts' => $os['facts'], 'firmware_rules' => $fwr['facts'], 'firmware_inventory' => $fwr['inventory'], 'list_updated' => substr(get_setting('os_risk_updated', ''), 0, 10)], 'findings' => $f, 'ignored' => $ign, 'score' => $score, 'status' => $status, 'status_label' => $health['judged'] ? STATUS_LONG[$status] : NA_TEXT . ' (로그 없음)', 'health' => $health,
         'capacity' => ['total_gb' => $total, 'used_gb' => $used, 'pct' => $total ? (int)round($used / $total * 100) : 0], 'counts' => $cnt];
 }
+/* 점검 명령어 결과(id) → 그 결과로 만든 진단 항목 키들. 육안 점검 제안·명령어 조견표가 '무시' 설정을 똑같이 따르도록 한 곳에서 */
+function check_src_keys($id, $p, $an) {
+    $all = array_merge((array)($an['findings'] ?? []), (array)($an['ignored'] ?? []));
+    $fk = function ($cat, $title) { return finding_key(['category' => $cat, 'title' => $title]); };
+    $keys = function ($test) use ($all) { $o = []; foreach ($all as $x) if (!empty($x['key']) && $test($x)) $o[] = $x['key']; return $o; };
+    $ck = (array)($p['cdot'] ?? []);
+    if ($id === 'broken' || $id === 'failed') return [$fk('디스크', 'Failed/Broken 디스크 1EA')];
+    if ($id === 'failover' || $id === 'cf') return [$fk('HA', 'Takeover 불가 상태')];
+    if ($id === 'df') return [$fk('용량', '고사용률 볼륨 1개 (90% 이상)')];
+    if ($id === 'event' || $id === 'messages') return $keys(function ($x) { return $x['category'] === '시스템 로그'; });
+    if ($id === 'aggr') return $keys(function ($x) { return $x['category'] === '용량' && strpos($x['title'], 'Aggregate ') === 0; });
+    if ($id === 'port') return [$fk('네트워크', 'Down 포트 1개')];
+    if ($id === 'asup') return [$fk('시스템', 'AutoSupport 비활성화')];
+    $byId = array_column(checks_for_mode(($p['os_mode'] ?? '') === '7mode' ? '7mode' : 'cdot'), null, 'id');
+    $c = $byId[$id] ?? null; return $c && isset($ck[$id]) ? [$fk($c['group'], $c['point'] . ' – ' . mb_substr($ck[$id]['summary'], 0, 60))] : [];
+}
+/* 명령어 조견표·점검 항목 결과: 그 결과로 만든 진단이 모두 '무시' 설정이면 '참고'로 낮추고 사유를 적음 (판정과 같은 결과가 나오도록, 사용자 지시 2026-12-12) */
+function cmd_checks_ignored($rows, $p, $an) {
+    $ign = []; foreach ((array)($an['ignored'] ?? []) as $x) if (!empty($x['key'])) $ign[$x['key']] = $x;
+    if (!$ign) return $rows;
+    $have = array_column(array_merge((array)($an['findings'] ?? []), (array)($an['ignored'] ?? [])), 'key');
+    foreach ($rows as &$r) {
+        if (!in_array($r['status'] ?? '', ['warning', 'critical'], true)) continue;
+        $src = array_values(array_intersect(check_src_keys($r['id'], $p, $an), $have));
+        if (!$src || array_diff($src, array_keys($ign))) continue;
+        $why = implode(', ', array_unique(array_filter(array_map(function ($k) use ($ign) { return (string)($ign[$k]['ignored']['reason'] ?? ''); }, $src))));
+        $r['ignored_from'] = $r['status']; $r['status'] = 'info';
+        $r['summary'] = '무시 설정' . ($why !== '' ? " ($why)" : '') . ' · 원래 결과: ' . $r['summary'];
+    }
+    unset($r); return $rows;
+}
+/* 엑셀 '주요 이벤트' 표: 무시 설정한 시스템 로그 유형(Panic / EMERGENCY·ALERT / ERROR)의 이벤트는 뺌 */
+function events_top_ignored($top, $an) {
+    $sev = []; foreach ((array)($an['ignored'] ?? []) as $x) { if (($x['category'] ?? '') !== '시스템 로그') continue; $t = (string)$x['title'];
+        if (strpos($t, 'EMERGENCY/ALERT') === 0) { $sev[] = 'emergency'; $sev[] = 'alert'; } elseif (strpos($t, 'ERROR') === 0) $sev[] = 'error'; }
+    if (!$sev) return $top;
+    return array_values(array_filter((array)$top, function ($e) use ($sev) { return !in_array(strtolower((string)($e['severity'] ?? '')), $sev, true); }));
+}
 /* 로그에서 찾은 이상 중 육안으로도 보이는 것 → 육안 점검 항목 자동 '비정상' 제안 (엔지니어가 최종 확인) */
 function visual_hints($p, $an, $perf = null) {
     // 제안마다 근거가 된 진단 항목(키)을 붙이고, 근거가 모두 '무시' 설정이면 그 육안 점검 제안은 빼고 정상으로 둡니다
@@ -122,11 +162,7 @@ function visual_hints($p, $an, $perf = null) {
     $kFail = $fk('디스크', 'Failed/Broken 디스크 1EA'); $kHa = $fk('HA', 'Takeover 불가 상태'); $kHot = $fk('용량', '고사용률 볼륨 1개 (90% 이상)');
     $kSys = $keys(function ($x) { return $x['category'] === '시스템 로그'; });
     $ck = (array)($p['cdot'] ?? []); $CK = checks_for_mode(($p['os_mode'] ?? '') === '7mode' ? '7mode' : 'cdot'); $byId = array_column($CK, null, 'id');
-    $csrc = function ($id) use ($ck, $fk, $keys, $byId, $kFail, $kHa, $kHot, $kSys) { // 점검 명령어 결과 → 그것으로 만든 진단 항목 키
-        if ($id === 'broken' || $id === 'failed') return [$kFail]; if ($id === 'failover' || $id === 'cf') return [$kHa]; if ($id === 'df') return [$kHot]; if ($id === 'event' || $id === 'messages') return $kSys;
-        if ($id === 'aggr') return $keys(function ($x) { return $x['category'] === '용량' && strpos($x['title'], 'Aggregate ') === 0; });
-        $c = $byId[$id] ?? null; return $c && isset($ck[$id]) ? [$fk($c['group'], $c['point'] . ' – ' . mb_substr($ck[$id]['summary'], 0, 60))] : [];
-    };
+    $csrc = function ($id) use ($p, $an) { return check_src_keys($id, $p, $an); }; // 점검 명령어 결과 → 그것으로 만든 진단 항목 키
     $f = $p['disks']['failed'] ?? [];
     if ($f) $add('hdd', 'Failed/Broken 디스크 ' . count($f) . 'EA (' . implode(', ', array_slice(array_column($f, 'disk'), 0, 3)) . ')', [$kFail]);
     $bad = function ($id) use ($ck) { return isset($ck[$id]) && in_array($ck[$id]['status'], ['warning', 'critical'], true) ? $ck[$id]['summary'] : null; };

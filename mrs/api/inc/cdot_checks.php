@@ -192,14 +192,16 @@ function cdot_eval($txt, $mode = 'cdot') {
         }
     }
     foreach ($secs as [$c, $sec]) {
-            $L = $sec['lines'];
+            $L = $sec['lines']; $hit = null;
             if ($c['rule'] === 'custom') [$st, $sum] = ($c['fn'])($L);
             elseif ($c['rule'] === 'info') { $n = count(ck_rows($L)); [$st, $sum] = ['info', ck_noentry($L) ? '항목 없음' : "{$c['what']} {$n}건 수집"]; }
             elseif ($c['rule'] === 'empty_ok') { $rows = ck_noentry($L) ? [] : ck_rows($L); [$st, $sum] = $rows ? [$c['sev'], "{$c['what']} " . count($rows) . '건'] : ['normal', "{$c['what']} 없음"]; }
             else { $hit = ck_bad_hits($c, $L); [$st, $sum] = $hit ? [$c['sev'], "{$c['what']} " . count($hit) . '건: ' . mb_substr(trim(preg_replace('/\s+/', ' ', $hit[0])), 0, 70)] : ['normal', '이상 없음']; }
+            // 진단 근거: 헬스 알림은 알림별 내용, 'bad' 규칙은 이상으로 본 줄 원문 (사용자 지시 2026-12-15)
+            $evd = null; if (in_array($st, ['warning', 'critical'], true)) $evd = $c['id'] === 'alert' ? ev_evidence_alerts($L) : (!empty($hit) ? ev_evidence_lines($sec['cmd'], $hit) : null);
             if (isset($res[$c['id']]) && $res[$c['id']]['status'] === $st && ck_is_instance($L)) continue; // 같은 결과면 표(이름이 보이는 행) 요약을 유지
             $ex = empty($c['noexcerpt']) ? array_slice(array_values(array_filter($L, function ($l) { return trim($l) !== ''; })), 0, 14) : [];
-            $res[$c['id']] = ['status' => $st, 'summary' => $sum, 'cmd' => $sec['cmd'], 'excerpt' => array_map(function ($l) { return mb_substr($l, 0, 160); }, $ex)];
+            $res[$c['id']] = ['status' => $st, 'summary' => $sum, 'cmd' => $sec['cmd'], 'excerpt' => array_map(function ($l) { return mb_substr($l, 0, 160); }, $ex)] + ($evd ? ['evidence' => $evd] : []);
     }
     return $res;
 }
@@ -211,7 +213,7 @@ function cdot_findings($checks, $type, $mode = 'cdot') {
     foreach (cdot_items_for($type, $mode) as $c) {
         $r = $checks[$c['id']] ?? null; if (!$r || !in_array($r['status'], ['warning', 'critical'], true) || in_array($c['id'], $skip, true)) continue;
         $f[] = ['severity' => $r['status'], 'category' => $c['group'], 'check' => $c['id'], 'title' => $c['point'] . ' – ' . mb_substr($r['summary'], 0, 60), 'detail' => '명령어: ' . $c['cmd'],
-            'recommendation' => $c['kind'] === 'detail' ? '상세 점검 결과를 바탕으로 원인 확인 및 조치 계획을 수립하십시오.' : '해당 항목을 확인하고 필요한 조치를 진행하십시오.'];
+            'recommendation' => $c['kind'] === 'detail' ? '상세 점검 결과를 바탕으로 원인 확인 및 조치 계획을 수립하십시오.' : '해당 항목을 확인하고 필요한 조치를 진행하십시오.'] + (!empty($r['evidence']) ? ['evidence' => $r['evidence']] : []);
     }
     return $f;
 }

@@ -1,3 +1,5 @@
+-- v42 에서 올릴 때 자동으로 추가: mrs_form.variant_of · ai_note (MRS 디자인 변형본: 원본 모양 양식과 함께 MRS 표준 디자인으로 다시 그린 양식, 변형에 대한 AI 의견). 기존 자료는 그대로입니다
+-- v41 에서 올릴 때 자동으로 추가: mrs_form.fill_mode · fill_map (원본 그대로 채우기: 올린 양식 파일에 값만 넣는 방식과 채울 칸 표). 기존 자료는 그대로이고, 원본 파일(PPT·엑셀·워드)이 남아 있는 양식은 원본 그대로 채우기로 나옵니다
 -- v40 에서 올릴 때 자동으로 추가: mrs_report.doc_mode ('done' = 완료 보고서: 장애처리 보고서·작업 완료 보고서. 빈 값은 지금까지와 같음). 기존 자료는 바뀌지 않음
 -- v39 에서 올릴 때 자동으로 추가: mrs_worklog_file(equipment_id, log_id) (작업 일지 붙임이 들어간 장비와 보관함 파일), mrs_log_file(src, worklog_id, incident_id) (작업 일지에서 넣은 파일인지, 어느 기록·지원 건인지). 기존 자료는 바뀌지 않음
 -- v38 에서 올릴 때 자동으로 추가: mrs_worklog_equipment · mrs_incident_equipment (기록·지원 건의 장비 여러 대. 이미 있던 장비 한 대는 한 번 옮겨 담고 기존 칸은 그대로 둠), mrs_vendor_case.equipment_id. 기존 자료는 바뀌지 않음
@@ -84,7 +86,7 @@ CREATE TABLE IF NOT EXISTS mrs_report_revision (id INT AUTO_INCREMENT PRIMARY KE
         created_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mrs_form (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(200) NOT NULL, customer_id INT, report_type VARCHAR(30) NOT NULL DEFAULT '', source_name VARCHAR(300), source_path VARCHAR(600),
-    source_text MEDIUMTEXT, spec MEDIUMTEXT, history MEDIUMTEXT, ai_analysis MEDIUMTEXT, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    source_text MEDIUMTEXT, spec MEDIUMTEXT, history MEDIUMTEXT, ai_analysis MEDIUMTEXT, fill_mode VARCHAR(10), fill_map MEDIUMTEXT, variant_of INT, ai_note MEDIUMTEXT, ai_model VARCHAR(60), status VARCHAR(20) NOT NULL DEFAULT 'active', created_by INT, created_at VARCHAR(19), updated_by INT, updated_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS mrs_customer_form (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, report_type VARCHAR(30) NOT NULL DEFAULT '', form_id INT, note VARCHAR(300), selected_by INT, selected_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_cform_c ON mrs_customer_form (customer_id);
 CREATE TABLE IF NOT EXISTS mrs_os_risk (id INT AUTO_INCREMENT PRIMARY KEY, seed_key VARCHAR(60), component VARCHAR(10) NOT NULL DEFAULT 'os', match_pat VARCHAR(200), kind VARCHAR(10) NOT NULL, family VARCHAR(10) NOT NULL, ver_from VARCHAR(30), ver_to VARCHAR(30),
@@ -137,6 +139,9 @@ CREATE TABLE IF NOT EXISTS mrs_vendor (id INT AUTO_INCREMENT PRIMARY KEY, name V
 CREATE TABLE IF NOT EXISTS mrs_customer_scan (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
     pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_cscan_c ON mrs_customer_scan (customer_id);
+-- v43 (2026-12-15): MRS 수집기(윈도우 프로그램) 전용 열쇠. token_hash = sha256, 원래 값은 저장 안 함
+CREATE TABLE IF NOT EXISTS mrs_collector_token (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, token_hash VARCHAR(64) NOT NULL, device VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), last_used_at VARCHAR(19), last_ip VARCHAR(45), revoked_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_coltok_hash ON mrs_collector_token (token_hash);
 CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id);

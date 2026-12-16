@@ -189,13 +189,13 @@ function fb_extra_clean($in, $spec, $eqIds = null) {
 }
 /* 화면·AI 에 보여 줄 양식의 표 목록 (보고서별 줄을 더할 수 있는 표) */
 function fb_extra_tables($spec, $X, $eqs = []) { // $eqs = [['id'=>..,'label'=>..], ...] 장비별 반복 안의 표는 장비마다 한 칸
-    $o = []; $grp = fb_eq_groups($spec); $hd = '';
+    $o = []; $grp = fb_eq_groups($spec); $hd = ''; $at = array_flip((array)((((array)$X)['_auto'] ?? [])['t'] ?? [])); // 로그에서 읽어 채운 표
     foreach ($spec['sections'] as $i => $s) {
         if ($s['type'] === 'heading') $hd = trim($s['text'], " -\t");
         if ($s['type'] !== 'table' || !$s['columns']) continue;
         if (($s['title'] ?? '') === '') $s['title'] = $hd; // 제목 없는 표는 바로 위 큰 제목으로 부름
-        if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s)]; } continue; }
-        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s)];
+        if (isset($grp[$i])) { foreach ($eqs as $e) { $k = "$i@{$e['id']}"; $o[] = ['i' => $k, 'title' => $s['title'] ?? '', 'eq_id' => (int)$e['id'], 'eq' => $e['label'], 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'rows' => fb_extra_rows($X, $k, $s), 'auto' => isset($at[$k])]; } continue; }
+        $o[] = ['i' => (string)$i, 'title' => $s['title'] ?? '', 'columns' => $s['columns'], 'repeat' => !empty($s['repeat']), 'history' => !empty($s['history']), 'rows' => fb_extra_rows($X, $i, $s), 'auto' => isset($at[(string)$i])];
     }
     return $o;
 }
@@ -211,6 +211,30 @@ function fb_history_row($cols, $date, $engineer, $what, $prev = null) {
     return $hit && $date !== '' ? $r : null;
 }
 function fb_history_what($date, $label) { $m = (int)substr((string)$date, 5, 2); return ($m ? $m . '월 ' : '') . preg_replace('/\s*보고서$/u', '', (string)$label); }
+/* 점검 이력 표의 열 → 이력 대장 값 이름 (원본 모양 양식의 규칙과 같음) */
+function fb_history_col($h) {
+    $h = trim((string)$h);
+    return preg_match('/일자|날짜|점검일|작업일|^date$/iu', $h) ? 'date' : (preg_match('/작업\s*자|점검\s*자|엔지니어|담당|engineer/iu', $h) ? 'engineer' : (preg_match('/내용|내역|작업\s*명|비고|description/iu', $h) ? 'work'
+        : (preg_match('/구분|종류/u', $h) ? 'kind' : (preg_match('/결과|판정/u', $h) ? 'result' : (preg_match('/^(no\.?|번호|순번)$/iu', $h) ? 'seq' : (preg_match('/제품|대상|장비/u', $h) ? 'target' : ''))))));
+}
+/* MRS 모양 고객 양식의 점검 이력 표: 이력 대장의 줄(지난 점검 + 이번 점검)을 양식의 열에 맞춰 넣고, 양식 칸에 따로 적은 줄 중 대장에 없는 날짜의 줄을 더함.
+   같은 날짜를 양식 칸에 직접 적었으면 적은 대로 (대장 줄 대신). 날짜 순, 이번 점검 줄은 맨 아래 */
+function fb_history_ledger($cols, $raw, $typed) {
+    $map = array_map('fb_history_col', array_values((array)$cols)); $di = array_search('date', $map, true);
+    $mine = []; foreach ((array)$typed as $r) { $d = $di === false ? '' : trim((string)($r[$di] ?? '')); $mine[] = [$d, array_values((array)$r)]; }
+    $typedDates = array_filter(array_column($mine, 0), 'strlen');
+    $past = []; $cur = [];
+    foreach ($raw as $h) { $h = (array)$h; $d = (string)($h['date'] ?? '');
+        if ($d !== '' && in_array($d, $typedDates, true)) continue; // 양식 칸에 같은 날짜 줄을 적었으면 그 줄을 씀
+        $v = ['date' => $d, 'engineer' => (string)($h['engineer'] ?? ''), 'kind' => (string)($h['kind'] ?? ''), 'target' => (string)($h['target'] ?? ''), 'result' => (string)($h['result_label'] ?? ''),
+            'work' => (string)($h['note'] ?? '') !== '' ? (string)$h['note'] : ((string)($h['kind'] ?? '') !== '' ? fb_history_what($d, $h['kind']) : (string)($h['summary'] ?? ''))];
+        $row = array_map(function ($k) use ($v) { return $k !== '' && $k !== 'seq' ? $v[$k] : ''; }, $map);
+        if (!empty($h['cur'])) $cur[] = [$d, $row]; else $past[] = [$d, $row]; }
+    $all = array_merge($past, $mine); usort($all, function ($a, $b) { return strcmp($a[0] === '' ? '9999' : $a[0], $b[0] === '' ? '9999' : $b[0]); });
+    $rows = array_column(array_merge($all, $cur), 1); $si = array_search('seq', $map, true);
+    if ($si !== false) foreach ($rows as $i => &$r) if (trim((string)($r[$si] ?? '')) === '') $r[$si] = (string)($i + 1); unset($r);
+    return $rows;
+}
 /* 줄들에 이번 점검 줄을 붙임 (같은 일자가 이미 있으면 그대로) */
 function fb_history_merge($cols, $rows, $date, $engineer, $what) {
     $di = null; foreach ($cols as $i => $c) if (preg_match('/일자|날짜|점검일|작업일|date/iu', $c)) { $di = $i; break; }
@@ -233,11 +257,12 @@ function fb_inputs_out($spec, $X, $eqs = []) {
     $X = (array)$X; $ri = (array)($X['_in'] ?? []); $ei = (array)($X['_eq'] ?? []); $o = ['report' => [], 'eq' => []];
     foreach (fb_inputs($spec) as $d) {
         if ($d['scope'] === 'report') $o['report'][] = $d + ['value' => array_key_exists($d['key'], $ri) ? $ri[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $ri)];
-        else foreach ($eqs as $e) { $v = (array)($ei[(string)$e['id']] ?? []); $o['eq'][] = $d + ['eq_id' => (int)$e['id'], 'eq' => $e['label'], 'value' => array_key_exists($d['key'], $v) ? $v[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $v)]; }
+        else foreach ($eqs as $e) { $v = (array)($ei[(string)$e['id']] ?? []); $o['eq'][] = $d + ['eq_id' => (int)$e['id'], 'eq' => $e['label'], 'value' => array_key_exists($d['key'], $v) ? $v[$d['key']] : ($d['default'] ?? ''), 'filled' => array_key_exists($d['key'], $v),
+            'auto' => in_array($d['key'], (array)(((array)((((array)($X['_auto'] ?? []))['eq']) ?? []))[(string)$e['id']] ?? []), true)]; } // auto = 로그에서 읽은 값
     }
     return $o;
 }
-function fb_in_val($d, $vals, $ctx) { if (array_key_exists($d['key'], $vals)) return (string)$vals[$d['key']]; if (($d['default'] ?? '') !== '') return $d['default']; return !empty($ctx['sample']) ? "‹{$d['label']}›" : ''; }
+function fb_in_val($d, $vals, $ctx) { if (array_key_exists($d['key'], $vals)) return (string)$vals[$d['key']]; if (($d['default'] ?? '') !== '') return $d['default']; return !empty($ctx['blank']) ? '' : (!empty($ctx['sample']) ? "‹{$d['label']}›" : ''); }
 function fb_values($ctx, $spec = null) {
     $v = tpl_values($ctx);
     if ($spec) { $ri = (array)(((array)($ctx['form_extra'] ?? []))['_in'] ?? []); foreach (fb_inputs($spec) as $d) if ($d['scope'] === 'report') $v['in.' . $d['key']] = fb_in_val($d, $ri, $ctx); }
@@ -251,6 +276,7 @@ function fb_eq_values($e, $spec = null, $ctx = []) {
         'eq.findings' => implode("\n", array_map(function ($f) { return '· ' . $f['title']; }, array_slice($e['analysis']['findings'] ?? [], 0, 5))) ?: (no_finding_row($e)[0] === 'Normal' ? '이상 없음' : NA_TEXT)]; // 로그로 판정했을 때만 '이상 없음'
     foreach (VISUAL_ITEMS as [$k]) $v["eq.vi_$k"] = $e['visual'][$k] ?? '';
     if ($spec) { $ei = (array)(((array)(((array)($ctx['form_extra'] ?? []))['_eq'] ?? []))[(string)($e['id'] ?? '')] ?? []); foreach (fb_inputs($spec) as $d) if ($d['scope'] === 'eq') $v['eq.in.' . $d['key']] = fb_in_val($d, $ei, $ctx); }
+    if (!empty($ctx['blank'])) foreach ($v as $k => $x) if (is_string($x)) $v[$k] = ''; // 빈 양식 미리보기
     return $v;
 }
 function fb_sub($s, $vals) { return preg_replace_callback('/\{\{\s*([\w.]+)\s*\}\}/', function ($m) use ($vals) { return (string)($vals[$m[1]] ?? ''); }, (string)$s); }
@@ -302,7 +328,8 @@ function fb_sec(&$out, $s, $si, $V, $eqs, $X, $ctx, $xk, $spec) {
             foreach ($s['rows'] as $r) $rows[] = array_map(function ($c) use ($V) { return fb_sub($c, $V); }, $r);
             if (($s['repeat'] ?? '') === 'equipment') foreach ($eqs as $e) { $EV = fb_eq_values($e, $spec, $ctx) + $V; $rows[] = array_map(function ($c) use ($EV) { return fb_sub($c, $EV); }, $s['row']); }
             $xr = fb_extra_rows($X, $xk, $s); // 이 보고서에만 넣은 줄 (점검 이력 등)
-            if (!empty($s['history']) && empty($ctx['sample'])) $xr = fb_history_merge($s['columns'], $xr, $ctx['report']['date'] ?? '', $ctx['engineer']['name'] ?? '', fb_history_what($ctx['report']['date'] ?? '', $ctx['report']['type_label'] ?? ''));
+            if (!empty($s['history']) && empty($ctx['sample'])) $xr = ($hraw = (array)(((array)($ctx['history'] ?? []))['raw'] ?? [])) ? fb_history_ledger($s['columns'], $hraw, $xr) // 점검 이력 표: 이력 대장(과거 줄·이번 점검) + 양식 칸에 따로 적은 줄 (2026-12-11 과거 이력이 고객 양식에 안 들어가던 것)
+                : fb_history_merge($s['columns'], $xr, $ctx['report']['date'] ?? '', $ctx['engineer']['name'] ?? '', fb_history_what($ctx['report']['date'] ?? '', $ctx['report']['type_label'] ?? ''));
             foreach ($xr as $r1) $rows[] = $r1;
             if (!$rows) return;
             $n = max(array_map('count', $rows)); foreach ($rows as &$r) $r = array_pad($r, $n, ''); unset($r);
@@ -615,7 +642,7 @@ function fb_sample_ctx() {
             'analysis' => ['score' => $st === 'warning' ? 82 : 96, 'status' => $st, 'status_label' => STATUS_LONG[$st], 'findings' => $find]];
     };
     return ['sample' => true, 'customer' => ['name' => '예시 고객사', 'address' => '서울시 중구 예시로 1', 'site' => '본사 전산실', 'contact_name' => '홍길동', 'contact_position' => '과장', 'contact_phone' => '02-000-0000', 'contact_email' => 'it@example.com'],
-        'report' => ['id' => 0, 'no' => 'MRS-예시-001', 'type' => 'regular', 'type_label' => '정기점검 보고서', 'subtype_label' => '', 'title' => '예시 고객사 정기점검 보고서', 'date' => today(), 'variant' => '', 'variant_label' => '',
+        'report' => ['id' => 0, 'no' => 'MRS-예시-001', 'type' => 'regular', 'type_label' => '정기점검 보고서', 'subtype_label' => '', 'title' => '예시 고객사 정기점검 보고서', 'date' => today(), 'made' => today(), 'variant' => '', 'variant_label' => '',
             'overall_status' => 'warning', 'overall_label' => STATUS_LONG['warning'], 'service_codes' => ['PM'], 'sections' => [], 'service' => []],
         'company' => ['name' => conf('company_name') ?: 'DATANEX', 'address' => conf('company_address') ?: '', 'tel' => '02-000-0000', 'email' => 'engineer@example.com', 'sign' => (function_exists('me') && ($u = me())) ? user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$u['id']])) : null], // 미리보기는 지금 사용자의 서명
         'engineer' => ['name' => '김엔지', 'title' => '책임', 'phone' => '010-0000-0000', 'email' => 'engineer@example.com', 'sign' => (function_exists('me') && ($u = me())) ? user_sign_path(one("SELECT sign_file FROM mrs_user WHERE id=?", [$u['id']])) : null], // 미리보기는 지금 사용자의 서명
@@ -623,6 +650,20 @@ function fb_sample_ctx() {
             $mk(2, 'AFF A300', '7219XXXXXX02', 'normal', [])],
         'diagnosis' => "1. 전체 시스템은 정상 운영 중입니다.\n2. System 1 의 PSU 2 경고는 전원 케이블 점검을 권장합니다.", 'final_comment' => '다음 정기점검 때 PSU 상태를 다시 확인하겠습니다.',
         'plan' => [], 'plan_title' => '', 'scope' => []];
+}
+
+/* 빈 양식 미리보기용: 원본 모양은 그대로, 값 칸은 모두 빈칸 (2026-12-11 "미리보기에는 원본 데이타가 없는 빈칸으로") */
+function fb_blank_ctx() {
+    $c = fb_sample_ctx(); $c['sample'] = true; $c['blank'] = true;
+    $c['customer'] = array_map(function () { return ''; }, $c['customer']);
+    foreach (['no', 'title', 'date', 'made', 'type_label', 'subtype_label'] as $k) $c['report'][$k] = '';
+    $c['report']['overall_status'] = 'normal'; $c['report']['overall_label'] = '';
+    $c['engineer'] = ['name' => '', 'title' => '', 'phone' => '', 'email' => '', 'sign' => null];
+    $c['company']['sign'] = null;
+    $c['equipments'] = [['id' => 1, 'seq' => 1, 'label' => '', 'name' => '', 'vendor' => '', 'model' => '', 'serial' => '', 'os_version' => '', 'disk_info' => '', 'ha_type' => '', 'location' => '', 'visual' => [],
+        'parsed' => ['aggregates' => [], 'volumes' => [], 'disks' => [], 'os_mode' => '', 'system' => []], 'analysis' => ['score' => null, 'status' => 'normal', 'status_label' => '', 'findings' => []]]];
+    $c['diagnosis'] = ''; $c['final_comment'] = '';
+    return $c;
 }
 
 /* ---------- 받은 양식 파일 읽기 ---------- */

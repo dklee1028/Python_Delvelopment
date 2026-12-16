@@ -36,7 +36,7 @@ const section = (t) => console.log('\n[' + t + ']');
     section('로그인 · 왼쪽 메뉴');
     ok('로그인하면 대시보드가 열림', /대시보드/.test(await text(page, 'body')));
     const menu = await page.$$eval('#nav a[data-r], nav a[data-r]', (a) => a.map((x) => x.dataset.r));
-    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 4개, 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,logs,collect,templates,fwrules,users,settings', menu.join(','));
+    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 5개(센터별 장비 배분, 2026-12-17), 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,sitesplit,logs,collect,templates,fwrules,users,settings', menu.join(','));
     const groups = await page.$$eval('.ng-h', (h) => h.map((x) => x.innerText.trim()));
     ok('메뉴 대분류: 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
 
@@ -350,6 +350,16 @@ const section = (t) => console.log('\n[' + t + ']');
     const g3 = await toInsp([]);
     ok('장비를 고르지 않고 넘어가면 장비가 모두 보이고 아무것도 체크되어 있지 않음 (예전 로그로 미리 체크하지 않음)', g3.boxes.length === 2 && g3.on.length === 0 && (await page.$('#wz-eqall')) === null, g3);
     await go(page, '#/new/' + info.customer); await page.waitForTimeout(1200); await page.click('#wz-next'); await page.waitForTimeout(1500);
+    { // 2026-12-15 "드레그 해서 올리면 올라갔다는 느낌", "드레그 해서 올리라는 창도 너무 강한 느낌… 간단하게"
+      const dz = await page.evaluate(() => { const d = document.querySelector('.drop[data-drop]'); if (!d) return null; const c = getComputedStyle(d); return { calm: d.classList.contains('calm'), bw: c.borderTopWidth, h: Math.round(d.getBoundingClientRect().height), bold: !!d.querySelector('b'), t: d.innerText.trim() }; });
+      ok('점검 시작 장비 칸의 끌어놓기 칸: 한 줄·얇은 점선·굵은 글씨 없음', dz && dz.calm && dz.bw === '1px' && dz.h <= 48 && !dz.bold && /끌어 놓거나/.test(dz.t), dz);
+      const eid = await page.$eval('.drop[data-drop]', (d) => d.dataset.drop);
+      await page.setInputFiles(`.drop[data-drop="${eid}"] input[type=file]`, [{ name: 'UIDROP_올림확인.txt', mimeType: 'text/plain', buffer: Buffer.from('UIA::> version\nNetApp Release 9.13.1P10: Wed Jun 19 12:23:45 UTC 2024\n# drop-test ' + Date.now() + '\n') }]); // 내용이 같은 파일이 있으면 '이미 있는 파일' 창이 뜨므로 내용을 다르게
+      await page.waitForSelector('.up-done', { timeout: 15000 }).catch(() => {});
+      const up = await page.evaluate(() => ({ done: (document.querySelector(`.up-done`) || {}).innerText || '', row: [...document.querySelectorAll('.file-row.just-up')].map((x) => x.innerText.replace(/\s+/g, ' ')) }));
+      ok('파일을 올리면 장비 칸에 "✓ 1개 파일 올림 완료"와, 이번 점검 로그 줄에 "✓ 방금 올림" 이 잠깐 보임', /1개 파일 올림 완료/.test(up.done) && up.row.some((t) => /UIDROP_올림확인\.txt/.test(t) && /방금 올림/.test(t)), up);
+      await shot3(page, '95_로그올림_완료표시.png').catch(() => {});
+    }
     ok('[점검 시작]을 직접 열었을 때는 전처럼 최근 이번 점검 로그가 있는 장비가 미리 체크됨', (await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e))).includes(info.equipment2), [curLog, await page.$$eval('[data-e]:checked', (c) => c.map((x) => +x.dataset.e))]);
 
     section('사이트별 이력 · 컴팩트 보기 · 한 번에 고르기 (2026-12-10 "사이트별로도 이력이 남아야", "컴팩트하게 보여지게 하고 펼치기를 적극적으로", "전체선택 버튼", "세로 넓이 절반")');
@@ -410,7 +420,7 @@ const section = (t) => console.log('\n[' + t + ']');
     await page.click('tr.wl-g2'); await page.waitForTimeout(300);
     ok('묶음 머리를 누르면 그 묶음이 접힘', (await page.$$('tr.wl-row')).length === 1);
     await page.click('tr.wl-g2'); await page.waitForTimeout(300); await page.click('[data-grp=""]'); await page.waitForTimeout(700);
-    await page.evaluate((m) => { S.wlSF = { pre: 'year', from: new Date().getFullYear() + '-01-01', to: new Date().toISOString().slice(0, 10), customer_id: m.c, user_id: '' }; S.wlTree = new Set(); localStorage.removeItem('mrs-wl-sec'); }, mk);
+    await page.evaluate((m) => { S.wlSF = { pre: 'year', from: new Date().getFullYear() + '-01-01', to: new Date().toLocaleDateString('sv-SE') /* 한국 날짜 (UTC 날짜를 쓰면 한국 아침 9시 전에 오늘 기록이 빠짐) */, customer_id: m.c, user_id: '' }; S.wlTree = new Set(); localStorage.removeItem('mrs-wl-sec'); }, mk);
     await go(page, '#/wlstats'); await page.waitForTimeout(900);
     const tr6 = async () => page.$$eval('.wl-tree tbody tr', (t) => t.map((x) => x.className + ':' + x.cells[0].innerText.replace(/\s+/g, ' ').trim() + ':' + x.cells[x.cells.length - 1].innerText.trim()));
     const t0 = await tr6();
@@ -573,6 +583,224 @@ const section = (t) => console.log('\n[' + t + ']');
       const before = m.errs.length; await go(m.page, '#/' + h);
       const wide = await m.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       ok(`[${h}] 휴대폰 폭에서 오류 없고 옆으로 밀리지 않음`, m.errs.length === before && wide <= 2, m.errs.slice(before).join(' / ') || '넘침 ' + wide + 'px');
+    }
+
+    section('고객 전용 양식: 원본 그대로 채우기 (2026-12-11 "양식대로 그대로 만들어")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    const fc = await page.evaluate(() => ({ o: document.querySelector('.modal #fo')?.checked, t: document.querySelector('.modal').innerText.replace(/\s+/g, ' '), ai: document.querySelector('.modal #fa-box')?.hidden }));
+    ok('양식 만들기 창: 기본이 [올린 양식 파일 그대로 쓰기], AI 재현 칸은 [다시 그리기]를 골라야 보임', fc.o === true && /올린 양식 파일 그대로 쓰기/.test(fc.t) && /MRS 모양으로 다시 그리기/.test(fc.t), fc);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.fillform); await page.waitForSelector('.ffill .ff-t', { timeout: 8000 }).catch(() => {});
+    const fp = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const rows = [...b.querySelectorAll('.ff-t tbody tr')].map((r) => [r.children[1].innerText.trim(), (r.querySelector('input[data-fv]') || {}).value || '']); return { t: b.innerText.replace(/\s+/g, ' '), on: b.querySelector('input[name="ff-mode"][value="original"]').checked, rows, rules: b.querySelectorAll('.ff-rule').length, pv: !!b.querySelector('#ff-pv') }; });
+    ok('양식 화면에 [원본 그대로 채우기]가 켜진 채로 보이고, 원본 글 옆에 넣을 값이 나옴 (견본고객사 → 고객명)', !!fp && fp.on && /켜짐/.test(fp.t) && fp.rows.some((r) => r[0] === '견본고객사' && r[1] === '{{customer_name}}') && fp.rules === 1 && fp.pv, fp);
+    await page.selectOption('.ffill select[data-fa="s1.t0.r0.c1"]', 'blank'); await page.click('#ff-save'); await page.waitForTimeout(600);
+    const fs2 = await page.evaluate(() => document.querySelector('.ffill select[data-fa="s1.t0.r0.c1"]').value);
+    ok('칸마다 [원본 글 그대로 · 값 넣기 · 빈칸으로]를 고르고 저장하면 그대로 남음', fs2 === 'blank' && (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), [fs2, await toasts(page)]);
+    await page.check('.ffill input[name="ff-mode"][value="rebuild"]'); await page.waitForTimeout(600);
+    ok('[MRS 모양으로 다시 그리기]로 바꾸면 꺼짐으로 표시', /꺼짐/.test(await text(page, '.ffill')) && !(await page.$('.ffill .ff-t')));
+    await page.check('.ffill input[name="ff-mode"][value="original"]'); await page.waitForTimeout(600);
+
+    section('PDF 양식도 그대로 (2026-12-11 "어떠한 형태의 고객양식을 넣어도 그대로 생성", "원본그림으로 하면 안되고")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    await page.setInputFiles('.modal #ff', { name: '고객양식.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await page.waitForTimeout(200);
+    const pc = await page.evaluate(() => ({ o: document.querySelector('.modal #fo').checked, dis: document.querySelector('.modal #fo').disabled, ai: document.querySelector('.modal #fa-box').hidden, t: document.querySelector('.modal').innerText.replace(/\s+/g, ' ') }));
+    ok('양식 만들기 창: PDF 를 넣어도 [올린 양식 파일 그대로 쓰기]가 그대로 골라져 있고, 그림으로 깔지 않는다고 알려 줌', pc.o === true && pc.dis === false && pc.ai === true && /PDF 는 표·글·선을 읽어 같은 모양의 PPT·엑셀·PDF 로 다시 만듭니다\(그림으로 깔지 않음\)/.test(pc.t), pc);
+    await page.setInputFiles('.modal #ff', { name: '사진양식.png', mimeType: 'image/png', buffer: Buffer.from('x') }); await page.waitForTimeout(200);
+    ok('사진 양식은 예전처럼 [다시 그리기]만 됨', await page.evaluate(() => document.querySelector('.modal #fo').disabled && document.querySelector('.modal #fr').checked));
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.pdfform); await page.waitForSelector('.ffill .ff-t', { timeout: 8000 }).catch(() => {});
+    const pf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const rows = [...b.querySelectorAll('.ff-t tbody tr')].map((r) => [r.children[0].innerText.trim(), r.children[1].innerText.trim(), (r.querySelector('input[data-fv]') || {}).value || '', (r.querySelector('.ff-say') || {}).innerText || '']); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 400), on: b.querySelector('input[name="ff-mode"][value="original"]').checked, rows, rules: [...b.querySelectorAll('.ff-rule select')].map((x) => x.value), pp: !!b.querySelector('#ff-pv-pptx'), px: !!b.querySelector('#ff-pv-xlsx') }; });
+    ok('PDF 양식 화면: [원본 그대로 채우기]가 켜져 있고 PPT·엑셀·PDF 세 가지로 나온다고 알려 주며 PPT·엑셀 미리보기 단추가 있음', !!pf && pf.on && /PDF 양식은 같은 모양의 PPT·엑셀·PDF 세 가지로 나옵니다/.test(pf.t) && pf.pp && pf.px, pf && pf.t);
+    ok('PDF 에서 읽은 칸 옆에 넣을 값이 보임 (모델·시리얼·작성 시 입력 칸), 목록 표는 점검 이력·AGGR·작성 시 입력 표', !!pf && pf.rows.some((r) => r[1] === 'PDMODEL-A' && r[2] === '{{eq1_model}}') && pf.rows.some((r) => r[1] === 'SN700001' && r[2] === '{{eq1_serial}}') && pf.rows.some((r) => r[1] === '1.7 GHz' && r[2] === '{{eq.in.cpu}}') && ['history', 'aggr', 'extra'].every((k) => pf.rules.includes(k)), pf && [pf.rows.slice(0, 6), pf.rules]);
+    await page.click('#ff-save'); await page.waitForTimeout(600);
+    ok('PDF 양식도 채울 칸을 저장할 수 있음', (await toasts(page)).some((t) => /채울 칸을 저장/.test(t)), await toasts(page));
+
+    section('① 로그 값으로 고객 양식 채우기 (2026-12-11 "값은 로그나 성능로그등의 자료에서 감지하여 채울수 있도록")');
+    await go(page, '#/report/' + info.lvreport); await page.waitForSelector('#fx-card', { timeout: 8000 }).catch(() => {});
+    const lc = await page.evaluate(() => { const c = document.querySelector('#fx-card'); if (!c) return null; const v = (k) => (c.querySelector(`[data-fin="${k}"]`) || {}).value;
+      const lab = (k) => { const i = c.querySelector(`[data-fin="${k}"]`); return i ? i.parentElement.querySelector('label').innerText : ''; };
+      return { t: c.innerText.replace(/\s+/g, ' '), cpu: v('cpu_util'), lat: v('latency'), lcpu: lab('cpu_util'), llat: lab('latency'), net: (c.querySelector('textarea[data-fx]') || {}).value || '' }; });
+    ok('보고서 화면 [작성 시 입력]: 로그에서 읽은 칸에는 값과 [로그] 표시, 로그에 없는 칸은 빈칸에 표시 없음, Network 표에 로그 줄', !!lc && lc.cpu === '23% (최대 25%)' && /로그/.test(lc.lcpu) && lc.lat === '' && !/로그/.test(lc.llat) && /172\.16\.1\.81\/24/.test(lc.net) && /로그에서 읽은 값/.test(lc.t), lc);
+
+    section('③ 하드웨어 사양·LUN 현황 포함 항목 (2026-12-11 "진행해줘")');
+    await go(page, '#/report/' + info.lvreport); await page.waitForSelector('#inc-edit', { timeout: 8000 }).catch(() => {}); await page.click('#inc-edit').catch(() => {}); await page.waitForSelector('.inc-c[value="hw"]', { timeout: 8000 }).catch(() => {});
+    const hl = await page.evaluate(() => ['hw', 'lun'].map((k) => { const x = document.querySelector(`.inc-c[value="${k}"]`); return x ? [x.dataset.l, x.checked, x.disabled] : null; }));
+    ok('보고서 화면 포함 항목에 [하드웨어 사양]·[LUN 현황]이 보이고 로그에 있어 켜져 있음', JSON.stringify(hl) === JSON.stringify([['하드웨어 사양', true, false], ['LUN 현황', true, false]]), hl);
+    await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+
+    section('원본 모양 양식 그림 (2026-12-11 "그대로 만든거냐", "미리보기에는 원본 데이타가 없는 빈칸으로")');
+    await go(page, '#/templates'); await page.waitForSelector(`[data-big="${info.pdfform}"]`, { timeout: 8000 }).catch(() => {});
+    const oi = await page.evaluate((id) => { const b = document.querySelector(`[data-big="${id}"]`); const im = b && b.querySelector('.fth-orig img'); return im ? { src: im.getAttribute('src'), ok: im.complete && im.naturalWidth > 0 } : null; }, info.pdfform);
+    ok('양식 목록: PDF 양식 그림은 원본 모양(쪽 그림)으로 나옴', !!oi && /forms%2F|forms\/\d+\/page|page&n=1/.test(oi.src) && oi.ok, oi);
+    await page.click(`[data-big="${info.pdfform}"]`).catch(() => {}); await page.waitForSelector('#fpv-pages img', { timeout: 8000 }).catch(() => {});
+    const bi = await page.evaluate(() => ({ n: document.querySelectorAll('#fpv-pages img').length, t: (document.querySelector('.modal') || document.body).innerText }));
+    ok('크게 보기: 원본 모양 쪽 그림과 [빈 양식] 안내', bi.n >= 1 && /값 칸은 비워서/.test(bi.t), bi.n);
+    await page.keyboard.press('Escape').catch(() => {}); await page.waitForTimeout(300);
+
+    section('② 스캔·사진 양식도 원본 모양 그대로 (2026-12-11 "원본그림으로 하면 안되고")');
+    await go(page, '#/templates/' + info.visionform); await page.waitForSelector('.ffill .ff-vis', { timeout: 8000 }).catch(() => {});
+    const vf = await page.evaluate(() => { const b = document.querySelector('.ffill'); if (!b) return null; const h = b.querySelector('.ff-vis'); return { t: b.innerText.replace(/\s+/g, ' ').slice(0, 300), h: h ? h.innerText.replace(/\s+/g, ' ') : '', on: (b.querySelector('input[name="ff-mode"][value="original"]') || {}).checked, re: !!b.querySelector('#ff-vis'), pp: !!b.querySelector('#ff-pv-pptx'), rows: b.querySelectorAll('.ff-t tbody tr').length }; });
+    ok('사진 양식 화면: AI 가 읽은 배치라고 알리고 읽지 못한 곳을 보여 줌, 원본 그대로 켜짐, PPT·엑셀·PDF 세 가지, 키가 없으면 [다시 읽기] 단추 없음', !!vf && vf.on && /AI 가 스캔·사진 1쪽을 보고 표·글·선의 자리를 읽어 만든 배치/.test(vf.h) && /원본 그림은 깔지 않습니다/.test(vf.h) && /1쪽 아래 손글씨 메모/.test(vf.h) && /사진 양식은 같은 모양의 PPT·엑셀·PDF 세 가지로 나옵니다/.test(vf.t) && vf.pp && !vf.re && vf.rows > 3, vf);
+
+    section('MRS 기존 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가", "둘다 양식선택에서 보이게")');
+    await go(page, '#/templates'); await page.click('#fm-new'); await page.waitForTimeout(300);
+    await page.setInputFiles('.modal #ff', { name: '고객양식.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await page.waitForTimeout(200);
+    const vc = await page.evaluate(() => ({ box: !document.querySelector('.modal #fv-box').hidden, on: document.querySelector('.modal #fv').checked, t: document.querySelector('.modal #fv-box').innerText.replace(/\s+/g, ' ') }));
+    await page.check('.modal #fr'); await page.waitForTimeout(150); const vh = await page.evaluate(() => document.querySelector('.modal #fv-box').hidden);
+    ok('양식 만들기 창: [원본 모양 그대로]는 그대로 두고 [MRS 기존 디자인 변형본도 추가]를 체크로 고름 (기본은 체크 안 함, 다시 그리기를 고르면 숨김)', vc.box && !vc.on && /MRS 기존 디자인 변형본도 추가/.test(vc.t) && /두 양식 모두 양식 선택에 보이고/.test(vc.t) && vh, vc);
+    await page.click('.modal [data-close]'); await page.waitForTimeout(200);
+    await go(page, '#/templates/' + info.pdfform); await page.waitForSelector('#fe-var', { timeout: 8000 }).catch(() => {});
+    await page.click('#fe-var'); await page.waitForSelector('.fvar .ai-chat', { timeout: 15000 }).catch(() => {}); await page.waitForTimeout(400);
+    const vv = await page.evaluate(() => { const b = document.querySelector('.fvar'); return b ? { t: b.innerText.replace(/\s+/g, ' '), link: !!b.querySelector('a[href^="#/templates/"]'), hash: location.hash } : null; });
+    ok('[＋ 변형본 만들기]: 변형본 화면으로 가서 원본 모양 양식 링크와 AI 의견 칸(키가 없으면 그 까닭)을 보여 줌', !!vv && /MRS 디자인 변형본/.test(vv.t) && /AI 의견/.test(vv.t) && /AI 키가 없어/.test(vv.t) && vv.link && vv.hash !== '#/templates/' + info.pdfform, vv);
+    await go(page, '#/templates'); await page.waitForTimeout(500);
+    const vl = await page.evaluate(() => [...document.querySelectorAll('.fcard .fmeta')].map((x) => x.innerText.replace(/\s+/g, ' ')).filter((t) => /화면 PDF 양식/.test(t)));
+    ok('양식 목록에 원본 모양 양식과 변형본이 둘 다 보이고 [원본 모양]·[MRS 디자인 변형본] 표시', vl.some((t) => /원본 모양/.test(t) && !/변형본/.test(t)) && vl.some((t) => /화면 PDF 양식 \(MRS 디자인\)/.test(t) && /MRS 디자인 변형본/.test(t)), vl);
+
+    section('보고서 화면 ②③⑥ · 고객 양식 전체 미리보기 (2026-12-11 23:33 요청 1·2·4·5)');
+    { const rid = await page.evaluate(async (inf) => { const r = await api('reports', { method: 'POST', body: { customer_id: inf.customer, report_type: 'regular', equipment_ids: [inf.equipment] } });
+        return r.id; }, info);
+      await go(page, '#/report/' + rid); await page.waitForSelector('.pair .dx', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(400);
+      const geo = (sel) => page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { top: Math.round(b.top + scrollY), h: Math.round(b.height), mid: Math.round(b.top + scrollY + b.height / 2) }; }, sel);
+      let ai = await geo('#sec-2 > .empty'), dx = await geo('.pair .dx'), ed = await geo('.pair .dx-ed');
+      ok('AI 조언 받기 전 빈칸이 옆 진단 의견 칸(서식 줄 포함)과 같은 높이', ai && dx && Math.abs(ai.h - dx.h) <= 2, { ai, dx });
+      ok('진단 의견 편집 칸 높이 272px (예전 420px 에서 30% 낮춤)', ed && Math.abs(ed.h - 272) <= 2, ed);
+      let ab = await geo('#ai-btn'), gb = await geo('#diag-save'), ck = await geo('#diag-ok'), sv = await geo('#diag-save');
+      ok('2026-12-16 ③ 에는 [보고서 생성] 대신 [저장]만, 옆 [AI 진단 조언 받기] 버튼과 같은 높이', ab && gb && Math.abs(ab.top - gb.top) <= 2 && !(await page.$('#sec-3 #gen-btn')), { ab, gb });
+      ok('확정 체크와 [저장] 버튼이 한 줄', ck && sv && Math.abs(ck.mid - sv.mid) <= 6, { ck, sv });
+      const gerr = await page.evaluate(async (id) => { try { await api(`reports/${id}/ai-advice`, { method: 'POST', body: {} }); const x = await api('reports/' + id); await api(`reports/${id}/diagnosis`, { method: 'PUT', body: { diagnosis: x.ai_advice, reviewed: true } }); await api(`reports/${id}/generate`, { method: 'POST', body: {} }); return ''; } catch (e) { return e.message; } }, rid);
+      ok('AI 조언 → 진단 확정 → 검토본 생성 (화면 시험 준비)', gerr === '', gerr);
+      await go(page, '#/reports'); await go(page, '#/report/' + rid); await page.waitForSelector('#sec-final', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(400);
+      ai = await geo('#sec-2 .ai-box'); dx = await geo('.pair .dx'); ab = await geo('#ai-btn'); gb = await geo('#diag-save');
+      ok('AI 조언을 받은 뒤에도 조언 칸 = 진단 의견 칸 높이, 두 버튼 같은 높이', ai && dx && Math.abs(ai.h - dx.h) <= 2 && ab && gb && Math.abs(ab.top - gb.top) <= 2, { ai, dx, ab, gb });
+      const fin = await page.evaluate(() => ({ h3: (document.querySelector('#sec-final') || {}).innerText || '', s5: document.querySelector('#sec-5 h3').innerText, s6: document.querySelector('#sec-6 h3').innerText, body: document.querySelector('#view').innerText, fh: Math.round(document.querySelector('#final').getBoundingClientRect().height), flow: [...document.querySelectorAll('.flow .n')].map((x) => x.innerText.replace(/\s+/g, ' ').trim()) }));
+      ok('"엔지니어 최종 Comment" → ⑤ 엔지니어 의견 (필수) 제목, 육안 점검은 ④, 서명·발송은 ⑦ (2026-12-16 번호)', /^⑤ 엔지니어 의견\s*필수$/.test(fin.h3.trim()) && /^④ 육안 점검 최종 선택/.test(fin.s5) && /^⑦ /.test(fin.s6) && !/최종 Comment/.test(fin.body), [fin.h3, fin.s5, fin.s6]);
+      ok('엔지니어 의견 칸 높이 108px (예전 90px 에서 20% 높게)', Math.abs(fin.fh - 108) <= 2, fin.fh);
+      ok('진행 단계 줄: 4 육안 점검 · 5 엔지니어 의견 · 6 최종 확정·보고서 생성 (2026-12-16)', fin.flow.some((t) => /4\s*육안 점검/.test(t)) && fin.flow.some((t) => /5\s*엔지니어 의견/.test(t)) && fin.flow.some((t) => /6\s*최종 확정·보고서 생성/.test(t)) && !fin.flow.some((t) => /^\S*\s*보고서 생성$/.test(t)), fin.flow);
+      await page.click('.flow [data-flowgo="sec-final"]'); await page.waitForTimeout(700);
+      ok('단계 줄의 [엔지니어 의견]을 누르면 그 칸으로 감', await page.evaluate(() => { const b = document.querySelector('#sec-final').getBoundingClientRect(); return b.top >= -5 && b.top < innerHeight; }));
+      await shot3(page, '90_엔지니어_의견_6단계.png');
+      const vid = await page.evaluate(async (pf) => { const L = await api('forms'); const v = (L.forms || L).find((f) => f.variant_of === pf); if (v) formThumbBig(v); return v ? v.id : 0; }, info.pdfform);
+      await page.waitForSelector('#fpv-pdf iframe', { timeout: 15000 }).catch(() => {});
+      const pv = await page.evaluate(() => { const f = document.querySelector('#fpv-pdf iframe'); return f ? { src: f.src.slice(0, 5), open: !document.querySelector('#fpv-open').hidden } : null; });
+      ok('MRS 모양 양식 크게 보기: 줄인 그림 한 장이 아니라 양식 전체(모든 쪽) PDF 를 창 안에서 보여 줌', vid > 0 && pv && pv.src === 'blob:' && pv.open, pv);
+      await page.click('.modal [data-close]').catch(() => {}); await page.waitForTimeout(200);
+      await page.evaluate(async (pf) => { const L = await api('forms'); formThumbBig((L.forms || L).find((f) => f.id === pf)); }, info.pdfform); await page.waitForTimeout(1500);
+      const op = await page.evaluate(() => ({ n: document.querySelectorAll('#fpv-pages img').length, t: (document.querySelector('#fpv-n') || {}).innerText }));
+      ok('원본 모양 양식 크게 보기: 모든 쪽을 이어서 보여 주고 전체 쪽 수를 알려 줌', op.n >= 2 && +op.t === op.n, op);
+      await page.click('.modal [data-close]').catch(() => {}); await page.waitForTimeout(200);
+      // 2026-12-11 "처음시작할때 점검이력이 없는 것에 과거이력을 넣으려고 하면 에러가 난다" (요청한 기능을 찾을 수 없습니다)
+      const nc = await page.evaluate(async () => { const c = await api('customers', { method: 'POST', body: { name: '대장없는고객', address: '서울' } }); const full = await api('customers/' + c.id); historyDialog(full, {}); return c.id; });
+      await page.waitForTimeout(900);
+      const hb = await page.evaluate(() => { const b = document.querySelector('#hx-add'); return b ? getComputedStyle(b).display !== 'none' : false; });
+      ok('사이트(대장)가 없는 고객도 [＋ 과거 이력 넣기]가 보임', hb);
+      await page.click('#hx-add'); await page.waitForSelector('.modal [data-k=date]', { timeout: 5000 }).catch(() => {});
+      await page.fill('.modal:last-of-type [data-k=date]', '2026-11-12'); await page.fill('.modal:last-of-type [data-k=engineer]', '이동구'); await page.fill('.modal:last-of-type [data-k=note]', '첫 과거 이력');
+      await page.click('.modal:last-of-type #fm-save'); await page.waitForTimeout(1200);
+      const nh = await page.evaluate(async (cid) => { const st = await api(`customers/${cid}/sites`); return { sites: st.map((x) => x.name), rows: st.length ? (await api(`sites/${st[0].id}/history`)).rows.map((r) => r.note) : [], err: [...document.querySelectorAll('.toast')].map((t) => t.innerText).filter((t) => /찾을 수 없습니다/.test(t)) }; }, nc);
+      ok('대장이 없는 고객에서 과거 이력 저장: "요청한 기능을 찾을 수 없습니다" 없이 \'기본\' 대장을 만들고 저장됨', nh.err.length === 0 && nh.sites.join() === '기본' && nh.rows.includes('첫 과거 이력'), nh);
+      await page.evaluate(() => document.querySelectorAll('.modal').forEach((x) => x.remove())); await page.waitForTimeout(200);
+      ok('hidden 속성이 붙은 버튼은 화면에서 숨겨짐 (.btn 모양이 숨김을 덮지 않음)', await page.evaluate(() => { const b = document.createElement('button'); b.className = 'btn'; b.hidden = true; document.body.appendChild(b); const d = getComputedStyle(b).display; b.remove(); return d === 'none'; })); }
+
+    section('③ 은 [저장]만, 보고서는 ⑥ 최종 확정 때 (2026-12-16 "AI조언 다음 저장만 하고 최종 엔지니어 의견 넣고 확정할때 보고서 생성")');
+    { const rid = await page.evaluate(async (inf) => { const r = await api('reports', { method: 'POST', body: { customer_id: inf.customer, report_type: 'regular', equipment_ids: [inf.equipment] } });
+        await api(`reports/${r.id}/ai-advice`, { method: 'POST', body: {} }); return r.id; }, info);
+      await go(page, '#/reports'); await go(page, '#/report/' + rid); await page.waitForSelector('#diag-save', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(300);
+      const b0 = await page.evaluate(() => ({ gen3: !!document.querySelector('#sec-3 #gen-btn'), t3: document.querySelector('#sec-3').innerText, fin: (document.querySelector('#fin-btn') || {}).innerText || '', five: !!document.querySelector('#sec-5 .seg button') }));
+      ok('2026-12-16 ③ 진단 의견 칸에 [보고서 생성] 버튼이 없고 [저장]과 다음 할 일 안내만', !b0.gen3 && !/보고서 생성 \(PPT/.test(b0.t3) && /⑥ \[최종 확정\]을 누르면 보고서/.test(b0.t3), b0);
+      ok('2026-12-16 ④ 육안 점검 칸이 처음부터 열려 있고 맨 끝 버튼은 [최종 확정 · 보고서 생성]', b0.five && /최종 확정 · 보고서 생성/.test(b0.fin), b0);
+      { const mt = await page.evaluate(() => [...document.querySelectorAll('#modal-root .modal')].map((m) => m.innerText.slice(0, 200))); if (mt.length) console.log('    (참고: 열려 있던 창)', JSON.stringify(mt)); }
+      await page.evaluate(() => document.querySelectorAll('#modal-root > *').forEach((x) => x.remove()));
+      await page.check('#diag-ok'); await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove())); await page.click('#diag-save'); await page.waitForTimeout(1500);
+      const b1 = await page.evaluate(async (id) => { const r = await api('reports/' + id); const t = document.querySelector('#sec-5').getBoundingClientRect().top; return { st: r.status, rv: r.diagnosis_reviewed, files: r.files.length, near5: t > -40 && t < innerHeight / 2, cur: (document.querySelector('.flow .n.cur') || {}).innerText || '' }; }, rid);
+      ok('2026-12-16 ③ [저장]: 진단 의견만 확정·저장, 파일은 안 만듦(작성 중), 화면은 ④ 육안 점검으로 내려가고 진행 단계는 "4 육안 점검"', b1.st === 'draft' && b1.rv === true && b1.files === 0 && b1.near5 && /4\s*육안 점검/.test(b1.cur), b1);
+      await page.$$eval('[data-allok]', (bs) => bs.forEach((b) => b.click())); await page.fill('#final', '임시 저장한 의견'); await page.click('#fin-save'); await page.waitForTimeout(1200);
+      const b2 = await page.evaluate(async (id) => { const r = await api('reports/' + id); return { st: r.status, fc: r.final_comment, files: r.files.length, miss: r.missing, cur: (document.querySelector('.flow .n.cur') || {}).innerText || '' }; }, rid);
+      ok('2026-12-16 ⑥ [저장]: 육안 점검·엔지니어 의견만 저장(파일 없음), 진행 단계는 "6 최종 확정·보고서 생성"', b2.st === 'draft' && b2.fc === '임시 저장한 의견' && b2.files === 0 && !b2.miss.length && /6\s*최종 확정/.test(b2.cur), b2);
+      if (process.env.UI_SHOTS) { await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+        for (const [sel, nm] of [['.flow', '96_진행단계.png'], ['.pair', '97_AI조언_진단의견_저장만.png'], ['#sec-fin', '98_최종확정_보고서생성.png']]) { const el = await page.$(sel); if (el) await el.screenshot({ path: path.join(process.env.UI_SHOTS, nm) }); } }
+      await shot3(page, '95_보고서생성_최종확정으로.png'); }
+
+    section('최종 확정 뒤 맨 위 메일 보내기 (2026-12-15 "최종 확정하면 맨위 화면으로 이동하여 메일을 보낼수 있는 화면으로")');
+    { const rid = await page.evaluate(async (inf) => { const r = await api('reports', { method: 'POST', body: { customer_id: inf.customer, report_type: 'regular', equipment_ids: [inf.equipment] } });
+        await api(`reports/${r.id}/ai-advice`, { method: 'POST', body: {} }); const x = await api('reports/' + r.id); await api(`reports/${r.id}/diagnosis`, { method: 'PUT', body: { diagnosis: x.ai_advice, reviewed: true } }); return r.id; }, info); // 2026-12-16: 검토본 없이 바로 최종 확정
+      await go(page, '#/reports'); await go(page, '#/report/' + rid); await page.waitForSelector('#fin-btn', { timeout: 8000 }).catch(() => {});
+      await page.$$eval('[data-allok]', (bs) => bs.forEach((b) => b.click())); await page.fill('#final', '화면 시험 최종 의견');
+      await page.evaluate(() => document.querySelector('#fin-btn').scrollIntoView()); const y0 = await page.evaluate(() => scrollY);
+      await page.evaluate(() => { document.querySelectorAll('.toast').forEach((t) => t.remove()); document.querySelector('#fin-btn').click(); }); // 알림 글이 버튼을 가리지 않게
+      for (let i = 0; i < 6; i++) { await page.waitForTimeout(900); const cf = await page.$('.modal #cf-ok'); if (cf) { await page.click('.modal [data-close]').catch(() => {}); continue; } if (await page.$('.modal #go')) break; }
+      await page.waitForTimeout(900);
+      const st = await page.evaluate(() => ({ y: Math.round(scrollY), bar: (document.querySelector('#fin-next') || {}).innerText || '', mail: !!document.querySelector('.modal #go'), mailH: (document.querySelector('.modal h3') || {}).innerText || '' }));
+      ok('최종 확정하면 화면 맨 위로 올라가고, 맨 위에 "최종본이 완성되었습니다 · ✉️ 메일 보내기" 칸', y0 > 300 && st.y < 40 && /최종본이 완성되었습니다/.test(st.bar) && /메일 보내기/.test(st.bar), { y0, ...st });
+      { const fz = await page.evaluate(async (id) => { const r = await api('reports/' + id); return { st: r.status, f: r.files.map((x) => x.format).sort().join() }; }, rid);
+        ok('2026-12-16 검토본을 만들지 않고 [최종 확정 · 보고서 생성]을 누르면 그때 PPT·엑셀·PDF 가 만들어지고 완료', fz.st === 'completed' && fz.f === 'pdf,pptx,xlsx', fz); }
+      ok('최종 확정 뒤 메일 보내기 창이 바로 열림', st.mail && /메일 발송/.test(st.mailH), st);
+      await shot3(page, '96_최종확정_맨위_메일.png').catch(() => {});
+      await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove())); await page.waitForTimeout(200);
+      await page.evaluate(() => { document.querySelectorAll('.toast').forEach((t) => t.remove()); document.querySelector('#fin-mail').click(); }); await page.waitForTimeout(500);
+      ok('맨 위 [✉️ 메일 보내기]를 누르면 메일 보내기 창', !!(await page.$('.modal #go')));
+      await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove()));
+    }
+
+    section('진단 항목에 실제 에러 내용 (2026-12-15 "로그 에러 내용이 뭔지 잘 모르겠다.. 설명이 있어야 구분 가능")');
+    await go(page, '#/report/' + info.evreport); await page.waitForSelector('.ev-line', { timeout: 8000 }).catch(() => {});
+    const evs = await page.evaluate(() => [...document.querySelectorAll('.finding')].map((f) => ({ t: (f.querySelector('b') || {}).innerText || '', line: (f.querySelector('.ev-line') || {}).innerText || '', box: !!f.querySelector('details.ev-box'), open: !!f.querySelector('details.ev-box[open]') })));
+    const er = evs.find((x) => /^ERROR 이벤트 5건/.test(x.t)) || {};
+    ok('ERROR 이벤트 항목 아래에 이벤트 이름·한글 뜻·건수 한 줄이 바로 보임', /wafl\.vol\.full 4건: 볼륨이 가득 차 쓰기 요청을 처리하지 못함 \//.test(er.line) && /secd\.dns\.srv\.lookup\.failed/.test(er.line), evs);
+    ok('EMERGENCY/ALERT·헬스 알림 항목에도 한 줄 요약, [로그 근거 보기]는 처음에 접혀 있음', evs.filter((x) => /EMERGENCY|헬스 알림|^ERROR/.test(x.t)).every((x) => x.line && x.box && !x.open) && evs.filter((x) => /EMERGENCY|헬스 알림|^ERROR/.test(x.t)).length === 3, evs);
+    await shot3(page, '97_진단항목_한줄요약.png').catch(() => {});
+    await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /^ERROR 이벤트/.test(x.querySelector('b').innerText)); f.querySelector('details.ev-box summary').click(); f.scrollIntoView({ block: 'start' }); window.scrollBy(0, -60); }); await page.waitForTimeout(300);
+    const eo = await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /^ERROR 이벤트/.test(x.querySelector('b').innerText)); const d = f.querySelector('details.ev-box'); return { open: d.open, txt: d.innerText.replace(/\s+/g, ' ') }; });
+    ok('[로그 근거 보기]를 누르면 이름별 건수·처음~마지막 시각·노드·대표 메시지(원문)·NetApp 설명', eo.open && /wafl\.vol\.full ERROR 4건 · 2026-12-10 09:00:00 ~ 2026-12-13 09:00:00 · UIE-01, UIE-02/.test(eo.txt) && /Insufficient space on volume data01/.test(eo.txt) && /NetApp 설명 \(원문\)/.test(eo.txt), eo.txt.slice(0, 400));
+    await shot3(page, '98_로그근거_펼침_ERROR.png').catch(() => {});
+    await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /헬스 알림/.test(x.querySelector('b').innerText)); f.querySelector('details.ev-box summary').click(); f.scrollIntoView({ block: 'start' }); window.scrollBy(0, -60); }); await page.waitForTimeout(300);
+    const ho = await page.evaluate(() => { const f = [...document.querySelectorAll('.finding')].find((x) => /헬스 알림/.test(x.querySelector('b').innerText)); return f.querySelector('details.ev-box').innerText.replace(/\s+/g, ' '); });
+    ok('헬스 알림 근거: 알림 ID·대상·원인·설명·조치', /DualPathToDiskShelf_Alert/.test(ho) && /원인: Connection_establishment_error/.test(ho) && /조치: 1\. Connect disk shelf 2/.test(ho), ho.slice(0, 300));
+    await shot3(page, '99_로그근거_펼침_헬스알림.png').catch(() => {});
+    section('잘리거나 뒤섞인 로그 보정 표시 (2026-12-15 "로그가 중간에 잘리거나 명령어 출력이 뒤섞이거나 … 무시하도록")');
+    {
+      await go(page, '#/logs/' + info.repaircust);
+      await page.evaluate((id) => logDetail(id), info.repairlog); await page.waitForTimeout(700);
+      const rb = await page.evaluate(() => { const d = document.querySelector('.modal .repair-box'); if (!d) return null; d.open = true; return d.innerText.replace(/\s+/g, ' '); });
+      ok('로그 상세 창에 "🛠 로그 보정" 칸: 옮긴 출력·나눈 줄·뺀 줄이 하나씩 보임', !!rb && /로그 보정/.test(rb) && /옮겨 읽음/.test(rb) && /빼고 읽음/.test(rb) && /줄을 나눠 읽음/.test(rb), rb);
+      await shot3(page, '100_로그보정_로그상세.png').catch(() => {});
+      await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((x) => x.remove()));
+    }
+
+    section('MRS 수집기(윈도우 프로그램) 안내와 연결된 수집기 목록 (2026-12-15 "netappinspecter를 오프라인시 로그 수집을 위한 수집기 안에 기능으로 구현")');
+    {
+      await go(page, '#/collect');
+      await page.waitForSelector('#col-app h3', { timeout: 8000 }).catch(() => {});
+      const ct = await page.evaluate(() => (document.querySelector('#col-app') || {}).innerText || '');
+      ok('오프라인 수집함 맨 아래에 MRS 수집기 칸: 자동 올리기·자동 등록 안내와 연결된 수집기 목록', /MRS 수집기/.test(ct) && /자동 등록/.test(ct) && /연결된 수집기/.test(ct), ct.slice(0, 300));
+      await shot3(page, '101_오프라인수집함_MRS수집기.png').catch(() => {});
+    }
+
+    section('센터(사이트)별 장비 배분 (2026-12-17 "한사이트에 지역별로 센터가 있을 수 있다. 전체유지보수 대상장비를 센터별(사이트)로 배분")');
+    {
+      await go(page, '#/sitesplit'); await page.waitForSelector('.sp-c', { timeout: 8000 }).catch(() => {});
+      const st = await page.evaluate(() => ({ title: document.querySelector('#page-title').innerText, help: (document.querySelector('.sp-help') || {}).innerText || '', cust: document.querySelectorAll('.sp-c').length,
+        on: !!document.querySelector('.sp-c.on'), sites: [...document.querySelectorAll('.sp-s')].map((x) => x.innerText.replace(/\s+/g, ' ')), rows: document.querySelectorAll('.sp-t tbody tr[data-e]').length }));
+      ok('메뉴 [센터(사이트)별 장비 배분]: 안내·고객 목록·고른 고객의 센터 카드(전체·센터 미지정)·장비 표', st.title === '센터(사이트)별 장비 배분' && /유지보수 대상장비 전체/.test(st.help) && st.cust > 0 && st.on && /^전체/.test(st.sites[0] || '') && /센터 미지정/.test(st.sites[st.sites.length - 1] || ''), st);
+      await page.uncheck('#sp-mo').catch(() => {}); await page.waitForTimeout(200);
+      await page.click('#sp-addsite'); await page.waitForSelector('.modal input', { timeout: 4000 });
+      await page.fill('.modal input', 'UI 시험 센터'); await page.click('.modal .actions .btn.primary'); await page.waitForTimeout(900);
+      const s2 = await page.evaluate(() => ({ on: (document.querySelector('.sp-s.on') || {}).innerText || '', t: [...document.querySelectorAll('.toast')].map((x) => x.innerText).join(' ') }));
+      ok('[＋ 센터 등록] → 기존 사이트 등록과 같은 사이트가 생기고 그 센터 카드가 골라짐', /UI 시험 센터/.test(s2.on) && /등록했습니다/.test(s2.t), s2);
+      await page.click('.sp-s[data-site="all"]'); await page.waitForTimeout(200);
+      const n0 = await page.evaluate(() => document.querySelectorAll('.sp-t tbody tr[data-e]').length);
+      ok('장비 표에 장비가 보임', n0 > 0, n0);
+      const eid = await page.evaluate(() => document.querySelector('.sp-c[data-e]') ? document.querySelector('.sp-c[data-e]').dataset.e : document.querySelector('.sp-t .sp-c').dataset.e);
+      await page.click(`.sp-t .sp-c[data-e="${eid}"]`);
+      ok('장비를 체크하면 선택 수가 바뀜', (await page.innerText('#sp-n')).trim() === '1');
+      const to = await page.evaluate(() => [...document.querySelectorAll('#sp-to option')].find((o) => o.innerText === 'UI 시험 센터').value); await page.selectOption('#sp-to', to);
+      await page.click('#sp-move'); await page.waitForTimeout(900);
+      const s3 = await page.evaluate((eid) => ({ t: [...document.querySelectorAll('.toast')].map((x) => x.innerText).join(' '), sel: (document.querySelector(`.sp-one[data-e="${eid}"]`) || {}).selectedOptions?.[0]?.innerText || '' }), eid);
+      ok("[이 센터로 옮기기] → '1대를 …(으)로 옮겼습니다', 장비 줄의 센터가 바뀜", /1대를 'UI 시험 센터'/.test(s3.t) && s3.sel === 'UI 시험 센터', s3);
+      await page.selectOption(`.sp-one[data-e="${eid}"]`, '0'); await page.waitForTimeout(900);
+      ok('줄의 센터 칸에서 한 대씩 바꿀 수 있음 (센터 미지정으로)', await page.evaluate((eid) => document.querySelector(`.sp-one[data-e="${eid}"]`).value === '0', eid));
+      await shot3(page, '102_센터별장비배분.png').catch(() => {});
+      await go(page, '#/customers'); ok('고객 현황에 [센터별 장비 배분] 버튼', await page.evaluate(() => !!document.querySelector('a[href="#/sitesplit"].btn')));
     }
 
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));

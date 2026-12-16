@@ -22,7 +22,7 @@ async function pageCustomers(v, id) {
       <div class="tabs" style="margin:0;border:0" id="sc">${[["main", "정 (내가 정 담당)"], ["sub", "부 (그 외 모든 사이트)"], ...(S.me.role === "manager" ? [["team", "우리 부서 고객"]] : []), ["all", "전체"], ["unassigned", "정 담당 미지정"], ["ended", "계약 종료"]].map(([k, l]) => `<button data-sc="${k}" class="${S.custScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
       ${users.length ? `<select id="su" style="max-width:180px"><option value="">담당자별 정 사이트…</option>${users.filter((u) => u.is_active).map((u) => `<option value="user:${u.id}" ${S.custScope === "user:" + u.id ? "selected" : ""}>${esc(u.full_name || u.username)} (정 ${u.assigned.main})</option>`).join("")}</select>` : ""}
       <input type="search" id="cq" placeholder="고객명·주소 검색" style="max-width:240px">
-      <span class="right"></span>${can("customer.edit") ? `<button class="btn sm" id="legacy">${I.link} PMS 고객 불러오기</button><button class="btn sm primary" id="new-c">＋ 신규 고객</button>` : ""}</div>
+      <span class="right"></span>${can("customer.edit") ? `<button class="btn sm" id="legacy">${I.link} PMS 고객 불러오기</button>${can("equipment.edit") ? `<button class="btn sm" id="pms-eq">${I.link} PMS 장비 동기화</button>` : ""}<a class="btn sm" href="#/sitesplit">${I.server} 센터별 장비 배분</a><button class="btn sm primary" id="new-c">＋ 신규 고객</button>` : ""}</div>
     <div id="sum" class="row small muted" style="margin-top:10px;gap:14px"></div>
     <div style="overflow:auto;margin-top:8px"><table class="t cust-t"><thead><tr><th>고객</th><th>정 담당</th><th style="text-align:center">운영 장비</th><th>현재 상태 (최신 로그)</th><th>최근 로그</th><th>최근 보고서</th><th>다음 정기점검</th><th style="text-align:center">내 담당</th></tr></thead><tbody id="cl"></tbody></table></div></div>`;
   let rows = [];
@@ -35,7 +35,7 @@ async function pageCustomers(v, id) {
     $("#cl").innerHTML = list.map((c) => `<tr data-c="${c.id}" style="cursor:pointer">
       <td><a class="rlink" href="#/customers/${c.id}"><b>${esc(c.name)}</b></a> ${c.linked ? '<span class="chip gray" style="font-size:11.5px">PMS</span>' : ""}${modeChip(c.report_mode)}${c.ended ? ` <span class="chip gray" style="font-size:11.5px">계약 종료 ${esc(c.ended.at)}</span>${c.ended.purge_due ? ' <span class="chip warning" style="font-size:11.5px">정리 후보</span>' : ""}` : ""}<div class="small muted">${esc(c.site || c.address || "")}</div></td>
       <td class="small">${c.main ? `<b>${esc(c.main.name)}</b>` : '<span class="muted">없음</span>'}</td>
-      <td style="text-align:center"><b>${c.equipment_count}</b>대${c.percall_count + c.adhoc_count || c.maint_off_count ? `<div class="small">${c.percall_count + c.adhoc_count ? `<span class="chip eqc-percall" style="font-size:11.5px">퍼콜 / 임의 ${c.percall_count + c.adhoc_count}</span>` : ""}${c.maint_off_count ? ` <span class="chip eqc-off" style="font-size:11.5px">유지보수 중단 ${c.maint_off_count}</span>` : ""}</div>` : ""}${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
+      <td style="text-align:center"><b>${c.equipment_count}</b>대${(c.self_count || 0) + c.percall_count + c.adhoc_count || c.maint_off_count ? `<div class="small">${(c.self_count || 0) + c.percall_count + c.adhoc_count ? `<span class="chip eqc-percall" style="font-size:11.5px" title="유지보수 대상 밖: 자체 지원 ${c.self_count || 0} · 퍼콜 ${c.percall_count} · 기타 ${c.adhoc_count}">대상 밖 ${(c.self_count || 0) + c.percall_count + c.adhoc_count}</span>` : ""}${c.maint_off_count ? ` <span class="chip eqc-off" style="font-size:11.5px">유지보수 중단 ${c.maint_off_count}</span>` : ""}</div>` : ""}${c.disposed_count ? `<div class="small muted">파기 ${c.disposed_count}</div>` : ""}</td>
       <td>${c.equipment_count ? healthCell(c.health) : '<span class="small muted">장비 없음</span>'}</td>
       <td class="small">${c.health?.last_log ? esc(c.health.last_log) : "-"}</td>
       <td class="small">${c.last_report ? `${esc(c.last_report.date || "")} ${esc(c.last_report.type)}<div>${chip(c.last_report.status, (S.catalog?.status || {})[c.last_report.status])}</div>` : '<span class="muted">-</span>'}</td>
@@ -57,6 +57,7 @@ async function pageCustomers(v, id) {
   $("#cq").oninput = draw;
   $("#new-c") && ($("#new-c").onclick = () => customerForm(null, async (c) => { await api(`customers/${c.id}/assign`, { method: "POST", body: { kind: "main" } }).catch(() => {}); location.hash = "#/customers/" + c.id; }));
   $("#legacy") && ($("#legacy").onclick = () => legacyDialog(load));
+  $("#pms-eq") && ($("#pms-eq").onclick = () => pmsSyncDialog(load));
   await load();
 }
 
@@ -119,7 +120,7 @@ async function scanReadDialog(R, fileId, reload) {
     <div class="fm-body"><div class="tbl-wrap"><table class="t sr-t"><thead><tr><th>점검 항목</th>${D.equipments.map((e) => `<th>System ${e.seq}<div class="small muted">${esc(e.name)}</div></th>`).join("")}</tr></thead>
       <tbody>${C.visual_items.map(([k, l]) => `<tr><td>${esc(l)}</td>${D.equipments.map((e) => { const v = ((P.eq || {})[e.id] || {})[k] || "", now = (cur[e.id] || {})[k] || ""; return `<td class="${v ? "" : "sr-empty"}"><select data-sr="${e.id}" data-k="${k}" aria-label="${esc(l)} · System ${e.seq}">${opts(v)}</select>${now && now !== v ? `<div class="small muted">지금 값: ${esc(now)}</div>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
     <label class="f" style="margin-top:10px">손글씨 메모 (특이사항 · 조치 내용)</label><textarea id="sr-memo" style="min-height:70px" placeholder="AI 가 읽은 손글씨 메모입니다. 스캔과 대조해 고치세요.">${esc(P.memo || "")}</textarea>
-    <label class="row small" style="margin-top:6px"><input type="checkbox" id="sr-mc"> 이 메모를 엔지니어 최종 Comment 끝에 붙이기</label></div>
+    <label class="row small" style="margin-top:6px"><input type="checkbox" id="sr-mc"> 이 메모를 엔지니어 의견 끝에 붙이기</label></div>
     <label class="row small" style="margin-top:10px"><input type="checkbox" id="sr-ok"> <b>스캔과 대조해 확인했습니다.</b> 위 값을 이 점검 건의 육안 점검에 반영합니다.</label>
     <div class="actions"><button class="btn ghost" id="sr-again" title="스캔을 다시 AI 로 보내 읽습니다">다시 읽기</button><button class="btn" data-close>닫기</button><button class="btn primary" id="sr-go">확인 후 반영</button></div>`, "wide fm");
   $$("[data-sr]", m).forEach((x) => x.onchange = () => x.parentElement.classList.toggle("sr-empty", !x.value));
@@ -128,7 +129,7 @@ async function scanReadDialog(R, fileId, reload) {
     if (!$("#sr-ok", m).checked) return toast("스캔과 대조해 확인했다는 체크를 해 주세요.", "err");
     const values = {}; $$("[data-sr]", m).forEach((x) => { if (x.value) (values[x.dataset.sr] = values[x.dataset.sr] || {})[x.dataset.k] = x.value; });
     const r = await api(`reports/${R.id}/files/${fileId}/read`, { method: "PUT", body: { confirmed: true, values, memo: $("#sr-memo", m).value, memo_to_comment: $("#sr-mc", m).checked } });
-    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ⑤ 육안 점검에서 다시 확인하고 최종 확정하세요.`);
+    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ④ 육안 점검에서 다시 확인하고 ⑤ 엔지니어 의견을 적은 뒤 ⑥ 최종 확정을 누르세요.`);
   });
 }
 function asFormDialog(R, fileId) {
@@ -322,6 +323,7 @@ const HX_RESULT = [["", "기록 없음"], ["normal", "정상"], ["warning", "주
 const hxCanEdit = () => can("customer.edit") || can("report.edit");
 // 한 줄 넣기·고치기. sid = 넣을 대장, sites = 이 고객의 대장 목록 (2개 이상이면 고칠 때 다른 대장으로 옮길 수 있음)
 function historyForm(c, h, done, sid, sites = []) {
+  if (!h && !sid) return toast("점검 이력 대장(사이트)을 먼저 만들어 주세요.", "err"); // 대장 없이 저장하면 길을 못 찾던 오류 막기
   const mv = h && sites.length > 1 ? [["site_id", "대장 (다른 사이트의 대장으로 옮기려면 바꿉니다)", sites.map((x) => [x.id, x.name])]] : [];
   return formModal(h ? (h.auto ? "이력 수정 (보고서에서 온 줄은 주요 내용만)" : "이력 수정") : "과거 이력 넣기",
     (h?.auto ? [["note", `주요 내용 (비우면 보고서 요약 '${esc(h.summary || "-")}' 을 씁니다. 고쳐도 보고서 원본은 바뀌지 않습니다)`, "textarea", false, true]]
@@ -352,7 +354,7 @@ async function historyDialog(c, opt = {}) {
   const load = async () => {
     sites = await api(`customers/${c.id}/sites`); if (!sites.find((x) => x.id === sid)) sid = (sites[0] || {}).id || null;
     const cur = sites.find((x) => x.id === sid);
-    $("#hx-add", m) && ($("#hx-add", m).hidden = !sid || tab === "wl");
+    $("#hx-add", m) && ($("#hx-add", m).hidden = tab === "wl"); // 사이트가 없어도 보임: 누르면 '기본' 대장을 만들고 넣음 (2026-12-11 이력 없는 고객에서 저장 오류)
     $("#hx-sites", m).innerHTML = !sites.length ? "" : `<div class="row hx-sitebar"><div class="tabs" style="margin:0">${sites.map((x) => `<button data-hs="${x.id}" class="${x.id === sid ? "on" : ""}">${esc(x.name)} <span class="eqf-n">${x.rows}</span></button>`).join("")}</div>${ed ? '<button class="btn sm ghost" id="hs-add">＋ 사이트 추가</button>' : ""}</div>
       <div class="row small muted hx-siteinfo"><span>장비 <b>${cur.eq}</b>대 · 이 대장을 쓰는 점검 건 <b>${cur.reports}</b>건${cur.last ? ` · 마지막 점검 ${esc(cur.last)}` : ""}${cur.note ? ` · ${esc(cur.note)}` : ""}</span>
         ${ed ? '<span class="right"></span><button class="btn sm ghost" id="hs-ed">사이트 이름 고치기</button><button class="btn sm ghost danger" id="hs-rm">사이트 지우기</button>' : ""}</div>
@@ -386,7 +388,9 @@ async function historyDialog(c, opt = {}) {
     $$("[data-hxe]", m).forEach((x) => x.onclick = () => historyForm(c, d.rows[+x.dataset.hxe], after, sid, sites));
     $$("[data-hxd]", m).forEach((x) => x.onclick = () => historyDelete(d.rows[+x.dataset.hxd], after));
   };
-  $("#hx-add", m) && ($("#hx-add", m).onclick = () => historyForm(c, null, after, sid, sites));
+  $("#hx-add", m) && ($("#hx-add", m).onclick = (e) => busy(e.currentTarget, async () => {
+    if (!sid) { const r = await api(`customers/${c.id}/sites`, { method: "POST", body: { name: "기본" } }); sid = r.id; await after(); toast("이 고객의 첫 점검 이력 대장 '기본'을 만들었습니다. 지난 점검을 넣으세요.", "ok"); } // 대장이 없던 고객: 점검 시작 때와 같은 '기본' 대장
+    historyForm(c, null, after, sid, sites); }));
   await load();
 }
 /* 점검 건 화면의 '점검 이력' 카드: 이 문서에 들어갈 이력 표를 그대로 보여 주고, 그 자리에서 과거 줄을 넣고 고치며 이번 점검 줄의 주요 내용을 적습니다 */
@@ -394,7 +398,7 @@ function histCard(R) {
   if (R.report_type === "workplan") return "";
   const it = ((R.include || {}).items || []).find((i) => i.key === "history"), on = !it || (it.on && it.avail);
   return `<div class="card" id="sec-hist" style="margin-top:16px"><div class="row"><h3 style="margin:0">🗓️ 점검 이력</h3>
-      <span class="chip ${on ? "normal" : "gray"}">${on ? "문서에 포함" : "문서에서 제외됨"}</span><span class="small muted grow">${on ? "아래 표가 보고서의 '점검 이력' 쪽에 그대로 들어갑니다." : "[포함 항목 고르기]에서 '점검 이력'을 켜면 문서에 들어갑니다. 이력은 꺼져 있어도 계속 쌓입니다."}</span></div>
+      <span class="chip ${on ? "normal" : "gray"}">${on ? "문서에 포함" : "문서에서 제외됨"}</span><span class="small muted grow">${on ? "아래 표가 보고서의 '점검 이력' 쪽에 그대로 들어갑니다." + (R.form ? " 고객 전용 양식의 점검 이력 표에도 들어갑니다." : "") : "[포함 항목 고르기]에서 '점검 이력'을 켜면 문서에 들어갑니다. 이력은 꺼져 있어도 계속 쌓입니다."}</span></div>
     <div id="hist-box" style="margin-top:10px"><div class="small muted">불러오는 중…</div></div></div>`;
 }
 async function histCardLoad(R, editable, reload) {
@@ -412,7 +416,7 @@ async function histCardLoad(R, editable, reload) {
         ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button><button class="btn sm ghost danger" data-hxd="${i}">삭제</button></td>` : ""}</tr>`).join("")}
       ${cur ? `<tr class="hx-cur"><td class="mono">${d.rows.length + 1}</td><td class="mono">${esc(cur.date || "-")}</td><td>${esc(cur.kind)}</td><td>${esc(cur.engineer)}</td><td>${cur.result ? chip(cur.result, cur.result_label) : '<span class="muted">-</span>'}</td>
         <td>${editable ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><input id="hx-cur-note" maxlength="500" value="${esc(cur.note)}" placeholder="${esc(cur.summary ? "비우면: " + cur.summary : "이번 점검의 주요 내용 (예: 디스크 1개 교체, 이상 없음)")}" style="min-width:180px;flex:1"><button class="btn sm" id="hx-cur-save">저장</button></div>
-          <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑤ 의 엔지니어 최종 Comment 첫 줄을 가져옵니다">최종 Comment 에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
+          <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑤ 엔지니어 의견의 첫 줄을 가져옵니다">엔지니어 의견에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
         <td><span class="chip sent">이번 점검</span></td>${ed ? "<td></td>" : ""}</tr>` : ""}</tbody></table></div>
     ${ed ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="hx-add2">＋ 과거 이력 넣기</button><button class="btn sm ghost" id="hx-all2">대장 전체 보기 · 사이트 관리</button></div>` : ""}`;
   $$("[data-hxe]", box).forEach((b) => b.onclick = () => historyForm(c, d.rows[+b.dataset.hxe], again, d.site.id, d.sites));
@@ -423,7 +427,7 @@ async function histCardLoad(R, editable, reload) {
   const save = (b) => busy(b, async () => { await api(`reports/${R.id}/history-note`, { method: "PUT", body: { note: $("#hx-cur-note").value } }); toast("이번 점검 줄의 주요 내용을 저장했습니다.", "ok"); await again(); });
   $("#hx-cur-save") && ($("#hx-cur-save").onclick = (e) => save(e.currentTarget));
   $("#hx-cur-note") && ($("#hx-cur-note").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); save($("#hx-cur-save")); } });
-  $("#hx-cur-fc") && ($("#hx-cur-fc").onclick = () => { const t = (($("#final") || {}).value || R.final_comment || "").split(/\r?\n/).map((x) => x.trim()).filter((x) => x)[0] || ""; if (!t) return toast("엔지니어 최종 Comment 가 아직 비어 있습니다.", "err"); $("#hx-cur-note").value = t.slice(0, 500); $("#hx-cur-note").focus(); });
+  $("#hx-cur-fc") && ($("#hx-cur-fc").onclick = () => { const t = (($("#final") || {}).value || R.final_comment || "").split(/\r?\n/).map((x) => x.trim()).filter((x) => x)[0] || ""; if (!t) return toast("엔지니어 의견이 아직 비어 있습니다.", "err"); $("#hx-cur-note").value = t.slice(0, 500); $("#hx-cur-note").focus(); });
 }
 /* 서명 그리는 칸 (마우스·손가락·펜). 내 서명 창과 사용자 등록·수정 창이 같이 씁니다 */
 function signPad(cv) {
@@ -603,7 +607,7 @@ function sheetDialog(c, R = null, opt = {}) {
     $("#sh-defl", m) && ($("#sh-defl", m).style.display = bl ? "none" : ""); $("#sh-usel", m) && ($("#sh-usel", m).style.display = bl ? "none" : "");
     psHtml(); blankHtml();
     const uf = useForm(); ["#sh-inc", "#sh-inc-l", "#sh-bl", "#sh-ps"].forEach((q) => { const x = $(q, m); if (!x) return; if (uf) x.style.display = "none"; else x.style.display = ""; });
-    if (uf) $("#sh-mh", m).innerHTML = bl ? "고객 전용 양식을 <b>값 없이</b> 출력합니다. 고객·장비 등록 정보와 점검 건 번호만 들어가고, 로그에서 온 값·판정·육안 점검·진단 의견은 빈칸입니다." : "고객 전용 양식에 <b>이 점검 건의 로그 분석 값</b>을 넣어 출력합니다. 육안 점검·진단 의견·최종 Comment·서명은 현장에서 적도록 비워 둡니다.";
+    if (uf) $("#sh-mh", m).innerHTML = bl ? "고객 전용 양식을 <b>값 없이</b> 출력합니다. 고객·장비 등록 정보와 점검 건 번호만 들어가고, 로그에서 온 값·판정·육안 점검·진단 의견은 빈칸입니다." : "고객 전용 양식에 <b>이 점검 건의 로그 분석 값</b>을 넣어 출력합니다. 육안 점검·진단 의견·엔지니어 의견·서명은 현장에서 적도록 비워 둡니다.";
   };
   const reload = () => load().catch((e) => toast(e.message, "err"));
   $$(".sh-e", m).forEach((x) => x.addEventListener("change", reload));
@@ -633,10 +637,10 @@ async function customerDetail(box, id) {
   const ed = can("customer.edit"), eqEd = can("equipment.edit");
   const mgr = can("user.manage") || ["admin", "manager"].includes(S.me.role);
   const users = mgr ? await api("users").catch(() => []) : [];
-  $("#page-title").textContent = "장비 등록 · " + c.name;
-  // 서비스별 필터: 유지보수 / 퍼콜 / 임의 / 유지보수 중단 (중단 장비는 다른 칸에서 빠짐)
+  $("#page-title").textContent = "장비 등록 · " + c.name; S.pmsEq = !!c.pms_eq_on;
+  // 서비스별 필터: 유지보수 / 자체 지원 / 퍼콜 / 기타 / 유지보수 중단 (중단 장비는 다른 칸에서 빠짐)
   S.eqSvc = S.eqSvc || "";
-  const eqSvc = [["", "전체"], ["maint", "유지보수"], ["percall", "퍼콜"], ["adhoc", "임의"], ["off", "유지보수 중단"]];
+  const eqSvc = [["", "전체"], ["maint", "유지보수"], ["self", "자체 지원"], ["percall", "퍼콜"], ["adhoc", "기타"], ["off", "유지보수 중단"]];
   const svcOf = (e) => e.maint_off ? "off" : e.equip_class;
   const eqCnt = (k) => c.equipment.filter((e) => !e.disposed && (!k || svcOf(e) === k)).length;
   box.innerHTML = `<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/customers">← 고객 현황</a></div>
@@ -655,7 +659,7 @@ async function customerDetail(box, id) {
       <p class="small muted" style="margin:8px 0 0">정 담당을 바꾸거나 다른 사람에게 옮겨도 이 고객의 장비·로그·보고서는 그대로 유지됩니다.</p></div>
     <div class="card" style="margin-top:16px" id="c-eq"><div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">장비 등록현황</h3>
       <span class="small muted">운영 ${c.equipment_count}대${c.disposed_count ? ` · 파기 ${c.disposed_count}대` : ""}</span>
-      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label><button class="btn sm" id="scan-c" title="이 고객의 스캔 파일 전체: 현장 점검표·빈 양식 스캔, 종이 서명본. 보고서가 없어도 올려 두고 나중에 연결">📎 스캔 파일${c.scan_count ? ` (${c.scan_count})` : ""}</button><button class="btn sm" id="hist-c" title="사이트마다 점검 이력 대장이 하나입니다. 사이트 만들기·고치기, 과거 이력 직접 입력·수정·삭제. 보고서를 확정하면 고른 대장에 자동으로 쌓입니다">🗓️ 사이트 · 점검 이력${(c.sites || []).length ? ` (${c.sites.length})` : ""}</button>${can("report.create") && !c.ended ? `<a class="btn sm primary" id="start-c" href="#/new/${c.id}" title="점검 건을 시작합니다. 문서 종류와 양식, 장비·로그를 고른 뒤 현장용으로 먼저 출력하거나 바로 보고서 초안을 만듭니다">▶ 점검 시작</a>` : ""}${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
+      <label class="small row right" style="gap:6px"><input type="checkbox" id="shw-d" ${S.showDisposed ? "checked" : ""}> 파기장비 포함</label>${eqEd && c.pms_eq_on && c.linked ? `<button class="btn sm" id="pms-c" title="PMS 유지보수 대상장비를 이 고객으로 가져옵니다 (PMS 가 기준)">${I.link} PMS 장비 동기화</button>` : ""}<a class="btn sm" id="split-c" href="#/sitesplit/${c.id}" title="지역별 센터(사이트)가 여러 곳이면 유지보수 대상장비를 센터별로 나눕니다">${I.server} 센터별 장비 배분</a><button class="btn sm" id="scan-c" title="이 고객의 스캔 파일 전체: 현장 점검표·빈 양식 스캔, 종이 서명본. 보고서가 없어도 올려 두고 나중에 연결">📎 스캔 파일${c.scan_count ? ` (${c.scan_count})` : ""}</button><button class="btn sm" id="hist-c" title="사이트마다 점검 이력 대장이 하나입니다. 사이트 만들기·고치기, 과거 이력 직접 입력·수정·삭제. 보고서를 확정하면 고른 대장에 자동으로 쌓입니다">🗓️ 사이트 · 점검 이력${(c.sites || []).length ? ` (${c.sites.length})` : ""}</button>${can("report.create") && !c.ended ? `<a class="btn sm primary" id="start-c" href="#/new/${c.id}" title="점검 건을 시작합니다. 문서 종류와 양식, 장비·로그를 고른 뒤 현장용으로 먼저 출력하거나 바로 보고서 초안을 만듭니다">▶ 점검 시작</a>` : ""}${eqEd ? '<button class="btn sm primary" id="add-eq">＋ 장비 등록</button>' : ""}</div>
       <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px"><div class="tabs eqf-tabs" style="margin:0;border:0" id="eqf">${eqSvc.map(([k, l]) => `<button data-sv="${k}" class="${S.eqSvc === k ? "on" : ""}">${l} <span class="eqf-n">${eqCnt(k)}</span></button>`).join("")}</div>
         <span class="small muted right">장비 줄을 누르면 그 장비의 로그 보관함 · 이력으로 이동합니다.</span></div>
       <div style="overflow:auto"><table class="t mlist eqd-t" style="margin-top:8px"><thead><tr><th>시스템</th><th>서비스</th><th>모델</th><th>S/N</th><th>OS</th><th>최신 로그 상태</th><th></th></tr></thead><tbody id="eqd-b"></tbody></table></div></div>
@@ -666,11 +670,12 @@ async function customerDetail(box, id) {
         <td style="white-space:nowrap">${ed ? `<button class="btn sm" data-ect="${x.id}">수정</button><button class="btn sm danger" data-rct="${x.id}">삭제</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">등록된 담당자가 없습니다.</td></tr>'}</tbody></table></div>
     <div class="card" style="margin-top:16px" id="c-forms"></div>`;
   const refresh = () => route();
+  $("#pms-c", box) && ($("#pms-c", box).onclick = () => pmsSyncDialog(refresh, id));
   const drawEq = () => {
     const list = c.equipment.filter((e) => !S.eqSvc || svcOf(e) === S.eqSvc);
     $("#eqd-b").innerHTML = list.map((e) => `<tr class="eqd-r${e.maint_off ? " off" : ""}${e.disposed ? " is-off" : ""}" data-go="${e.id}" tabindex="0" title="눌러서 이 장비의 로그 보관함 · 이력 보기">
         <td data-l="시스템"><b>${esc(e.name)}</b>${e.site_name ? ` <span class="chip gray" title="소속 사이트 (점검 이력 대장)">${esc(e.site_name)}</span>` : ""}${e.disposed ? `<div class="small"><span class="chip gray">파기 ${esc(e.disposed_at)}</span> ${esc(e.dispose_note)}</div>` : ""}${e.maint_off ? `<div class="small eqd-why">⛔ ${esc(e.maint_off_at || "")} 중단 · ${esc(e.maint_off_reason || "")}</div>` : ""}</td>
-        <td data-l="서비스">${eqClassChip(e)}${maintOffChip(e)}</td><td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
+        <td data-l="서비스">${eqClassChip(e)}${maintOffChip(e)}${pmsChip(e)}</td><td data-l="모델">${esc([e.vendor, e.model].filter(Boolean).join(" ") || "-")}</td><td class="mono small" data-l="S/N">${esc(e.serial || "-")}</td><td class="small" data-l="OS">${esc(e.os_version || "-")}</td>
         <td class="small" data-l="최신 로그">${e.last_log ? `${healthCell({ crit: e.last_log.crit, warn: e.last_log.warn })} <span class="muted">${esc(e.last_log.at)}</span>` : '<span class="muted">로그 없음</span>'}</td>
         <td class="eqd-act">${eqEd ? (e.disposed ? `<button class="btn sm" data-rst="${e.id}">복원</button><button class="btn sm danger" data-req="${e.id}">완전 삭제</button>`
           : `<button class="btn sm" data-eeq="${e.id}">수정</button><button class="btn sm${e.maint_off ? " primary" : ""}" data-mof="${e.id}">${e.maint_off ? "유지보수 재개" : "유지보수 중단"}</button><button class="btn sm danger" data-dsp="${e.id}">파기</button><button class="btn sm ghost eq-purge" data-req="${e.id}">완전 삭제</button>`) : ""}</td></tr>`).join("")
@@ -690,7 +695,7 @@ async function customerDetail(box, id) {
     const forms = cf.current.some((x) => x.form_id) ? await api("forms") : []; const byId = Object.fromEntries(forms.map((f) => [f.id, f]));
     const on = cf.current.filter((x) => x.form_id);
     $("#c-forms").innerHTML = `<div class="row"><h3 style="margin:0">양식</h3><span class="small muted">${on.length ? "고객 양식으로 함께 작성" : "표준 MRS 보고서만 작성"}</span><span class="grow"></span><button class="btn sm" id="c-fbox" title="이 고객의 양식 전부: 고객 전용 양식, 고객 표준 양식, 현장용 출력으로 저장한 양식">🗂 양식 보관함</button>${ed ? '<button class="btn sm" id="c-fsel">양식 지정</button>' : ""}</div>
-      ${on.length ? `<div class="row" style="gap:14px;margin-top:10px;flex-wrap:wrap">${on.map((x) => `<div class="row" style="gap:8px">${byId[x.form_id] ? `<button class="fth-btn" data-cfb="${x.form_id}" aria-label="양식 크게 보기">${formThumb(byId[x.form_id].spec, 60)}</button>` : ""}<div><b>${esc(x.form_name)}</b><div class="small muted">${esc(formTypeLabel(x.report_type))} · ${dt(x.selected_at)} ${esc(x.selected_by)} 지정</div><div class="small muted">지정 후 작성 보고서 ${x.reports_since}건</div></div></div>`).join("")}</div>` : ""}`;
+      ${on.length ? `<div class="row" style="gap:14px;margin-top:10px;flex-wrap:wrap">${on.map((x) => `<div class="row" style="gap:8px">${byId[x.form_id] ? `<button class="fth-btn" data-cfb="${x.form_id}" aria-label="양식 크게 보기">${formPic(byId[x.form_id], 60)}</button>` : ""}<div><b>${esc(x.form_name)}</b><div class="small muted">${esc(formTypeLabel(x.report_type))} · ${dt(x.selected_at)} ${esc(x.selected_by)} 지정</div><div class="small muted">지정 후 작성 보고서 ${x.reports_since}건</div></div></div>`).join("")}</div>` : ""}`;
     $$("[data-cfb]", box).forEach((b) => b.onclick = () => formThumbBig(byId[+b.dataset.cfb]));
     $("#c-fbox") && ($("#c-fbox").onclick = () => formBoxDialog(c, refresh));
     $("#c-fsel") && ($("#c-fsel").onclick = async () => { if (!S.formHelp) S.formHelp = await api("forms/help"); formSelect(id, null, null, refresh); });
@@ -772,7 +777,7 @@ const modeChip = (m) => m === "sign" ? '<span class="chip sg-mode" title="보고
 const contactForm = (cid, ct, done) => formModal(ct ? "담당자 수정" : "전산 담당자 등록", [["name", "이름", "text", true], ["department", "부서"], ["position", "직책"], ["phone", "연락처"], ["email", "이메일", "email", false, true], ["sign_role", "서명 확인 역할 (서명 확인 고객만)", SIGN_ROLES, false, true], ["receive_reports", "보고서 메일 수신", "check"], ["is_primary", "대표 담당자", "check"]], ct || { receive_reports: true },
   async (d) => { await api(ct ? "contacts/" + ct.id : `customers/${cid}/contacts`, { method: ct ? "PUT" : "POST", body: d }); done(); });
 // 장비 구분: 기본은 유지보수 대상장비 (시스템명만 넣고 Enter 를 치면 유지보수로 등록)
-const EQ_CLASS = [["maint", "유지보수 대상장비"], ["percall", "퍼콜 대상장비"], ["adhoc", "임의 장비"]];
+const EQ_CLASS = [["maint", "유지보수 대상장비"], ["self", "자체 지원"], ["percall", "퍼콜 대상장비"], ["adhoc", "기타 장비"]]; // 2026-12-16: 자체 지원 추가, 임의 장비 → 기타 장비
 const EQ_EXCL_MSG = "유지보수가 중단된 장비는 보고서를 만들 수 없습니다. 보고서가 필요하면 먼저 유지보수를 재개하세요.";
 // 유지보수 중단 표시 (기한 만료·중도 해지 등, 사유와 함께)
 const maintOffChip = (e) => e.maint_off ? `<span class="chip eqc-off" title="유지보수 중단 ${esc(e.maint_off_at || "")} · ${esc(e.maint_off_reason || "")}">유지보수 중단</span>` : "";
@@ -791,18 +796,30 @@ function maintToggle(e, done) {
     try { await api(`equipment/${e.id}/maint`, { method: "POST", body: { off, reason } }); m.remove(); toast(off ? "유지보수 중단으로 표시했습니다." : "유지보수를 재개했습니다.", "ok"); done(); } catch (err) { toast(err.message, "err"); }
   });
 }
+// PMS 유지보수 대상장비와 이어진 장비 표시 (2026-12-16). PMS 값과 다르게 MRS 에서 고친 칸은 마우스를 올리면 PMS 값이 보임
+const PMS_F = { name: ["시스템명", "name"], serial: ["S/N", "serial"], model: ["모델", "model"], vendor: ["제조사", "vendor"], location: ["위치", "location"], installed: ["설치일", "installed_at"] };
+const pmsDiff = (e) => !e.pms_base ? [] : Object.entries(PMS_F).filter(([k, [, f]]) => (e.pms_base[k] || "") !== "" && String(e[f] || "") !== String(e.pms_base[k])).map(([k, [l]]) => `${l}: PMS ${e.pms_base[k]}`);
+const pmsChip = (e) => { if (!e.pms) return "";
+  if (e.pms_echo) return ` <span class="chip gray" title="PMS [MRS 연동]이 이 MRS 장비를 PMS 로 가져간 줄과 이어져 있습니다 (MRS 가 원본)">PMS 연동</span>`;
+  if (e.pms_gone) return ` <span class="chip warning" title="PMS 유지보수 대상에서 빠졌습니다. 다시 대상이 되면 자동으로 돌아옵니다">PMS 대상 아님</span>`;
+  const df = pmsDiff(e), per = e.pms_base && (e.pms_base.start || e.pms_base.end) ? ` · 유지보수 ${e.pms_base.start || ""} ~ ${e.pms_base.end || ""}` : "";
+  return ` <span class="chip pms" title="PMS 유지보수 대상장비 (PMS 장비 #${esc(e.pms_eq_id)}${esc(per)} · 동기화 ${esc(e.pms_synced_at || "")})${df.length ? "&#10;MRS 에서 고친 값 (PMS 값이 바뀌면 PMS 값으로 바뀜):&#10;" + esc(df.join("\n")).replace(/\n/g, "&#10;") : ""}">PMS${df.length ? " ✎" : ""}</span>`; };
 const eqClassChip = (e) => { const c = e.equip_class || "maint", x = EQ_CLASS.find((y) => y[0] === c) || EQ_CLASS[0]; return `<span class="chip eqc-${x[0]}" title="장비 구분: ${esc(x[1])}">${esc(x[1].replace(" 대상장비", ""))}</span>`; };
 const equipmentForm = async (cid, e, done) => { const sites = await api(`customers/${cid}/sites`).catch(() => []); // 소속 사이트 = 점검 이력 대장. 사이트는 고객 화면의 [사이트 · 점검 이력]에서 만듭니다
-  return formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", "장비 구분", { radio: EQ_CLASS }, false, 2],
+  const lock = e && e.pms_lock, pd = e ? pmsDiff(e) : [];
+  return formModal(e ? "장비 수정" : "장비 등록", [["name", "시스템명/호스트명", "text", true], ["equip_class", lock ? "장비 구분 (PMS 유지보수 대상장비 → 유지보수로 고정)" : "장비 구분", { radio: lock ? EQ_CLASS.slice(0, 1) : EQ_CLASS }, false, 2],
   ["site_id", sites.length ? "소속 사이트 (점검 이력 대장)" : "소속 사이트 (고객 화면의 [사이트 · 점검 이력]에서 사이트를 먼저 만듭니다)", [["", "정하지 않음"], ...sites.map((x) => [x.id, x.name])]], ["vendor", "제조사"], ["model", "모델 (로그에서 자동 인식)"], ["serial", "System S/N"], ["os_version", "OS 버전 (로그의 NetApp Release 값으로 자동 갱신)"], ["ha_type", "HA 구성 (예: HA Pair)"], ["disk_info", "디스크 (예: SAS 24EA)"], ["location", "위치"], ["installed_at", "설치일 (오래된 장비 판단 기준 · 모르면 비워 둠)", "date"], ["contract_type", "계약 유형"], ["mgmt_host", "관리 IP (첫 로그에서 자동 수집 · 직접 수정 가능)"], ["exclude_vols", "보고서에서 뺄 SVM·볼륨 (쉼표 구분, * 가능 · 예: svm01, svm02:vol_tmp* · SVM 루트·vol0 는 자동 제외)", "text", false, true], ["memo", "메모", "textarea", false, true],
   // 수정할 때만: 기한 만료·중도 해지로 유지보수 대상이 아니게 되면 체크 + 사유 → 비활성 (새 점검 건 불가)
-  ...(e ? [["maint_off", "유지보수 중단 (기한 만료·중도 해지 등 — 새 점검 건에 넣을 수 없음)", "check", false, 2], ["maint_off_reason", "중단 사유 (체크하면 필수)"]] : [])], e ? { ...e, site_id: e.site_id || "" } : { vendor: "NetApp", equip_class: "maint", site_id: sites.length === 1 ? sites[0].id : "" },
+  ...(e ? [["maint_off", "유지보수 중단 (기한 만료·중도 해지 등 — 새 점검 건에 넣을 수 없음)", "check", false, 2], ["maint_off_reason", "중단 사유 (체크하면 필수)"]] : [])], e ? { ...e, site_id: e.site_id || "" } : { vendor: "NetApp", equip_class: S.pmsEq ? "self" : "maint", site_id: sites.length === 1 ? sites[0].id : "" },
   async (d) => {
     const { maint_off: off, maint_off_reason: why, ...body } = d;
     if (e && off && !why) throw new Error("유지보수 중단 사유를 입력하세요.");
     await api(e ? "equipment/" + e.id : `customers/${cid}/equipment`, { method: e ? "PUT" : "POST", body: { ...body, is_active: true } });
     if (e && (!!off !== !!e.maint_off || (off && why !== (e.maint_off_reason || "")))) await api(`equipment/${e.id}/maint`, { method: "POST", body: { off: !!off, reason: why } });
-    done(); }, { cls: "wide eq-form", cols: 3 }); };
+    done(); }, { cls: "wide eq-form", cols: 3, onReady: (m) => { // PMS 장비 안내: PMS 가 주 · 고친 값은 PMS 값이 바뀔 때까지 유지
+      const note = e && e.pms && !e.pms_echo ? `<div class="hint-box" style="margin:0 0 10px">${I.info}<span><b>PMS 유지보수 대상장비</b>${e.pms_gone ? " (지금은 PMS 대상에서 빠짐)" : ""}입니다. 시스템명·S/N·모델·제조사·위치·설치일은 PMS 가 기준이라, 여기서 고쳐도 <b>PMS 에서 그 값이 바뀌면 PMS 값으로 바뀝니다</b>. 관리 IP·HA·디스크·메모 등 나머지는 MRS 값 그대로 둡니다.${pd.length ? `<br><span class="small">지금 PMS 와 다른 값: ${esc(pd.join(" · "))}</span>` : ""}</span></div>`
+        : !e && S.pmsEq ? `<div class="hint-box" style="margin:0 0 10px">${I.info}<span>PMS 유지보수 대상장비는 PMS 에서 자동으로 들어옵니다. 여기서는 <b>대상장비 이외</b> 장비를 추가합니다. 대부분은 <b>자체 지원</b>, 퍼콜은 <b>퍼콜 대상장비</b>, 그 밖의 드문 경우는 <b>기타 장비</b>로 고르세요. 같은 S/N 의 PMS 장비가 있으면 새로 만들지 않습니다.</span></div>` : "";
+      if (note) $(".fm-body", m).insertAdjacentHTML("afterbegin", note); } }); };
 // 장비 완전 삭제(2026-12-10): 장비 등록 현황에서만 씁니다. 먼저 무엇이 딸려 있는지 보여 주고, 장비 이름을 똑같이 적어야 지웁니다.
 // 보고서에 들어간 장비는 서버가 막습니다(파기만 가능). 로그·성능 아카이브는 함께 지우고, 작업 일지·지원 건 기록은 남기고 연결만 뗍니다
 async function purgeEquipment(e, done) {
@@ -862,4 +879,54 @@ async function legacyDialog(onDone) {
   const obs = new MutationObserver(() => { if (!document.body.contains(m) && changed && onDone) { obs.disconnect(); onDone(); } });
   obs.observe($("#modal-root"), { childList: true });
   draw();
+}
+
+/* ===== PMS 유지보수 대상장비 → MRS 동기화 (2026-12-16) =====
+   미리 보기(바뀌는 것만 보여 줌) → [동기화 실행]. PMS 가 기준이고, MRS 에서 지운 PMS 장비는 다시 가져오지 않음([다시 가져오기]로 풀기). cid 를 주면 그 고객만 */
+async function pmsSyncDialog(onDone, cid) {
+  const m = modal(`<h3>PMS 장비 동기화${cid ? " · 이 고객" : ""}</h3><div id="ps-b"><span class="small muted">PMS 유지보수 대상장비를 읽는 중…</span></div>
+    <div class="actions"><button class="btn" data-close>닫기</button><button class="btn primary" id="ps-go" disabled>동기화 실행</button></div>`, "wide pms-sync");
+  const L = (a, f) => a.length ? `<ul class="small ps-list">${a.slice(0, 30).map(f).join("")}${a.length > 30 ? `<li class="muted">… 외 ${a.length - 30}건</li>` : ""}</ul>` : "";
+  const FL = { name: "시스템명", serial: "S/N", model: "모델", vendor: "제조사", location: "위치", installed: "설치일", class: "구분", site: "센터(사이트)" };
+  let load;
+  const draw = (p, st) => {
+    const sec = [["new", "새로 가져올 장비", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.customer)} · ${esc(x.serial || "S/N 없음")}</span></li>`],
+      ["link", "이미 MRS 에 있어 PMS 장비와 이을 장비 (수집기·직접 등록한 것과 합침)", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.customer)} · ${esc(x.by)}이(가) 같음</span></li>`],
+      ["update", "PMS 값이 바뀌어 고칠 장비", (x) => `<li><b>${esc(x.name)}</b> ${x.changes.map((c) => `<span class="muted">${FL[c.field] || c.field}: ${esc(c.from || "(빈칸)")} → <b>${esc(c.to)}</b>${c.edited ? ' <span class="chip warning">MRS 에서 고친 값을 PMS 값으로</span>' : ""}</span>`).join(" · ")}</li>`],
+      ["gone", "PMS 대상에서 빠져 유지보수 중단할 장비 (지우지 않음)", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.why)}</span></li>`],
+      ["back", "PMS 대상으로 돌아와 유지보수를 다시 시작할 장비", (x) => `<li><b>${esc(x.name)}</b></li>`],
+      ["conflict", "확인 필요 (자동으로 처리하지 않음)", (x) => `<li><b>${esc(x.name)}</b> <span class="t-red">${esc(x.why)}</span></li>`],
+      ["no_customer", "PMS 고객을 찾지 못한 장비", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">고객 값 ${esc(x.customer || "(빈칸)")}</span></li>`],
+      ["site_new", "새로 만들 센터(사이트) (PMS 사이트 이름)", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.customer)}</span></li>`],
+      ["echo", "PMS [MRS 연동]이 MRS 에서 가져간 줄 (잇기만 함)", (x) => `<li>${esc(x.name)} ${x.id ? "" : '<span class="muted">(MRS 에 없음 · 무시)</span>'}</li>`]];
+    const n = (k) => (p[k] || []).length, any = ["new", "link", "update", "gone", "back", "cust_new", "cust_link", "site_new"].some((k) => n(k));
+    $("#ps-b", m).innerHTML = `<div class="row small" style="gap:10px;flex-wrap:wrap"><span>PMS 장비 <b>${p.total}</b>대</span><span>바뀔 것 없음 <b>${p.same}</b></span><span class="muted">대상 아님(철수·만료) ${p.not_target}</span>${n("cust_new") ? `<span>새 고객 <b>${n("cust_new")}</b></span>` : ""}${n("cust_link") ? `<span>같은 이름 고객과 이음 <b>${n("cust_link")}</b></span>` : ""}</div>
+      ${sec.filter(([k]) => n(k)).map(([k, t, f]) => `<h4 style="margin:12px 0 4px">${t} <span class="chip gray">${n(k)}</span></h4>${L(p[k], f)}`).join("") || '<p class="small muted" style="margin-top:10px">MRS 가 이미 PMS 와 같습니다.</p>'}
+      ${p.dry ? "" : `<div class="hint-box" style="margin-top:10px"><span>동기화를 마쳤습니다 (${esc(p.at)}).</span></div>`}
+      ${st && st.skipped.length ? `<h4 style="margin:14px 0 4px">MRS 에서 지워 다시 가져오지 않는 PMS 장비 <span class="chip gray">${st.skipped.length}</span></h4><ul class="small ps-list">${st.skipped.map((x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.serial || "")} · ${esc(x.reason)} ${esc(x.at)}</span> <button class="btn sm" data-unskip="${x.id}">다시 가져오기</button></li>`).join("")}</ul>` : ""}
+      <p class="small muted" style="margin-top:10px">PMS 가 기준입니다. 시스템명(PMS 에 칸이 있을 때)·S/N·모델·제조사·위치·설치일은 PMS 값이 바뀌었을 때만 덮어쓰고, MRS 에서 고친 값은 PMS 값이 그대로면 유지합니다. 관리 IP·HA·디스크·메모·로그에서 읽은 OS 는 건드리지 않습니다. 대상장비 이외(자체 지원·퍼콜·기타 장비)는 장비 등록에서 직접 추가하세요.</p>`;
+    $("#ps-go", m).disabled = !p.dry || !any;
+    $$("[data-unskip]", m).forEach((b) => b.onclick = () => busy(b, async () => { await api("pms-eq/skip/" + b.dataset.unskip, { method: "DELETE" }); toast("다음 동기화 때 다시 가져옵니다.", "ok"); await load(); }));
+  };
+  load = async () => { try { const [p, st] = await Promise.all([api("pms-eq/sync", { method: "POST", body: { dry: 1, customer_id: cid || 0 } }), api("pms-eq/status").catch(() => null)]); draw(p, st); }
+    catch (e) { $("#ps-b", m).innerHTML = `<div class="missing">${esc(e.message)}</div>`; } };
+  $("#ps-go", m).onclick = (e) => busy(e.target, async () => { const p = await api("pms-eq/sync", { method: "POST", body: { customer_id: cid || 0 } }); draw(p, await api("pms-eq/status").catch(() => null)); toast("PMS 장비 동기화를 마쳤습니다.", "ok"); onDone && onDone(); });
+  await load();
+}
+/* 설정 › PMS 장비 동기화 (관리자): PMS 장비 표와 칸 고르기. 표를 고르면 칸 이름을 보고 자동으로 짝을 맞춤 */
+async function pmsEqAdmin(el) {
+  let d; try { d = await api("pms-eq/setup"); } catch (e) { el.innerHTML = `<div class="missing">${esc(e.message)}</div>`; return; }
+  const draw = (tname) => {
+    const t = d.tables.find((x) => x.name === tname), cols = t ? t.columns : [], cur = tname === d.map.table ? d.map.cols : (t ? t.guess : {});
+    el.innerHTML = `<div class="grid g2"><div><label class="f">PMS 장비 표</label><select id="pe-t"><option value="">사용 안 함</option>${d.tables.map((x) => `<option value="${esc(x.name)}" ${x.name === tname ? "selected" : ""}>${esc(x.name)}${x.score >= 30 ? " (장비 표 같음)" : ""}</option>`).join("")}</select></div>
+      <div><label class="f">자동 동기화</label><label class="row small"><input type="checkbox" id="pe-auto" ${d.map.auto ? "checked" : ""}> 대시보드·고객 현황·수집기 목록을 열 때 한 시간에 한 번 자동으로 (PMS 에서 추가된 장비는 추가, 빠진 장비는 유지보수 대상에서 뺌)</label></div></div>
+      ${t ? `<div class="grid g3" style="margin-top:10px">${Object.entries(d.fields).map(([k, f]) => `<div><label class="f">${esc(f.label)}${f.required ? '<span class="req">*</span>' : ""}</label><select data-pe="${k}"><option value="">(없음)</option>${cols.map((c) => `<option ${cur[k] === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>`).join("")}</div>` : ""}
+      <div class="row" style="margin-top:10px;gap:8px"><span class="small muted">상태: ${d.ready ? '<b style="color:var(--green-t)">동기화 준비됨</b>' : "설정 안 됨"}${d.legacy_ok ? "" : ' · <b class="t-red">기존 고객 DB 연동이 안 됨</b>'}${d.last ? ` · 마지막 동기화 ${esc(d.last.at || "")}${d.last.by ? " (" + esc(d.last.by) + ")" : ""}` : ""}</span>
+        <button class="btn sm right" id="pe-save">PMS 장비 동기화 설정 저장</button>${d.ready ? '<button class="btn sm primary" id="pe-run">미리 보기 · 동기화</button>' : ""}</div>`;
+    $("#pe-t", el).onchange = () => draw($("#pe-t", el).value);
+    $("#pe-save", el).onclick = (e) => busy(e.target, async () => { const cols2 = {}; $$("[data-pe]", el).forEach((s) => { if (s.value) cols2[s.dataset.pe] = s.value; });
+      const r = await api("pms-eq/setup", { method: "PUT", body: { table: $("#pe-t", el).value, cols: cols2, auto: $("#pe-auto", el).checked } }); d = await api("pms-eq/setup"); draw(d.map.table); toast(r.ready ? "저장했습니다. [미리 보기 · 동기화]로 확인하세요." : "저장했습니다.", "ok"); });
+    $("#pe-run", el) && ($("#pe-run", el).onclick = () => pmsSyncDialog(() => {}));
+  };
+  draw(d.map.table || (d.tables[0] && d.tables[0].score >= 30 ? d.tables[0].name : ""));
 }

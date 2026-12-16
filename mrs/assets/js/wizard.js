@@ -103,7 +103,7 @@ async function pageNew(v, arg) {
             <p class="small muted" style="margin:4px 0 8px">고른 양식은 이 고객의 ${esc(C.report_types[W.type] || "")}에 저장되어 다음 보고서에도 그대로 씁니다. 표준 보고서(PPT·엑셀·PDF)는 늘 함께 만들어집니다.${canSel ? "" : " 양식을 바꾸려면 고객 수정 권한이 필요합니다."}</p>
             ${fl.length ? `<div class="fgrid sm wz-forms" role="radiogroup" aria-label="고객 전용 양식">
               <div class="fcard ${canSel ? "pick" : ""} ${!curId ? "on" : ""}" data-wf="0" tabindex="0" role="radio" aria-checked="${!curId}"><div class="fth std" style="width:110px;height:155px"><span>MRS 표준<br><small>(고객 전용 양식 없음)</small></span></div><div class="fmeta"><b class="small">표준 양식만</b>${!curId ? '<div class="small sel-tag">✓ 선택됨</div>' : ""}</div></div>
-              ${fl.map((f) => `<div class="fcard ${canSel ? "pick" : ""} ${curId === f.id ? "on" : ""}" data-wf="${f.id}" tabindex="0" role="radio" aria-checked="${curId === f.id}">${formThumb(f.spec, 110)}<div class="fmeta"><b class="small">${esc(f.name)}</b><div class="small muted">${f.customer_name ? "전용" : "공용"}</div>${curId === f.id ? '<div class="small sel-tag">✓ 선택됨</div>' : ""}<button class="btn sm ghost" data-wzoom="${f.id}" style="margin-top:4px">🔍 크게</button></div></div>`).join("")}</div>`
+              ${fl.map((f) => `<div class="fcard ${canSel ? "pick" : ""} ${curId === f.id ? "on" : ""}" data-wf="${f.id}" tabindex="0" role="radio" aria-checked="${curId === f.id}">${formPic(f, 110)}<div class="fmeta"><b class="small">${esc(f.name)}</b><div class="small muted">${f.customer_name ? "전용" : "공용"}</div>${curId === f.id ? '<div class="small sel-tag">✓ 선택됨</div>' : ""}<button class="btn sm ghost" data-wzoom="${f.id}" style="margin-top:4px">🔍 크게</button></div></div>`).join("")}</div>`
               : `<div class="small muted">아직 만든 고객 전용 양식이 없습니다.${can("template.manage") ? ' <a href="#/templates">[고객 전용 양식]에서 만들기</a>' : ""} 지금은 표준 보고서만 만들어집니다.</div>`}`;
         }
         if (W.type === "custom" || tpls.length) h += `<h3 style="margin-top:16px">치환자 양식 (PPT·엑셀 파일) ${W.type === "custom" ? '<span class="chip critical">필수</span>' : '<span class="chip gray">선택</span>'}</h3>
@@ -140,7 +140,7 @@ async function pageNew(v, arg) {
       let box = []; try { box = (await OFF.list()).filter((it) => it.cid === W.customer.id); } catch (_) {}
       W.ct = W.ct || ""; // 수집 일시는 파일 내용에서 읽음. 파일에 날짜가 없을 때만 이 값을 씀
       const unassigned = logs.filter((l) => !l.equipment_id);
-      const logRow = (l) => `<label class="file-row"><input type="checkbox" data-l="${l.id}" data-le="${l.equipment_id}" ${W.logs.includes(l.id) ? "checked" : ""}><div class="grow"><b class="small">${esc(l.original_name)}</b>${l.past ? ` <span class="chip gray">지난 점검${(l.used_in || []).length ? " · " + esc(l.used_in.map((r) => r.no).join(", ")) + "에 씀" : ""}</span>` : ageDays(l) >= OLD ? ` <span class="chip warning" title="초기화하지 않은 채 남은 로그입니다. 이번 점검에 맞는지 확인하세요">오래된 로그 · ${ageDays(l)}일 전</span>` : ""}
+      const logRow = (l) => `<label class="file-row${justUp(l.id) ? " just-up" : ""}"><input type="checkbox" data-l="${l.id}" data-le="${l.equipment_id}" ${W.logs.includes(l.id) ? "checked" : ""}><div class="grow"><b class="small">${esc(l.original_name)}</b>${justUpTag(l.id)}${l.past ? ` <span class="chip gray">지난 점검${(l.used_in || []).length ? " · " + esc(l.used_in.map((r) => r.no).join(", ")) + "에 씀" : ""}</span>` : ageDays(l) >= OLD ? ` <span class="chip warning" title="초기화하지 않은 채 남은 로그입니다. 이번 점검에 맞는지 확인하세요">오래된 로그 · ${ageDays(l)}일 전</span>` : ""}
         <div class="small muted">수집 ${colAt(l)} ${colEditBtn(l)} · ${fmtBytes(l.size_bytes)} · Aggr ${l.summary.aggregates} · Vol ${l.summary.volumes}</div></div>${chip(l.summary.status)}
         ${!l.past && arch ? `<button class="btn sm ghost" data-lx="${l.id}" title="이번 보고서에 쓰지 않게 지난 점검 로그로 옮깁니다. 파일은 보관함에 남고 아래 🗂 지난 점검 로그에서 다시 고를 수 있습니다">빼기</button>` : ""}${can("log.delete") ? `<button class="btn sm ghost danger" data-ldel="${l.id}" title="보관함에서 이 로그 파일을 지웁니다" aria-label="${esc(l.original_name)} 파일 삭제">🗑</button>` : ""}</label>`;
       const curOf = (eid) => logs.filter((l) => l.equipment_id === eid), arch = W.customer.can_archive_logs;
@@ -162,7 +162,7 @@ async function pageNew(v, arg) {
           <div class="row" style="gap:8px"><label class="row grow" style="gap:8px;cursor:${exIds.has(e.id) ? "not-allowed" : "pointer"}"><input type="checkbox" data-e="${e.id}" ${W.eq.includes(e.id) ? "checked" : ""} ${exIds.has(e.id) ? "disabled" : ""}><b>🗄️ ${esc(e.name)} · ${esc(e.model || "모델 미상")}</b> ${eqClassChip(e)}${maintOffChip(e)}</label><button type="button" class="btn sm ghost" data-wrm="${e.id}" aria-label="${esc(e.name)} 장비를 이번 점검에서 빼기" title="이 화면에서만 뺍니다. 장비 등록과 보관한 로그는 그대로 남습니다.">✕ 이번 점검에서 빼기</button></div>
           <div class="small muted">S/N ${esc(e.serial || "-")} · OS ${esc(e.os_version || "-")}${e.exclude_vols ? ` · 보고서 제외: ${esc(e.exclude_vols)}` : ""}</div>
           <div class="small" style="margin-top:6px">${perfLine(e.last_perf)}${W.type !== "special" && e.last_perf ? ' <span class="muted">(성능 아카이브는 특별점검 보고서에만 들어갑니다)</span>' : ""}</div>
-          ${can("log.upload") ? `<div class="drop" data-drop="${e.id}" style="margin-top:10px;padding:14px"><b>📥 ${esc(e.name)} 로그 · AutoSupport · perf_archive.7z · 기타 파일</b><div class="small muted">여기로 끌어다 놓거나 클릭 · 같은 파일이 이미 있으면 어떻게 할지 묻습니다</div><input type="file" multiple hidden></div><div data-up="${e.id}"></div>` : ""}
+          ${can("log.upload") ? `<div class="drop calm" data-drop="${e.id}" title="로그(.txt .log .zip .gz) · AutoSupport · perf_archive.7z · 기타 파일. 같은 파일이 이미 있으면 어떻게 할지 묻습니다"><span class="drop-ic" aria-hidden="true">⤓</span> 로그 파일을 끌어 놓거나 <u>눌러서 고르기</u><input type="file" multiple hidden></div><div data-up="${e.id}">${upDoneHtml(e.id)}</div>` : ""}
           ${etcs.some((l) => l.equipment_id === e.id) ? `<div class="small muted" style="margin-top:6px">📎 기타 파일 ${etcs.filter((l) => l.equipment_id === e.id).length}건 (보관만, 분석에는 안 씀)</div>` : ""}
           ${curOf(e.id).length ? `<div class="row small" style="margin-top:8px;gap:6px"><b>이번 점검 로그 ${curOf(e.id).length}건</b> <button class="btn sm ghost" data-lun="${e.id}" title="이 장비에서 체크한 로그를 모두 체크 해제합니다 (보관함·이번 점검 상태는 그대로)">선택 해제</button>${arch ? `<button class="btn sm right" data-lxa="${e.id}" title="이 장비의 이번 점검 로그를 모두 지난 점검 로그로 옮깁니다 (파일은 보관함에 남음)">모두 빼기</button>` : ""}</div>` : ""}
           <div style="max-height:190px;overflow:auto;margin-top:4px">${curOf(e.id).map(logRow).join("") || `<div class="small muted">이번 점검 로그가 없습니다. 위 칸에 넣거나 아래 지난 점검 로그에서 고르세요.</div>`}</div>
@@ -300,11 +300,12 @@ async function dropFiles(dt) {
   return out.filter((f) => !skipFile(f));
 }
 function setupDrop(drop, input, onFiles) {
+  const land = () => { drop.classList.remove("got"); void drop.offsetWidth; drop.classList.add("got"); }; // 파일을 받았다는 짧은 표시 (2026-12-15)
   drop.onclick = (e) => { if (!e.target.closest("[data-dir]")) input.click(); };
-  input.onchange = () => { const fs = [...input.files]; input.value = ""; fs.length && onFiles(fs); };
+  input.onchange = () => { const fs = [...input.files]; input.value = ""; if (fs.length) { land(); onFiles(fs); } };
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", async (e) => { const fs = await dropFiles(e.dataTransfer); if (fs.length) onFiles(fs); else toast("올릴 파일이 없습니다.", "err"); });
+  drop.addEventListener("drop", async (e) => { const fs = await dropFiles(e.dataTransfer); if (fs.length) { land(); onFiles(fs); } else toast("올릴 파일이 없습니다.", "err"); });
   // 폴더 선택 버튼 (drop 안의 [data-dir] 버튼 + webkitdirectory 입력칸)
   const dirBtn = $("[data-dir]", drop.parentElement), dirIn = $("input[webkitdirectory]", drop.parentElement);
   if (dirBtn && dirIn) {
@@ -314,7 +315,7 @@ function setupDrop(drop, input, onFiles) {
       if (!fs.length) return toast("폴더에 올릴 파일이 없습니다.", "err");
       const dir = (fs[0].webkitRelativePath || "").split("/")[0] || "폴더";
       if (fs.length > 1 && !(await confirmBox(`'${dir}' 폴더의 파일 ${fs.length}개${all.length > fs.length ? ` (숨김·빈 파일 ${all.length - fs.length}개 제외)` : ""}를 이 장비에 올릴까요?\n로그가 아닌 파일은 '기타 파일'로 보관만 합니다.`, "올리기"))) return;
-      onFiles(fs);
+      land(); onFiles(fs);
     };
   }
 }

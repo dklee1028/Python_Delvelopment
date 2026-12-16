@@ -71,10 +71,12 @@ function run_analysis($r, $keepAuto = true) {
         if ($fill) upd('mrs_equipment', $fill + ['updated_at' => now()], $eq['id']);
         $extra = array_merge($perf['findings'] ?? [], log_extra_findings($parsed, $r['report_type']));
         $a = analyze(['model' => $eq['model'], 'ignore' => ignore_rules_for($eq['id'])], $parsed, $extra);
-        $a['visual_hints'] = visual_hints($parsed, $a, $perf);
+        $a['visual_hints'] = visual_hints($parsed, $a, $perf); $a['ev_v'] = EV_V; // 진단 근거 형식 번호
         $a['parts'] = parts_enrich($parsed); // 로그에 나온 디스크 모델을 부품 기준 자료(DB)에서 조회 (보고서 디스크 정보)
         $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']); // 장애·이상 진단에 관련 부품 P/N (AI 진단이 조치 방법에 씀)
-        $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf];
+        // 고객 양식의 성능 칸(CPU·지연·IOPS 등)에 쓸 성능 아카이브: 특별점검이 아니어도 고객 양식을 쓰면 읽음 (표준 보고서 내용은 그대로)
+        $perfLv = !$perf && !empty($r['form_id']) && (int)($r['include_perf'] ?? 1) ? perf_for_equipment($eq['id'], $r['inspection_date'], $r['id']) : null;
+        $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf, 'perf_lv' => $perfLv];
         $per[] = $a;
     }
     $st = $per ? overall_status($per) : '';
@@ -186,8 +188,8 @@ function build_context($r) {
             'model' => $e['model'] ?: '-', 'serial' => (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), 'os_version' => log_os($data['parsed']), 'disk_info' => disk_layout_text($data['parsed']['disk_layout'] ?? null) ?: ($e['disk_info'] ?: '-'),
             'disk_layout' => $data['parsed']['disk_layout'] ?? null, 'parts' => $data['analysis']['parts'] ?? null,
             'cells' => equip_cells((array)($data['parsed'] ?? []), (((array)($data['parsed']['system'] ?? []))['serial'] ?? '') ?: ($e['serial'] ?: '-'), log_os($data['parsed']), $e['disk_info'] ?: '-'),
-            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'has_log' => !empty($data['log_ids']), 'parsed' => $data['parsed'], 'analysis' => $data['analysis'],
-            'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'cmd_checks' => cmd_check_rows($data['parsed'], $r['report_type']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
+            'ha_type' => $e['ha_type'] ?: '', 'location' => $e['location'] ?: '', 'has_log' => !empty($data['log_ids']), 'parsed' => ['events' => ['top' => events_top_ignored($data['parsed']['events']['top'] ?? [], $data['analysis'])] + (array)($data['parsed']['events'] ?? [])] + $data['parsed'], 'analysis' => $data['analysis'],
+            'visual' => $vis[(string)$e['id']] ?? [], 'perf' => $data['perf'] ?? null, 'perf_lv' => $data['perf_lv'] ?? null, 'cmd_checks' => cmd_checks_ignored(cmd_check_rows($data['parsed'], $r['report_type']), $data['parsed'], $data['analysis']), 'util' => $data['parsed']['util'] ?? null, 'checks' => auto_checks($data['parsed'], $data['analysis'], log_os($data['parsed']))];
     }
     $st = $r['overall_status'] ?: 'normal'; $plan = jd($r['plan'], []);
     $judged = count(array_filter($eqs, function ($e) { return !empty($e['analysis']['health']['judged']) || !isset($e['analysis']['health']); }));
@@ -243,9 +245,20 @@ function generate_files($r, $final) {
         }
     }
     if (!empty($r['form_id']) && ($fm = one("SELECT * FROM mrs_form WHERE id=?", [$r['form_id']]))) { // 고객이 고른 점검양식으로 PPT·엑셀·PDF
-        $full['form_extra'] = jd($r['form_extra'] ?? '', []);
-        [$fmade, $fwarn] = fb_build_all(fb_clean(jd($fm['spec'], [])), $full, $dir, $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'));
-        foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn);
+        $full['form_extra'] = jd($r['form_extra'] ?? '', []); $fspec = fb_clean(jd($fm['spec'], [])); $fstem = $stem . '_' . (mb_substr(safe_stem($fm['name']), 0, 24) ?: '고객양식'); $orig = false;
+        if (ff_mode($fm) === 'original') { // 원본 그대로 채우기: 올린 양식 파일을 복사해 값만 넣음 (파일 형식은 원본과 같음)
+            [$src, $ext] = ff_src($fm);
+            try { $fmap = ff_map($fm); if (in_array($ext, LF_EXT, true)) $fspec = fb_clean(jd((string)val("SELECT spec FROM mrs_form WHERE id=?", [$fm['id']]), []));
+                $full['form_extra'] = lv_effective($fspec, jd($r['form_extra'] ?? '', []), lv_ctx_eqs($full)); // 작성 시 입력 칸·표: 엔지니어가 고친 값 > 로그 값 > 이어받은 값
+                if (empty($full['history']) && array_filter($fmap['rows'], function ($x) { return $x['list'] === 'history'; })) $full['history'] = history_for_report($r, $full); // 양식의 점검 이력 표: 포함 항목을 꺼 두었어도 이력 대장에서 가져옴
+                if (in_array($ext, LF_EXT, true)) { [$fmade, $fwarn] = lf_build($src, $fmap, $full, $dir, $fstem, $fspec); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); } // PDF 양식: 읽어 둔 구조대로 PPT·엑셀·PDF 를 새로 그림
+                else { $warn = array_merge($warn, ff_fill($src, $ext, $fmap, $full, "$dir/$fstem.$ext", $fspec)); $made[] = [$ext, 'form', "$fstem.$ext"]; }
+                $orig = true; }
+            catch (Throwable $e) { error_log('MRS 원본 양식 채우기: ' . $e->getMessage()); @unlink("$dir/$fstem.$ext"); $made = array_values(array_filter($made, function ($x) { return $x[1] !== 'form'; })); $warn[] = '올린 양식 파일에 값을 넣지 못해 MRS 모양으로 만들었습니다: ' . $e->getMessage(); }
+        }
+        if (!$orig) { $full['form_extra'] = lv_effective($fspec, jd($r['form_extra'] ?? '', []), lv_ctx_eqs($full));
+            if (empty($full['history']) && array_filter((array)($fspec['sections'] ?? []), function ($x) { return ($x['type'] ?? '') === 'table' && !empty($x['history']); })) $full['history'] = history_for_report($r, $full); // 양식의 점검 이력 표도 이력 대장에서 (포함 항목을 꺼 두었어도)
+            [$fmade, $fwarn] = fb_build_all($fspec, $full, $dir, $fstem); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); }
     }
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,
@@ -262,7 +275,7 @@ function missing_for_completion($r) {
         foreach (VISUAL_ITEMS as [$k]) if (!in_array($sel[$k] ?? '', VISUAL_CHOICES, true)) $lack++;
         if ($lack) $miss[] = "{$e['name']} 육안점검 {$lack}개 항목 미선택";
     }
-    if (trim($r['final_comment'] ?? '') === '') $miss[] = '엔지니어 최종 Comment';
+    if (trim($r['final_comment'] ?? '') === '') $miss[] = '엔지니어 의견';
     return $miss;
 }
 

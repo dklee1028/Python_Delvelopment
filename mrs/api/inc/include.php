@@ -16,6 +16,12 @@ const INC_BASE = [
     ['info', '점검 정보', '고객·점검일·보고서 번호', 'rws'], ['target', '점검 대상 정보', '장비 목록 (모델·S/N·OS·디스크)', 'rws'],
     ['opinion', '엔지니어 진단 의견', 'AI 조언 검토 후 확정한 의견', 'rw'], ['final', '최종 Comment · 서명란', '엔지니어 최종 의견과 확인 서명', 'rw'], ['sign', '확인 및 서명란', '점검자·고객 서명', 's'],
 ];
+/* 공용(표준) 점검보고서(정기·특별·고객양식 종류)의 기본 구성 — 사용자 지시 2026-12-11. 이 순서로 들어감:
+   표지(서명) → 점검 이력 → 고객 정보 → 현재 장비 운영 건전성 평가 → 장비 현황 → 디스크 → AGGR → 볼륨 → inode → 네트워크 → (판정 기준·범위·육안·진단 의견) → 장비별 → 최종 Comment·서명.
+   엔지니어 진단 의견(opinion)과 장비별 로그 분석 진단(findings)도 기본. 기본 항목은 포함 항목 고르기에서 뺄 수 없고(필수), 나머지(판정 기준·범위·육안·장비별 내용·명령어 결과)는 지금처럼 골라 넣습니다 */
+const INC_G_STD = '기본 현황 (전체 장비)';
+const INC_STD_CAND = ['cover', 'history', 'health', 'sum_disk', 'sum_aggr', 'sum_vol', 'sum_inode', 'sum_net', 'sum_cmd', 'findings']; // sum_cmd = 명령어별 상태 조견표 (사용자 2026-12-11), findings = 장비별 쪽의 로그 분석 진단 (사용자 2026-12-11 "로그 진단의견도 넣어주고")
+function std_base_keys() { return INC_STD_CAND; }
 const INC_ITEMS = [
     ['cover', '표지', '맨 앞 한 쪽: 제목·고객명·점검일·제출 회사', INC_G_DOC, 'rws'],
     ['history', '점검 이력', '전용 쪽: 최근 3년 점검 이력 (자동 누적 + 직접 입력)', INC_G_DOC, 'rws'],
@@ -26,13 +32,19 @@ const INC_ITEMS = [
     ['visual', '육안 점검', '육안 점검 항목 (점검표에서는 체크 칸)', INC_G_SUM, 'rws'],
     ['memo', '특이사항 · 조치 내용', '손으로 적는 빈 칸', INC_G_SUM, 's'],
     ['kpi', '장비 요약 지표', '건강 점수·용량 사용률·진단 건수·영역별 신호등', INC_G_EQ, 'r'],
+    ['hw', '하드웨어 사양', 'CPU·Memory·NVRAM (sysconfig -a), HA·라이선스', INC_G_EQ, 'r'],
     ['disks', '디스크 구성', '로그 RAID 구성 기준 디스크 구성표', INC_G_EQ, 'rs'],
     ['aggr', 'Aggregate 현황', 'Aggregate 용량·사용률', INC_G_EQ, 'rs'],
     ['vol', '볼륨 현황', '볼륨 사용률 (상위)', INC_G_EQ, 'rs'],
+    ['lun', 'LUN 현황', 'LUN 경로·용량·상태·매핑 (lun show · lun mapped show)', INC_G_EQ, 'r'],
     ['findings', '로그 분석 진단', '로그에서 확인한 이상과 권고 조치', INC_G_EQ, 'rs'],
     ['util', '시스템 사용률', 'CPU·디스크·네트워크 사용률', INC_G_EQ, 'r'],
+    ['sum_disk', '디스크 현황', '모든 장비의 디스크 구성 (전체·OS·데이터·Spare·고장)', INC_G_STD, 'r'], ['sum_aggr', 'AGGR 현황', '모든 장비의 Aggregate 용량·사용률', INC_G_STD, 'r'],
+    ['sum_vol', '볼륨 현황', '모든 장비의 볼륨 용량·사용률', INC_G_STD, 'r'], ['sum_inode', 'inode 현황', '모든 장비의 볼륨 inode 사용률', INC_G_STD, 'r'],
+    ['sum_net', '네트워크 현황', '모든 장비의 포트·IP·LIF·상태와 FC 포트', INC_G_STD, 'r'],
+    ['sum_cmd', '로그 명령어별 상태 조견표', '점검 명령어마다 장비별 정상·주의·위험·로그 없음을 한눈에', INC_G_STD, 'r'],
 ];
-const INC_FIXED = ['cover', 'history', 'eng_sign', 'health']; // 자리가 정해진 항목: 맨 앞(표지·점검 이력), 본문 맨 앞(종합 판정)
+const INC_FIXED = ['cover', 'history', 'eng_sign', 'health', 'sum_disk', 'sum_aggr', 'sum_vol', 'sum_inode', 'sum_net', 'sum_cmd']; // 자리가 정해진 항목: 맨 앞(표지·점검 이력), 본문 맨 앞(종합 판정)
 const INC_HEALTH_KEYS = ['health', 'findings']; // 빼면 종합 판정 근거가 보고서에 안 보이는 항목 (명령어 항목은 결과가 주의·위험일 때)
 
 function inc_kind($type) { return $type === 'sheet' ? 's' : ($type === 'workplan' ? 'w' : 'r'); }
@@ -59,8 +71,11 @@ function inc_cmd_items($type, $modes) {
 }
 function inc_catalog($type, $modes = []) {
     $k = inc_kind($type); $out = [];
-    foreach (INC_BASE as [$key, $label, $sub, $use]) if (strpos($use, $k) !== false) $out[] = ['key' => $key, 'label' => $type === 'workplan' && $key === 'info' ? '작업 개요' : $label, 'sub' => $sub, 'group' => INC_G_BASE, 'locked' => true, 'cmd' => false];
-    foreach (INC_ITEMS as [$key, $label, $sub, $group, $use]) if (strpos($use, $k) !== false) $out[] = ['key' => $key, 'label' => $type === 'workplan' && $key === 'visual' ? '사전 점검 (육안)' : $label, 'sub' => $sub, 'group' => $group, 'locked' => false, 'cmd' => false];
+    $rl = ['info' => '고객 정보', 'target' => '장비 현황', 'health' => '현재 장비 운영 건전성 평가'];
+    $B = $k === 'r' ? std_base_keys() : [];
+    foreach (INC_ITEMS as [$key, $label, $sub, $group, $use]) if ($k === 'r' && in_array($key, $B, true)) $out[] = ['key' => $key, 'label' => $rl[$key] ?? $label, 'sub' => $sub, 'group' => INC_G_BASE, 'locked' => true, 'cmd' => false];
+    foreach (INC_BASE as [$key, $label, $sub, $use]) if (strpos($use, $k) !== false) $out[] = ['key' => $key, 'label' => $type === 'workplan' && $key === 'info' ? '작업 개요' : ($k === 'r' ? ($rl[$key] ?? $label) : $label), 'sub' => $sub, 'group' => INC_G_BASE, 'locked' => true, 'cmd' => false];
+    foreach (INC_ITEMS as [$key, $label, $sub, $group, $use]) if (strpos($use, $k) !== false && !in_array($key, $B, true)) $out[] = ['key' => $key, 'label' => $type === 'workplan' && $key === 'visual' ? '사전 점검 (육안)' : $label, 'sub' => $sub, 'group' => $group, 'locked' => false, 'cmd' => false];
     return array_merge($out, inc_cmd_items($type, $modes));
 }
 /* 아무것도 고르지 않았을 때의 기본값 — 지금까지의 보고서 구성(서비스 코드별 구역)을 그대로 따릅니다 */
@@ -73,8 +88,9 @@ function inc_default($key, $type, $codes, $neq) {
     if (in_array($key, ['health', 'criteria', 'scope'], true)) return true;
     if ($key === 'visual') return !empty($S['visual']);
     if ($key === 'util') return !empty($S['util']);
-    if ($key === 'vol') return !empty($S['system']) && ($neq > 1 || $type === 'special');
-    if (in_array($key, ['kpi', 'disks', 'aggr', 'findings'], true)) return !empty($S['system']);
+    if ($key === 'vol') return false;
+    if (in_array($key, ['disks', 'aggr'], true)) return false; // 장비별 쪽의 디스크·AGGR·볼륨은 기본 현황(전체 장비 표)과 겹치므로 기본은 끔 (2026-12-11)
+    if (in_array($key, ['kpi', 'findings', 'hw', 'lun'], true)) return !empty($S['system']);
     if (strpos($key, 'cmd:') === 0) return !empty($S['checks']);
     return false;
 }
@@ -89,6 +105,8 @@ function inc_avail($eqs, $engSign = false) {
         if (!empty($e['disk_layout']) && disk_report_rows($e)['layout']) $a['disks'] = 0;
         if (!empty($pa['aggregates'])) $a['aggr'] = 0;
         if (!empty($pa['volumes'])) $a['vol'] = 0;
+        if (lv_hw_table($e)) $a['hw'] = 0;
+        [$lt, , $loff] = lv_lun_table($e, 1); if ($lt) $a['lun'] = ($a['lun'] ?? 0) + $loff; // 오프라인 LUN 은 주의 건수로
         if (!empty($e['util'])) { [$un, $ui] = util_tables($e['util'], 1); if ($un || $ui) $a['util'] = 0; }
         foreach ((array)($e['cmd_checks'] ?? []) as $c) { $k = 'cmd:' . $c['id']; $a[$k] = ($a[$k] ?? 0) + (in_array($c['status'], ['critical', 'warning'], true) ? 1 : 0); }
     }
@@ -154,10 +172,11 @@ function inc_apply($ctx, $r) {
     $items = inc_report_items($r, $ctx); $m = inc_map($items); $ctx['inc'] = $m;
     $ctx['inc_off'] = array_values(array_map(function ($i) { return $i['key']; }, array_filter($items, function ($i) { return !$i['on'] && in_array($i['src'], ['report', 'customer'], true); }))); // 직접 끈 항목
     $ord = inc_order($items); $ctx['inc_order'] = $ord;
+    foreach ($ctx['equipments'] as &$e) $e['cmd_all'] = (array)($e['cmd_checks'] ?? []); unset($e); // 명령어별 상태 조견표(기본)는 고른 명령어와 상관없이 전부
     foreach ($ctx['equipments'] as &$e) $e['cmd_checks'] = inc_sort_cmds(array_values(array_filter((array)$e['cmd_checks'], function ($c) use ($m) { return !empty($m['cmd:' . $c['id']]); })), $ord);
     unset($e);
     $anyCmd = false; foreach ($m as $k => $v) if ($v && strpos($k, 'cmd:') === 0) { $anyCmd = true; break; }
-    $ctx['report']['sections'] = ['system' => !empty($m['kpi']) || !empty($m['disks']) || !empty($m['aggr']) || !empty($m['vol']) || !empty($m['findings']),
+    $ctx['report']['sections'] = ['system' => !empty($m['kpi']) || !empty($m['disks']) || !empty($m['aggr']) || !empty($m['vol']) || !empty($m['findings']) || !empty($m['hw']) || !empty($m['lun']),
         'util' => !empty($m['util']), 'checks' => $anyCmd, 'visual' => !empty($m['visual'])];
     // 엔지니어 서명 일시 = 이 보고서를 최종 확정한 시각 (검토본에는 없음)
     $ctx['engineer']['signed_at'] = in_array($r['status'] ?? '', ['completed', 'sent'], true) && !empty($r['completed_at']) ? substr((string)$r['completed_at'], 0, 16) : '';
@@ -320,15 +339,17 @@ function history_sync_report($r) {
 function history_backfill() { foreach (all("SELECT * FROM mrs_report r WHERE r.status IN ('completed','sent') AND r.report_type IN ('regular','special','custom') AND NOT EXISTS (SELECT 1 FROM mrs_inspect_history h WHERE h.report_id=r.id)") as $r) history_sync_report($r); }
 /* 문서에 넣는 이력 표: 최근 3년 + (점검 보고서면) 이번 점검 줄을 맨 아래에. 돌려주는 값: ['rows' => [[No, 점검일, 구분, 대상, 점검자, 결과, 주요 내용], ...], 'cur' => 이번 점검 줄 번호|null, 'from' => 시작일] */
 function history_table($sid, $until, $cur = null, $skipReport = 0) {
-    $from = history_from($until); $rows = []; $ci = null;
+    $from = history_from($until); $rows = []; $ci = null; $raw = [];
     foreach ($sid ? history_list($sid, $from) : [] as $h) {
         if ($skipReport && $h['report_id'] === (int)$skipReport) continue;
         if ((string)$until !== '' && $h['date'] !== '' && $h['date'] > substr((string)$until, 0, 10)) continue; // 이 문서의 점검일 뒤 이력은 넣지 않음
+        $raw[] = $h;
         $rows[] = [$h['date'], $h['kind'], $h['engineer'], $h['result_label'], $h['note'] !== '' ? $h['note'] : $h['summary']];
     }
+    if ($cur) $raw[] = ['date' => (string)$cur['inspect_date'], 'kind' => (string)$cur['kind'], 'target' => (string)($cur['target'] ?? ''), 'engineer' => (string)$cur['engineer'], 'result_label' => HISTORY_RESULT[$cur['result']] ?? '', 'summary' => (string)$cur['summary'], 'note' => (string)($cur['note'] ?? ''), 'cur' => true];
     if ($cur) { $rows[] = [$cur['inspect_date'], $cur['kind'], $cur['engineer'], HISTORY_RESULT[$cur['result']] ?? '', $cur['note'] ?? $cur['summary']]; $ci = count($rows) - 1; }
     foreach ($rows as $i => &$x) array_unshift($x, (string)($i + 1)); unset($x);
-    return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD];
+    return ['rows' => $rows, 'cur' => $ci, 'from' => $from, 'head' => HISTORY_HEAD, 'raw' => $raw]; // raw = 고객 양식의 점검 이력 표가 쓰는 줄 (열을 양식에 맞춰 고름)
 }
 /* 확정 전 보고서의 '이번 점검' 줄 주요 내용: 이력 표에 src=wait 줄로 적어 두고(목록에는 안 보임), 최종 확정 때 정식 이력(auto)이 됩니다 */
 function history_note_set($r, $note) {
@@ -366,4 +387,103 @@ function sheet_pick_parse($s) {
     $out = [];
     foreach (explode(';', (string)$s) as $part) { if (!preg_match('/^(\d+):([\d.]*)$/', trim($part), $m)) continue; $out[(int)$m[1]] = array_values(array_unique(array_filter(array_map('intval', explode('.', $m[2]))))); }
     return $out;
+}
+
+/* ---------- 공용(표준) 점검보고서 기본 현황: 모든 장비를 한 표로 (2026-12-11) ----------
+   값은 로그에서 읽은 것만 (사실만). 표가 비면 [] — 화면·파일에서는 '로그에 해당 출력 없음' 한 줄.
+   돌려주는 값: [표(머리줄 포함) | [], 전체 줄 수] */
+const STD_NO_LOG = '로그에 해당 출력 없음 (확인 못 함)';
+function std_eq_label($e) { return '#' . $e['seq'] . ' ' . $e['name']; }
+function std_disk_table($eqs) {
+    $rows = [['장비', '노드', '전체 디스크', 'OS', '데이터', 'Hot Spare', '고장', '파트넘버', '용량']];
+    foreach ($eqs as $e) { $d = disk_report_rows($e); if (!$d['layout']) continue;
+        foreach (array_slice($d['layout'], 1) as $i => $r) $rows[] = array_merge([$i === 0 ? std_eq_label($e) : ''], $r); }
+    return count($rows) > 1 ? [$rows, count($rows) - 1] : [[], 0];
+}
+function std_aggr_table($eqs, $lim = 0) {
+    $all = [];
+    foreach ($eqs as $e) foreach ((array)($e['parsed']['aggregates'] ?? []) as $a) $all[] = [$e, $a];
+    if (!$all) return [[], 0];
+    $rows = [['장비', 'Node', 'Aggr Name', 'Total', 'Used', 'Used (%)', 'Available']]; // 판정 칸은 두지 않음 (루트 Aggregate 는 판정 기준이 달라 숫자만)
+    foreach ($lim ? array_slice($all, 0, $lim) : $all as [$e, $a]) {
+        $pct = $a['pct'] ?? null;
+        $rows[] = $a['total_gb'] === null ? [std_eq_label($e), (string)($a['node'] ?? ''), $a['name'] . (($a['state'] ?? '') !== '' ? ' (' . $a['state'] . ')' : ''), '', '', '', '']
+            : [std_eq_label($e), (string)($a['node'] ?? ''), (string)$a['name'], human_gb($a['total_gb']), human_gb($a['used_gb']), $pct . '%', human_gb($a['avail_gb'])];
+    }
+    return [$rows, count($all)];
+}
+/* 볼륨: 사용률 높은 순 ($lim 개까지, 0 = 전체) */
+function std_vol_table($eqs, $lim = 0) {
+    $all = [];
+    foreach ($eqs as $e) foreach ((array)($e['parsed']['volumes'] ?? []) as $v) $all[] = [$e, $v];
+    if (!$all) return [[], 0];
+    usort($all, function ($x, $y) { return [(int)($y[1]['pct'] ?? 0), $x[0]['seq']] <=> [(int)($x[1]['pct'] ?? 0), $y[0]['seq']]; });
+    $rows = [['장비', 'SVM / Node', 'Volume', 'Total', 'Used', 'Used (%)', 'Remarks']];
+    foreach ($lim ? array_slice($all, 0, $lim) : $all as [$e, $v]) $rows[] = [std_eq_label($e), (string)($v['node'] ?? ''), (string)$v['name'], human_gb($v['total_gb']), human_gb($v['used_gb']), $v['pct'] . '%', vol_remark($v['pct'])];
+    return [$rows, count($all)];
+}
+/* inode: 로그(df -i)에 inode 사용률이 있는 볼륨만, 높은 순. 85% 이상 = 주의 (판정 기준 '용량'과 같음) */
+function std_inode_table($eqs, $lim = 0) {
+    $all = [];
+    foreach ($eqs as $e) foreach ((array)($e['parsed']['volumes'] ?? []) as $v) if (isset($v['inode_pct']) && $v['inode_pct'] !== null && $v['inode_pct'] !== '') $all[] = [$e, $v];
+    if (!$all) return [[], 0];
+    usort($all, function ($x, $y) { return [(int)$y[1]['inode_pct'], $x[0]['seq']] <=> [(int)$x[1]['inode_pct'], $y[0]['seq']]; });
+    $rows = [['장비', 'SVM / Node', 'Volume', 'Inode 사용률', '판정']];
+    foreach ($lim ? array_slice($all, 0, $lim) : $all as [$e, $v]) $rows[] = [std_eq_label($e), (string)($v['node'] ?? ''), (string)$v['name'], (int)$v['inode_pct'] . '%', (int)$v['inode_pct'] >= 85 ? 'Warning' : 'Normal'];
+    return [$rows, count($all)];
+}
+/* 네트워크: 이더넷 포트(IP·LIF, 클러스터 내부망 뺌)와 FC 포트 */
+function std_net_table($eqs, $lim = 0) {
+    $rows = [['장비', '구분', 'Port', 'IP / WWPN', 'LIF · SVM', '상태']]; $n = 0;
+    foreach ($eqs as $e) { $p = (array)($e['parsed'] ?? []); $first = true;
+        foreach (lv_net_rows($p) as $x) { $n++; if ($lim && $n > $lim) continue;
+            $lif = trim($x['lif'] . ($x['vs'] !== '' ? ' (' . str_replace("\n", ', ', $x['vs']) . ')' : ''));
+            $rows[] = [$first ? std_eq_label($e) : '', 'Ethernet', $x['port'], $x['ip'], $lif, std_net_state($x['state'], $x['home'])]; $first = false; }
+        foreach (lv_fc_rows($p) as $x) { $n++; if ($lim && $n > $lim) continue;
+            $rows[] = [$first ? std_eq_label($e) : '', 'FC', $x['port'], $x['wwpn'], '', $x['link']]; $first = false; }
+    }
+    return $n ? [$rows, $n] : [[], 0];
+}
+/* 로그 명령어별 상태 조견표: 명령어(줄) × 장비(칸). 고른 명령어와 상관없이 로그로 확인한 명령어 전부 */
+const STD_CK = ['normal' => '정상', 'warning' => '주의', 'critical' => '위험', 'info' => '참고', 'missing' => '로그 없음'];
+function std_cmd_table($eqs, $lim = 0) {
+    $E = array_map(function ($e) { $e['cmd_checks'] = $e['cmd_all'] ?? ($e['cmd_checks'] ?? []); return $e; }, $eqs);
+    $base = array_values(array_filter(cmd_check_base($E), function ($c) use ($E) { // 로그에 출력이 있는 명령어만 (사용자 2026-12-11 "로그에 있는 명령어만 나오게")
+        foreach ($E as $e) foreach ($e['cmd_checks'] as $cc) if ($cc['id'] === $c['id'] && ($cc['status'] ?? '') !== '' && $cc['status'] !== 'missing') return true; return false; }));
+    if (!$base) return [[], 0];
+    $rows = [array_merge(['구분', '점검 항목', '명령어'], array_map(function ($e) { return '#' . $e['seq'] . ' ' . $e['name']; }, $E))]; $last = '';
+    foreach ($lim ? array_slice($base, 0, $lim) : $base as $c) {
+        $r = [$c['group'] !== $last ? $c['group'] : '', $c['point'], $c['cmd']]; $last = $c['group'];
+        foreach ($E as $e) { $x = 'missing'; foreach ($e['cmd_checks'] as $cc) if ($cc['id'] === $c['id']) { $x = $cc['status'] ?: 'missing'; break; } $r[] = STD_CK[$x] ?? $x; }
+        $rows[] = $r;
+    }
+    return [$rows, count($base)];
+}
+function std_ck_tint($v) { return ['정상' => 'normal', '주의' => 'warning', '위험' => 'critical'][$v] ?? null; }
+function std_net_state($st, $home) {
+    $s = implode(', ', array_unique(array_filter(explode("\n", (string)$st), 'strlen')));
+    if ($s === '') return '';
+    return (strpos($s, 'down') !== false ? 'DOWN (' . $s . ')' : 'UP') . (strpos((string)$home, 'false') !== false ? ' · Home 아님' : '');
+}
+/* 기본 현황 다섯 표: [key, 제목, [표, 전체], 표시 줄 수 한도] — 파일 종류마다 한도만 다름 */
+/* 장비 1대 공용 보고서 (2026-12-12 "1대일 경우 시스템1로 따로 장을 만들 필요는 없는 것 같다"): 장비별 쪽 없이 기본 구성 안에 한 흐름으로.
+   겹치는 표는 한 번만 — 명령어 조견표 대신 [점검 항목 결과], 장비별 디스크·AGGR·볼륨은 앞의 현황 표로 */
+function std_is($ctx) { return in_array($ctx['report']['type'] ?? '', ['regular', 'special', 'custom'], true) && empty($ctx['report']['done']); }
+function std_one($ctx) { return std_is($ctx) && count((array)($ctx['equipments'] ?? [])) === 1; }
+function std_sections($ctx, $lim) {
+    $eqs = $ctx['equipments']; $o = [];
+    if (!std_is($ctx)) return $o; // 작업계획서·완료 보고서에는 넣지 않음
+    foreach ([['sum_disk', '디스크 현황 (Disk Status)', 'std_disk_table'], ['sum_aggr', 'AGGR 현황 (Aggregate Status)', 'std_aggr_table'], ['sum_vol', '볼륨 현황 (Volume Status)', 'std_vol_table'],
+        ['sum_inode', 'inode 현황 (Inode Status)', 'std_inode_table'], ['sum_net', '네트워크 현황 (Network Status)', 'std_net_table'], ['sum_cmd', '로그 명령어별 상태 조견표 (Check Status by Command)', 'std_cmd_table']] as [$k, $t, $fn]) {
+        if (!inc_on($ctx, $k) || ($k === 'sum_cmd' && count($eqs) === 1)) continue; // 1대: 조견표 대신 점검 항목 결과
+        [$rows, $all] = $fn === 'std_disk_table' ? $fn($eqs) : $fn($eqs, $k === 'sum_cmd' ? 0 : $lim);
+        $note = '';
+        if ($rows && $k === 'sum_vol' && $all > count($rows) - 1) $note = "전체 {$all}개 가운데 사용률 상위 " . (count($rows) - 1) . '개입니다. 나머지는 엑셀 파일에 모두 있습니다.';
+        elseif ($rows && $k === 'sum_inode' && $all > count($rows) - 1) $note = "전체 {$all}개 가운데 inode 사용률 상위 " . (count($rows) - 1) . '개입니다.';
+        elseif ($rows && $all > count($rows) - 1) $note = "전체 {$all}줄 가운데 " . (count($rows) - 1) . '줄입니다. 나머지는 엑셀 파일에 모두 있습니다.';
+        if ($rows && $k === 'sum_cmd') $note = '로그 없음 = 그 명령어 출력이 로그에 없어 판정하지 않음. 명령어별 확인 내용은 장비별 쪽의 [점검 항목 결과]에 있습니다.';
+        if ($rows && $k === 'sum_inode') $note = trim($note . ' 판정: inode 사용률 85% 이상 Warning.');
+        $o[] = ['key' => $k, 'title' => $t, 'rows' => $rows, 'note' => $rows ? $note : STD_NO_LOG];
+    }
+    return $o;
 }

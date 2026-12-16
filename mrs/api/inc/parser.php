@@ -3,6 +3,7 @@
    콘솔 출력(.txt/.log/.out) 또는 이를 묶은 .zip/.tar/.tgz/.gz 를 받아 모델·시리얼·버전, Aggregate·Volume 사용률,
    디스크·HA·포트 상태, 이벤트 로그를 추출합니다. 알 수 없는 형식이라도 오류 키워드 스캔은 항상 수행합니다. */
 
+require_once __DIR__ . '/log_repair.php'; // 잘리거나 뒤섞인 로그 보정 (2026-12-15)
 const P_SIZE = '\d+(?:\.\d+)?\s?[KMGTP]?B';
 const P_DISK = '(?:(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)|\d+[a-z]\.\d+(?:\.\d+)?|[\w-]+:\d+[a-z]\.\d+)';
 
@@ -165,7 +166,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 10; // 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
+const PARSE_V = 16; // 16: 로그 값에 aggr show -instance 실 사용(Total Physical Used)·df .snapshot·볼륨 junction·snapmirror 관계·job schedule (AGGR 실 사용·스냅미러 상태·볼륨 스냅샷·용도 칸, 2026-12-17) / 15: 잘리거나 뒤섞인 로그 보정(log_repair: 출력 조각 제자리로·잘린 줄과 앞뒤가 맞지 않는 줄은 빼고 읽음, 2026-12-15) / 14: 시스템 로그 이벤트를 이름별로 묶어 건수·처음·마지막 시각·노드·대표 메시지 (진단 항목 설명, 2026-12-15) / 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
 // aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
 function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }
@@ -217,7 +218,7 @@ function log_serial_nodes($txt) {
     return $o;
 }
 function disk_layout_one($txt) {
-    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0; $hyb = []; $pAdp = []; $pPool = [];
+    $D = DISK_DEV; $agg = []; $spare = []; $broken = []; $partner = []; $types = []; $maxP = 0; $hyb = []; $pAdp = []; $pPool = []; $ptc = []; $whc = []; $pSp = [];
     $cur = null; $sect = ''; $ds = []; $dsHdr = false; $unas = []; $info = []; $loc = []; $dty = [];
     $phys = function ($d) { return preg_replace('/P\d$/', '', $d); };
     foreach (preg_split('/\r\n|\n|\r/', $txt) as $l) {
@@ -241,6 +242,10 @@ function disk_layout_one($txt) {
             $q = preg_match('/^\s*\S+\s+(\d+)\s+(\d+)\s/', $m[3], $q) ? $q : [null, null, null];
             $loc[$phys($dev)] = disk_loc($phys($dev), $q[1], $q[2]);
             $dty[$phys($dev)] = trim(strtoupper($tm[1] ?? '') . '|' . (preg_match('/(\d+)\/\d+\s*$/', $m[3], $sz) ? $sz[1] : ''), '|');
+            // 디스크·파티션마다 쓰임 (보고서 Disk 칸: 파티션별 줄 / 파티션 없는 디스크는 OS·D·P·H). 루트(OS) 애그리거트에 든 것은 역할과 관계없이 OS
+            $cat = ($role === 'partner' || $sect === 'partner') ? '' : ($role === 'spare' ? 'h' : (in_array($role, ['failed', 'broken', 'admin removed', 'admin failed', 'bypassed', 'not responding'], true) || $sect === 'broken' ? 'b'
+                : ($cur === null ? '' : (is_os_aggr_name($cur) ? 'o' : (in_array($role, ['parity', 'dparity', 'tparity'], true) ? 'p' : 'd')))));
+            if ($cat !== '') { if (preg_match('/P(\d)$/', $dev, $pm2)) { $ptc[$phys($dev)][(int)$pm2[1]] = $cat; if ($cur === null && $cat === 'h' && empty($pPool[$phys($dev)])) $pSp[$phys($dev)] = 1; } else $whc[$phys($dev)] = $whc[$phys($dev)] ?? $cat; }
             if ($role === 'partner' || $sect === 'partner') $partner[$phys($dev)] = 1;
             elseif ($role === 'spare') $spare[$phys($dev)] = 1;
             elseif (in_array($role, ['failed', 'broken', 'admin removed', 'admin failed', 'bypassed', 'not responding'], true) || $sect === 'broken') $broken[$phys($dev)] = 1;
@@ -248,7 +253,7 @@ function disk_layout_one($txt) {
             continue;
         }
         // cDOT show-spare-disks 표
-        if ($sect === 'cspare' && preg_match("/^\s*($D)\s+(SAS|BSAS|FSAS|MSATA|SATA|ATA|SSD|SSD-NVM|SSD-CAP|FCAL|LUN|VMDISK)\b/i", $l, $m)) { $spare[$phys($m[1])] = 1; $types[strtoupper($m[2])] = 1; continue; }
+        if ($sect === 'cspare' && preg_match("/^\s*($D)\s+(SAS|BSAS|FSAS|MSATA|SATA|ATA|SSD|SSD-NVM|SSD-CAP|FCAL|LUN|VMDISK)\b/i", $l, $m)) { $spare[$phys($m[1])] = 1; $types[strtoupper($m[2])] = 1; $whc[$phys($m[1])] = $whc[$phys($m[1])] ?? 'h'; continue; }
         // RAID 표가 없을 때만 쓰는 storage disk show 표 (Container Type 칸)
         if (preg_match('/Container\s+Container/i', $l) || preg_match('/^\s*Disk\s+Size\s+Shelf\s+Bay\s+Type\s+Type\s+Name/i', $l)) { $dsHdr = true; continue; }
         if ($dsHdr && preg_match("/^\s*($D)\s+\S+\s+(?:\d+|-)\s+(?:\d+|-)\s+(\S+)\s+(aggregate|spare|shared|broken|unassigned|remote|maintenance|unknown|labelmaint|foreign|unsupported)\b\s*(\S+)?/i", $l, $m)) $ds[$m[1]] = [strtolower($m[3]), $m[4] ?? '', strtoupper($m[2])];
@@ -280,14 +285,17 @@ function disk_layout_one($txt) {
     $osSet = (!$adp && isset($osDisks)) ? $osDisks : [];
     $k = function ($set) use ($loc) { $o = []; foreach (array_keys($set) as $d) $o[] = $loc[$d] ?? disk_loc($d); return $o; };
     $dk = ['o' => $k($osSet), 'd' => $k(array_diff_key($inAgg, $osSet)), 'h' => $k($spare), 'b' => $k($broken),
-        'p' => $k(array_intersect_key($pAdp, $own)), 'sp' => $k(array_diff_key(array_intersect_key($pPool, $own), $pAdp))]; // 파티션 디스크 자리: ADP / SSD 스토리지 풀
+        'p' => $k(array_intersect_key($pAdp + ($adp ? $pSp : []), $own)), 'sp' => $k(array_diff_key(array_intersect_key($pPool, $own), $pAdp))]; // 파티션 디스크 자리: ADP(스페어 파티션만 있는 디스크 포함) / SSD 스토리지 풀
     $dt = []; foreach ($dty as $d => $t) $dt[$loc[$d] ?? disk_loc($d)] = $t;
+    // 디스크 자리 => 파티션 번호 => 쓰임 (o OS · d 데이터 · p 패리티 · h 스페어 · b 고장) / 파티션 없는 디스크 자리 => 쓰임. 이 노드가 가진 것만 (상대 노드 소유 파티션은 빠짐)
+    $pt = []; foreach ($ptc as $d => $ps) if (isset($own[$d])) { ksort($ps); $pt[$loc[$d] ?? disk_loc($d)] = $ps; }
+    $wc = []; foreach ($whc as $d => $c) if (isset($own[$d]) && !isset($ptc[$d])) $wc[$loc[$d] ?? disk_loc($d)] = $c;
     foreach ($aggN as $a => $n) $info[$a] = ($info[$a] ?? ['state' => '', 'raid' => '']) + ['disks' => $n];
     // 이 노드와 HA 상대 노드 이름 (sysconfig -a 'System ID: … (이름); partner ID: … (이름)' 또는 AutoSupport 머리글)
     $node = preg_match('/System ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     $pnode = preg_match('/partner ID:\s*\S+\s*\(([^)]+)\)/i', $txt, $m) ? $m[1] : (preg_match('/^X-Netapp-asup-partner-hostname:\s*(\S+)/im', $txt, $m) ? $m[1] : '');
     return ['source' => $src, 'node' => $node, 'partner_node' => $pnode, 'aggr_info' => $info, 'adp' => $adp, 'types' => array_keys($types), 'total' => count($own), 'aggrs' => $aggN, 'os_aggrs' => $osAggrs,
-        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'pool' => count($dk['sp']), 'dk' => $dk, 'dt' => $dt];
+        'os' => $os, 'data' => $data, 'spare' => count($spare), 'broken' => count($broken), 'unassigned' => count($unas), 'partner' => count($partner), 'pool' => count($dk['sp']), 'dk' => $dk, 'dt' => $dt, 'pt' => $pt, 'wc' => $wc];
 }
 /* 부품 조회용 목록: 어댑터(slot 줄 + Part number / Model Name), 셸프(셸프 번호별 모델) */
 function parts_inventory($txt) {
@@ -306,6 +314,8 @@ function parts_inventory($txt) {
 }
 function parse_text($txt) {
     $res = empty_parsed(); $sys = []; $ha = [];
+    // 잘리거나 뒤섞인 로그: 출력 조각을 제 명령어로 다시 나누고, 잘린 줄·앞뒤가 맞지 않는 줄은 뺀 글로 읽음 (값을 채우지는 않음, 2026-12-15)
+    $rep = log_repair($txt); if ($rep['changed']) $txt = $rep['text']; if ($rep['notes']) $res['repair'] = $rep['notes'];
     $res['lines'] = substr_count($txt, "\n") + 1;
     $S = P_SIZE; $D = P_DISK;
     $osv = log_os_version($txt); if ($osv !== '') $sys['os_version'] = $osv;
@@ -320,7 +330,7 @@ function parse_text($txt) {
     if (preg_match_all('#^(/vol/[^/\s]+/?)\s+\d+\s+\d+\s+(\d+)%#m', $txt, $mm, PREG_SET_ORDER))
         foreach ($mm as $x) { $p = explode('/', trim($x[1], '/')); $inode[end($p)] = (int)$x[2]; }
 
-    $section = ''; $nodes = []; $aggrSeen = []; $volSeen = []; $failedSeen = []; $ev = [];
+    $section = ''; $nodes = []; $aggrSeen = []; $volSeen = []; $failedSeen = []; $ev = []; $evi = [];
     $allLines = preg_split('/\r\n|\n|\r/', $txt);
     parse_header_tables($allLines, $res, $aggrSeen, $volSeen);
     foreach ($allLines as $raw) {
@@ -394,11 +404,12 @@ function parse_text($txt) {
         }
         if (preg_match('/[Ll]ink (?:is )?down on (?:port )?((?:e|a)\d+[a-z](?:-\d+)?)/', $line, $m) && !in_array($m[1], $res['ports_down'], true)) $res['ports_down'][] = $m[1];
         if (preg_match('/\b(EMERGENCY|ALERT|ERROR)\s+([\w.]+)\s*:?\s*(.*)$/', $line, $m)) {
-            $sev = strtolower($m[1]); $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1; continue;
+            $sev = strtolower($m[1]); $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1;
+            ev_note($evi, $k, $line, preg_match('/\d{1,2}:\d{2}:\d{2}\s+(\S+)\s+(?:EMERGENCY|ALERT|ERROR)\b/', $line, $nm) ? $nm[1] : '', $m[3]); continue;
         }
         if (preg_match('/\[([\w-]+):([\w.]+):(emergency|alert|critical|error)\]:?\s*(.*)$/i', $line, $m)) {
             $sev = strtolower($m[3]); if ($sev === 'critical') $sev = 'alert';
-            $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1; continue;
+            $res['events'][$sev]++; $k = "$sev|{$m[2]}"; $ev[$k] = ($ev[$k] ?? 0) + 1; ev_note($evi, $k, $line, $m[1], $m[4]); continue;
         }
         if (preg_match('/\b(PANIC|panic string|Kernel panic)\b/', $line)) $res['events']['panic']++;
     }
@@ -408,7 +419,7 @@ function parse_text($txt) {
     arsort($ev);
     $top = [];
     foreach (array_slice($ev, 0, 12, true) as $k => $c) { [$s, $e] = explode('|', $k, 2); $top[] = ['severity' => $s, 'event' => $e, 'count' => $c]; }
-    $res['events']['top'] = $top;
+    $res['events']['top'] = $top; $res['events']['groups'] = ev_groups($ev, $evi);
     $res['system'] = $sys ?: new stdClass();
     $res['ha'] = $ha ?: new stdClass();
     // cDOT 점검 명령어별 결과 (정기=평시 / 특별=평시+상세)
@@ -422,6 +433,9 @@ function parse_text($txt) {
     if (count($res['serial_nodes']) === 1 && count((array)$res['disk_nodes']) === 1 && (string)($res['disk_nodes'][0]['node'] ?? '') === '') {
         $res['disk_nodes'][0]['node'] = (string)array_keys($res['serial_nodes'])[0]; $res['disk_layout'] = disk_layout_combine($res['disk_nodes']); }
     if (strpos($txt, 'X-Netapp-asup-') !== false) asup_apply($res, $txt);
+    foreach ($res['volumes'] as &$v) if (($v['inode_pct'] ?? null) === null && isset($inode[$v['name']])) $v['inode_pct'] = $inode[$v['name']]; // df -i 의 inode 사용률을 볼륨 표(vol show 머리줄 표)에도 (2026-12-11 inode 현황)
+    unset($v);
+    $res['lv'] = lv_parse($txt); // 고객 양식 칸·표에 넣을 로그 값 (네트워크 구성·FC·사양·LUN 등)
     $res['log_time'] = log_time_detect($txt); // 수집 일시 (파일 안 PuTTY 헤더·date 출력·AutoSupport 생성 시각)
     return $res;
 }
@@ -527,7 +541,7 @@ function disk_layout_combine($Ls) {
     $out = ['source' => $Ls[0]['source'], 'adp' => '', 'types' => [], 'aggrs' => [], 'os_aggrs' => [], 'aggr_info' => [], 'unassigned' => 0, 'partner' => 0];
     foreach ($Ls as $L) {
         $known[strtolower($L['node'] ?? '')] = 1;
-        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? '', 'dk' => $L['dk'] ?? null, 'dt' => $L['dt'] ?? null];
+        $rows[] = ['node' => $L['node'] ?? '', 'total' => $L['total'], 'os' => $L['os'], 'data' => $L['data'], 'spare' => $L['spare'], 'broken' => $L['broken'], 'adp' => $L['adp'] ?? '', 'dk' => $L['dk'] ?? null, 'dt' => $L['dt'] ?? null, 'pt' => $L['pt'] ?? null, 'wc' => $L['wc'] ?? null];
         foreach (['total', 'data', 'spare', 'broken'] as $k) $sum[$k] += (int)$L[$k];
         if ($L['os'] === null) $osNull = true; else $sum['os'] += $L['os'];
         if (!empty($L['adp'])) $out['adp'] = $L['adp'] === 'rdd' || $out['adp'] === 'rdd' ? 'rdd' : 'rd';
@@ -548,7 +562,7 @@ function disk_layout_combine($Ls) {
     return $out + ['rows' => $rows, 'node' => count($Ls) === 1 ? ($Ls[0]['node'] ?? '') : '', 'total' => $sum['total'], 'os' => $osNull ? null : $sum['os'], 'data' => $sum['data'], 'spare' => $sum['spare'], 'broken' => $sum['broken']];
 }
 function merge_parsed($list) {
-    $out = empty_parsed(); $sys = []; $ha = []; $acc = []; $aggr = []; $vols = []; $failed = []; $top = []; $files = []; $layouts = [];
+    $out = empty_parsed(); $sys = []; $ha = []; $acc = []; $aggr = []; $vols = []; $failed = []; $top = []; $grp = []; $files = []; $layouts = [];
     foreach ($list as $p) {
         foreach ((array)($p['system'] ?? []) as $k => $v) if ($v) $sys[$k] = $v;
         // 시리얼·OS 버전은 덮어쓰지 않고 모음 (컨트롤러마다 따로 받은 로그·AutoSupport 두 개를 한 장비에 쓰는 경우 C#1·C#2 둘 다)
@@ -561,15 +575,18 @@ function merge_parsed($list) {
         foreach ($p['ports_down'] ?? [] as $x) if (!in_array($x, $out['ports_down'], true)) $out['ports_down'][] = $x;
         foreach (['emergency', 'alert', 'error', 'panic'] as $k) $out['events'][$k] += (int)($p['events'][$k] ?? 0);
         foreach ($p['events']['top'] ?? [] as $e) $top[] = $e;
+        foreach ($p['events']['groups'] ?? [] as $g) $grp[] = $g;
         if (array_key_exists('autosupport', $p) && $p['autosupport'] !== null) $out['autosupport'] = $p['autosupport'];
         $out['lines'] += (int)($p['lines'] ?? 0);
         if (!empty($p['file'])) $files[] = $p['file'];
+        if (!empty($p['repair'])) $out['repair'][] = ['file' => (string)($p['file'] ?? ''), 'notes' => $p['repair']]; // 로그 보정 기록 (파일별)
         foreach ((array)($p['cdot'] ?? []) as $k => $v) $out['cdot'][$k] = $v;
         foreach ((array)($p['hw_hits'] ?? []) as $k => $v) $out['hw_hits'][$k] = array_slice(array_merge($out['hw_hits'][$k] ?? [], $v), 0, 3);
         if (!empty($p['os_mode'])) $out['os_mode'] = $p['os_mode'];
         if (!empty($p['util'])) $out['util'] = util_merge($out['util'] ?? null, $p['util']);
         if (!empty($p['asup'])) $out['asup'] = $p['asup'];
         if (!empty($p['fw'])) $out['fw'] = fw_merge($out['fw'] ?? null, (array)$p['fw']);
+        if (!empty($p['lv'])) $out['lv'] = lv_merge($out['lv'] ?? null, (array)$p['lv']);
         if (!empty($p['access'])) $out['access'] = array_merge($out['access'] ?? [], array_filter($p['access']));
         // 디스크 구성: 노드마다 디스크를 가장 많이 센 로그 하나 (같은 디스크를 두 번 세지 않게), 노드끼리는 줄을 나눠 합침
         foreach ((array)($p['disk_nodes'] ?? []) as $L) { $nk = strtolower((string)($L['node'] ?? '')) ?: '#'; if ((int)$L['total'] >= (int)($layouts[$nk]['total'] ?? -1)) $layouts[$nk] = $L; }
@@ -588,6 +605,44 @@ function merge_parsed($list) {
     foreach ($acc as $k => $v) $sys[$k] = implode(' / ', array_slice(array_keys($v), 0, 2));
     $out['system'] = $sys ?: new stdClass(); $out['ha'] = $ha ?: new stdClass();
     $out['aggregates'] = $aggr; $out['volumes'] = $vols; $out['disks']['failed'] = array_values($failed);
-    $out['events']['top'] = array_slice($top, 0, 12); $out['files'] = $files;
+    $out['events']['top'] = array_slice($top, 0, 12); $out['events']['groups'] = ev_groups_merge($grp); $out['files'] = $files;
     return $out;
 }
+
+/* ── 시스템 로그 이벤트: 이름별 실제 내용 (사용자 지시 2026-12-15 "에러 내용을 조금 설명이 있어야 구분 가능") ──
+   로그에 적힌 값만 모읍니다: 시각(로그에 연도가 없으면 연도 없이), 노드, 메시지 원문. 없으면 빈칸 */
+function ev_time($line) {
+    if (preg_match('~\b(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})~', $line, $m)) return sprintf('%04d-%02d-%02d %02d:%s:%s', $m[3], $m[1], $m[2], $m[4], $m[5], $m[6]);
+    if (preg_match('/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})(?:\s+[A-Z]{2,5})?(?:\s+(\d{4}))?/', $line, $m)) {
+        $mo = array_search($m[1], ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], true);
+        return (!empty($m[6]) ? $m[6] . '-' : '') . sprintf('%02d-%02d %s:%s:%s', $mo, $m[2], $m[3], $m[4], $m[5]);
+    }
+    if (preg_match('/\b(\d{4})[-.](\d{2})[-.](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/', $line, $m)) return "$m[1]-$m[2]-$m[3] $m[4]:$m[5]:$m[6]";
+    return '';
+}
+function ev_note(&$evi, $k, $line, $node, $msg) {
+    $t = ev_time($line); $i = $evi[$k] ?? ['first' => '', 'last' => '', 'nodes' => [], 'msg' => ''];
+    if ($t !== '') { if ($i['first'] === '' || strcmp($t, $i['first']) < 0) $i['first'] = $t; if (strcmp($t, $i['last']) > 0) $i['last'] = $t; }
+    $node = trim((string)$node); if ($node !== '' && count($i['nodes']) < 4 && !in_array($node, $i['nodes'], true)) $i['nodes'][] = $node;
+    $msg = trim(preg_replace('/\s+/', ' ', (string)$msg)); if ($i['msg'] === '' && $msg !== '') $i['msg'] = mb_substr($msg, 0, 200);
+    $evi[$k] = $i;
+}
+/* 이름별 묶음: 많은 순서, EMERGENCY·ALERT 는 건수가 적어도 앞에 (최대 60종) */
+function ev_groups($ev, $evi) {
+    $o = []; foreach ($ev as $k => $c) { [$s, $e] = explode('|', $k, 2); $o[] = ['severity' => $s, 'event' => $e, 'count' => $c] + ($evi[$k] ?? ['first' => '', 'last' => '', 'nodes' => [], 'msg' => '']); }
+    usort($o, function ($a, $b) { return [$a['severity'] === 'error', $b['count'], $a['event']] <=> [$b['severity'] === 'error', $a['count'], $b['event']]; });
+    return array_slice($o, 0, 60);
+}
+function ev_groups_merge($list) {
+    $ev = []; $evi = [];
+    foreach ($list as $g) {
+        $k = ($g['severity'] ?? '') . '|' . ($g['event'] ?? ''); $ev[$k] = ($ev[$k] ?? 0) + (int)($g['count'] ?? 0);
+        $i = $evi[$k] ?? ['first' => '', 'last' => '', 'nodes' => [], 'msg' => ''];
+        foreach (['first' => -1, 'last' => 1] as $f => $dir) { $v = (string)($g[$f] ?? ''); if ($v !== '' && ($i[$f] === '' || strcmp($v, $i[$f]) * $dir > 0)) $i[$f] = $v; }
+        foreach ((array)($g['nodes'] ?? []) as $n) if (count($i['nodes']) < 4 && !in_array($n, $i['nodes'], true)) $i['nodes'][] = $n;
+        if ($i['msg'] === '' && !empty($g['msg'])) $i['msg'] = $g['msg'];
+        $evi[$k] = $i;
+    }
+    return ev_groups($ev, $evi);
+}
+

@@ -56,7 +56,9 @@ function eq_status_rows($me, $scope) {
     }, $rows);
 }
 route('GET', 'dashboard', function () {
-    $me = need('report.view'); $scope = g('scope', 'all'); $kf = keep_from();
+    $me = need('report.view');
+    if (function_exists('pms_eq_auto')) pms_eq_auto(); // 첫 화면을 열 때도 PMS 유지보수 대상장비 자동 동기화 (한 시간에 한 번, 로그인한 사람만, 2026-12-16)
+    $scope = g('scope', 'all'); $kf = keep_from();
     $sc = report_scope_sql($me, $scope) . " AND (inspection_date>='$kf' OR status NOT IN ('completed','sent'))"; // 최근 3개월 + 진행 중
     $rsc = report_scope_sql($me, $scope, 'r.') . " AND (r.inspection_date>='$kf' OR r.status NOT IN ('completed','sent'))";
     $bs = []; foreach (all("SELECT status, COUNT(*) n FROM mrs_report WHERE 1=1$sc GROUP BY status") as $x) $bs[$x['status']] = (int)$x['n'];
@@ -129,7 +131,9 @@ function report_apply($rid, $in, $isNew) {
                 $rows = fb_history_merge($sec['columns'], fb_extra_rows($px, (string)$si, $sec), $pv['inspection_date'], engineer_of($pv)['name'], fb_history_what($pv['inspection_date'], REPORT_TYPES[$pv['report_type']] ?? ''));
                 if ($rows) $px[(string)$si] = ['title' => (string)($sec['title'] ?? ''), 'rows' => array_slice($rows, -100)];
             }
-            if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)$px); } }
+            if ($px) { $px['_from'] = $pv['report_no']; $d['form_extra'] = je((object)lv_seed_marks($px)); } } // 이어받은 값 표시: 로그 값이 있으면 로그 값이 앞섬
+        // 지난 보고서가 없는 첫 보고서: 양식 견본에 적혀 있던 값(같은 시리얼 장비)을 [작성 시 입력]의 첫 값으로. 엔지니어가 이번 값으로 고칩니다
+        if (!empty($d['form_id']) && empty($d['form_extra']) && $eids && ($fm0 = one("SELECT * FROM mrs_form WHERE id=?", [$d['form_id']])) && ($sx = lf_seed_extra(ff_clean(jd($fm0['fill_map'] ?? '', [])), fb_clean(jd($fm0['spec'], [])), all("SELECT id, serial FROM mrs_equipment WHERE id IN (" . implode(',', array_map('intval', $eids)) . ")")))) { $sx['_from'] = '양식 견본'; $d['form_extra'] = je((object)lv_seed_marks($sx)); }
     }
     // 고객 서명 확인: 새 보고서는 고객 '보고 방식' 기본값, 화면에서 이번 한 건만 켜고 끌 수 있음 (서명이 끝난 보고서는 바꿀 수 없음)
     if (array_key_exists('sign_required', $in)) $d['sign_required'] = b($in['sign_required']) ? 1 : 0; elseif ($isNew) $d['sign_required'] = sign_needed_for($cust, $type) ? 1 : 0; // 고객이 고른 양식 (고른 뒤 새로 만드는 보고서부터)
@@ -197,10 +201,11 @@ function report_form_spec($r) { if (empty($r['form_id'])) return null; $f = one(
 route('PUT', 'reports/(\d+)/form-extra', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r); $sp = report_form_spec($r); if (!$sp) fail('이 보고서는 고객 점검양식을 쓰지 않습니다.');
     $eqs = report_form_eqs($id); $x = fb_extra_clean((array)($in['extra'] ?? []), $sp, array_column($eqs, 'id'));
+    $lvq = lv_report_eqs($r); $x = lv_save_clean($x, jd($r['form_extra'] ?? '', []), lv_effective($sp, [], $lvq), $sp); // 로그 값과 같은 칸·표는 저장하지 않음 (로그를 따라감)
     if (strlen(je((object)$x)) > 60000) fail('양식에 넣은 내용이 너무 깁니다. 표의 줄 수를 줄여 주세요.');
     upd('mrs_report', ['form_extra' => je((object)$x), 'updated_at' => now()], $id);
     audit('report.form_extra', $r['report_no'], array_sum(array_map(function ($v) { return isset($v['rows']) ? count($v['rows']) : 0; }, array_filter($x, 'is_array'))) . '줄');
-    out(['form_tables' => fb_extra_tables($sp, $x, $eqs), 'form_inputs' => fb_inputs_out($sp, $x, $eqs)]);
+    $xe = lv_effective($sp, $x, $lvq); out(['form_tables' => fb_extra_tables($sp, $xe, $eqs), 'form_inputs' => fb_inputs_out($sp, $xe, $eqs)]);
 });
 route('POST', 'reports/(\d+)/ai-advice', function ($id) use ($in) {
     $t0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true); @set_time_limit(90);
@@ -244,10 +249,10 @@ function can_log_reset($me, $r) { return $me && in_array('log.upload', $me['perm
    최종 확정·발송·서명한 보고서는 되돌릴 수 없고 정정본으로만 엽니다 */
 route('POST', 'reports/(\d+)/step-back', function ($id) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
-    if ($r['status'] === 'review') { upd('mrs_report', ['status' => 'draft', 'updated_at' => now()], $id); $to = 'generate'; }
-    elseif ((int)$r['diagnosis_reviewed']) { upd('mrs_report', ['diagnosis_reviewed' => 0, 'updated_at' => now()], $id); $to = 'diagnosis'; }
+    // 2026-12-16: 보고서 생성이 최종 확정으로 옮겨져 '보고서 생성 전으로' 단계는 없음. 확정 체크를 풀고 (검토본을 미리 만들었으면) 초안 상태로
+    if ((int)$r['diagnosis_reviewed'] || $r['status'] === 'review') { upd('mrs_report', ['diagnosis_reviewed' => 0, 'status' => 'draft', 'updated_at' => now()], $id); $to = 'diagnosis'; }
     else fail('더 돌아갈 단계가 없습니다. 로그와 기본 정보는 [정보 수정]과 [로그 넣기]로 고칠 수 있습니다.');
-    audit('report.step_back', $r['report_no'], $to === 'generate' ? '보고서 생성 전으로' : '진단 의견 검토로');
+    audit('report.step_back', $r['report_no'], '진단 의견 검토로');
     out(report_detail($id) + ['stepped' => $to]);
 });
 route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
@@ -261,14 +266,24 @@ route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
     }
     out(report_detail($id));
 });
+/* 육안 점검·엔지니어 의견 임시 저장 (최종 확정 전, 파일은 만들지 않음) — 2026-12-16 */
+route('PUT', 'reports/(\d+)/final-draft', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
+    $vis = []; foreach ((array)($in['visual_inspection'] ?? []) as $eid => $items) foreach ((array)$items as $k => $v) if (in_array($v, VISUAL_CHOICES, true)) $vis[(string)$eid][$k] = $v;
+    upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id);
+    audit('report.final_draft', $r['report_no'], '육안 점검·엔지니어 의견 임시 저장'); out(report_detail($id));
+});
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
-    if ($r['status'] === 'draft') fail('먼저 보고서(검토본)를 생성하세요.');
+    /* 2026-12-16 사용자 요청: AI 조언 뒤에는 [저장]만, 육안 점검·엔지니어 의견을 넣고 [최종 확정]을 누를 때 보고서 파일을 만듦.
+       그래서 검토본을 먼저 만들지 않아도(draft) 바로 최종 확정할 수 있습니다 */
+    if (!$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     $vis = []; foreach ((array)($in['visual_inspection'] ?? []) as $eid => $items) foreach ((array)$items as $k => $v) if (in_array($v, VISUAL_CHOICES, true)) $vis[(string)$eid][$k] = $v;
     upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id); // 입력값은 임시 저장
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
-    $warn = generate_files(report_get($id), true);
+    if (!class_exists('ZipArchive')) fail('서버에 PHP zip 확장이 없어 PPT/엑셀을 만들 수 없습니다. 호스팅 관리 화면에서 zip 확장을 켜 주세요.', 500);
+    run_analysis(report_get($id)); $warn = generate_files(report_get($id), true);
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id));
     inc_close_by_report(report_get($id), me()); // 점검 분류 지원 건은 최종 확정으로 자동 완료 (v37)
     // 점검 이력에 이번 점검 한 줄 (자동)

@@ -23,6 +23,9 @@ const AI_SYSTEM_PROMPT = "당신은 엔터프라이즈 스토리지(NetApp ONTAP
 - 펌웨어 검증: os_version_risk_list.firmware_inventory(로그에서 읽은 SP/BMC 버전, 디스크 모델별 펌웨어와 수량, 어댑터 펌웨어)를
   firmware_rules(회사 기준: 권장 최소 버전·알려진 위험 범위, matched 에 해당 장치)와 대조해 OS·SP·디스크 펌웨어·인터페이스 펌웨어를 모두 점검 결과에 적습니다.
   기준이 없는 항목은 \"기준 목록 없음 – NetApp 공식 자료(DQP·펌웨어 다운로드 페이지)로 확인 필요\"로 표시하고 구버전이라고 단정하지 않습니다.
+- 진단 근거: findings[].evidence 는 MRS 가 로그에서 확인한 실제 내용입니다 (events = 이벤트 이름별 건수·처음~마지막 시각·노드·대표 메시지 원문, ko = 한글 뜻, desc = NetApp EMS 설명서 원문 /
+  volumes = 사용률 높은 볼륨 / alerts = system health alert show 의 알림 ID·대상·원인·조치). [주요 진단]에는 \"ERROR 302건\" 처럼 숫자만 쓰지 말고
+  많은 이벤트 이름 1~3개와 그 뜻(desc 를 우리말로 풀어 한 줄), 건수·기간·노드를 적어 무엇이 문제인지 구분되게 씁니다. evidence 에 없는 이벤트·원인은 지어내지 않습니다.
 - 전체 분량은 A4 반 페이지 이내로 유지합니다.";
 
 /* 대화(ai-chat)에서만 붙이는 [조치 방법]·부품 규칙. 처음 조언(ai-advice)은 [조치 방법]을 MRS 가 KB·부품 DB 로 직접 붙이므로 AI 가 쓰지 않습니다 */
@@ -46,12 +49,19 @@ const AI_ADVICE_RULES = "
 /* $guides=false (처음 조언): [조치 방법]은 MRS 가 직접 붙이므로 findings 의 guide·parts 를 빼고 보냅니다 (입력이 줄어 응답이 빨라짐).
    disk_layout 의 디스크 위치 목록(dk)·디스크별 종류(dt)는 AI 판단에 쓰이지 않아 늘 빼고 개수만 보냅니다 (장비당 약 6KB). */
 function ai_slim_findings($fs, $guides) {
+    $fs = array_map(function ($f) { return isset($f['evidence']) ? ['evidence' => ai_slim_evidence($f['evidence'])] + $f : $f; }, (array)$fs);
     if ($guides) return $fs;
-    return array_map(function ($f) { unset($f['guide'], $f['parts'], $f['key']); return $f; }, (array)$fs);
+    return array_map(function ($f) { unset($f['guide'], $f['parts'], $f['key']); return $f; }, $fs);
+}
+/* 진단 근거를 AI 입력 크기에 맞게: 15줄, 원문 설명 240자, 주소는 뺌 (응답 속도) */
+function ai_slim_evidence($v) {
+    if (!is_array($v) || empty($v['rows'])) return $v;
+    $v['rows'] = array_map(function ($r) { if (!is_array($r)) return $r; unset($r['url']); foreach (['desc', 'action', 'msg'] as $k) if (isset($r[$k])) $r[$k] = mb_substr((string)$r[$k], 0, 240); return $r; }, array_slice($v['rows'], 0, 15));
+    unset($v['note']); return $v;
 }
 function ai_slim_layout($l) {
     if (!is_array($l)) return $l;
-    if (!empty($l['rows'])) $l['rows'] = array_map(function ($r) { unset($r['dk'], $r['dt']); return $r; }, $l['rows']);
+    if (!empty($l['rows'])) $l['rows'] = array_map(function ($r) { unset($r['dk'], $r['dt'], $r['pt'], $r['wc']); return $r; }, $l['rows']);
     return $l;
 }
 function ai_payload($type, $sub, $customer, $eqs, $extra, $guides = true) {
@@ -67,7 +77,7 @@ function ai_payload($type, $sub, $customer, $eqs, $extra, $guides = true) {
             'top_volumes' => array_map(function ($x) { return array_intersect_key($x, array_flip(['name', 'pct', 'inode_pct'])); }, array_slice($p['volumes'] ?? [], 0, 10)),
             'disk_layout' => ai_slim_layout($p['disk_layout'] ?? null), // 로그 RAID 구성표에서 센 디스크 수 (비ADP: aggr0 = OS, ADP: os=null 은 OS 가 데이터 디스크 파티션에 있음)
             'disk_parts' => array_map(function ($d) { return ['model' => $d['model'], 'pn' => $d['pn'], 'match' => $d['match'], 'type' => $d['spec']['type'] ?? '', 'capacity' => $d['spec']['capacity'] ?? '', 'rpm' => $d['spec']['rpm'] ?? '', 'iface' => $d['spec']['iface'] ?? '']; }, array_slice((array)($a['parts']['disks'] ?? []), 0, 8)),
-            'failed_disks' => array_slice($p['disks']['failed'] ?? [], 0, 10), 'ha' => $p['ha'] ?? null, 'ports_down' => $p['ports_down'] ?? [], 'events' => $p['events'] ?? null,
+            'failed_disks' => array_slice($p['disks']['failed'] ?? [], 0, 10), 'ha' => $p['ha'] ?? null, 'ports_down' => $p['ports_down'] ?? [], 'events' => is_array($p['events'] ?? null) ? array_diff_key($p['events'], ['groups' => 1]) : null, // 이름별 내용은 findings[].evidence 에
             'performance_archive' => empty($e['perf']) ? null : ['period' => $e['perf']['period'], 'kpi' => $e['perf']['kpi'], 'analysis_text' => mb_substr($e['perf']['text'], 0, 3000),
                 'metrics' => array_map(function ($m) { return array_intersect_key($m, array_flip(['group', 'object', 'counter', 'unit', 'avg', 'p95', 'max'])); }, array_slice($e['perf']['metrics'], 0, 20))],
         ];
@@ -88,6 +98,7 @@ function ai_rule_based($eqs, $type = 'regular') {
         foreach ($fs as $x) {
             if ($x['severity'] === 'info') continue;
             $L[] = "$n. {$e['label']}: {$x['title']} - {$x['detail']}"; $recs[] = $x['recommendation']; $n++;
+            if (!empty($x['evidence']['rows']) && $x['evidence']['kind'] !== 'lines') foreach (explode("\n", ev_evidence_text($x['evidence'], 3)) as $ln) $L[] = '   ' . $ln; // 로그에서 확인한 실제 내용
         }
     }
     $L[] = ''; $L[] = '[권고 사항]';
