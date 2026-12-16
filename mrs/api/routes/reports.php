@@ -56,7 +56,9 @@ function eq_status_rows($me, $scope) {
     }, $rows);
 }
 route('GET', 'dashboard', function () {
-    $me = need('report.view'); $scope = g('scope', 'all'); $kf = keep_from();
+    $me = need('report.view');
+    if (function_exists('pms_eq_auto')) pms_eq_auto(); // 첫 화면을 열 때도 PMS 유지보수 대상장비 자동 동기화 (한 시간에 한 번, 로그인한 사람만, 2026-12-16)
+    $scope = g('scope', 'all'); $kf = keep_from();
     $sc = report_scope_sql($me, $scope) . " AND (inspection_date>='$kf' OR status NOT IN ('completed','sent'))"; // 최근 3개월 + 진행 중
     $rsc = report_scope_sql($me, $scope, 'r.') . " AND (r.inspection_date>='$kf' OR r.status NOT IN ('completed','sent'))";
     $bs = []; foreach (all("SELECT status, COUNT(*) n FROM mrs_report WHERE 1=1$sc GROUP BY status") as $x) $bs[$x['status']] = (int)$x['n'];

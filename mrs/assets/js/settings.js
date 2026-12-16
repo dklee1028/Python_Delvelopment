@@ -131,6 +131,9 @@ async function pageSettings(v) {
     + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">제출 회사 (다른 회사 이름으로 내는 보고서)</h3><button class="btn sm primary right" id="vd-add">＋ 제출 회사 등록</button></div>
       <p class="small muted" style="margin:8px 0">점검은 우리 직원이 하지만 보고서를 다른 회사 이름으로 내야 할 때 쓰는 회사 목록입니다. 고객 수정 창에서 고객 기본 제출 회사를 정하고, 보고서 화면에서 한 건씩 바꿀 수 있습니다. 고르면 표지·머리띠 로고·꼬리말·서명란 소속·현장 점검표·메일 인사말이 그 회사로 바뀝니다. 로고는 PNG·JPG(가로로 긴 그림 권장), 없으면 회사 이름 글자로 나옵니다.</p>
       <div id="vd-list"><span class="small muted">불러오는 중…</span></div></div>`
+    + `<div class="card" style="margin-bottom:16px"><h3>PMS 장비 동기화 (PMS 유지보수 대상장비 → MRS 장비)</h3>
+      <p class="small muted" style="margin:0 0 8px">PMS 장비 표(PMS 2.0 은 pms_equip)를 읽기만 해서 MRS 장비로 가져옵니다. PMS 가 기준이고, 가져온 뒤에도 MRS 에서 고치거나 지울 수 있습니다. 대상장비 이외(자체 지원·퍼콜·기타 장비)는 고객 화면에서 직접 추가합니다. 같은 S/N 이면 수집기가 먼저 만든 장비와 합칩니다.</p>
+      <div id="pe-box"><span class="small muted">불러오는 중…</span></div></div>`
     + `<div class="card" style="margin-bottom:16px"><div class="row"><h3 style="margin:0">백업</h3><a class="btn sm primary right" href="${apiUrl("backup")}">${I.down} 백업 내려받기 (DB + 파일)</a></div>
       <p class="small" style="margin:8px 0 0">매달 5일에 관리자 메일로 백업을 자동으로 보냅니다. 전체가 15MB 를 넘으면 DB 만 첨부하니, 파일까지 받으려면 위 버튼을 쓰세요. 받은 파일은 회사 NAS 처럼 서버 밖에 보관하세요.</p>
       <div class="small muted" style="margin-top:6px">마지막 백업: ${d.backup.last_at ? dt(d.backup.last_at) : "아직 없음"} · 메일: ${esc(d.backup.mail || "아직 보낸 적 없음")} · 다음 자동 발송: ${esc(d.backup.next)}</div></div>`
@@ -147,6 +150,7 @@ async function pageSettings(v) {
   };
   ignDraw().catch(() => {});
   vendorAdmin($("#vd-list", v));
+  pmsEqAdmin($("#pe-box", v));
   // 발송 방식에 맞는 입력 칸만 보이기
   const sync = () => { const m = $("[data-k=mail_method]", v).value; $("[data-grp='일반 SMTP']", v).style.display = m === "smtp" ? "" : "none"; $("[data-grp='Microsoft 365 (OAuth)']", v).style.display = m === "m365" ? "" : "none"; };
   $("[data-k=mail_method]", v).onchange = sync; sync();

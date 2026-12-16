@@ -13,6 +13,7 @@ const ROUTES = [
   ["new", "점검 시작", I.plus, "report.create"],
   ["reports", "점검 건 · 보고서", I.doc, "report.view"],
   ["customers", "고객 · 전산담당자", I.users, "customer.view"],
+  ["sitesplit", "센터(사이트)별 장비 배분", I.server, "customer.view"], // 1.0.151: 한 고객의 유지보수 대상장비를 지역별 센터(사이트)로 나눔 (사용자 2026-12-17)
   ["logs", "장비 · 로그 보관함", I.server, "customer.view"],
   ["collect", "오프라인 수집함", I.box, "log.upload"],
   ["templates", "고객 전용 양식", I.tpl, "report.view"],
@@ -25,7 +26,7 @@ const NAV_GROUPS = [
   [null, I.dash, ["dashboard"]], // 제목 없는 묶음 = 대분류(최상위) 메뉴
   ["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]], // v31: 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록
   ["점검 · 보고서", I.doc, ["new", "reports"]],
-  ["고객 · 장비", I.server, ["customers", "logs", "collect", "templates"]],
+  ["고객 · 장비", I.server, ["customers", "sitesplit", "logs", "collect", "templates"]],
   ["관리", I.gear, ["fwrules", "users", "settings"]],
 ];
 function navHtml() {
@@ -137,7 +138,7 @@ async function route() {
   mo.observe(view, { childList: true });
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
   if (my !== routeSeq) return;
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident };
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, sitesplit: pageSiteSplit, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident };
   const title = { report: "점검 건 · 보고서 상세", incident: "지원 건" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); if (my !== routeSeq) return; animate(view); a11yHeadings(view); if (r === "dashboard" || r === "worklog") wlqMount(view); }

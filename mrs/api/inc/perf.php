@@ -195,7 +195,9 @@ function perf_analyze($id, $useAi = true) {
 /* 보고서에 넣을 장비별 최신 성능 분석 (점검일 기준 120일 이내) */
 /* 보고서에 넣을 성능 파일: 다른 보고서에 이미 쓴 파일은 빼고(이 보고서에 쓴 것은 그대로), 점검일 기준 가장 최근 것 */
 function perf_for_equipment($eid, $date, $rid = 0) {
-    $to = date('Y-m-d 23:59:59', strtotime($date ?: today()) ?: time()); $from = date('Y-m-d H:i:s', strtotime($to) - 120 * 86400);
+    // 점검일 120일 전부터 31일 뒤까지 올린 성능 아카이브 (2026-12-16: 로그를 받은 날보다 며칠 뒤에 성능 파일을 올리는 일이 많아, 점검일 뒤에 올린 파일도 씀.
+    //  예전에는 점검일까지만 찾아 보고서 화면에는 값이 보이는데 만든 파일에는 빠지는 일이 있었음)
+    $base = strtotime($date ?: today()) ?: time(); $to = date('Y-m-d 23:59:59', $base + 31 * 86400); $from = date('Y-m-d 00:00:00', $base - 120 * 86400);
     $r = one("SELECT * FROM mrs_perf_archive WHERE equipment_id=? AND status IN ('done','unreadable') AND created_at BETWEEN ? AND ? AND (used_report_id IS NULL OR used_report_id=?)
         ORDER BY COALESCE(used_report_id=?, 0) DESC, created_at DESC LIMIT 1", [(int)$eid, $from, $to, (int)$rid, (int)$rid]);
     if (!$r) return null;
