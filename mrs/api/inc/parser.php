@@ -166,7 +166,7 @@ function log_serial($txt) {
     return implode(' / ', array_slice(array_keys($out), 0, 2));
 }
 /* 분석 형식 버전: 올라와 있는 예전 로그는 원본이 남아 있으면 보고서를 만들 때 다시 읽습니다 (OS·시리얼·디스크 구성 규칙이 바뀐 경우) */
-const PARSE_V = 15; // 15: 잘리거나 뒤섞인 로그 보정(log_repair: 출력 조각 제자리로·잘린 줄과 앞뒤가 맞지 않는 줄은 빼고 읽음, 2026-12-15) / 14: 시스템 로그 이벤트를 이름별로 묶어 건수·처음·마지막 시각·노드·대표 메시지 (진단 항목 설명, 2026-12-15) / 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
+const PARSE_V = 16; // 16: 로그 값에 aggr show -instance 실 사용(Total Physical Used)·df .snapshot·볼륨 junction·snapmirror 관계·job schedule (AGGR 실 사용·스냅미러 상태·볼륨 스냅샷·용도 칸, 2026-12-17) / 15: 잘리거나 뒤섞인 로그 보정(log_repair: 출력 조각 제자리로·잘린 줄과 앞뒤가 맞지 않는 줄은 빼고 읽음, 2026-12-15) / 14: 시스템 로그 이벤트를 이름별로 묶어 건수·처음·마지막 시각·노드·대표 메시지 (진단 항목 설명, 2026-12-15) / 13: ADP 파티션별(P1~P4) 쓰임과 파티션 없는 디스크의 데이터·패리티·스페어 구분 (보고서 장비 현황 Disk 칸, 2026-12-15) / 12: df -i inode 사용률을 vol show 표 볼륨에도 (공용 보고서 inode 현황, 2026-12-11) / 11: 로그 값(lv: LIF·FC·사양·LUN·라이선스·HA) 읽기 (2026-12-11) / 10: 10: aggr01 을 OS 로 세던 문제, ADP·스토리지 풀 구분, 깨진 모델 줄 (2026-12-02)
 /* OS(루트) 애그리거트 이름: aggr0*, root_aggr*, *_root 계열. 사용자 확인 2026-12-01: root_aggr 은 OS */
 // aggr0, aggr0_노드 = OS. aggr01·aggr02 처럼 aggr0 뒤에 숫자가 붙은 이름은 데이터 애그리거트 (FAS2720 'aggr01' 이 OS 로 세지던 문제)
 function is_os_aggr_name($a) { return (bool)preg_match('/^(aggr0(?!\d)|root_?aggr|root\b)|_root$|_root_aggr/i', (string)$a); }

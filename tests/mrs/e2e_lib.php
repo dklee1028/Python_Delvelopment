@@ -244,6 +244,17 @@ function fx_lv_log($n, $o = []) {
     $t .= "{$P}system license show\nSerial Number: 1-80-000008\nOwner: $n\nPackage           Type     Description           Expiration\n----------------- -------- --------------------- -------------------\nNFS               license  NFS License           -\nFCP               license  FCP License           -\n\n{$P}cluster ha show\nHigh Availability Configured: true\n\n";
     return str_replace("\n", "\r\n", $t);
 }
+/* AGGR 실 사용 · 스냅미러 · 볼륨 스냅샷·용도 시험용 명령 출력 (2026-12-17 사용자 "aggr show -instance · snapmirror 관련 명령 · snapshot 과 vol status 를 참조"): aggr show -instance · df -g · snapmirror show -instance · job schedule show. 값은 지어낸 견본 */
+function fx_sm_log($n, $o = []) {
+    $o += ['sm' => true, 'phys2' => '753GB']; $P = "$n::*> "; $n1 = "$n-01";
+    $t = "{$P}aggr show -instance\n\n                                         Aggregate: aggr0_{$n}_01\n                                      Storage Type: hdd\n                                         Owner Name: $n1\n                                              Size: 753GB\n                                         Used Size: 700GB\n                           Total Physical Used Size: {$o['phys2']}\n\n"
+        . "                                         Aggregate: aggr1_sm\n                                         Owner Name: $n1\n                                              Size: 9.56TB\n                                         Used Size: 8.21TB\n                           Total Physical Used Size: 5.37TB\n2 entries were displayed.\n\n";
+    $t .= "{$P}df -g\nFilesystem               total       used      avail capacity  Mounted on                 Vserver\n/vol/smdata/             500GB      300GB      200GB      60%  /smdata                    svm_sm\n/vol/smdata/.snapshot     26GB       17GB        9GB      65%  /smdata/.snapshot          svm_sm\n"
+        . "/vol/lvdata/             800GB      710GB       90GB      89%  ---                        svm1\n/vol/lvdata/.snapshot     40GB        2GB       38GB       5%  ---                        svm1\n4 entries were displayed.\n\n";
+    if ($o['sm']) $t .= "{$P}snapmirror show -instance\n\n                                  Source Path: svm_sm:smdata\n                             Destination Path: svm_dr:smdata_dst\n                            Relationship Type: XDP\n                       SnapMirror Schedule: smdaily\n                                 Mirror State: Snapmirrored\n                          Relationship Status: Idle\n                                      Healthy: true\n                                     Lag Time: 9:12:00\n\n";
+    $t .= "{$P}job schedule show\nName                Type      Description\n------------------- --------- -----------------------------------------------------\nsmdaily             cron      @1:00\nhourly              cron      @:05\nweekly              cron      Sun@0:15\n3 entries were displayed.\n\n";
+    return str_replace("\n", "\r\n", $t);
+}
 /* ② 스캔·사진 양식 시험: 종이 양식을 찍은 사진(PNG, 오른쪽 위에 파란 로고), 그 사진을 JPEG 로 담은 스캔 PDF(글 정보 없음) */
 function fx_scan_png($w = 1190, $h = 1684) {
     $im = imagecreatetruecolor($w, $h); imagefill($im, 0, 0, imagecolorallocate($im, 255, 255, 255)); $k = imagecolorallocate($im, 0, 0, 0);
@@ -295,6 +306,24 @@ function fx_form_pdf_lv() {
             $tbl([36, 120, 290, 380, 559], 240, [[$T('3. Network 구성 · FC 구성', 4)], [$H('Port'), $H('IP'), $H('Port'), $H('Link상태')], ['e9z', '9.9.9.9/24', '9z', 'UP(1Gb)'], ['e9y', '9.9.9.8/24', '', '']]),
             $tbl($X4, 320, [[$T('4. 노드별 사용률', 4)], [$H('노드'), $H('CPU'), $H('Disk'), $H('Network')], ['견본노드', '1%', '1%', '1 Mb/s']]),
             $tbl($X4, 390, [[$T('5. LUN 현황', 4)], [$H('LUN 명'), $H('용량'), $H('LUN 상태'), $H('Mapping 상태')], ['/vol/sample/lun9', '9GB', 'Online', 'Mapped (견본)']])]]];
+    $p = $E2E['dir'] . '/fx_' . bin2hex(random_bytes(4)) . '.pdf'; lf_pdf(['v' => 3, 'lh' => 1.5, 'imgs' => [], 'pages' => $pages], $p); $b = file_get_contents($p); @unlink($p); return $b;
+}
+/* AGGR 실 사용 · 볼륨 스냅샷·용도 · 스냅미러 상태 표가 있는 PDF 양식 (한국전기공사협회 양식의 표 머리글을 본뜸, 값은 지어낸 견본, 2026-12-17) */
+function fx_form_pdf_sm() {
+    global $E2E; $R = dirname(__DIR__, 2) . '/mrs/api/inc/';
+    if (!function_exists('lf_pdf')) foreach (['pdf_read', 'pptx_kit', 'pdf', 'xlsx', 'layout_form'] as $f) require_once $R . $f . '.php';
+    $txt = function ($x, $y, $w, $t, $sz = 10, $b = 0) { return ['t' => 'txt', 'x' => $x, 'y' => $y, 'w' => $w, 'h' => $sz * 1.25, 'tx' => $t, 'sz' => $sz, 'b' => $b, 'co' => '000000', 'al' => 'l']; };
+    $tbl = function ($x, $y0, $rows) { $ys = [$y0]; $cells = [];
+        foreach ($rows as $r => $row) { $ys[] = $y0 + 16 * ($r + 1); $c = 0;
+            foreach ($row as $cell) { [$t, $cs, $bg, $b] = (array)$cell + [1 => 1, 2 => '', 3 => 0]; $cells[] = ['r' => $r, 'c' => $c, 'rs' => 1, 'cs' => $cs, 'tx' => $t, 'bd' => [1, 1, 1, 1], 'sz' => 9, 'b' => $b, 'co' => '000000', 'al' => $b ? 'l' : 'c', 'va' => 'm', 'lh' => 0, 'pad' => 5, 'bg' => $bg]; $c += $cs; } }
+        return ['t' => 'tbl', 'x' => $x, 'y' => $ys, 'cells' => $cells, 'bc' => '000000', 'bw' => 0.5]; };
+    $T = function ($t, $cs) { return [$t, $cs, 'C6D9F1', 1]; }; $H = function ($t) { return [$t, 1, 'D9D9D9', 1]; }; $K = function ($t) { return [$t, 1, 'F2F2F2', 1]; };
+    $pages = [['w' => 595.32, 'h' => 841.92, 'items' => [$txt(170, 150, 270, '복제 점검 보고서', 24, 1), $txt(190, 230, 250, '[복제고객]', 20, 1)]],
+        ['w' => 595.32, 'h' => 841.92, 'items' => [$txt(250, 60, 100, '- 점검 내용 -', 14, 1),
+            $tbl([36, 130, 290, 380, 559], 86, [[$T('1. 장비 스펙', 4)], [$K('모델명'), 'SMMODEL-X', $K('시리얼 넘버'), 'SNSM0001']]),
+            $tbl([36, 210, 385, 559], 150, [[$T('2. AGGR 실 사용 용량 현황', 3)], [$H('전체용량(GB)'), $H('실 사용량(GB)'), $H('스냅샷 공간 포함 실 가용량(GB)')], ['10544', '6261', '4283']]),
+            $tbl([36, 150, 250, 340, 450, 559], 230, [[$T('3. Volume 용량 현황', 5)], [$H('볼륨명'), $H('전체용량(GB)'), $H('사용량(GB)'), $H('스냅샷용량'), $H('용도')], ['견본vol1', '1000', '500', '17/535', 'SAN'], ['견본vol2', '100', '50', '1/5', 'NAS']]),
+            $tbl([36, 210, 385, 559], 330, [[$T('4. 스냅미러 상태', 3)], [$H('source'), $H('destination'), $H('변경 전 업데이트 스케줄')], ['견본:src', '견본:dst', '0100 (매일 01시 업데이트)']])]]];
     $p = $E2E['dir'] . '/fx_' . bin2hex(random_bytes(4)) . '.pdf'; lf_pdf(['v' => 3, 'lh' => 1.5, 'imgs' => [], 'pages' => $pages], $p); $b = file_get_contents($p); @unlink($p); return $b;
 }
 function fx_form_pptx() {

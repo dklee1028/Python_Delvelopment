@@ -2067,5 +2067,32 @@ hasnt('서버 기록에 PHP 경고·오류가 없음 (센터별 장비 배분)',
 put('pms-eq/setup', ['table' => '']); ok('설정을 끄면 준비 안 됨', (get('pms-eq/setup')[1]['ready'] ?? true) === false);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (PMS 장비 동기화)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('AGGR 실 사용 · 스냅미러 상태 · 볼륨 스냅샷 용량·용도를 로그에서 (2026-12-17 "aggr은 로그에 aggr show와 aggr show -instance을보고 snapmirror는 관련 명령어 보고 snapshot과 vol status를 참조 하면 알수 있을 거다")');
+$r = post('customers', ['name' => '복제고객', 'address' => '서울 복제로 5']); $cS = (int)$r[1]['id'];
+$eS1 = (int)$mkEq($cS, 'SMA', ['serial' => 'SN-SM-1'])[1]['id']; $eS2 = (int)$mkEq($cS, 'SMB', ['serial' => 'SN-SM-2'])[1]['id'];
+upload("customers/$cS/logs", ['equipment_id' => $eS1], 'SMA.txt', fx_log(['name' => 'SMA', 'date' => 'Tue Dec  1 10:00:00 2026']) . fx_lv_log('SMA') . fx_sm_log('SMA'));
+upload("customers/$cS/logs", ['equipment_id' => $eS2], 'SMB.txt', fx_log(['name' => 'SMB', 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = upload('forms', ['name' => '복제 양식', 'customer_id' => $cS, 'report_type' => 'regular'], 'smform.pdf', fx_form_pdf_sm(), 'admin', 'file'); $fS = (int)($r[1]['id'] ?? 0);
+$F = get("forms/$fS/fill")[1]; $vr = array_values(array_filter($F['rows'] ?? [], function ($x) { return $x['list'] === 'vol'; }));
+ok('양식 등록: 볼륨 표의 스냅샷용량 칸 = 스냅샷 용량, 용도 칸 = SAN·NAS (예전에는 빈칸으로 둠)', $r[0] === 200 && count($vr) === 1 && in_array('{{row.snap}}', $vr[0]['cells'], true) && in_array('{{row.use}}', $vr[0]['cells'], true), [detail($r), $F['rows'] ?? null]);
+post("customers/$cS/forms", ['report_type' => 'regular', 'form_id' => $fS]);
+$r = post('reports', ['customer_id' => $cS, 'report_type' => 'regular', 'equipment_ids' => [$eS1, $eS2]], 'eng1'); $RS = (int)($r[1]['id'] ?? 0); $xS = get("reports/$RS", 'eng1')[1];
+$st = []; foreach ($xS['form_tables'] ?? [] as $t) $st[$t['title'] . '#' . ($t['eq_id'] ?? 0)] = [$t['rows'], !empty($t['auto'])];
+ok('AGGR 실 사용 용량 현황: aggr show -instance 의 Size 합 · Total Physical Used Size 합 · 그 차이 (GB, [로그] 표시), 로그에 없는 장비는 빈칸', ($st["AGGR 실 사용 용량 현황#$eS1"] ?? null) === [[['10542', '6252', '4291']], true] && ($st["AGGR 실 사용 용량 현황#$eS2"][0] ?? null) !== [['10544', '6261', '4283']] && strpos(json_encode($st["AGGR 실 사용 용량 현황#$eS2"] ?? []), '6252') === false, $st);
+ok('스냅미러 상태: snapmirror show -instance 의 원본·대상, 스케줄 이름을 job schedule show 로 풀어 적음, 견본 줄은 버림', ($st["스냅미러 상태#$eS1"] ?? null) === [[['svm_sm:smdata', 'svm_dr:smdata_dst', 'smdaily (매일 01:00 업데이트)']], true] && strpos(json_encode($st, JSON_UNESCAPED_UNICODE), '견본:src') === false, $st);
+$g = $mkDocs($RS, [$eS1, $eS2]); $fl = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form' && $x['format'] === 'pdf'; })); $ws = pdf_words($fl ? file_bytes($RS, $fl[0]['id'], 'eng1') : '');
+ok('만든 양식 PDF: 볼륨 줄에 스냅샷 용량(df .snapshot 사용/전체 GB)과 용도(LUN 있음 SAN · junction 있음 NAS)', $g[0] === 200 && mb_strpos($ws, 'smdata 500 300 17/26 NAS') !== false && mb_strpos($ws, 'lvdata 800 710 2/40 SAN') !== false, [detail($g), mb_substr($ws, 0, 900)]);
+ok('만든 양식 PDF: AGGR 실 사용 · 스냅미러 값은 로그가 있는 장비에만 한 번씩, 견본 값(10544 · 17/535 · 0100 (매일 01시 …))은 남지 않음', mb_substr_count($ws, '6252') === 1 && mb_substr_count($ws, 'smdaily (매일 01:00 업데이트)') === 1 && mb_strpos($ws, '10544') === false && mb_strpos($ws, '17/535') === false && mb_strpos($ws, '01시 업데이트') === false && mb_strpos($ws, '견본vol') === false, mb_substr($ws, 0, 900));
+$m = json_decode((string)$pdo->query("SELECT fill_map FROM mrs_form WHERE id=$fS")->fetchColumn(), true); unset($m['up']);
+foreach ($m['rows'] as $i => $rr) if ($rr['list'] === 'vol') foreach ($rr['cells'] as $k => $v) if (in_array($v, ['{{row.snap}}', '{{row.use}}'], true)) $m['rows'][$i]['cells'][$k] = '';
+$pdo->prepare("UPDATE mrs_form SET fill_map=? WHERE id=?")->execute([json_encode($m, JSON_UNESCAPED_UNICODE), $fS]);
+$F = get("forms/$fS/fill")[1]; $vr = array_values(array_filter($F['rows'] ?? [], function ($x) { return $x['list'] === 'vol'; }));
+ok('예전에 등록한 양식(스냅샷·용도 칸이 빈칸으로 저장됨)도 다시 등록하지 않고 열 때 그 두 칸만 새 규칙으로 채움', in_array('{{row.snap}}', $vr[0]['cells'] ?? [], true) && in_array('{{row.use}}', $vr[0]['cells'] ?? [], true), $vr);
+$m = json_decode((string)$pdo->query("SELECT fill_map FROM mrs_form WHERE id=$fS")->fetchColumn(), true);
+foreach ($m['rows'] as $i => $rr) if ($rr['list'] === 'vol') foreach ($rr['cells'] as $k => $v) if ($v === '{{row.use}}') $m['rows'][$i]['cells'][$k] = '';
+$r = put("forms/$fS/fill", ['map' => $m]); $F = get("forms/$fS/fill")[1]; $vr = array_values(array_filter($F['rows'] ?? [], function ($x) { return $x['list'] === 'vol'; }));
+ok('관리자가 [채울 칸]에서 일부러 비운 칸은 다시 채우지 않음', $r[0] === 200 && !in_array('{{row.use}}', $vr[0]['cells'] ?? [], true) && in_array('{{row.snap}}', $vr[0]['cells'] ?? [], true), $vr);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (AGGR 실 사용·스냅미러·스냅샷)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 
 e2e_done();

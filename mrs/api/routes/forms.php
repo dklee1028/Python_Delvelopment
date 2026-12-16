@@ -227,7 +227,7 @@ route('GET', 'forms/(\d+)/fill', function ($id) { need('report.view'); out(ff_ou
 route('PUT', 'forms/(\d+)/fill', function ($id) use ($in) {
     need('template.manage'); $f = form_get($id); $d = ['updated_by' => me()['id'], 'updated_at' => now()]; $note = [];
     if (isset($in['mode'])) { if ($in['mode'] !== 'rebuild' && !ff_src($f)) fail('원본 양식 파일(PPT·엑셀·워드·PDF)이 없어 원본 그대로 채울 수 없습니다. 파일을 올려 양식을 새로 만드세요.'); $d['fill_mode'] = $in['mode'] === 'rebuild' ? 'rebuild' : 'original'; $note[] = $d['fill_mode'] === 'original' ? '원본 그대로 채우기' : 'MRS 모양으로 다시 그리기'; }
-    if (isset($in['map'])) { if (!is_array($in['map'])) fail('채울 칸 형식이 올바르지 않습니다.'); $in['map']['lf'] = (array)((jd($f['fill_map'] ?? '', []))['lf'] ?? []); $m = ff_clean($in['map']); $d['fill_map'] = je($m); /* 쪽 묶음·견본 값은 화면에서 고치지 않으므로 저장된 것을 그대로 */ $d['spec'] = je(fb_clean(ff_spec_inputs(fb_clean(jd($f['spec'], [])), $m))); $note[] = '채울 칸 ' . count($m['cells']) . '곳 · 목록 표 ' . count($m['rows']) . '개'; }
+    if (isset($in['map'])) { if (!is_array($in['map'])) fail('채울 칸 형식이 올바르지 않습니다.'); $in['map']['lf'] = (array)((jd($f['fill_map'] ?? '', []))['lf'] ?? []); $in['map']['up'] = FF_MAP_UP; /* 화면에서 고친 표는 다시 올리지 않음 */ $m = ff_clean($in['map']); $d['fill_map'] = je($m); /* 쪽 묶음·견본 값은 화면에서 고치지 않으므로 저장된 것을 그대로 */ $d['spec'] = je(fb_clean(ff_spec_inputs(fb_clean(jd($f['spec'], [])), $m))); $note[] = '채울 칸 ' . count($m['cells']) . '곳 · 목록 표 ' . count($m['rows']) . '개'; }
     upd('mrs_form', $d, $id); audit('form.fill', $f['name'], implode(' · ', $note)); out(ff_out(form_get($id)));
 });
 route('POST', 'forms/(\d+)/fill/guess', function ($id) { // 채울 칸을 규칙으로 다시 찾음 (직접 고친 내용은 지워짐)
@@ -291,7 +291,7 @@ route('POST', 'forms/(\d+)/vision', function ($id) { // 스캔·사진 양식을
     if (!conf('anthropic_key')) fail('AI 키가 설정되지 않았습니다. [시스템 설정 › Claude AI]에서 키를 넣어 주세요.');
     if (!form_ai_allowed($f['customer_id'])) fail('이 고객은 외부 AI 사용이 꺼져 있습니다.');
     try { $L = vf_read($src, $ext); } catch (Throwable $e) { fail('AI 로 양식을 읽지 못했습니다: ' . $e->getMessage()); }
-    $cn = $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : ''; $m = lf_guess($L, $cn, (string)$f['report_type']);
+    $cn = $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : ''; $m = lf_guess($L, $cn, (string)$f['report_type']) + ['up' => FF_MAP_UP];
     upd('mrs_form', ['fill_map' => je(ff_clean($m)), 'spec' => je(lf_spec($f['name'], $m)), 'fill_mode' => 'original', 'ai_model' => $L['model'] ?: $f['ai_model'], 'updated_by' => me()['id'], 'updated_at' => now()], $id);
     audit('form.vision', $f['name'], count($L['pages']) . '쪽 · 읽지 못한 곳 ' . count($L['unread']));
     out(ff_out(form_get($id)));

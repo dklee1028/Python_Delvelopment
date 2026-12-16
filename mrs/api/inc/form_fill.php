@@ -324,7 +324,8 @@ function ff_list_kind($cells, $sample = []) {
             $u = preg_match('/GB/i', $h) ? '_gb' : (preg_match('/TB/i', $h) ? '_tb' : ''); if ($u !== '' && $smp !== '' && !preg_match('/[GT]B/i', $smp)) $u .= 'n'; if ($u === '_gbn' && preg_match('/^\d+$/', $smp)) $u = '_gbi'; if ($u === '_gb' && preg_match('/^\d+GB$/i', $smp)) $u = '_gbc'; // 견본이 9791 · 1249GB 꼴이면 그 꼴대로 // 머리줄에 단위가 있으면 그 단위로 (견본 값에 단위 글자가 없으면 숫자만), 없으면 크기에 맞는 단위
             if (preg_match('/^(no\.?|번호|순번|#)$/iu', $h)) $t = '{{row.seq}}';
             elseif (preg_match('/inode/iu', $h)) $t = '{{row.inode}}';
-            elseif (preg_match('/snap|스냅/iu', $h)) $t = ''; // 스냅샷 용량은 로그 표에서 읽지 않음
+            elseif (preg_match('/snap|스냅/iu', $h)) $t = $kind === 'vol' ? '{{row.snap}}' : ''; // 볼륨 스냅샷 용량 = df 의 .snapshot 줄 사용/전체 GB (2026-12-17)
+            elseif ($kind === 'vol' && preg_match('/^(용도|protocol|프로토콜|access\s*type|서비스)$/iu', $h)) $t = '{{row.use}}'; // SAN(LUN 있음)·NAS(junction 있음) (2026-12-17)
             elseif (preg_match('/%|률|percent|^cap/iu', $h)) $t = '{{row.pct}}';
             elseif (preg_match('/node|노드|svm|vserver|컨트롤러/iu', $h)) $t = '{{row.node}}';
             elseif (preg_match('/aggr|애그리/iu', $h)) $t = $kind === 'vol' ? '{{row.aggr}}' : '{{row.name}}';
@@ -462,6 +463,7 @@ function ff_clean($map) {
     }
     foreach (array_slice((array)($map['inputs'] ?? []), 0, 40, true) as $k => $l) if (preg_match('/^[a-z][a-z0-9_]{0,29}$/', (string)$k)) $o['inputs'][(string)$k] = mb_substr(trim(is_scalar($l) ? (string)$l : ''), 0, 60) ?: (string)$k;
     if (isset($map['lf']) && is_array($map['lf']) && function_exists('lf_clean')) $o['lf'] = lf_clean($map['lf']); // 배치 양식(PDF)의 쪽 묶음·견본 값
+    if (isset($map['up']) && is_numeric($map['up'])) $o['up'] = (int)$map['up']; // 예전 표 올리기를 했다는 표시 (ff_map_up)
     return $o;
 }
 function ff_blocks_n($map) { $n = 0; if (preg_match_all('/\{\{\s*eq(\d+)_/', json_encode($map, JSON_UNESCAPED_UNICODE), $m)) $n = max(array_map('intval', $m[1])); foreach ($map['rows'] ?? [] as $r) $n = max($n, (int)$r['eq']); return $n; }
@@ -516,7 +518,8 @@ function ff_list_rows($rule, $ctx, $scope = 0) {
     elseif ($kind === 'aggr' || $kind === 'vol') {
         foreach ($eqs as $e) foreach ((array)($e['parsed'][$kind === 'aggr' ? 'aggregates' : 'volumes'] ?? []) as $a) {
             $tot = $a['total_gb'] ?? null; $used = $a['used_gb'] ?? null; $av = $a['avail_gb'] ?? (is_numeric($tot) && is_numeric($used) ? $tot - $used : null); $pct = $a['pct'] ?? null;
-            $rows[] = ['row.node' => (string)($a['node'] ?? ''), 'row.name' => (string)($a['name'] ?? ''), 'row.aggr' => (string)($a['aggr'] ?? ''), 'row.state' => (string)($a['state'] ?? ''), 'row.eq' => (string)$e['name'],
+            $vx = $kind === 'vol' ? lv_vol_extra((array)$e['parsed'], (string)($a['node'] ?? ''), (string)($a['name'] ?? '')) : ['snap' => '', 'use' => '']; // 스냅샷 용량·용도 (로그에 있을 때만, 2026-12-17)
+            $rows[] = ['row.node' => (string)($a['node'] ?? ''), 'row.name' => (string)($a['name'] ?? ''), 'row.aggr' => (string)($a['aggr'] ?? ''), 'row.state' => (string)($a['state'] ?? ''), 'row.eq' => (string)$e['name'], 'row.snap' => (string)$vx['snap'], 'row.use' => (string)$vx['use'],
                 'row.pct' => is_numeric($pct) ? $pct . '%' : '', 'row.inode' => isset($a['inode_pct']) && is_numeric($a['inode_pct']) ? $a['inode_pct'] . '%' : '', 'row.remark' => is_numeric($pct) ? vol_remark($pct) : '', '_pct' => is_numeric($pct) ? (float)$pct : -1]
                 + ff_size('row.total', $tot) + ff_size('row.used', $used) + ff_size('row.avail', $av);
         }
@@ -800,15 +803,29 @@ function ff_src($f) { $p = (string)($f['source_path'] ?? ''); if ($p === '' || !
 /* 이 양식으로 보고서를 어떻게 만드는지: original = 원본 파일 그대로 채우기, rebuild = MRS 모양으로 다시 그리기. 원본(PPT·엑셀·워드)이 있으면 기본은 original */
 function ff_mode($f) { return ff_src($f) && ($f['fill_mode'] ?? '') !== 'rebuild' ? 'original' : 'rebuild'; }
 /* 원본 파일에서 채울 칸을 규칙으로 찾음 (PDF 는 배치 엔진) */
-function ff_guess_src($s, $cust, $type) { return in_array($s[1], LF_EXT, true) ? lf_guess(lf_layout($s[0]), $cust, $type) : ff_guess(ff_scan($s[0], $s[1]), $cust, $type); }
+function ff_guess_src($s, $cust, $type) { return (in_array($s[1], LF_EXT, true) ? lf_guess(lf_layout($s[0]), $cust, $type) : ff_guess(ff_scan($s[0], $s[1]), $cust, $type)) + ['up' => FF_MAP_UP]; } // 새로 찾은 표는 올리기가 필요 없음
 /* 채울 칸 표. 아직 없으면 규칙으로 찾아 저장해 둠 */
 function ff_map($f) {
-    $m = jd($f['fill_map'] ?? '', null); if (is_array($m) && isset($m['cells'])) return ff_clean($m);
+    $m = jd($f['fill_map'] ?? '', null); if (is_array($m) && isset($m['cells'])) return ff_map_up($f, ff_clean($m));
     $s = ff_src($f); if (!$s) return ff_clean([]);
     $m = ff_guess_src($s, $f['customer_id'] ? (string)val("SELECT name FROM mrs_customer WHERE id=?", [$f['customer_id']]) : '', (string)($f['report_type'] ?? ''));
     $d = ['fill_map' => je(ff_clean($m))]; if (in_array($s[1], LF_EXT, true)) $d['spec'] = je(lf_spec_merge(fb_clean(jd($f['spec'], [])), $m)); // PDF 양식: 입력 칸·입력 표를 설계에 더해 보고서 화면에 보이게
     upd('mrs_form', $d, $f['id']);
     return ff_clean($m);
+}
+/* 예전에 저장한 채울 칸 표 올리기 (2026-12-17): 볼륨 표의 스냅샷 용량·용도 칸이 빈칸('')으로 저장돼 있으면 원본을 다시 읽어 새 규칙 값만 넣음. 엔지니어가 직접 적은 칸은 그대로 */
+const FF_MAP_UP = 2;
+function ff_map_up($f, $m) {
+    if ((int)($m['up'] ?? 0) >= FF_MAP_UP) return $m;
+    $need = false; foreach ($m['rows'] as $r) if ($r['list'] === 'vol' && in_array('', $r['cells'], true)) $need = true;
+    if ($need && ($s = ff_src($f))) {
+        try { $g = ff_clean(ff_guess_src($s, '', (string)($f['report_type'] ?? ''))); } catch (Throwable $e) { $g = null; }
+        if ($g) foreach ($m['rows'] as $i => $r) { if ($r['list'] !== 'vol') continue;
+            foreach ($g['rows'] as $gr) if ($gr['tbl'] === $r['tbl'] && $gr['list'] === 'vol') foreach ($gr['cells'] as $k => $t)
+                if (in_array($t, ['{{row.snap}}', '{{row.use}}'], true) && ($r['cells'][$k] ?? null) === '') $m['rows'][$i]['cells'][$k] = $t; }
+    }
+    $m['up'] = FF_MAP_UP; if (!empty($f['id'])) upd('mrs_form', ['fill_map' => je($m)], $f['id']);
+    return $m;
 }
 /* 작성 시 입력 칸({{in.키}})을 양식 설계의 입력 칸 목록에 맞춰 둠 → 보고서 화면의 [작성 시 입력]에 그대로 보임 */
 function ff_spec_inputs($spec, $map) {
@@ -828,7 +845,7 @@ function ff_keys() {
     return $k;
 }
 const FF_ROW_KEYS = ['aggr' => ['row.node' => '노드', 'row.name' => 'Aggregate 이름', 'row.total' => '전체', 'row.used' => '사용', 'row.avail' => '가용', 'row.pct' => '사용률', 'row.state' => '상태', 'row.remark' => '판정(사용률 기준)', 'row.seq' => '번호'],
-    'vol' => ['row.node' => 'SVM/노드', 'row.name' => '볼륨 이름', 'row.aggr' => 'Aggregate', 'row.total' => '전체', 'row.used' => '사용', 'row.avail' => '가용', 'row.pct' => '사용률', 'row.inode' => 'inode 사용률', 'row.remark' => '판정(사용률 기준)', 'row.seq' => '번호'],
+    'vol' => ['row.node' => 'SVM/노드', 'row.name' => '볼륨 이름', 'row.aggr' => 'Aggregate', 'row.total' => '전체', 'row.used' => '사용', 'row.avail' => '가용', 'row.pct' => '사용률', 'row.inode' => 'inode 사용률', 'row.snap' => '스냅샷 용량(사용/전체 GB, df .snapshot)', 'row.use' => '용도(SAN·NAS)', 'row.remark' => '판정(사용률 기준)', 'row.seq' => '번호'],
     'eq' => ['eq.seq' => '순번', 'eq.name' => '장비 이름', 'eq.model' => '모델', 'eq.serial' => '시리얼', 'eq.os' => 'OS 버전', 'eq.status' => '판정', 'eq.disk' => '디스크 구성', 'eq.disk_type' => '디스크 종류', 'eq.disk_qty' => '디스크 개수', 'eq.location' => '설치 위치'],
     'findings' => ['row.title' => '문제점', 'row.detail' => '상세', 'row.action' => '조치·권고', 'row.severity' => '등급', 'row.category' => '구분', 'row.eq' => '장비'],
     'history' => ['row.date' => '점검일', 'row.engineer' => '작업자', 'row.work' => '작업 내용', 'row.kind' => '점검 종류', 'row.target' => '대상', 'row.result' => '결과'],
