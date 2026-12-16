@@ -151,8 +151,9 @@ function customer_out($cid, $detail = false) {
 }
 /* 고객 현황표: scope=mine(내 정·부 고객, 기본) / all(전체).  한 줄에 담당자·장비 수·현재 문제·최근 로그/보고서를 보여 줍니다. */
 route('GET', 'customers', function () {
-    if (function_exists('pms_eq_auto')) pms_eq_auto(); // PMS 유지보수 대상장비 자동 동기화 (한 시간에 한 번)
-    $u = need('customer.view'); $uid = (int)$u['id']; $kw = trim((string)g('q')); $scope = g('scope', 'mine'); $p = []; $w = [];
+    $u = need('customer.view');
+    if (function_exists('pms_eq_auto')) pms_eq_auto(); // PMS 유지보수 대상장비 자동 동기화 (한 시간에 한 번, 로그인한 사람만)
+    $uid = (int)$u['id']; $kw = trim((string)g('q')); $scope = g('scope', 'mine'); $p = []; $w = [];
     if ($kw !== '') { $w[] = "(c.name LIKE ? OR c.address LIKE ? OR c.site LIKE ?)"; array_push($p, "%$kw%", "%$kw%", "%$kw%"); }
     // 정: 내가 정(주) 담당인 사이트 / 부: 내가 정이 아닌 모든 사이트
     if ($scope === 'main' || $scope === 'mine') { $w[] = "c.id IN (SELECT customer_id FROM mrs_customer_assign WHERE user_id=? AND kind='main')"; $p[] = $uid; }

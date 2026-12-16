@@ -1992,8 +1992,14 @@ get('customers', 'eng1'); eq('한 시간이 지나 고객 현황을 열면 자�
 $pdo->exec("INSERT INTO pms_equip (id,customer_id,customer_name,equip_model,serial_no,maint_end,status) VALUES (9009,501,'피엠에스은행','AFF C800','SNAUTO9','2028-01-01','운영')");
 $pdo->exec("UPDATE mrs_setting SET v='{\"at\":\"2020-01-01 00:00:00\"}' WHERE k='pms_eq_last'");
 $ctok('GET', 'collect/catalog?scope=mine', $TKP); eq('수집기가 목록을 받을 때도 자동 동기화 (수집기가 같은 장비를 따로 만들지 않게)', (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE serial='SNAUTO9'")->fetchColumn(), 1);
+$pdo->exec("INSERT INTO pms_equip (id,customer_id,customer_name,equip_model,serial_no,maint_end,status) VALUES (9010,501,'피엠에스은행','AFF A90','SNAUTO10','2028-01-01','운영')");
+$pdo->exec("UPDATE mrs_setting SET v='{\"at\":\"2020-01-01 00:00:00\"}' WHERE k='pms_eq_last'");
+get('dashboard', 'eng1'); eq('대시보드(첫 화면)를 열 때도 자동 동기화', (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE serial='SNAUTO10'")->fetchColumn(), 1);
+$pdo->exec("DELETE FROM pms_equip WHERE id=9009"); $pdo->exec("UPDATE mrs_setting SET v='{\"at\":\"2020-01-01 00:00:00\"}' WHERE k='pms_eq_last'");
+get('dashboard', 'eng1'); $a9 = one_row($pdo, "SELECT maint_off_reason, disposed_at FROM mrs_equipment WHERE serial='SNAUTO9'");
+ok('PMS 에서 장비 줄을 지워도 MRS 는 지우지 않고 유지보수 대상에서 빠짐 (사용자 2026-12-16 "빠지는 장비는 유지보수 대상 장비에서 빠지는 프로세스로")', $a9 && strpos((string)$a9['maint_off_reason'], 'PMS 에 없음') !== false && !$a9['disposed_at'], $a9);
 has('감사 기록에 PMS 동기화', json_encode(get('audit?q=' . urlencode('PMS'), 'admin')[1], JSON_UNESCAPED_UNICODE), 'PMS');
-eq('PMS 표는 끝까지 읽기만 (줄 수)', (int)$pdo->query('SELECT COUNT(*) FROM pms_equip')->fetchColumn(), $pmsN + 3);
+eq('PMS 표는 끝까지 읽기만 (줄 수: 시험이 넣고 지운 것만)', (int)$pdo->query('SELECT COUNT(*) FROM pms_equip')->fetchColumn(), $pmsN + 3);
 $tabs = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'pms_%'")->fetchAll(PDO::FETCH_COLUMN);
 ok('MRS 가 더한 표는 mrs_ 로 시작 (mrs_pms_eq_skip)', in_array('mrs_pms_eq_skip', $tabs, true) && !array_filter($tabs, function ($t) { return strpos($t, 'mrs_') !== 0; }), $tabs);
 put('pms-eq/setup', ['table' => '']); ok('설정을 끄면 준비 안 됨', (get('pms-eq/setup')[1]['ready'] ?? true) === false);
