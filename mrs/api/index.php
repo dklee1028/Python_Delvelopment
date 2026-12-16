@@ -59,7 +59,7 @@ if (is_dir($sdir) && is_writable($sdir)) { session_save_path($sdir); @ini_set('s
 @ini_set('session.use_strict_mode', '1');
 session_name('MRSSESS');
 session_set_cookie_params(['lifetime' => 0, 'path' => $base, 'httponly' => true, 'samesite' => 'Lax', 'secure' => $https]);
-if (!$public) session_start();
+if (!$public && !(!empty($_SERVER['HTTP_X_MRS_COLLECTOR']) && empty($_COOKIE['MRSSESS']))) session_start(); // MRS 수집기 열쇠로 온 요청은 세션 파일을 만들지 않음
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 if ($method === 'POST' && !empty($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'])) $method = strtoupper($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE']);
@@ -94,6 +94,9 @@ function me() {
                 $u = one("SELECT * FROM mrs_user WHERE id=? AND is_active=1", [$_SESSION['uid']]);
                 if ($u) $u['perms'] = effective_perms($u);
             }
+        } elseif (($tk = (string)($_SERVER['HTTP_X_MRS_COLLECTOR'] ?? '')) !== '' && strpos((string)($GLOBALS['path'] ?? ''), 'collect/') === 0) {
+            $u = collector_user($tk); // MRS 수집기(윈도우 프로그램): 수집기 열쇠로 collect/ 길만 (2026-12-15)
+            if ($u) $u['perms'] = effective_perms($u);
         }
     }
     return $u;

@@ -195,7 +195,7 @@ $diag = "# 종합 의견\n1. TESTC aggr1 사용률 96%\n  - 증설 검토\n| 항
 $r = put("reports/$R1/diagnosis", ['diagnosis' => $diag, 'reviewed' => true], 'eng1');
 ok('엔지니어가 AI 조언을 고쳐서 진단 의견으로 확정', $r[0] === 200 && $r[1]['diagnosis'] === $diag && $r[1]['diagnosis_reviewed'] === true, $r[1]);
 $r = put("reports/$R1/finalize", ['visual_inspection' => [], 'final_comment' => 'x'], 'eng1');
-ok('검토본을 만들기 전에는 최종 확정 불가', $r[0] >= 400, $r[1]);
+ok('육안 점검을 고르지 않으면 최종 확정 불가 (검토본은 없어도 됨, 2026-12-16)', $r[0] >= 400 && mb_strpos(detail($r), '육안점검') !== false, $r[1]);
 $r = post("reports/$R1/generate", [], 'eng1'); $F = array_column($r[1]['files'] ?? [], null, 'format');
 ok('PPT · 엑셀 · PDF 세 가지가 항상 같이 만들어짐', $r[0] === 200 && isset($F['pptx'], $F['xlsx'], $F['pdf']), $r[1]['files'] ?? $r[1]);
 has('확정 전 파일 이름에 검토본', $F['pdf']['filename'] ?? '', '검토본');
@@ -246,6 +246,25 @@ $sizes = [];
 foreach ([[$R2, [$e2]], [$R3, [$e1, $e2, $e3, $e4]]] as [$rid, $eids]) { $r = $mkDocs($rid, $eids); $f = array_column($r[1]['files'] ?? [], null, 'format'); ok("점검 건 $rid: 세 파일 생성", isset($f['pptx'], $f['xlsx'], $f['pdf']), $r[1]); $sizes[$rid] = pdf_text(file_bytes($rid, $f['pdf']['id'] ?? 0)); }
 if ($sizes[$R2] !== null) ok('1대용과 4대 이상용 문서는 구성이 다름', squash($sizes[$R2]) !== squash($sizes[$R3]) && mb_strpos(squash($sizes[$R3]), 'TESTD') !== false && mb_strpos(squash($sizes[$R2]), 'TESTD') === false);
 has('특별점검 보고서 제목', get("reports/$R2", 'eng1')[1]['title'], '특별점검');
+
+section('보고서 생성은 최종 확정 때 (2026-12-16 "AI조언 다음 저장만 하고 최종 엔지니어 의견 넣고 확정할때 보고서 생성")');
+$R5 = (int)post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1')[1]['id'];
+$r = put("reports/$R5/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '의견'], 'eng1');
+ok('2026-12-16 AI 진단 조언 없이는 최종 확정 불가', $r[0] >= 400 && mb_strpos(detail($r), 'AI 진단 조언') !== false, $r[1]);
+post("reports/$R5/ai-advice", [], 'eng1'); $x = get("reports/$R5", 'eng1')[1];
+$r = put("reports/$R5/diagnosis", ['diagnosis' => $x['ai_advice'], 'reviewed' => true], 'eng1');
+ok('2026-12-16 ③ [저장]은 진단 의견만 저장하고 파일은 만들지 않음 (작성 중 그대로)', $r[0] === 200 && $r[1]['status'] === 'draft' && !array_filter($r[1]['files'], function ($f) { return !in_array($f['kind'] ?? '', ['sheet', 'scan', 'signed'], true); }), [$r[1]['status'] ?? null, $r[1]['files'] ?? null]);
+$r = put("reports/$R5/final-draft", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '엔지니어 임시 의견'], 'eng1');
+ok('2026-12-16 육안 점검·엔지니어 의견 임시 저장 (파일 없음, 상태 그대로)', $r[0] === 200 && $r[1]['final_comment'] === '엔지니어 임시 의견' && $r[1]['status'] === 'draft' && !in_array('엔지니어 의견', $r[1]['missing'], true) && !$r[1]['files'], [$r[0], $r[1]['missing'] ?? detail($r)]);
+$r = post("reports/$R5/step-back", [], 'eng1');
+ok('2026-12-16 이전 단계로 = ③ 진단 의견 검토로 (확정 체크만 풀림, 입력값 그대로)', $r[0] === 200 && $r[1]['stepped'] === 'diagnosis' && $r[1]['diagnosis_reviewed'] === false && $r[1]['final_comment'] === '엔지니어 임시 의견', [$r[0], detail($r)]);
+$r = put("reports/$R5/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '최종 의견'], 'eng1');
+ok('2026-12-16 진단 의견 확정을 풀면 최종 확정 불가', $r[0] >= 400 && mb_strpos(detail($r), '진단 의견') !== false, $r[1]);
+put("reports/$R5/diagnosis", ['diagnosis' => $x['ai_advice'], 'reviewed' => true], 'eng1');
+$r = put("reports/$R5/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => "최종 확정 때 만든 의견"], 'eng1'); $F5 = array_column($r[1]['files'] ?? [], null, 'format');
+ok('2026-12-16 검토본 없이(작성 중에서) [최종 확정]을 누르면 PPT·엑셀·PDF 최종본이 만들어지고 완료', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true && isset($F5['pptx'], $F5['xlsx'], $F5['pdf']), [$r[0], detail($r)]);
+if (isset($F5['pdf'])) { hasnt('2026-12-16 최종 확정 때 만든 파일 이름에 검토본 없음', $F5['pdf']['filename'], '검토본'); $t5 = pdf_text(file_bytes($R5, $F5['pdf']['id'])); if ($t5 !== null) has('2026-12-16 최종 확정 때 만든 PDF 에 엔지니어 의견이 들어감', squash($t5), squash('최종 확정 때 만든 의견')); }
+ok('2026-12-16 최종 확정 뒤에는 임시 저장도 막힘', put("reports/$R5/final-draft", ['final_comment' => '바꿈'], 'eng1')[0] >= 400);
 
 
 section('완료된 보고서 잠금 · 정정본 (2026-11-29, 2026-12-09 "사인이 완료된 것은 더이상 수정이나 변경이 불가능하도록")');
@@ -1719,5 +1738,143 @@ hasnt('PPT 에 잘린 줄 값(9.0)이 aggregate 로 들어가지 않음', $pp, '
 $r = upload("customers/$cQ/logs", ['equipment_id' => $eQ, 'force_dup' => 1], 'cl1_clean_20261214.txt', fx_repair_clean()); ok('온전한 로그 올림', $r[0] === 200, detail($r));
 hasnt('온전한 로그는 보정 알림 없음', json_encode($r[1], JSON_UNESCAPED_UNICODE), '로그 보정');
 hasnt('서버 기록에 PHP 경고·오류가 없음 (로그 보정)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+section('MRS 수집기: 수집기 안 보관 → 인터넷 되면 고객·장비 자동 등록·로그 등록 (사용자 지시 2026-12-15 "netappinspecter를 오프라인시 로그 수집을 위한 수집기 안에 기능으로 구현… MRS에서 해당 고객과 장비를 자동 등록하고 해당 고객에 로그를 등록", "저장경로가 바탕화면이나 경로를 설정하게 되어 있는데 수집기로 해주고 인터넷 연결되면 자동 등록")');
+// 수집기 열쇠로 부르기 (쿠키 없이 X-MRS-Collector 머리글만)
+$ctok = function ($method, $path, $tok, $fields = null, $file = null) use ($E2E) {
+    $q = ''; if (($i = strpos($path, '?')) !== false) { $q = '&' . substr($path, $i + 1); $path = substr($path, 0, $i); }
+    $ch = curl_init($E2E['base'] . 'api/index.php?p=' . $path . $q); $h = ['Accept-Encoding: identity', 'X-MRS-Collector: ' . $tok]; $o = [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 120];
+    $tmp = null;
+    if ($method !== 'GET') { $h[] = 'X-MRS: 1'; $h[] = 'X-HTTP-Method-Override: ' . $method; $o[CURLOPT_POST] = true; $pf = (array)$fields;
+        if ($file) { $tmp = $E2E['dir'] . '/ct_' . bin2hex(random_bytes(4)); file_put_contents($tmp, $file[1]); $pf['files[]'] = new CURLFile($tmp, 'text/plain', $file[0]); }
+        $o[CURLOPT_POSTFIELDS] = $pf; }
+    $o[CURLOPT_HTTPHEADER] = $h; curl_setopt_array($ch, $o); $raw = (string)curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); if ($tmp) @unlink($tmp);
+    $j = json_decode($raw, true); return [$code, $j === null ? $raw : $j];
+};
+// 수집기가 남기는 로그 모양: 명령어마다 구분선 + 장비 프롬프트를 그대로 붙인 명령 줄
+$insp = function ($host = 'cl1') { $n = 0; $c = fx_repair_clean($host);
+    $b = preg_replace_callback('/^' . preg_quote($host, '/') . '::> (.+)$/m', function ($m) use (&$n, $host) { $n++; return str_repeat('#', 78) . "\n# [" . sprintf('%02d', $n) . "/07] {$m[1]}\n# 실행 시각: 2026-12-14 10:00:0$n\n" . str_repeat('#', 78) . "\n$host::> {$m[1]}"; }, $c);
+    return str_repeat('=', 78) . "\n NetApp 점검 로그 : cDOT 평시 점검\n 시작 시각    : 2026-12-14 10:00:00\n" . str_repeat('=', 78) . "\n\n" . $b; };
+$r = post('collect/token', ['device' => 'FIELD-PC1'], 'eng1'); $TK = $r[1]['token'] ?? '';
+ok('수집기 열쇠 받기 (화면 로그인 상태에서, 64자리)', $r[0] === 200 && strlen($TK) === 64, detail($r));
+eq('열쇠로 collect/me', $ctok('GET', 'collect/me', $TK)[1]['user']['username'] ?? '', 'eng1');
+eq('열쇠로는 collect/ 밖의 길을 못 씀 (고객 목록)', $ctok('GET', 'customers', $TK)[0], 401);
+eq('열쇠로 새 열쇠를 받을 수 없음', $ctok('POST', 'collect/token', $TK, ['device' => 'x'])[0], 403);
+eq('틀린 열쇠는 거절', $ctok('GET', 'collect/me', str_repeat('a', 64))[0], 401);
+ok('조회자는 수집기 열쇠를 못 받음 (로그 올리기 권한 필요)', post('collect/token', ['device' => 'V'], 'view1')[0] === 403);
+$cat = $ctok('GET', 'collect/catalog?scope=all', $TK);
+ok('열쇠로 고객·장비·명령어 목록 받기', $cat[0] === 200 && !empty($cat[1]['customers']) && strpos($cat[1]['cmd_scripts']['regular'] ?? '', 'cluster date show') !== false, $cat[0]);
+$nm = '수집기신규고객 ' . bin2hex(random_bytes(2));
+$fields = ['customer_name' => $nm, 'equipment_name' => 'new-cl1', 'mode' => 'cdot', 'nodes' => json_encode([['node' => 'new-cl1-01', 'ip' => '10.20.30.41'], ['node' => 'new-cl1-02', 'ip' => '10.20.30.42']]), 'collected_at' => '2026-12-14 10:30:00', 'kind' => 'cDOT 평시 (정기점검)'];
+$r = $ctok('POST', 'collect/sync', $TK, $fields, ['new-cl1_cDOT_평시_20261214_100000.log', $insp()]);
+ok('새 고객·새 장비 로그 올림 → 둘 다 자동 등록', $r[0] === 200 && ($r[1]['customer']['created'] ?? 0) === true && ($r[1]['equipment']['created'] ?? 0) === true && ($r[1]['duplicate'] ?? 1) === false, $r);
+$CN = (int)($r[1]['customer']['id'] ?? 0); $EN = (int)($r[1]['equipment']['id'] ?? 0);
+eq('수집 일시는 로그 안 cluster date show 에서 (수집기 로그 모양을 MRS 파서가 읽음)', [$r[1]['log']['collected_at'] ?? '', $r[1]['log']['collected_src'] ?? ''], ['2026-12-14 10:00', 'date']);
+eq('한글 파일 이름 그대로 보관', $r[1]['log']['original_name'] ?? '', 'new-cl1_cDOT_평시_20261214_100000.log');
+$cd = get("customers/$CN", 'eng1')[1];
+eq('자동 등록 고객의 정 담당 = 수집한 엔지니어', $cd['main']['name'] ?? ($cd['assign']['main']['name'] ?? ''), '김엔지');
+$eqd = array_values(array_filter($cd['equipment'] ?? [], function ($e) use ($EN) { return $e['id'] === $EN; }))[0] ?? [];
+eq('자동 등록 장비: 이름·NetApp·로그에서 읽은 OS·컨트롤러 관리 IP', [$eqd['name'] ?? '', $eqd['vendor'] ?? '', $eqd['os_version'] ?? '', $eqd['mgmt_host'] ?? '', $eqd['access']['node_mgmt']['new-cl1-02'] ?? ''], ['new-cl1', 'NetApp', '9.13.1P5', '10.20.30.41', '10.20.30.42']);
+has('자동 등록 장비 메모에 수집기 등록 표시', $eqd['memo'] ?? '', 'MRS 수집기에서 자동 등록');
+eq('그 고객 보관함에 로그 1건', count(get("customers/$CN/logs", 'eng1')[1]['items'] ?? get("customers/$CN/logs", 'eng1')[1]), 1);
+$r = $ctok('POST', 'collect/sync', $TK, $fields, ['new-cl1_again.log', $insp()]);
+ok('같은 로그를 다시 올리면 새로 저장 안 함 (기존 중복 규칙)', $r[0] === 200 && ($r[1]['duplicate'] ?? 0) === true && ($r[1]['customer']['created'] ?? 1) === false && ($r[1]['equipment']['created'] ?? 1) === false, $r);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_name' => '  ' . str_replace(' ', '  ', $nm) . ' ', 'equipment_name' => 'NEW-CL1'] + $fields, ['new-cl1_b.log', $insp() . "\n# 두 번째 수집\n"]);
+ok('이름 빈칸·대소문자가 달라도 같은 고객·장비로 (새로 만들지 않음)', $r[0] === 200 && ($r[1]['customer']['id'] ?? 0) === $CN && ($r[1]['equipment']['id'] ?? 0) === $EN && !$r[1]['customer']['created'] && !$r[1]['equipment']['created'] && !$r[1]['duplicate'], $r);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $EN], ['new-cl1_c.log', $insp('cl1') . "\n# 세 번째\n"]);
+ok('MRS 번호로 올리기 (이미 등록된 고객·장비)', $r[0] === 200 && ($r[1]['equipment']['id'] ?? 0) === $EN, $r);
+eq('고객 이름이 같은 고객은 하나만', count(array_filter(get('customers?scope=all', 'admin')[1], function ($c) use ($CN) { return $c['id'] === $CN; })), 1);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_name' => $nm], ['x.log', 'x']); eq('장비 이름 없으면 거절', $r[0], 400);
+// 2026-12-16 사용자 "로그파일 올린것은 추가로 없다고 또 올리지 말고 MRS에서 지웠을수도 있으니 확인하여 서버에 없으면 올렸으나 서버에는 지워짐을 알아 볼수있게"
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $EN], ['exists-chk.log', $insp('cl1') . "\n# 있는지 확인 시험\n"]); $LX = (int)($r[1]['log']['id'] ?? 0);
+$x = $ctok('POST', 'collect/exists', $TK, ['logs' => "$LX,99999999", 'perf' => '99999998']);
+ok('collect/exists: 남아 있는 번호만 돌려줌', $x[0] === 200 && ($x[1]['logs'] ?? null) === [$LX] && ($x[1]['perf'] ?? null) === [], $x);
+eq('collect/exists: 로그 올리기 권한 필요', post('collect/exists', ['logs' => (string)$LX], 'view1')[0], 403);
+ok('MRS 화면에서 로그 삭제', del("logs/$LX", [], 'admin')[0] === 200);
+$x = $ctok('POST', 'collect/exists', $TK, ['logs' => (string)$LX]);
+ok('지운 로그는 collect/exists 에서 빠짐 (수집기가 "올렸으나 MRS 에서 지워짐"으로 표시)', $x[0] === 200 && ($x[1]['logs'] ?? null) === [], $x);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $EN], ['exists-chk.log', $insp('cl1') . "\n# 있는지 확인 시험\n"]);
+ok('사용자가 골라 다시 올리면 새로 저장 (중복 아님)', $r[0] === 200 && ($r[1]['duplicate'] ?? 1) === false && (int)($r[1]['log']['id'] ?? 0) !== $LX, $r);
+// 2026-12-16 사용자 "정담당만 받아야 하는데" + MRS 에서 고치거나 지운 것을 수집기에 반영, 지운 것은 되살리지 않음
+$cm = $ctok('GET', 'collect/catalog?scope=main', $TK);
+$cmIds = array_map(function ($c) { return $c['id']; }, $cm[1]['customers'] ?? []);
+ok('수집기 목록(scope=main): 내가 정 담당인 고객만 (방금 자동 등록된 고객 포함, 다른 사람 고객 없음)', $cm[0] === 200 && ($cm[1]['scope'] ?? '') === 'main' && in_array($CN, $cmIds, true)
+    && !array_filter($cm[1]['customers'], function ($c) { return $c['my_role'] !== 'main'; }) && count($cmIds) < count($cat[1]['customers'] ?? []), [$cmIds, count($cat[1]['customers'] ?? [])]);
+$cm2 = $ctok('GET', 'collect/catalog?scope=main', post('collect/token', ['device' => 'V2'], 'eng2')[1]['token'] ?? '');
+ok('정 담당 고객이 없으면 빈 목록 (전체를 대신 주지 않음)', $cm2[0] === 200 && !array_filter($cm2[1]['customers'] ?? [], function ($c) use ($CN) { return $c['id'] === $CN; }), $cm2[1]['customers'] ?? $cm2);
+// 지울 고객·장비 하나씩 만들어 두기 (eng1 정 담당)
+$gn = '수집기삭제시험 ' . bin2hex(random_bytes(2));
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_name' => $gn, 'equipment_name' => 'gone-cl', 'mode' => 'cdot'], ['gone.log', $insp() . "\n# 삭제 시험\n"]);
+$GC = (int)($r[1]['customer']['id'] ?? 0); $GE = (int)($r[1]['equipment']['id'] ?? 0);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'customer_name' => $nm, 'equipment_name' => 'gone-eq2', 'mode' => 'cdot'], ['gone2.log', $insp() . "\n# 장비 삭제 시험\n"]); $GE2 = (int)($r[1]['equipment']['id'] ?? 0);
+ok('지울 시험 고객·장비 준비', $GC > 0 && $GE > 0 && $GE2 > 0 && $GE2 !== $EN, [$GC, $GE, $GE2]);
+$g0 = $ctok('GET', "collect/catalog?scope=main&known_c=$CN,$GC&known_e=$EN,$GE,$GE2", $TK)[1]['gone'] ?? null;
+eq('아무것도 안 지웠으면 gone 비어 있음', [count((array)($g0['customers'] ?? [1])), count((array)($g0['equipment'] ?? [1]))], [0, 0]);
+$rn = put("equipment/$EN", ['name' => 'new-cl1-renamed', 'vendor' => 'NetApp', 'mgmt_host' => '10.20.30.41'], 'admin');
+$cmr = $ctok('GET', 'collect/catalog?scope=main', $TK)[1]['customers'] ?? []; $myc = array_values(array_filter($cmr, function ($c) use ($CN) { return $c['id'] === $CN; }))[0] ?? [];
+ok('MRS 에서 바꾼 장비 이름이 목록에 그대로 (수집기가 맞춤)', in_array('new-cl1-renamed', array_column($myc['equipment'] ?? [], 'name'), true), [$rn[0], array_column($myc['equipment'] ?? [], 'name')]);
+$d1 = post("equipment/$GE2/purge", ['confirm' => 'gone-eq2'], 'admin');
+$d2 = del("customers/$GC", ['confirm' => $gn], 'admin');
+$g1 = $ctok('GET', "collect/catalog?scope=main&known_c=$CN,$GC&known_e=$EN,$GE,$GE2", $TK)[1]['gone'] ?? [];
+ok('MRS 에서 지운 고객·장비 → gone 으로 알려 줌 (남은 것은 안 알림)', isset($g1['customers'][(string)$GC]) && isset($g1['equipment'][(string)$GE2]) && isset($g1['equipment'][(string)$GE]) && !isset($g1['customers'][(string)$CN]) && !isset($g1['equipment'][(string)$EN]), [$d1[0], $d2[0], $g1]);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $GC, 'customer_name' => $gn, 'equipment_name' => 'gone-cl', 'mode' => 'cdot'], ['gone3.log', $insp() . "\n# 지운 뒤\n"]);
+ok('지운 고객 번호로 올리면 새로 만들지 않고 410 거절', $r[0] === 410 && strpos(json_encode($r[1], JSON_UNESCAPED_UNICODE), '삭제된 고객') !== false && !array_filter(get('customers?scope=all', 'admin')[1], function ($c) use ($gn) { return $c['name'] === $gn; }), $r);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $GE2, 'equipment_name' => 'gone-eq2', 'mode' => 'cdot'], ['gone4.log', $insp() . "\n# 지운 장비\n"]);
+ok('지운 장비 번호로 올리면 새로 만들지 않고 410 거절', $r[0] === 410 && strpos(json_encode($r[1], JSON_UNESCAPED_UNICODE), '삭제된 장비') !== false
+    && !array_filter(get("customers/$CN", 'eng1')[1]['equipment'] ?? [], function ($e) { return $e['name'] === 'gone-eq2'; }), $r);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_name' => 'brand-new-eq', 'mode' => 'cdot'], ['new5.log', $insp() . "\n# 번호 없는 새 장비\n"]);
+ok('번호 없이 수집기에서 처음 넣은 장비는 지금처럼 자동 등록', $r[0] === 200 && ($r[1]['equipment']['created'] ?? false) === true, $r);
+// 2026-12-16 사용자 "수집기에서는 아이디 패스워드로 연결되게 해주고 … 정 담당 고객사와 부 담당 고객사를 두칸(위/아래)으로 … 부로 되어 있는 것도 데이타 동시 업데이트", "버전정보도 계속 업데이트"
+$r = post('collect/login', ['username' => 'eng1', 'password' => E2E_PW, 'device' => 'FIELD-PC9'], 'view1'); $TK9 = $r[1]['token'] ?? ''; $ID9 = (int)($r[1]['id'] ?? 0);
+ok('수집기 연결: 아이디·비밀번호만으로 열쇠 (메일 인증 코드 없음)', $r[0] === 200 && strlen($TK9) === 64 && empty($r[1]['otp_required']) && ($r[1]['user']['username'] ?? '') === 'eng1', $r);
+$me9 = $ctok('GET', 'collect/me', $TK9)[1];
+preg_match('/mrs-shell-v(\d+)/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/sw.js'), $swm);
+eq('그 열쇠로 collect/me, 연결된 MRS 버전도 알려 줌', [$me9['user']['username'] ?? '', $me9['mrs_version'] ?? ''], ['eng1', '1.0.' . $swm[1]]);
+eq('그 열쇠로도 collect/ 밖의 길은 못 씀', $ctok('GET', 'customers', $TK9)[0], 401);
+eq('틀린 비밀번호는 거절', post('collect/login', ['username' => 'eng1', 'password' => 'wrong-pw', 'device' => 'X'], 'view1')[0], 401);
+eq('로그 올리기 권한이 없는 계정은 수집기 연결 불가', post('collect/login', ['username' => 'view1', 'password' => E2E_PW, 'device' => 'X'], 'view1')[0], 403);
+has('감사 기록: 수집기에서 아이디·비밀번호로 연결', json_encode(get('audit?q=' . urlencode('수집기 연결'), 'admin')[1], JSON_UNESCAPED_UNICODE), '수집기에서 아이디·비밀번호');
+ok('MRS 화면 내 수집기 목록에 새 PC (여기서 끊을 수 있음)', in_array('FIELD-PC9', array_column(get('collect/tokens', 'eng1')[1]['items'] ?? [], 'device'), true));
+$mine = $ctok('GET', "collect/catalog?scope=mine&known_c=$CN&known_e=$EN", $TK9);
+$roles = []; foreach ($mine[1]['customers'] ?? [] as $c) $roles[$c['id']] = $c['my_role'];
+ok('수집기 목록(scope=mine): 정 담당은 main, 나머지 고객은 부 담당(sub)으로 함께 (장비까지)', $mine[0] === 200 && ($mine[1]['scope'] ?? '') === 'mine' && ($roles[$CN] ?? '') === 'main'
+    && in_array('sub', $roles, true) && !array_diff(array_unique(array_values($roles)), ['main', 'sub']) && isset($mine[1]['gone']), [$mine[1]['scope'] ?? null, array_count_values($roles)]);
+ok('시험용 FIELD-PC9 연결 끊기 (아래 시험은 FIELD-PC1 기준)', del('collect/tokens/' . $ID9, [], 'eng1')[0] === 200 && $ctok('GET', 'collect/me', $TK9)[0] === 401);
+$r = $ctok('GET', 'collect/catalog', $TK);
+ok('화면용 목록(scope 없음)은 예전 그대로 (gone 없음)', $r[0] === 200 && !isset($r[1]['gone']), array_keys((array)$r[1]));
+has('감사 기록에 수집기 자동 등록', json_encode(get('audit?q=' . urlencode('수집기'), 'admin')[1], JSON_UNESCAPED_UNICODE), '수집기 자동 등록');
+$tl = get('collect/tokens', 'eng1')[1]['items'] ?? []; ok('내 수집기 목록에 이 PC', ($tl[0]['device'] ?? '') === 'FIELD-PC1', $tl);
+ok('다른 엔지니어의 수집기는 못 끊음', del('collect/tokens/' . (int)($tl[0]['id'] ?? 0), [], 'eng2')[0] === 404);
+// 파이썬 수집기 자체로 같은 흐름 (로그인 → 열쇠 → 목록 → 보관함에서 자동 올리기 → 중복 → 오프라인 → 보류 → 끊기)
+$py = getenv('MRS_PY') ?: 'python3'; $fx = $E2E['dir'] . '/insp_fx.log'; file_put_contents($fx, $insp('pycl'));
+$cmd = escapeshellarg($py) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/mrs-collector/tests/test_mrs_live.py') . ' ' . escapeshellarg(rtrim($E2E['base'], '/')) . ' eng1 ' . escapeshellarg(E2E_PW) . ' ' . escapeshellarg($fx) . ' 2>&1';
+$pyo = (string)shell_exec($cmd); $lines = array_values(array_filter(explode("\n", trim($pyo)))); $PJ = json_decode((string)end($lines), true);
+if (!is_array($PJ) && strpos($pyo, 'ModuleNotFoundError') !== false) echo "  (건너뜀: 파이썬 cryptography 없음)\n";
+else {
+    ok('수집기: MRS 로그인·열쇠 받기·암호화 보관 (파일에 열쇠 원문 없음)', is_array($PJ) && $PJ['login'] === 'ok' && $PJ['token_len'] === 64 && $PJ['token_saved'] && !$PJ['token_plain_in_file'], $pyo);
+    ok('수집기: 아이디·비밀번호로 연결, 틀린 비밀번호는 401', is_array($PJ) && ($PJ['bad_pw'] ?? 0) === 401, $pyo);
+    ok('수집기: 정·부 담당 고객을 함께 받아 위(정)·아래(부) 두 칸으로', is_array($PJ) && ($PJ['catalog_scope'] ?? '') === 'mine' && ($PJ['roles'] ?? []) === ['main', 'sub'] && ($PJ['role_lists'][0] ?? 0) > 0 && ($PJ['role_lists'][1] ?? 0) > 0, $pyo);
+    ok('수집기: MRS 고객·장비 목록과 MRS 명령어를 받아 씀', is_array($PJ) && ($PJ['catalog'][0] ?? 0) > 0 && $PJ['mrs_cmd_file'] && $PJ['mrs_cmd_has_df'], $pyo);
+    ok('수집기: 수집기에서 넣은 고객·장비 → 보관함에서 자동으로 올리며 MRS 자동 등록, 번호 기록', is_array($PJ) && $PJ['sent'] === 1 && $PJ['created'] === [true, true] && $PJ['ids'] === $PJ['res_ids'] && $PJ['pending_after'] === 0 && $PJ['sent_box'] === ['sent'], $pyo);
+    ok('수집기: 로그마다 MRS 올림 상태 — 올리는 중 → 올림 완료, 수집 확인 요약 유지', is_array($PJ) && $PJ['uploading_before_sent'] === true && $PJ['sent_label'] === ['올림 완료'] && $PJ['sent_check'] === [true], $pyo);
+    ok('수집기: 같은 로그 다시 → 이미 MRS 에 있음', is_array($PJ) && $PJ['again_dup'] === true && in_array('dup', $PJ['again_state'], true), $pyo);
+    ok('수집기: 이미 올린 것과 같은 파일은 자동으로 안 올림 (골라서 [올리기]하면 올림), 올린 로그가 MRS 에 있는지 확인', is_array($PJ) && ($PJ['again_auto'] ?? null) === ['same'] && ($PJ['again_auto_sent'] ?? 1) === 0
+        && ($PJ['server_check'][0]['new_removed'] ?? null) === 0 && ($PJ['perf_again_auto'] ?? null) === ['same'], $pyo);
+    ok('수집기: 인터넷 안 되면 보관함에 그대로 (다음에 다시)', is_array($PJ) && $PJ['offline_event'] === 'offline' && $PJ['offline_state'] === ['pending'], $pyo);
+    ok('수집기: 중간에 끊긴 로그(보류)는 자동으로 안 올림', is_array($PJ) && $PJ['hold_kept'] === true, $pyo);
+    ok('수집기: PC 폴더 파일 등록 — AutoSupport·성능 아카이브·perfstat 텍스트를 MRS 에 올리고 고객·장비 자동 등록', is_array($PJ) && ($PJ['files_sent'] ?? null) === ['asup', 'perf', 'text'] && !$PJ['files_errors'] && $PJ['files_same_equipment'] && $PJ['files_created'] === [true, true] && $PJ['files_box_state'] === ['sent', 'sent', 'sent'], $pyo);
+    ok('수집기: 성능 아카이브는 MRS 성능 보관함으로 (요약까지 끝)', is_array($PJ) && ($PJ['perf_status'] ?? '') === 'done', $pyo);
+    ok('수집기: 같은 성능 아카이브 다시 → 이미 MRS 에 있음', is_array($PJ) && ($PJ['perf_again_dup'] ?? null) === [true], $pyo);
+    ok('수집기: 연결 끊은 열쇠는 더 못 씀', is_array($PJ) && $PJ['after_revoke'] === 'auth', $pyo);
+}
+// 2026-12-15 "설치 후 PC에 앱이 안보인다" → 시작 메뉴·바탕화면 바로가기를 만드는 설치 파일(MRS_Collector_Setup.exe)을 먼저 내려 줌
+(function () { global $E2E; $dd = $E2E['dir'] . '/mrs/download'; @mkdir($dd, 0700, true);
+    file_put_contents("$dd/MRS_Collector.exe", 'MZold'); $a1 = get('collect/tokens', 'eng1')[1]['app'] ?? null;
+    file_put_contents("$dd/MRS_Collector_Setup.exe", 'MZsetup'); $a2 = get('collect/tokens', 'eng1')[1]['app'] ?? null;
+    ok('수집기 받기: 설치 파일(MRS_Collector_Setup.exe)이 있으면 그것을, 없으면 예전 exe 를 내려 줌', ($a1['url'] ?? '') === 'download/MRS_Collector.exe' && empty($a1['setup']) && ($a2['url'] ?? '') === 'download/MRS_Collector_Setup.exe' && $a2['setup'] === true && $a2['size'] === 7 && substr(page('download/MRS_Collector_Setup.exe')[1], -7) === 'MZsetup', [$a1, $a2]);
+    unlink("$dd/MRS_Collector.exe"); unlink("$dd/MRS_Collector_Setup.exe"); })();
+$r = del('collect/tokens/' . (int)($tl[0]['id'] ?? 0), [], 'eng1'); ok('MRS 화면에서 수집기 연결 끊기', $r[0] === 200, detail($r));
+eq('끊은 열쇠는 거절', $ctok('GET', 'collect/me', $TK)[0], 401);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (수집기)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
 e2e_done();

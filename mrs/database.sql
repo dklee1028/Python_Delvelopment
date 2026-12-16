@@ -139,6 +139,9 @@ CREATE TABLE IF NOT EXISTS mrs_vendor (id INT AUTO_INCREMENT PRIMARY KEY, name V
 CREATE TABLE IF NOT EXISTS mrs_customer_scan (id INT AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL, filename VARCHAR(300), stored_path VARCHAR(600), file_format VARCHAR(10), size_bytes INT NOT NULL DEFAULT 0,
     pages INT NOT NULL DEFAULT 0, note VARCHAR(300) NOT NULL DEFAULT '', from_report VARCHAR(60) NOT NULL DEFAULT '', uploaded_by INT, created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE INDEX ix_mrs_cscan_c ON mrs_customer_scan (customer_id);
+-- v43 (2026-12-15): MRS 수집기(윈도우 프로그램) 전용 열쇠. token_hash = sha256, 원래 값은 저장 안 함
+CREATE TABLE IF NOT EXISTS mrs_collector_token (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, token_hash VARCHAR(64) NOT NULL, device VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), last_used_at VARCHAR(19), last_ip VARCHAR(45), revoked_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX idx_coltok_hash ON mrs_collector_token (token_hash);
 CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE INDEX ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id);

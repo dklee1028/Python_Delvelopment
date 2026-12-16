@@ -1,0 +1,121 @@
+# MRS 수집기 (mrs-collector/, 윈도우 전용) : 시험 → 윈도우 실제 시험 → 설치 파일(MRS_Collector_Setup.exe) 빌드·설치 시험
+# Actions 탭 → 실행 결과 → Artifacts 의 MRS_Collector-windows 를 내려받아 압축을 풀고
+# MRS_Collector_Setup.exe 를 MRS 서버의 mrs/download/MRS_Collector_Setup.exe 로 올리면
+# MRS [오프라인 수집함] 화면의 [수집기 설치 파일 받기] 로 받을 수 있습니다. (2026-12-15: 맥 빌드 삭제)
+name: mrs-collector
+
+on:
+  push:
+    paths: ["mrs-collector/**", "mrs/api/routes/collect.php", "mrs/api/routes/logs.php", "tests/mrs/collector_site.php", ".github/workflows/mrs-collector.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: mrs-collector
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y socat xvfb python3-tk
+      - run: pip install -r requirements.txt pyserial
+      - run: python tests/test_engine.py
+      - run: python tests/test_moba_like.py
+      - run: python tests/test_prompts.py
+      - run: python tests/test_registry.py
+      - run: python tests/test_preview.py
+      - run: python tests/test_security.py
+      - run: xvfb-run -a python tests/test_gui_smoke.py
+
+  # 진짜 윈도우 화면에서 마우스·키보드로: 비밀번호 설정 → MRS 연결 → 장비 등록 → 점검 → 파일 등록 → 임시 MRS 에 올라갔는지 확인
+  windows-e2e:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: pdo_mysql, pdo_sqlite, sqlite3, curl, mbstring, openssl, fileinfo, zip, gd
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt pillow
+      - name: 윈도우 실제 시험
+        env: { MRS_SHOT_PRINT: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
+        run: python tests/win_e2e.py
+        timeout-minutes: 25
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-build.txt
+      - run: python scripts/make_version_file.py build/version_info.txt
+      - name: 실행 파일 (폴더형, UPX 압축 안 함, 버전 정보 — 백신 오탐 줄이기)
+        run: >
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --name MRS_Collector
+          --version-file build/version_info.txt
+          --icon assets/icon.ico
+          --add-data "default_commands;default_commands"
+          --add-data "assets;assets"
+          --collect-all py7zr
+          main.py
+      - name: 설치 파일 (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $ver = (Select-String -Path inspector\__init__.py -Pattern 'VERSION = "(.+)"').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$ver" installer\MRS_Collector.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 설치 시험 (시작 메뉴·바탕화면 바로가기, 실행)
+        env: { MRS_SHOT_PRINT: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
+        run: python tests/win_install_check.py installer/Output/MRS_Collector_Setup.exe
+      - name: 설치 파일을 기록에 함께 남김 (base64, 프로젝트에서 바로 꺼내 쓰기용)
+        shell: pwsh
+        run: |
+          $f = "installer\Output\MRS_Collector_Setup.exe"
+          Write-Host "SETUP_SHA256 $((Get-FileHash $f -Algorithm SHA256).Hash) $((Get-Item $f).Length)"
+          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+          Write-Host "=====SETUP_B64====="
+          for ($i = 0; $i -lt $b.Length; $i += 8000) { Write-Host $b.Substring($i, [Math]::Min(8000, $b.Length - $i)) }
+          Write-Host "=====SETUP_END====="
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MRS_Collector-windows
+          path: mrs-collector/installer/Output/MRS_Collector_Setup.exe
+      - uses: actions/upload-artifact@v4          # 백신 검사용 (설치 전 프로그램 폴더)
+        with:
+          name: MRS_Collector-dist
+          path: mrs-collector/dist/MRS_Collector
+          retention-days: 3
+
+  # 백신 검사: GitHub 윈도우 PC 는 Windows Defender 가 꺼져 있어서, ClamAV(공개 백신)로 설치 파일과 프로그램 폴더 전체를 검사.
+  # 파일은 GitHub 안에서만 오가고 밖(VirusTotal 등)으로 올리지 않음.
+  antivirus:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: MRS_Collector-windows, path: scan/setup }
+      - uses: actions/download-artifact@v4
+        with: { name: MRS_Collector-dist, path: scan/dist }
+      - run: sudo apt-get update && sudo apt-get install -y clamav && sudo systemctl stop clamav-freshclam || true
+      - run: sudo freshclam --quiet || sudo freshclam
+      - name: ClamAV 검사 (위협 0 이어야 통과)
+        working-directory: .
+        run: |
+          clamscan --version
+          clamscan -r --infected --scan-pe=yes --scan-archive=yes --alert-broken=no scan/ | tee clam.txt
+          grep -E "Scanned files|Infected files" clam.txt
+          grep -q "Infected files: 0" clam.txt

@@ -15,14 +15,7 @@ function user_out($u) {
             'sub_all' => (int)val("SELECT COUNT(*) FROM mrs_customer WHERE id NOT IN (SELECT customer_id FROM mrs_customer_assign WHERE user_id=? AND kind='main')", [$u['id']])]]; // 정이 아닌 사이트는 모두 부
 }
 route('POST', 'auth/login', function () use ($in) {
-    $u = one("SELECT * FROM mrs_user WHERE username=?", [s($in['username'] ?? '', 64)]);
-    $okpw = password_verify((string)($in['password'] ?? ''), $u ? $u['password_hash'] : '$2y$10$abcdefghijklmnopqrstuuJ8m4mCkG7F1nA8V8l9m6S5x0zZQyY1C'); // 없는 아이디도 같은 시간이 걸리게 (아이디 추측 방지)
-    if ($u && $u['locked_until'] && $u['locked_until'] > now()) fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401); // 잠김도 같은 응답 (아이디 추측 방지)
-    if (!$u || !(int)$u['is_active'] || !$okpw) {
-        if ($u) { $fc = (int)$u['fail_count'] + 1; upd('mrs_user', ['fail_count' => $fc >= 5 ? 0 : $fc, 'locked_until' => $fc >= 5 ? date('Y-m-d H:i:s', time() + 600) : null], $u['id']); }
-        fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401);
-    }
-    upd('mrs_user', ['fail_count' => 0, 'locked_until' => null], $u['id']);
+    $u = auth_password_check($in);
     // 2단계 인증: 메일 발송이 설정되어 있고 이메일이 있는 계정은 로그인할 때마다 메일로 6자리 코드를 확인합니다.
     // 메일 설정이 없거나 이메일이 없는 계정은 잠기지 않도록 비밀번호만으로 들어오고 화면에 경고를 띄웁니다.
     $otpOff = !mail_ready() ? 'mail' : (!filter_var($u['email'], FILTER_VALIDATE_EMAIL) ? 'email' : '');
@@ -32,6 +25,18 @@ route('POST', 'auth/login', function () use ($in) {
     }
     login_finish($u, $otpOff);
 });
+/* 아이디·비밀번호 확인 (5번 틀리면 10분 잠김). 화면 로그인과 MRS 수집기 연결(collect/login)이 같이 씀 */
+function auth_password_check($in) {
+    $u = one("SELECT * FROM mrs_user WHERE username=?", [s($in['username'] ?? '', 64)]);
+    $okpw = password_verify((string)($in['password'] ?? ''), $u ? $u['password_hash'] : '$2y$10$abcdefghijklmnopqrstuuJ8m4mCkG7F1nA8V8l9m6S5x0zZQyY1C'); // 없는 아이디도 같은 시간이 걸리게 (아이디 추측 방지)
+    if ($u && $u['locked_until'] && $u['locked_until'] > now()) fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401); // 잠김도 같은 응답 (아이디 추측 방지)
+    if (!$u || !(int)$u['is_active'] || !$okpw) {
+        if ($u) { $fc = (int)$u['fail_count'] + 1; upd('mrs_user', ['fail_count' => $fc >= 5 ? 0 : $fc, 'locked_until' => $fc >= 5 ? date('Y-m-d H:i:s', time() + 600) : null], $u['id']); }
+        fail('아이디 또는 비밀번호가 올바르지 않거나, 여러 번 틀려 잠시 잠겼습니다. 10분 뒤 다시 시도하세요.', 401);
+    }
+    upd('mrs_user', ['fail_count' => 0, 'locked_until' => null], $u['id']);
+    return $u;
+}
 function otp_mask_email($e) { [$a, $d] = explode('@', $e, 2) + ['', '']; return mb_substr($a, 0, 2) . str_repeat('*', max(1, mb_strlen($a) - 2)) . '@' . $d; }
 function otp_send($u) {
     $code = (string)random_int(100000, 999999);

@@ -110,7 +110,8 @@ async function pageCollect(v, arg) {
       <div id="col-files" class="small" style="margin-top:6px"></div>
       <div class="foot"><button class="btn primary" id="col-add" ${eq ? "" : "disabled"}>📥 수집함에 담기</button></div></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">수집함 (이 PC에 보관 중)</h3><span class="right"></span><button class="btn sm" id="col-ex">💾 파일로 내보내기</button><button class="btn sm" id="col-im">📂 파일 가져오기</button><input type="file" id="col-imf" accept=".mrsbox" multiple hidden>${online && can("log.upload") ? '<button class="btn primary sm" id="col-upall">⬆ 모두 보관함에 올리기</button>' : ""}${online && can("report.create") ? `<a class="btn sm" href="#/new/${cust.id}">보고서 만들며 넣기 →</a>` : ""}</div><div id="col-ust"></div><div id="col-list" style="margin-top:10px"></div></div>`;
+  <div class="card" style="margin-top:16px"><div class="row"><h3 style="margin:0">수집함 (이 PC에 보관 중)</h3><span class="right"></span><button class="btn sm" id="col-ex">💾 파일로 내보내기</button><button class="btn sm" id="col-im">📂 파일 가져오기</button><input type="file" id="col-imf" accept=".mrsbox" multiple hidden>${online && can("log.upload") ? '<button class="btn primary sm" id="col-upall">⬆ 모두 보관함에 올리기</button>' : ""}${online && can("report.create") ? `<a class="btn sm" href="#/new/${cust.id}">보고서 만들며 넣기 →</a>` : ""}</div><div id="col-ust"></div><div id="col-list" style="margin-top:10px"></div></div>
+  ${online && !S.standalone && can("log.upload") ? '<div class="card" style="margin-top:16px" id="col-app"></div>' : ""}`;
   let picked = [];
   let fresh = new Set(); // 방금 넣은 파일: ✓ 표시가 잠깐 튀어오름 (2026-12-15)
   const showPicked = () => { $("#col-files").innerHTML = picked.map((f, i) => `<div class="file-row${fresh.has(f) ? " just-up" : ""}"><span class="grow">${fresh.has(f) ? '<span class="up-ck" aria-hidden="true">✓</span> ' : ""}${isPerfFile(f) ? "📈" : "📄"} ${esc(f.name)} <span class="muted">${fmtSize(f.size)}</span></span><button class="btn sm" data-px="${i}">빼기</button></div>`).join("");
@@ -167,6 +168,24 @@ async function pageCollect(v, arg) {
     }));
   };
   listItems();
+  if ($("#col-app")) collectorApp($("#col-app"));
+}
+// MRS 수집기(윈도우 프로그램, 2026-12-15): MobaXterm 으로 명령어를 하나씩 보내 수집 → 수집기 안 보관 → 인터넷 되면 자동으로 올림
+// (고객·장비가 MRS 에 없으면 그때 자동 등록). 여기서는 받기 안내와 이 계정에 연결된 수집기 목록·끊기만.
+async function collectorApp(el) {
+  let d; try { d = await api("collect/tokens"); } catch (e) { el.innerHTML = `<div class="missing">${esc(e.message)}</div>`; return; }
+  el.innerHTML = `<div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">🖥️ MRS 수집기 (윈도우 프로그램)</h3><span class="right"></span>
+      ${d.app ? `<a class="btn primary sm" href="${esc(d.app.url)}" download>⬇ 수집기 ${d.app.setup ? "설치 파일 " : ""}받기 <span class="small">(${fmtSize(d.app.size)} · ${esc(d.app.at)})</span></a>` : '<span class="small muted">수집기 설치 파일이 아직 서버에 없습니다. 관리자가 download/MRS_Collector_Setup.exe 로 올리면 여기서 받습니다.</span>'}</div>
+    <p class="small muted" style="margin:8px 0">MobaXterm 창에 명령어를 하나씩 보내고 프롬프트가 다시 나오면 다음 명령어를 보내 로그가 섞이지 않습니다. 명령어는 MRS 정기점검·특별점검 목록을 그대로 씁니다.
+      로그는 수집기 안에 보관했다가 <b>인터넷이 연결되면 자동으로</b> 이 MRS에 올리고, MRS에 없는 고객·장비는 그때 <b>자동 등록</b>합니다(같은 로그가 이미 있으면 새로 저장하지 않음). 수집기에서 [MRS 연결]로 한 번 로그인하면 됩니다.</p>
+    <b class="small">이 계정에 연결된 수집기</b>
+    ${d.items.length ? `<table class="t" style="margin-top:6px"><thead><tr><th>PC 이름</th><th>연결한 때</th><th>마지막 사용</th><th></th></tr></thead><tbody>${d.items.map((t) => `<tr><td>💻 ${esc(t.device)}</td><td class="small">${esc(t.created_at)}</td><td class="small">${esc(t.last_used_at || "-")} <span class="muted">${esc(t.last_ip || "")}</span></td>
+      <td><button class="btn sm danger" data-ctk="${t.id}" title="이 PC 수집기는 다시 로그인해야 올릴 수 있습니다">연결 끊기</button></td></tr>`).join("")}</tbody></table>` : '<div class="small muted" style="margin-top:4px">연결된 수집기가 없습니다.</div>'}`;
+  $$("[data-ctk]", el).forEach((b) => b.onclick = async () => {
+    if (!(await confirmBox("이 수집기 연결을 끊을까요? 그 PC 수집기는 다시 로그인해야 MRS에 올릴 수 있습니다. (수집기 안의 로그는 그대로 남습니다)", "연결 끊기"))) return;
+    try { await api("collect/tokens/" + b.dataset.ctk, { method: "DELETE" }); toast("수집기 연결을 끊었습니다.", "ok"); } catch (e) { toast(e.message, "err"); }
+    collectorApp(el);
+  });
 }
 // 오프라인 ↔ 온라인 전환: 인터넷이 다시 되면 로그인 상태를 확인하고 일반 화면으로
 addEventListener("online", async () => {
