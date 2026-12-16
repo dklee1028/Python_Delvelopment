@@ -385,6 +385,8 @@ def scenario(site, moba_dir, files):
         check("MRS 연결됨 + MRS 고객 목록 받아 옴", ok is True, lbl("lbl_mrs"))
         # 2026-12-16: 정 담당 + 부 담당 함께 (정 담당 먼저), 아이디·비밀번호만으로 연결, 연결 중에는 칸 잠김, [고객사 동기화]
         vals = tk_do(lambda: list(app.cb_customer["values"]))
+        check("메인 화면: 정 담당(위) 칸에 MRS등록고객, 부 담당(아래) 칸에 남의고객",
+              tk_do(lambda: "MRS등록고객" in app.cb_customer.main["values"] and "남의고객" in app.cb_customer.sub["values"]))
         check("MRS 목록: 정 담당(MRS등록고객)과 부 담당(남의고객) 함께, 정 담당 먼저",
               "남의고객" in vals and "MRS등록고객" in vals and vals.index("MRS등록고객") < vals.index("남의고객"), vals)
         check("메인 화면에 연결된 MRS 버전 표시", "MRS v1.0." in lbl("lbl_mrs"), lbl("lbl_mrs"))
@@ -418,8 +420,8 @@ def scenario(site, moba_dir, files):
         check("한글 입력 중(조합 중) 글자도 맑은 고딕 (입력기 조합 글꼴)", face == "Malgun Gothic", face)
         check("입력 칸 글꼴 = 맑은 고딕", tk_do(lambda: tkfont.Font(font=r.e_name.cget("font") or "TkTextFont").actual("family")) == "Malgun Gothic")
         check("장비 창에 ID·비밀번호 칸 없음", not tk_do(lambda: r.e_user.winfo_ismapped() or r.e_pw.winfo_ismapped()))
+        check("장비 창에 IP 칸 없음, [저장] 옆 [화면 닫기]", not tk_do(lambda: r.e_cip.winfo_ismapped()) and tk_do(lambda: r.btn_close.winfo_ismapped()))
         type_into(r.e_cnode, NODE)
-        type_into(r.e_cip, IP)
         click(lambda: r.btn_cadd)
         check("컨트롤러 추가됨", tk_do(lambda: len(r.ctrls)) == 1)
         shot("device_form")
@@ -428,7 +430,6 @@ def scenario(site, moba_dir, files):
         check("장비 저장됨 (목록에 보임)", wait_until(lambda: DEV in tk_do(lambda: list(r.lb_dev.get(0, "end"))), 15, "장비 목록"))
         # 등록한 장비에 노드 계속 추가 ([추가] 없이 바로 [저장]), 비밀번호 없이
         type_into(r.e_cnode, NODE2)
-        type_into(r.e_cip, IP2)
         click(lambda: r.btn_save)
         check("등록된 장비에 노드 추가: 비밀번호를 묻지 않음", wait_top("PasswordPrompt", 3) is None)
         check("노드 2개가 됨", wait_until(lambda: len((app.reg.device(CUST, DEV) or {}).get("controllers", [])) == 2, 10, "노드 추가"))
@@ -441,11 +442,11 @@ def scenario(site, moba_dir, files):
         check("관리 창이 다시 입력 가능 (멈춤 없음)", tk_do(lambda: str(r.grab_current()) == str(r)) and fg()[1] == tk_do(lambda: r.title()),
               f"grab={tk_do(lambda: str(r.grab_current()))} fg={fg()[1]}")
         shot("device_saved")
-        user32.PostMessageW(int(tk_do(lambda: r.wm_frame()), 16), 0x0010, 0, 0)    # 창 닫기 (X)
-        check("관리 창 닫기", wait_gone(r))
+        click(lambda: r.btn_close)                     # [저장] 옆 [화면 닫기] (2026-12-16)
+        check("관리 창 [화면 닫기]로 닫힘", wait_gone(r))
         reg = app.reg
         dv = reg.device(CUST, DEV) or {}
-        check("이 PC 목록에 장비·컨트롤러 2개 (장비 계정은 저장 안 함)", dv.get("controllers") == [{"node": NODE, "ip": IP}, {"node": NODE2, "ip": IP2}]
+        check("이 PC 목록에 장비·컨트롤러 2개 (장비 계정은 저장 안 함)", dv.get("controllers") == [{"node": NODE, "ip": ""}, {"node": NODE2, "ip": ""}]
               and "secret" not in dv and reg.credentials(CUST, DEV) == ("", ""), dv)
 
         # 4) MobaXterm(시험용) 으로 cDOT 평시 점검

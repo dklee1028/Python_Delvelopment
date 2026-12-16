@@ -418,8 +418,7 @@ class Runner:
             if self.label:
                 f.write(f" 고객/장비    : {self.label}\n")
             if self.controller:
-                f.write(f" 컨트롤러     : {self.controller.get('node', '')}"
-                        f"  (IP {self.controller.get('ip') or '-'})\n")
+                f.write(f" 컨트롤러     : {self.controller.get('node', '')}\n")
             f.write(f" 프롬프트 이름: {self.hostname}\n")
             warn = self._node_mismatch()
             if warn:

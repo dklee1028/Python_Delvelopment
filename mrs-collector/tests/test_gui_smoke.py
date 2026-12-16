@@ -234,6 +234,16 @@ while not msgs and time.time() - t0 < 10:
     time.sleep(0.05)
 assert got == [False] and msgs and msgs[0].startswith("동기화 완료") and "정 담당 2곳 · 부 담당 1곳" in msgs[0], (got, msgs)
 assert "부담당고객B" in app.cb_customer["values"], "부 담당 고객도 점검 목록에"
+# 메인 화면: 정 담당(위)·부 담당(아래) 두 칸, 한 번에 한 곳만 (2026-12-16)
+assert "부담당고객B" in app.cb_customer.sub["values"] and "부담당고객B" not in app.cb_customer.main["values"]
+assert "MRS고객A" in app.cb_customer.main["values"]
+app.cb_customer.main.set("MRS고객A"); app.cb_customer._picked(app.cb_customer.main, app.cb_customer.sub)
+app.cb_customer.sub.set("부담당고객B"); app.cb_customer._picked(app.cb_customer.sub, app.cb_customer.main)
+assert app.cb_customer.main.get() == "" and app.cb_customer.get() == "부담당고객B", "다른 칸은 비워짐 → 고객 한 곳"
+assert list(app.cb_device["values"])[1:] == ["sub-fas"] and app.cb_device.get() == "sub-fas", "그 고객의 시스템 하나"
+assert app.btn_csync.cget("text") == "동기화" and int(app.btn_csync.grid_info()["column"]) > 6, "[관리] 오른쪽 [동기화]"
+assert app.cb_ctrl["values"] == () or all("(" not in str(v) for v in app.cb_ctrl["values"]), "컨트롤러 칸에 IP 표시 없음"
+shot(root, "12_main_two_lists.png")
 r = gui.RegistryDialog(root, reg, on_close=lambda: None, app=app)
 root.update()
 assert "부담당고객B" in r.lb_sub.get(0, "end") and "부담당고객B" not in r.lb_cust.get(0, "end"), "부 담당은 아래 칸"
@@ -253,11 +263,13 @@ reg.add_customer("등록규칙고객")
 r._load_customers("등록규칙고객")
 r.v_mode.set("7mode")
 r.v_name.set("filer-a")
-r.v_cnode.set("filer-a"); r.v_cip.set("10.7.7.1")       # [추가] 없이 바로 저장해도 컨트롤러가 들어감
+assert not r.e_cip.winfo_ismapped(), "IP 칸 없음 (2026-12-16)"
+assert r.btn_close.winfo_ismapped() and r.btn_close.cget("text") == "화면 닫기", "[저장] 옆 [화면 닫기]"
+r.v_cnode.set("filer-a")       # [추가] 없이 바로 저장해도 컨트롤러가 들어감 (노드명만)
 r._save_device()
 d = reg.device("등록규칙고객", "filer-a")
-assert d and d["controllers"] == [{"node": "filer-a", "ip": "10.7.7.1"}] and "secret" not in d, d
-r.v_cnode.set("filer-b"); r.v_cip.set("10.7.7.2")
+assert d and d["controllers"] == [{"node": "filer-a", "ip": ""}] and "secret" not in d, d
+r.v_cnode.set("filer-b")
 r._ctrl_add(); r._save_device()
 r.v_memo.set("메모 바꿈"); r._save_device()                # 수정도 바로
 d = reg.device("등록규칙고객", "filer-a")

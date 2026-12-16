@@ -241,7 +241,7 @@ class Registry:
 
 def controller_label(c):
     """화면 표시용: '노드명 (IP)'"""
-    return f"{c['node']}  ({c['ip']})" if c.get("ip") else c["node"]
+    return c["node"]                       # 2026-12-16: IP 는 표시하지 않음 (사용자 "IP를 넣는것을 제거")
 
 
 # ===================================================================== MRS 연결 (2026-12-15)

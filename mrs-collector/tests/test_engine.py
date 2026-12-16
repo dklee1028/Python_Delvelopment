@@ -82,7 +82,7 @@ if __name__ == "__main__":
     print("[OK] 잘못된 비밀번호: 로그인 실패 안내")
     path, ev, items, tmp = run_case("7mode", "regular", controller={"node": "filer2", "ip": "10.0.0.2"})
     text = open(path, encoding="utf-8-sig").read()
-    assert "컨트롤러     : filer2  (IP 10.0.0.2)" in text and "확인 필요" in text
+    assert "컨트롤러     : filer2\n" in text and "(IP" not in text and "확인 필요" in text   # 2026-12-16 IP 표시 없앰
     print("[OK] 7-Mode 컨트롤러 이름 불일치 경고 기록")
     # 7-Mode 콘솔 로그인 방식 (2026-12-15 사용자: "7모드시에는 패스워드만 입력하게 되어 있지 않나?")
     path, ev, items, tmp = run_case("7mode", "regular", username="", fake_args=("root", "netapp1!", "1"))

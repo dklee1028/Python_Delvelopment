@@ -216,6 +216,59 @@ def install_error_handlers(root):
     threading.Thread(target=watch, name="hang-watch", daemon=True).start()
 
 
+class CustomerPicker:
+    """메인 화면 고객사 고르기: 위 = 정 담당(+이 PC 에서 넣은 고객), 아래 = 부 담당. 한 번에 한 곳만 골라짐.
+    (사용자 지시 2026-12-16 "정,부 나누는 것도 메인 화면에서도 위아래 선택하게 해주고 한번에 1개의 고객의 1개시스템만 선택")
+    예전 콤보 하나(cb_customer)처럼 get()/set()/["values"]/state()/bind() 로 쓴다."""
+
+    def __init__(self, parent, reg, on_pick):
+        self.reg, self.on_pick = reg, on_pick
+        self.main = ttk.Combobox(parent, state="readonly", width=16)
+        self.sub = ttk.Combobox(parent, state="readonly", width=16)
+        self.main.bind("<<ComboboxSelected>>", lambda e: self._picked(self.main, self.sub))
+        self.sub.bind("<<ComboboxSelected>>", lambda e: self._picked(self.sub, self.main))
+        self._all = []
+
+    def _picked(self, cb, other):
+        if cb.get() in ("", NO_DEVICE):
+            cb.set("")
+        else:
+            other.set("")                  # 다른 칸은 비움 → 고객은 늘 한 곳
+        self.on_pick()
+
+    def get(self):
+        for cb in (self.main, self.sub):
+            v = cb.get()
+            if v and v != NO_DEVICE:
+                return v
+        return NO_DEVICE
+
+    def set(self, name):
+        if name and name in tuple(self.main["values"] or ()):
+            self.main.set(name)
+            self.sub.set("")
+        elif name and name in tuple(self.sub["values"] or ()):
+            self.sub.set(name)
+            self.main.set("")
+        else:
+            self.main.set("")
+            self.sub.set("")
+
+    def __getitem__(self, key):
+        return tuple([NO_DEVICE] + self._all) if key == "values" else self.main[key]
+
+    def __setitem__(self, key, names):
+        names = [n for n in names if n != NO_DEVICE]
+        self._all = list(names)
+        subs = set(self.reg.role_customers("sub"))
+        self.main["values"] = [""] + [n for n in names if n not in subs]
+        self.sub["values"] = [""] + [n for n in names if n in subs]
+
+    def state(self, st):
+        for cb in (self.main, self.sub):
+            cb.state(st)
+
+
 class App:
     def __init__(self, root, reg):
         self.root = root
@@ -289,21 +342,25 @@ class App:
         # ---- 고객사 / 장비
         f1 = ttk.LabelFrame(top, text=" 고객사 / 시스템 / 컨트롤러 ")
         f1.pack(fill="x")
-        ttk.Label(f1, text="고객사").grid(row=0, column=0, padx=(6, 2), pady=3)
-        self.cb_customer = ttk.Combobox(f1, state="readonly", width=13)
-        self.cb_customer.grid(row=0, column=1, pady=3)
-        self.cb_customer.bind("<<ComboboxSelected>>", lambda e: self._refresh_devices())
+        self.cb_customer = CustomerPicker(f1, self.reg, lambda: self._refresh_devices())
+        ttk.Label(f1, text="정 담당").grid(row=0, column=0, padx=(6, 2), pady=3, sticky="w")
+        self.cb_customer.main.grid(row=0, column=1, pady=3)
+        ttk.Label(f1, text="부 담당").grid(row=1, column=0, padx=(6, 2), pady=3, sticky="w")
+        self.cb_customer.sub.grid(row=1, column=1, pady=3)
         ttk.Label(f1, text="시스템").grid(row=0, column=2, padx=(8, 2), pady=3)
         self.cb_device = ttk.Combobox(f1, state="readonly", width=14)
         self.cb_device.grid(row=0, column=3, pady=3)
         self.cb_device.bind("<<ComboboxSelected>>", lambda e: self._refresh_controllers())
         ttk.Label(f1, text="컨트롤러").grid(row=0, column=4, padx=(8, 2), pady=3)
-        self.cb_ctrl = ttk.Combobox(f1, state="readonly", width=26)
+        self.cb_ctrl = ttk.Combobox(f1, state="readonly", width=18)
         self.cb_ctrl.grid(row=0, column=5, pady=3)
         self.cb_ctrl.bind("<<ComboboxSelected>>", lambda e: self._on_device_change())
-        ttk.Button(f1, text="관리", width=5, command=self._open_registry).grid(row=0, column=6, padx=6)
+        ttk.Button(f1, text="관리", width=5, command=self._open_registry).grid(row=0, column=6, padx=(6, 2))
+        # [관리] 오른쪽 [동기화] (사용자 지시 2026-12-16): MRS 정·부 담당 고객·장비를 지금 받아 맞춤
+        self.btn_csync = ttk.Button(f1, text="동기화", width=6, command=self._sync_click)
+        self.btn_csync.grid(row=0, column=7, padx=(2, 6))
         self.lbl_device = ttk.Label(f1, text="", foreground="#555")
-        self.lbl_device.grid(row=1, column=0, columnspan=7, sticky="w", padx=6, pady=(0, 3))
+        self.lbl_device.grid(row=1, column=2, columnspan=6, sticky="w", padx=6, pady=(0, 3))
 
         # ---- 연결
         f2 = ttk.LabelFrame(top, text=" 연결 ")
@@ -403,6 +460,18 @@ class App:
         want = select or self.s.get("last_customer", "")
         self.cb_customer.set(want if want in names else NO_DEVICE)
         self._refresh_devices(self.s.get("last_device", ""))
+
+    def _sync_click(self):
+        self.btn_csync.state(["disabled"])
+        self.lbl_status.config(text="MRS 에서 정·부 담당 고객사 목록을 받는 중...")
+
+        def done(msg):
+            self.btn_csync.state(["!disabled"])
+            self.lbl_status.config(text=msg)
+            if not self.busy:
+                self._refresh_customers(self.cb_customer.get())
+
+        self.sync_customers(done)
 
     def _refresh_devices(self, select=None):
         cust = self.cb_customer.get()
@@ -662,7 +731,7 @@ class App:
         for (mode, _level), b in self.run_buttons.items():
             ok = not self.busy and (dev is None or dev["mode"] == mode)
             b.state(["!disabled"] if ok else ["disabled"])
-        for w in (self.btn_login, self.btn_edit, self.cb_customer, self.cb_device, self.cb_ctrl):
+        for w in (self.btn_login, self.btn_edit, self.cb_customer, self.cb_device, self.cb_ctrl, self.btn_csync):
             w.state(["disabled"] if self.busy else ["!disabled"])
         for w in (self.cb_customer, self.cb_device, self.cb_ctrl):
             if not self.busy:
@@ -1000,13 +1069,13 @@ class RegistryDialog(tk.Toplevel):
         self.e_memo = ttk.Entry(right, textvariable=self.v_memo)
         self.e_memo.grid(row=r, column=1, columnspan=2, sticky="ew", pady=3)
         r += 1
-        # ---- 컨트롤러 목록 (노드명 + IP)
-        cf = ttk.LabelFrame(right, text=" 컨트롤러 (노드명 / IP) ", padding=4)
+        # ---- 컨트롤러 목록 (노드명만. 2026-12-16 사용자 "IP를 넣는것을 제거해주고" — 로그인은 MobaXterm 에서 직접 하므로 IP 는 안 씀)
+        cf = ttk.LabelFrame(right, text=" 컨트롤러 (노드명) ", padding=4)
         cf.grid(row=r, column=0, columnspan=3, sticky="nsew", pady=(6, 2))
         right.rowconfigure(r, weight=1)
-        self.tv = ttk.Treeview(cf, columns=("no", "node", "ip"), show="headings", height=6,
+        self.tv = ttk.Treeview(cf, columns=("no", "node"), show="headings", height=6,
                                selectmode="browse")
-        for col, text, w in (("no", "#", 36), ("node", "노드명", 170), ("ip", "IP", 150)):
+        for col, text, w in (("no", "#", 36), ("node", "노드명", 300)):
             self.tv.heading(col, text=text)
             self.tv.column(col, width=w, anchor="w", stretch=(col != "no"))
         tsb = ttk.Scrollbar(cf, command=self.tv.yview)
@@ -1018,11 +1087,8 @@ class RegistryDialog(tk.Toplevel):
         ttk.Label(cf, text="노드명").grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.e_cnode = ttk.Entry(cf, textvariable=self.v_cnode, width=16)
         self.e_cnode.grid(row=1, column=1, sticky="ew", pady=(4, 0))
-        ttk.Label(cf, text="IP").grid(row=1, column=2, sticky="w", padx=(6, 0), pady=(4, 0))
-        self.e_cip = ttk.Entry(cf, textvariable=self.v_cip, width=15)
-        self.e_cip.grid(row=1, column=3, sticky="ew", pady=(4, 0))
-        for e in (self.e_cnode, self.e_cip):
-            e.bind("<Return>", lambda _e: self._ctrl_add())
+        self.e_cip = ttk.Entry(cf, textvariable=self.v_cip, width=15)        # 화면에 두지 않음 (IP 입력 없앰)
+        self.e_cnode.bind("<Return>", lambda _e: self._ctrl_add())
         cbf = ttk.Frame(cf)
         cbf.grid(row=2, column=0, columnspan=7, sticky="w", pady=(4, 0))
         self.btn_cadd = ttk.Button(cbf, text="추가", width=6, command=self._ctrl_add)
@@ -1046,6 +1112,9 @@ class RegistryDialog(tk.Toplevel):
         self.btn_unlock = ttk.Button(bf3, text="보기 / 수정", command=self._unlock_device)   # 화면에 두지 않음
         self.btn_save = ttk.Button(bf3, text="저장", command=self._save_device)
         self.btn_save.pack(side="left")
+        # [저장] 옆 [화면 닫기] (사용자 지시 2026-12-16)
+        self.btn_close = ttk.Button(bf3, text="화면 닫기", command=self._close)
+        self.btn_close.pack(side="left", padx=(6, 0))
         right.columnconfigure(1, weight=1)
         ttk.Label(right, text="장비 ID·비밀번호는 수집기에 저장하지 않습니다. MobaXterm 에서 직접 로그인한 뒤 "
                               "수집기에서 [평시/상세 점검]을 누르세요.",
@@ -1123,7 +1192,7 @@ class RegistryDialog(tk.Toplevel):
             return
         self.tv.delete(*self.tv.get_children())
         for i, c in enumerate(self.ctrls, 1):
-            self.tv.insert("", "end", iid=str(i - 1), values=(i, c["node"], c.get("ip", "")))
+            self.tv.insert("", "end", iid=str(i - 1), values=(i, c["node"]))
         mode = self.v_mode.get()
         hi = MAX_CONTROLLERS.get(mode, 24)
         need = "2개 필수" if mode == "7mode" else f"최대 {hi}개"
@@ -1134,20 +1203,14 @@ class RegistryDialog(tk.Toplevel):
         if sel:
             c = self.ctrls[int(sel[0])]
             self.v_cnode.set(c["node"])
-            self.v_cip.set(c.get("ip", ""))
 
-    def _ctrl_input(self):
-        node, ip = self.v_cnode.get().strip(), self.v_cip.get().strip()
-        if not node or not ip:
-            messagebox.showwarning("컨트롤러", "노드명과 IP 를 모두 입력해 주세요.", parent=self)
+    def _ctrl_input(self, keep_ip=""):
+        """노드명만 받음. IP 는 입력하지 않음 (MRS 에서 받은 관리 IP 가 있으면 그대로 둠, 화면에는 안 보임)."""
+        node = self.v_cnode.get().strip()
+        if not node:
+            messagebox.showwarning("컨트롤러", "노드명을 입력해 주세요.", parent=self)
             return None
-        try:
-            import ipaddress
-            ip = str(ipaddress.ip_address(ip))
-        except ValueError:
-            messagebox.showwarning("컨트롤러", f"IP 주소 형식이 맞지 않습니다: {ip}", parent=self)
-            return None
-        return {"node": node, "ip": ip}
+        return {"node": node, "ip": keep_ip}
 
     def _ctrl_add(self):
         if not (getattr(self, "ctrl_editable", False) or self.add_only):
@@ -1171,7 +1234,7 @@ class RegistryDialog(tk.Toplevel):
         sel = self.tv.selection()
         if not sel or not getattr(self, "ctrl_editable", False):
             return
-        c = self._ctrl_input()
+        c = self._ctrl_input(self.ctrls[int(sel[0])].get("ip", ""))
         if c:
             self.ctrls[int(sel[0])] = c
             self._ctrl_refresh()
@@ -1316,8 +1379,8 @@ class RegistryDialog(tk.Toplevel):
         cust = self._sel(self.lb_cust)
         if not cust:
             return
-        # 노드명·IP 를 넣고 [추가] 없이 바로 [저장]을 눌러도 그 컨트롤러를 넣어 줌
-        if self.v_cnode.get().strip() or self.v_cip.get().strip():
+        # 노드명을 넣고 [추가] 없이 바로 [저장]을 눌러도 그 컨트롤러를 넣어 줌
+        if self.v_cnode.get().strip():
             n = len(self.ctrls)
             self._ctrl_add()
             if len(self.ctrls) == n:
