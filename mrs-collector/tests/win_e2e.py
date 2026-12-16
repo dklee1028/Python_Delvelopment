@@ -534,6 +534,12 @@ def main():
     log(f"임시 MRS: {site['base']}")
     moba = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_moba_win.py"), moba_dir, DEV, "cdot", "ssh,dir"])
     files = SF.make_all(os.path.join(WORK, "files"))
+    # 실제 현장처럼 MobaXterm 이 먼저 떠 있는 상태에서 수집기를 켠다 (가짜 창이 늦게 떠서 비밀번호 창을 가리는 경쟁 막기)
+    for _ in range(60):
+        if user32.FindWindowW(None, f"COM3 ({DEV}) - MobaXterm Personal Edition"):
+            break
+        time.sleep(0.5)
+    time.sleep(1.0)
 
     from inspector import gui, settings as settings_mod
     s = settings_mod.load()
