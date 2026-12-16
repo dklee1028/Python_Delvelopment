@@ -322,7 +322,7 @@ def merge_catalog(self, cat):
     · 목록(scope=main)에 없는 MRS 고객 → not_mine(정 담당 아님, 화면 목록에서 숨김), gone 에 있으면 gone(삭제·파기, 점검 막음).
     돌려주는 값: (새 고객 수, 새 장비 수, 이번에 새로 '삭제됨'이 된 수)."""
     nc = nd = 0
-    main_scope = cat.get("scope") == "main"
+    main_scope = cat.get("scope") in ("main", "mine")
     gone = cat.get("gone") or {}
     gone_c = {str(k): v for k, v in (gone.get("customers") or {}).items()}
     gone_e = {str(k): v for k, v in (gone.get("equipment") or {}).items()}
@@ -379,7 +379,7 @@ def merge_catalog(self, cat):
                     c["gone"] = gone_c[str(cid)]
                     c.pop("not_mine", None)
                 else:
-                    c["not_mine"] = True              # MRS 에 있지만 내가 정 담당이 아님 → 화면 목록에서 숨김
+                    c["not_mine"] = True              # MRS 에 있지만 받은 목록에 없음(정 담당만 받을 때의 남의 고객 등) → 화면 목록에서 숨김
                     c.pop("gone", None)
             for d in c["devices"]:
                 eid = d.get("mrs_id")
@@ -407,9 +407,20 @@ def known_mrs_ids(self):
     return cs, es
 
 
+def is_sub(c):
+    """부 담당 고객: MRS 번호가 있고 내가 정 담당이 아닌 것 (MRS 규칙: 정이 아니면 모두 부). 이 PC 에서 넣은 고객은 정 담당 칸."""
+    return bool(c.get("mrs_id")) and c.get("my_role", "main") != "main"
+
+
+def role_customers(self, role):
+    """[관리] 위/아래 칸 (2026-12-16 사용자 "정 담당 고객사와 부 담당 고객사를 두칸(위/아래)으로"): role = 'main' | 'sub'."""
+    return [c["name"] for c in self.data["customers"] if is_sub(c) == (role == "sub")]
+
+
 def usable_customers(self):
-    """점검 화면에 보일 고객: 정 담당(MRS) + 이 PC 에서 넣은 것. 정 담당 아님·삭제됨은 뺌."""
-    return [c["name"] for c in self.data["customers"] if not c.get("gone") and not c.get("not_mine")]
+    """점검 화면에 보일 고객: 정 담당(+이 PC 에서 넣은 것) 먼저, 그다음 부 담당. 목록에 없음·삭제됨은 뺌."""
+    ok = [c for c in self.data["customers"] if not c.get("gone") and not c.get("not_mine")]
+    return [c["name"] for c in ok if not is_sub(c)] + [c["name"] for c in ok if is_sub(c)]
 
 
 def usable_devices(self, customer):
@@ -448,6 +459,7 @@ Registry.clear_mrs_token = clear_mrs_token
 Registry.merge_catalog = merge_catalog
 Registry.known_mrs_ids = known_mrs_ids
 Registry.usable_customers = usable_customers
+Registry.role_customers = role_customers
 Registry.usable_devices = usable_devices
 Registry.gone_reason = gone_reason
 Registry.set_mrs_ids = set_mrs_ids

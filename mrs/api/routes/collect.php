@@ -18,24 +18,25 @@ function collector_gone($kc, $ke) {
     return ['customers' => (object)$gc, 'equipment' => (object)$ge];
 }
 route('GET', 'collect/catalog', function () {
-    $u = need('log.upload'); $uid = (int)$u['id']; $main = g('scope') === 'main';
+    $u = need('log.upload'); $uid = (int)$u['id']; $sc = g('scope'); $main = in_array($sc, ['main', 'mine'], true);
     $rows = all("SELECT c.id, c.name, a.kind FROM mrs_customer c JOIN mrs_customer_assign a ON a.customer_id=c.id AND a.user_id=? AND a.kind='main' ORDER BY c.name", [$uid]);
-    if (!$main && (g('scope') === 'all' || !$rows)) { $seen = array_column($rows, 'id'); foreach (all("SELECT id, name, '' kind FROM mrs_customer ORDER BY name") as $c) if (!in_array($c['id'], $seen)) $rows[] = $c; }
+    // scope=mine (수집기 2.4.0~, 사용자 지시 2026-12-16 "정 담당 고객사와 부 담당 고객사를 두칸으로… 부로 되어 있는 것도 데이타 동시 업데이트"): 정 담당 + 부 담당(정이 아닌 고객 = 부, MRS 규칙)
+    if ($sc === 'mine' || (!$main && ($sc === 'all' || !$rows))) { $seen = array_column($rows, 'id'); foreach (all("SELECT id, name, '' kind FROM mrs_customer ORDER BY name") as $c) if (!in_array($c['id'], $seen)) $rows[] = $sc === 'mine' ? ['kind' => 'sub'] + $c : $c; }
     $cs = [];
-    foreach (array_slice($rows, 0, 300) as $c) {
+    foreach (array_slice($rows, 0, $sc === 'mine' ? 1000 : 300) as $c) {
         $eqs = array_map(function ($e) { $d = eq_out($e); return array_intersect_key($d, array_flip(['id', 'name', 'vendor', 'model', 'serial', 'os_version', 'mgmt_host', 'access', 'last_log'])); },
             all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL AND is_active=1 ORDER BY name", [$c['id']]));
         $cs[] = ['id' => (int)$c['id'], 'name' => $c['name'], 'my_role' => $c['kind'] ?: '', 'equipment' => $eqs];
     }
     $o = ['at' => now(), 'customers' => $cs, 'cmd_scripts' => cmd_scripts_all()];
-    if ($main) $o += ['scope' => 'main', 'gone' => collector_gone(collector_ids(g('known_c')), collector_ids(g('known_e')))];
+    if ($main) $o += ['scope' => $sc, 'gone' => collector_gone(collector_ids(g('known_c')), collector_ids(g('known_e')))];
     out($o);
 });
 
 /* ===== MRS 수집기 (윈도우 프로그램, 2026-12-15) =====
    사용자 지시 2026-12-15: NetAppInspector 를 오프라인 수집기 안에 넣고, 고객·장비가 MRS 에 있으면 가져다 쓰고, 없어서 수집기에서 입력했으면
    인터넷이 될 때 MRS 에 고객·장비를 자동 등록하고 그 고객에 로그를 등록. 결과는 바탕화면이 아니라 수집기 안에 보관했다가 자동으로 올림.
-   - 로그인: 수집기는 auth/login(+메일 코드)으로 들어온 뒤 collect/token 으로 수집기 열쇠를 한 번 받아 암호화해 둠. 이후 X-MRS-Collector 머리글로 collect/ 길만 씀.
+   - 로그인: 수집기는 collect/login(아이디·비밀번호, 2026-12-16~)으로 수집기 열쇠를 한 번 받아 암호화해 둠 (예전: auth/login+메일 코드 → collect/token). 이후 X-MRS-Collector 머리글로 collect/ 길만 씀.
    - 자동 등록은 로그 올리기 권한만 있으면 됨 (감사 기록에 '수집기 자동 등록'). 같은 이름 고객·같은 시리얼/이름 장비가 있으면 새로 만들지 않고 그것을 씀.
    - 같은 장비에 내용이 똑같은 로그가 이미 있으면 새로 저장하지 않음 (기존 중복 규칙 그대로) → duplicate 로 알림. */
 const COLLECTOR_MAX_TOKENS = 20;
@@ -50,17 +51,39 @@ function collector_user($tk) {
 }
 function collector_tok_out($t) { return ['id' => (int)$t['id'], 'device' => $t['device'], 'created_at' => substr((string)$t['created_at'], 0, 16), 'last_used_at' => substr((string)$t['last_used_at'], 0, 16), 'last_ip' => (string)$t['last_ip'], 'current' => (int)($GLOBALS['MRS_COLLECTOR_TOKEN'] ?? 0) === (int)$t['id']]; }
 // 수집기 열쇠 받기: 화면(세션)으로 로그인한 상태에서만. 같은 PC 이름으로 다시 받으면 예전 열쇠는 끊음
-route('POST', 'collect/token', function () use ($in) {
-    $u = need('log.upload'); if (!empty($GLOBALS['MRS_COLLECTOR_TOKEN'])) fail('수집기 열쇠로는 새 열쇠를 받을 수 없습니다. 다시 로그인하세요.', 403);
+function collector_issue($u, $in, $how) {
     $dev = s($in['device'] ?? '', 100) ?: 'PC';
     q("UPDATE mrs_collector_token SET revoked_at=? WHERE user_id=? AND device=? AND revoked_at IS NULL", [now(), $u['id'], $dev]);
     if ((int)val("SELECT COUNT(*) FROM mrs_collector_token WHERE user_id=? AND revoked_at IS NULL", [$u['id']]) >= COLLECTOR_MAX_TOKENS) fail('연결된 수집기가 너무 많습니다. MRS [오프라인 수집함]에서 쓰지 않는 수집기를 끊은 뒤 다시 하세요.', 409);
-    $tk = bin2hex(random_bytes(32));
-    $id = ins('mrs_collector_token', ['user_id' => $u['id'], 'token_hash' => collector_hash($tk), 'device' => $dev, 'created_at' => now(), 'last_used_at' => now(), 'last_ip' => mb_substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45)]);
-    audit('collector.token', $dev, '수집기 연결 #' . $id);
-    out(['token' => $tk, 'id' => (int)$id, 'device' => $dev, 'user' => user_out($u)]);
+    $tk = bin2hex(random_bytes(32)); $ip = mb_substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+    $id = ins('mrs_collector_token', ['user_id' => $u['id'], 'token_hash' => collector_hash($tk), 'device' => $dev, 'created_at' => now(), 'last_used_at' => now(), 'last_ip' => $ip]);
+    ins('mrs_audit_log', ['at' => now(), 'user_id' => $u['id'], 'user_name' => mb_substr(($u['full_name'] ?: $u['username']), 0, 110), 'action' => 'collector.token',
+        'target' => mb_substr($dev, 0, 150), 'detail' => "수집기 연결 #$id ($how)", 'ip' => $ip]);
+    return ['token' => $tk, 'id' => (int)$id, 'device' => $dev, 'user' => user_out($u)];
+}
+route('POST', 'collect/token', function () use ($in) {
+    $u = need('log.upload'); if (!empty($GLOBALS['MRS_COLLECTOR_TOKEN'])) fail('수집기 열쇠로는 새 열쇠를 받을 수 없습니다. 다시 로그인하세요.', 403);
+    out(collector_issue($u, $in, '화면 로그인'));
 });
-route('GET', 'collect/me', function () { $u = need('log.upload'); out(['user' => user_out($u), 'at' => now(), 'collector' => (int)($GLOBALS['MRS_COLLECTOR_TOKEN'] ?? 0)]); });
+/* 수집기 연결: 아이디·비밀번호만 (메일 인증 코드 없이). 사용자 지시 2026-12-16 "수집기에서는 아이디 패스워드로 연결되게 해주고".
+   화면 로그인과 같은 비밀번호 확인·5번 틀리면 10분 잠김. 받은 열쇠는 collect/ 길(목록 받기·로그 올리기)만 쓸 수 있고 MRS 화면에서 끊을 수 있음.
+   비밀번호만으로 열쇠가 나가므로, 메일이 설정된 계정에는 "새 수집기가 연결됨" 알림 메일을 보냄 (본인이 아니면 바로 끊고 비밀번호를 바꾸도록). */
+route('POST', 'collect/login', function () use ($in) {
+    $u = auth_password_check($in); $u['perms'] = effective_perms($u);
+    if (!in_array('log.upload', $u['perms'], true)) fail('로그 올리기 권한이 있는 MRS 계정만 수집기에 연결할 수 있습니다.', 403);
+    $r = collector_issue($u, $in, '수집기에서 아이디·비밀번호');
+    if (mail_ready() && filter_var($u['email'], FILTER_VALIDATE_EMAIL)) {
+        try { $company = conf('company_name') ?: 'MRS';
+            $text = "MRS 계정({$u['username']})으로 MRS 수집기가 연결되었습니다.\n\nPC 이름: {$r['device']}\n시각: " . now() . "\nIP: " . ($_SERVER['REMOTE_ADDR'] ?? '') .
+                "\n\n직접 연결하지 않았다면 MRS [오프라인 수집함]에서 이 수집기 연결을 끊고 비밀번호를 바꾼 뒤 관리자에게 알려 주세요.";
+            mail_send([$u['email']], [], "[$company] MRS 수집기 연결 알림", $text, nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')), []);
+        } catch (Throwable $e) { error_log('MRS 수집기 연결 알림 메일 실패: ' . $e->getMessage()); }
+    }
+    out($r);
+});
+// mrs_version: 수집기 [MRS 연결] 창에 연결된 MRS 버전을 보여 줌 (사용자 지시 2026-12-16 "버전정보도 계속 업데이트 해줘 헷갈리게 하지 말고")
+function mrs_app_version() { return preg_match('/mrs-shell-v(\d+)/', (string)@file_get_contents(dirname(__DIR__, 2) . '/sw.js'), $m) ? '1.0.' . $m[1] : ''; }
+route('GET', 'collect/me', function () { $u = need('log.upload'); out(['user' => user_out($u), 'at' => now(), 'collector' => (int)($GLOBALS['MRS_COLLECTOR_TOKEN'] ?? 0), 'mrs_version' => mrs_app_version()]); });
 // 내 수집기 목록 · 끊기 (MRS 화면의 오프라인 수집함, 또는 수집기의 [MRS 연결 끊기])
 // 윈도우 수집기 설치 파일 (GitHub 자동 빌드에서 받아 이 자리에 올림). 2026-12-15: 시작 메뉴·바탕화면 바로가기를 만드는 설치 프로그램
 // MRS_Collector_Setup.exe 를 먼저 찾고, 없으면 예전 단일 실행 파일 MRS_Collector.exe

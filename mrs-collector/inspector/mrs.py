@@ -4,8 +4,8 @@ MRS API: <MRS 주소>/api/index.php?p=<길>.  상태를 바꾸는 요청은 머�
 화면처럼 본문을 "b64:" + base64(JSON) 로 보낸다 (웹방화벽이 명령어 글자를 막지 않게).
 
 로그인 순서 (처음 한 번):
-  auth/login(아이디·비밀번호) → 메일 인증 코드가 필요하면 auth/otp(코드) → collect/token(이 PC 이름)
-  → 받은 수집기 열쇠를 암호화해(키는 윈도우 사용자 보호) customers.json 에 보관 → auth/logout.
+  collect/login(아이디·비밀번호·이 PC 이름, 메일 인증 코드 없음 — 2026-12-16 사용자 지시)
+  → 받은 수집기 열쇠를 암호화해(키는 윈도우 사용자 보호) customers.json 에 보관. 비밀번호는 저장하지 않음.
 이후에는 X-MRS-Collector: <열쇠> 머리글로 collect/ 길만 씀 (catalog, sync, me, tokens).
 """
 import base64
@@ -105,23 +105,15 @@ class Client:
             raise MrsError("MRS 주소가 맞는지 확인해 주세요 (MRS 응답이 아닙니다).") from None
 
     # ------------------------------------------------------------- 로그인
-    def login(self, username, password):
-        """돌려주는 값: ('otp', 메일 주소 가림) 또는 ('ok', 사용자)."""
-        r = self._send("POST", "auth/login", {"username": username, "password": password})
-        if r and r.get("otp_required"):
-            return "otp", r.get("email", "")
-        return "ok", r
-
-    def otp(self, code):
-        return self._send("POST", "auth/otp", {"code": code})
-
-    def issue_token(self):
-        """세션으로 로그인한 상태에서 수집기 열쇠를 받고 세션은 끝냄."""
-        r = self._send("POST", "collect/token", {"device": device_name()})
+    def connect(self, username, password):
+        """MRS 아이디·비밀번호만으로 수집기 열쇠를 받음 (메일 인증 코드 없음, 사용자 지시 2026-12-16).
+        돌려주는 값: {token, id, device, user}. 비밀번호는 보내기만 하고 어디에도 저장하지 않음."""
         try:
-            self._send("POST", "auth/logout", {})
-        except MrsError:
-            pass
+            r = self._send("POST", "collect/login", {"username": username, "password": password, "device": device_name()})
+        except MrsError as e:
+            if e.status == 404:
+                raise MrsError("이 MRS 는 수집기 아이디·비밀번호 연결을 모릅니다. MRS 를 1.0.146 이상으로 올려 주세요.", 404) from None
+            raise
         self.token = r["token"]
         return r
 
@@ -130,8 +122,8 @@ class Client:
         return self._send("GET", "collect/me", timeout=10)
 
     def catalog(self, known_c=(), known_e=()):
-        """내가 정 담당인 고객·장비 (2026-12-16 사용자 "정담당만 받아야"). known_*: 이 PC 가 아는 MRS 번호 → 지운 것을 gone 으로 받음."""
-        q = {"scope": "main"}
+        """내가 정 담당·부 담당인 고객·장비 (2026-12-16 사용자 "정 담당 고객사와 부 담당 고객사를 두칸으로… 부로 되어 있는 것도 데이타 동시 업데이트"). known_*: 이 PC 가 아는 MRS 번호 → 지운 것을 gone 으로 받음."""
+        q = {"scope": "mine"}
         if known_c:
             q["known_c"] = ",".join(str(int(x)) for x in known_c)
         if known_e:

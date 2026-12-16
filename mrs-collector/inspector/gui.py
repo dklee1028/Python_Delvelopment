@@ -449,7 +449,7 @@ class App:
         self._update_buttons()
 
     def _open_registry(self):
-        RegistryDialog(self.root, self.reg, on_close=lambda: self._refresh_customers(self.cb_customer.get()))
+        RegistryDialog(self.root, self.reg, on_close=lambda: self._refresh_customers(self.cb_customer.get()), app=self)
 
     # ================================================================= 연결
     def _refresh_moba(self):
@@ -740,7 +740,9 @@ class App:
         if not self.reg.mrs_token():
             text, fg, bg = "MRS 연결 안 함", "#666", "#eee"
         elif self.mrs_state:
-            text, fg, bg = f"● MRS 연결됨 ({self.s.get('mrs_user') or '-'})", "#1b7f1b", "#e3f4e3"
+            mv = self.s.get("mrs_version") or ""
+            text, fg, bg = (f"● MRS 연결됨 ({self.s.get('mrs_user') or '-'}" + (f" · MRS v{mv}" if mv else "") + ")",
+                            "#1b7f1b", "#e3f4e3")
         elif self.mrs_state is False:
             text, fg, bg = "● 오프라인 (인터넷 연결되면 자동으로 올림)", "#8a5a00", "#fff3d6"
         else:
@@ -769,6 +771,24 @@ class App:
             sec = max(15, int(self.s.get("sync_seconds") or 60))
             self.root.after(sec * 1000, self._sync_tick)
 
+    def sync_customers(self, done):
+        """[고객사 동기화]: 로그는 올리지 않고 MRS 정·부 담당 고객·장비·명령어 목록만 받아 맞춤. 끝나면 done(안내 글)."""
+        token = self.reg.mrs_token()
+        if not token:
+            done("먼저 MRS 에 연결해 주세요.")
+            return
+        if self.sync_running:
+            done("지금 MRS 와 맞추는 중입니다. 잠시 뒤 다시 눌러 주세요.")
+            return
+        self.sync_running = True
+        self._cat_done = done
+        url, q, known = self.s.get("mrs_url", ""), self.events, self.reg.known_mrs_ids()
+
+        def work():
+            syncer.run(Client(url, token), lambda k, d: q.put(("mrs", (k, d))), True, None, True, known, uploads=False)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _sync_now(self, manual=False, only=None):
         """MRS 확인 → (10분에 한 번) 고객·장비·명령어 목록 받기 → 올릴 것을 차례로 올림. 다른 스레드에서 돎."""
         if self.sync_running:
@@ -796,8 +816,10 @@ class App:
             self.mrs_state, self.mrs_msg = True, ""
             u = (data or {}).get("user") or {}
             name = u.get("full_name") or u.get("username")
-            if name and name != self.s.get("mrs_user"):
-                self.s["mrs_user"] = name
+            mv = (data or {}).get("mrs_version") or ""
+            if (name and name != self.s.get("mrs_user")) or mv != self.s.get("mrs_version", ""):
+                self.s["mrs_user"] = name or self.s.get("mrs_user", "")
+                self.s["mrs_version"] = mv
                 self._save_settings()
         elif kind == "catalog":
             self.catalog_at = time.monotonic()
@@ -806,7 +828,13 @@ class App:
                 commands.save_mrs_scripts(data.get("cmd_scripts"), data.get("at", ""))
             except Exception as e:
                 self.mrs_msg = f"MRS 목록 반영 실패: {e}"
+                self._cat_finish(f"동기화 실패: {e}")
             else:
+                cs = data.get("customers") or []
+                nm = sum(1 for c in cs if c.get("my_role") == "main")
+                self._cat_finish(f"동기화 완료 ({_dt.datetime.now():%H:%M}): 정 담당 {nm}곳 · 부 담당 {len(cs) - nm}곳"
+                                 + (f" · 새 고객 {nc} · 새 장비 {nd}" if nc or nd else "")
+                                 + (f" · MRS 에서 삭제된 것 {ng}" if ng else ""))
                 if nc or nd or ng:
                     self.lbl_status.config(text=f"MRS 목록을 받았습니다: 새 고객 {nc} · 새 장비 {nd}"
                                                 + (f" · MRS 에서 삭제된 것 {ng} (점검 목록에서 뺌)" if ng else ""))
@@ -842,10 +870,23 @@ class App:
         elif kind == "done":
             if data:
                 self.lbl_status.config(text="MRS 와 맞추기 끝")
-        elif kind == "end":
+        if kind in ("offline", "auth", "error"):
+            self._cat_finish(f"동기화 실패: {data}" if kind != "offline" else "동기화 실패: MRS 에 연결할 수 없습니다 (인터넷 확인).")
+        if kind == "end":
             self.sync_running = False
             self.uploading = None
+            self._cat_finish("동기화하지 못했습니다. 잠시 뒤 다시 눌러 주세요.")
         self._show_mrs()
+
+    def _cat_finish(self, msg):
+        """[고객사 동기화]를 누른 창에 결과를 한 번만 알림."""
+        cb, self._cat_done = getattr(self, "_cat_done", None), None
+        if cb:
+            self.lbl_status.config(text=msg)
+            try:
+                cb(msg)
+            except tk.TclError:
+                pass
 
     def _open_mrs(self):
         MrsDialog(self.root, self)
@@ -885,9 +926,10 @@ MASK = "●●●●●●●●"
 class RegistryDialog(tk.Toplevel):
     """고객사·장비(시스템)·컨트롤러 등록/수정/삭제. 장비 ID·비밀번호는 다루지 않는다 (2026-12-16)."""
 
-    def __init__(self, master, reg, on_close):
+    def __init__(self, master, reg, on_close, app=None):
         super().__init__(master)
         self.reg = reg
+        self.app = app
         self.on_close_cb = on_close
         self.title("고객사 / 시스템 / 컨트롤러 관리 (MRS 목록 + 이 PC 에서 추가)")
         self.geometry("980x600")
@@ -895,15 +937,30 @@ class RegistryDialog(tk.Toplevel):
         _modal(self)
         self.protocol("WM_DELETE_WINDOW", self._close)
 
-        left = ttk.LabelFrame(self, text=" 고객사 ", padding=6)
+        # 고객사: 위 = 정 담당(+이 PC 에서 넣은 것), 아래 = 부 담당 (사용자 지시 2026-12-16 "정 담당 고객사와 부 담당 고객사를 두칸(위/아래)으로")
+        left = ttk.Frame(self)
         left.pack(side="left", fill="y", padx=(8, 4), pady=8)
-        self.lb_cust = tk.Listbox(left, width=20, exportselection=False)
-        self.lb_cust.pack(fill="y", expand=True)
-        self.lb_cust.bind("<<ListboxSelect>>", lambda e: self._load_devices())
+        lf1 = ttk.LabelFrame(left, text=" 정 담당 고객사 ", padding=6)
+        lf1.pack(fill="both", expand=True)
+        self.lb_cust = tk.Listbox(lf1, width=22, height=10, exportselection=False)
+        self.lb_cust.pack(fill="both", expand=True)
+        lf2 = ttk.LabelFrame(left, text=" 부 담당 고객사 ", padding=6)
+        lf2.pack(fill="both", expand=True, pady=(6, 0))
+        self.lb_sub = tk.Listbox(lf2, width=22, height=10, exportselection=False)
+        self.lb_sub.pack(fill="both", expand=True)
+        self.lb_cust.bind("<<ListboxSelect>>", lambda e: self._pick_list(self.lb_cust))
+        self.lb_sub.bind("<<ListboxSelect>>", lambda e: self._pick_list(self.lb_sub))
         bf = ttk.Frame(left)
         bf.pack(fill="x", pady=(6, 0))
         ttk.Button(bf, text="추가", command=self._add_customer).pack(side="left", expand=True, fill="x")
         ttk.Button(bf, text="삭제", command=self._del_customer).pack(side="left", expand=True, fill="x")
+        self.btn_sync = ttk.Button(left, text="고객사 동기화 (MRS)", command=self._sync)
+        self.btn_sync.pack(fill="x", pady=(4, 0))
+        self.lbl_sync = ttk.Label(left, text="", foreground="#555", wraplength=190)
+        self.lbl_sync.pack(fill="x")
+        if not (app and app.reg.mrs_token()):
+            self.btn_sync.state(["disabled"])
+            self.lbl_sync.config(text="MRS 에 연결하면 동기화할 수 있습니다.")
 
         mid = ttk.LabelFrame(self, text=" 시스템(장비) ", padding=6)
         mid.pack(side="left", fill="y", padx=4, pady=8)
@@ -1014,8 +1071,40 @@ class RegistryDialog(tk.Toplevel):
             "cDOT 콘솔: login: 과 Password: 를 모두 묻습니다 → ID(보통 admin)와 비밀번호를 넣으세요."))
 
     def _sel(self, lb):
+        if lb is self.lb_cust:                 # 고객사는 위·아래 두 칸 중 고른 쪽
+            return self._cust()
         s = lb.curselection()
         return lb.get(s[0]) if s else None
+
+    def _cust(self):
+        for lb in (self.lb_cust, self.lb_sub):
+            s = lb.curselection()
+            if s:
+                return lb.get(s[0])
+        return None
+
+    def _pick_list(self, lb):
+        other = self.lb_sub if lb is self.lb_cust else self.lb_cust
+        if lb.curselection():
+            other.selection_clear(0, "end")
+        self._load_devices()
+
+    def _sync(self):
+        """[고객사 동기화]: MRS 의 정·부 담당 고객·장비를 지금 받아 맞춤 (로그 올리기는 하지 않음)."""
+        if not (self.app and self.app.reg.mrs_token()):
+            return
+        self.btn_sync.state(["disabled"])
+        self.lbl_sync.config(text="MRS 에서 고객사 목록을 받는 중...")
+        keep = self._cust()
+
+        def done(msg):
+            if not self.winfo_exists():
+                return
+            self.btn_sync.state(["!disabled"])
+            self.lbl_sync.config(text=msg)
+            self._load_customers(keep)
+
+        self.app.sync_customers(done)
 
     def _set_fields(self, editable, secret_visible):
         st = ["!disabled"] if editable else ["disabled"]
@@ -1098,16 +1187,23 @@ class RegistryDialog(tk.Toplevel):
 
     # ------------------------------------------------------------ 목록
     def _load_customers(self, select=None):
-        self.lb_cust.delete(0, "end")
-        for i, n in enumerate(self.reg.customers()):
-            self.lb_cust.insert("end", n)
-            c = self.reg.customer(n) or {}
-            if c.get("gone") or c.get("not_mine"):          # MRS 에서 삭제됨 / 내 정 담당 아님 → 회색 (점검 화면에는 안 보임)
-                self.lb_cust.itemconfig(i, fg="#999999")
-            if n == select:
-                self.lb_cust.selection_set(i)
-        if select is None and self.lb_cust.size():
-            self.lb_cust.selection_set(0)
+        picked = False
+        for lb, role in ((self.lb_cust, "main"), (self.lb_sub, "sub")):
+            lb.delete(0, "end")
+            for i, n in enumerate(self.reg.role_customers(role)):
+                lb.insert("end", n)
+                c = self.reg.customer(n) or {}
+                if c.get("gone") or c.get("not_mine"):      # MRS 에서 삭제됨 / 받은 목록에 없음 → 회색 (점검 화면에는 안 보임)
+                    lb.itemconfig(i, fg="#999999")
+                if n == select and not picked:
+                    lb.selection_set(i)
+                    lb.see(i)
+                    picked = True
+        if not picked and select is None:
+            for lb in (self.lb_cust, self.lb_sub):
+                if lb.size():
+                    lb.selection_set(0)
+                    break
         self._load_devices()
 
     def _load_devices(self, select=None):
@@ -1345,7 +1441,9 @@ class SimpleInput(tk.Toplevel):
 
 
 class MrsDialog(tk.Toplevel):
-    """MRS 주소 + MRS 아이디·비밀번호(+메일 인증 코드)로 한 번 로그인 → 수집기 열쇠를 받아 암호화 보관."""
+    """MRS 주소 + MRS 아이디·비밀번호로 연결 → 수집기 열쇠를 받아 암호화 보관.
+    2026-12-16 사용자: "수집기에서는 아이디 패스워드로 연결되게 해주고 연결되어 있는 상태일때는 아이디 패스워드 입력칸은 디저블…
+    MRS연결이 되면 고객사 싱크를 맞추도록 버튼을 제공" → 메일 인증 코드 없음, 연결 중에는 칸을 잠그고 [고객사 동기화]."""
 
     def __init__(self, master, app):
         super().__init__(master)
@@ -1358,75 +1456,82 @@ class MrsDialog(tk.Toplevel):
         self.v_url = tk.StringVar(value=app.s.get("mrs_url", ""))
         self.v_id, self.v_pw = tk.StringVar(), tk.StringVar()
         on = bool(app.reg.mrs_token())
-        ttk.Label(f, text=("현재 연결: " + (app.s.get("mrs_user") or "-")) if on else "아직 MRS 에 연결하지 않았습니다.",
-                  font=(FONT[0], FONT[1], "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+        self.on = on
+        mv = app.s.get("mrs_version") or ""
+        ttk.Label(f, text=(f"연결됨: {app.s.get('mrs_user') or '-'}" + (f"   (MRS v{mv})" if mv else "")) if on
+                  else "아직 MRS 에 연결하지 않았습니다.", font=(FONT[0], FONT[1], "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(f, text=f"수집기 v{VERSION}", foreground="#666").grid(row=0, column=1, sticky="e")
         ttk.Label(f, text="MRS 주소").grid(row=1, column=0, sticky="w", pady=(10, 3))
-        ttk.Entry(f, textvariable=self.v_url, width=38).grid(row=1, column=1, sticky="w", pady=(10, 3))
+        self.e_url = ttk.Entry(f, textvariable=self.v_url, width=38)
+        self.e_url.grid(row=1, column=1, sticky="w", pady=(10, 3))
         ttk.Label(f, text="MRS 아이디").grid(row=2, column=0, sticky="w", pady=3)
-        e = ttk.Entry(f, textvariable=self.v_id, width=24)
-        e.grid(row=2, column=1, sticky="w", pady=3)
+        self.e_id = ttk.Entry(f, textvariable=self.v_id, width=24)
+        self.e_id.grid(row=2, column=1, sticky="w", pady=3)
         ttk.Label(f, text="MRS 비밀번호").grid(row=3, column=0, sticky="w", pady=3)
-        pw = ttk.Entry(f, textvariable=self.v_pw, show="●", width=24)
-        pw.grid(row=3, column=1, sticky="w", pady=3)
-        pw.bind("<Return>", lambda _e: self._connect())
-        ttk.Label(f, text="처음 한 번만 로그인합니다. MRS 가 메일로 인증 코드를 보내면 그 코드를 넣습니다.\n"
-                          "MRS 비밀번호는 저장하지 않고, MRS 가 준 수집기 열쇠만 이 PC 의 윈도우 사용자 보호로 암호화해 둡니다.\n"
-                          "MRS [오프라인 수집함] 화면에서 이 PC 연결을 끊을 수 있습니다.",
+        self.e_pw = ttk.Entry(f, textvariable=self.v_pw, show="●", width=24)
+        self.e_pw.grid(row=3, column=1, sticky="w", pady=3)
+        self.e_pw.bind("<Return>", lambda _e: self._connect())
+        ttk.Label(f, text="MRS 아이디·비밀번호로 연결합니다 (메일 인증 코드 없음). 연결하면 MRS 가 계정 메일로 알림을 보냅니다.\n"
+                          "비밀번호는 저장하지 않고, MRS 가 준 수집기 열쇠만 이 PC 의 윈도우 사용자 보호로 암호화해 둡니다.\n"
+                          "다른 계정으로 바꾸려면 [연결 끊기] 뒤 다시 연결하세요. MRS [오프라인 수집함]에서도 끊을 수 있습니다.",
                   foreground="#1a4fa0", justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        self.msg = ttk.Label(f, text="", foreground="#b00020", wraplength=420)
+        self.msg = ttk.Label(f, text="", foreground="#b00020", wraplength=440)
         self.msg.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
         bf = ttk.Frame(f)
         bf.grid(row=9, column=0, columnspan=2, sticky="e", pady=(10, 0))
         if on:
+            self.v_id.set(app.s.get("mrs_login") or app.s.get("mrs_user") or "")
+            self.v_pw.set("●●●●●●")
+            for e in (self.e_url, self.e_id, self.e_pw):
+                e.state(["disabled"])              # 연결 중에는 주소·아이디·비밀번호를 바꿀 수 없음
+            self.btn_sync = ttk.Button(bf, text="고객사 동기화", command=self._sync)
+            self.btn_sync.pack(side="left", padx=4)
             ttk.Button(bf, text="연결 끊기", command=self._disconnect).pack(side="left", padx=4)
-        ttk.Button(bf, text="연결" if not on else "다시 연결", command=self._connect).pack(side="left", padx=4)
+        else:
+            ttk.Button(bf, text="연결", command=self._connect).pack(side="left", padx=4)
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="left")
         _modal(self)
-        e.focus_set()
+        (self.e_id if not on else self.btn_sync).focus_set()
 
-    def _say(self, text):
-        self.msg.config(text=text)
+    def _say(self, text, color="#b00020"):
+        self.msg.config(text=text, foreground=color)
         self.update_idletasks()
+
+    def _sync(self):
+        self.btn_sync.state(["disabled"])
+        self._say("MRS 에서 정·부 담당 고객사 목록을 받는 중...", "#1a4fa0")
+
+        def done(msg):
+            if self.winfo_exists():
+                self.btn_sync.state(["!disabled"])
+                self._say(msg, "#1b7f1b" if msg.startswith("동기화 완료") else "#b00020")
+
+        self.app.sync_customers(done)
 
     def _connect(self):
         url, uid, pw = self.v_url.get().strip(), self.v_id.get().strip(), self.v_pw.get()
         if not (url and uid and pw):
             self._say("MRS 주소, 아이디, 비밀번호를 모두 넣어 주세요.")
             return
-        self._say("MRS 에 연결하는 중...")
-        cli = Client(url)
+        self._say("MRS 에 연결하는 중...", "#1a4fa0")
         try:
-            kind, data = cli.login(uid, pw)
-            if kind == "otp":
-                for _ in range(5):
-                    code = SimpleInput.ask(self, "메일 인증 코드", f"{data} 로 보낸 6자리 인증 코드")
-                    if not code:
-                        self._say("인증 코드를 넣지 않아 연결을 멈췄습니다.")
-                        return
-                    try:
-                        cli.otp(code)
-                        break
-                    except MrsError as e:
-                        if e.status == 401:
-                            raise
-                        self._say(str(e))
-                else:
-                    return
-            r = cli.issue_token()
+            r = Client(url).connect(uid, pw)
         except MrsError as e:
+            self.v_pw.set("")
             self._say(str(e))
             return
         self.v_pw.set("")
         u = r.get("user") or {}
         self.app.s["mrs_url"] = url
+        self.app.s["mrs_login"] = uid
         self.app.s["mrs_user"] = u.get("full_name") or u.get("username") or uid
         self.app._save_settings()
         self.app.reg.set_mrs_token(r["token"], self.app.s["mrs_user"])
         self.app.mrs_state, self.app.catalog_at = None, 0
         self.app._sync_now()
         messagebox.showinfo("MRS 연결", f"{self.app.s['mrs_user']} 님으로 연결했습니다.\n\n"
-                            "MRS 의 고객·장비·명령어 목록을 받아 오고, 보관함의 로그를 올립니다.\n"
-                            "앞으로는 인터넷이 연결될 때마다 자동으로 올립니다.", parent=self)
+                            "MRS 의 정·부 담당 고객·장비와 명령어 목록을 받아 오고, 보관함의 로그를 올립니다.\n"
+                            "앞으로는 인터넷이 연결될 때마다 자동으로 올립니다. 목록은 [고객사 동기화]로 언제든 다시 받습니다.", parent=self)
         self.destroy()
 
     def _disconnect(self):
@@ -1440,6 +1545,7 @@ class MrsDialog(tk.Toplevel):
             pass                       # 오프라인이면 MRS 화면에서 끊을 수 있음
         self.app.reg.clear_mrs_token()
         self.app.s["mrs_user"] = ""
+        self.app.s["mrs_version"] = ""
         self.app._save_settings()
         self.app.mrs_state = None
         self.app._show_mrs()

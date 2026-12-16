@@ -79,4 +79,19 @@ old_cat = {"at": "t4", "customers": [{"id": 11, "name": "정담당고객(주)", 
 r2.merge_catalog(old_cat)
 assert "넘길고객" in r2.usable_customers(), "scope 없는(예전 서버) 목록으로는 숨기지 않음"
 print("[OK] 담당이 돌아오면 다시 보이고, 예전 서버 목록으로는 숨기지 않음")
+
+# 5) 정·부 담당 두 칸 (2026-12-16 사용자 "정 담당 고객사와 부 담당 고객사를 두칸(위/아래)으로… 부로 되어 있는 것도 데이타 동시 업데이트")
+cat5 = {"at": "t5", "scope": "mine", "gone": {}, "customers": [
+    {"id": 11, "name": "정담당고객(주)", "my_role": "main", "equipment": [eqm(101, "cl1-renamed", {})]},
+    {"id": 13, "name": "넘길고객", "my_role": "sub", "equipment": [eqm(301, "sub-cl", {"sub-cl-01": "10.3.3.1"})]},
+    {"id": 14, "name": "부담당고객", "my_role": "sub", "equipment": []}]}
+r2.merge_catalog(cat5)
+assert r2.role_customers("main") == ["고객A", "정담당고객(주)", "지울고객"], r2.role_customers("main")  # 지울고객 = 삭제됨(회색)
+assert r2.role_customers("sub") == ["넘길고객", "부담당고객"], r2.role_customers("sub")
+assert r2.usable_customers() == ["고객A", "정담당고객(주)", "넘길고객", "부담당고객"], r2.usable_customers()
+assert r2.device("넘길고객", "sub-cl")["controllers"] == [{"node": "sub-cl-01", "ip": "10.3.3.1"}], "부 담당 장비·관리 IP 도 받음"
+cat6 = dict(cat5, customers=[dict(cat5["customers"][1], name="넘길고객2", equipment=[eqm(301, "sub-cl", {"sub-cl-01": "10.3.3.9"})])] + [cat5["customers"][0], cat5["customers"][2]])
+r2.merge_catalog(cat6)
+assert "넘길고객2" in r2.role_customers("sub") and r2.device("넘길고객2", "sub-cl")["controllers"][0]["ip"] == "10.3.3.9", "부 담당도 이름·IP 바뀐 것 반영"
+print("[OK] 정 담당(위)·부 담당(아래) 두 칸, 부 담당도 장비·이름·관리 IP 를 함께 맞춤, 점검 목록은 정 담당 먼저")
 print("모든 저장 방식 시험 통과")

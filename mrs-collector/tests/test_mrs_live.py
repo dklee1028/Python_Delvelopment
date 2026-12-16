@@ -21,9 +21,13 @@ from inspector.registry import Registry  # noqa: E402
 base, user, pw = sys.argv[1:4]
 out = {}
 cli = Client(base)
-kind, _ = cli.login(user, pw)
-out["login"] = kind
-tok = cli.issue_token()
+tok = cli.connect(user, pw)          # 2026-12-16: 아이디·비밀번호만 (메일 인증 코드 없음)
+out["login"] = "ok" if tok.get("token") else "fail"
+try:
+    Client(base).connect(user, pw + "x")
+    out["bad_pw"] = "accepted"
+except Exception as e:  # noqa: BLE001
+    out["bad_pw"] = getattr(e, "status", 0)
 out["token_len"] = len(tok["token"])
 reg = Registry()
 reg.set_mrs_token(tok["token"], user)
@@ -39,6 +43,9 @@ def put(k, d):
     events.append((k, d))
     if k == "catalog":
         out["catalog"] = reg.merge_catalog(d)
+        out["catalog_scope"] = d.get("scope")
+        out["roles"] = sorted({c.get("my_role") for c in d.get("customers") or []})
+        out["role_lists"] = [len(reg.role_customers("main")), len(reg.role_customers("sub"))]
         out["scripts"] = commands.save_mrs_scripts(d.get("cmd_scripts"), d.get("at"))
 
 

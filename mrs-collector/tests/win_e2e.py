@@ -383,8 +383,21 @@ def scenario(site, moba_dir, files):
         ok = wait_until(lambda: "MRS 연결됨" in lbl("lbl_mrs") and "MRS등록고객" in tk_do(lambda: list(app.cb_customer["values"])), 60,
                         "MRS 목록")
         check("MRS 연결됨 + MRS 고객 목록 받아 옴", ok is True, lbl("lbl_mrs"))
-        check("MRS 목록은 내가 정 담당인 고객만 (남의고객 없음)", "남의고객" not in tk_do(lambda: list(app.cb_customer["values"])),
-              tk_do(lambda: list(app.cb_customer["values"])))
+        # 2026-12-16: 정 담당 + 부 담당 함께 (정 담당 먼저), 아이디·비밀번호만으로 연결, 연결 중에는 칸 잠김, [고객사 동기화]
+        vals = tk_do(lambda: list(app.cb_customer["values"]))
+        check("MRS 목록: 정 담당(MRS등록고객)과 부 담당(남의고객) 함께, 정 담당 먼저",
+              "남의고객" in vals and "MRS등록고객" in vals and vals.index("MRS등록고객") < vals.index("남의고객"), vals)
+        check("메인 화면에 연결된 MRS 버전 표시", "MRS v1.0." in lbl("lbl_mrs"), lbl("lbl_mrs"))
+        click_text(root, "MRS 연결")
+        m = wait_top("MrsDialog")
+        check("연결된 뒤 [MRS 연결] 창: 주소·아이디·비밀번호 칸 잠김", m is not None and tk_do(lambda: all(e.instate(["disabled"]) for e in (m.e_url, m.e_id, m.e_pw))))
+        shot("mrs_connected_locked")
+        click_text(m, "고객사 동기화")
+        check("[고객사 동기화] → 정·부 담당 곳 수 안내", wait_until(lambda: "동기화 완료" in tk_do(lambda: str(m.msg.cget("text"))), 40, "동기화"),
+              tk_do(lambda: str(m.msg.cget("text"))))
+        shot("mrs_synced")
+        click_text(m, "닫기")
+        wait_gone(m)
 
         # 3) [관리] 에서 고객·장비·컨트롤러 등록 (멈춤이 났던 곳)
         click_text(root, "관리")
