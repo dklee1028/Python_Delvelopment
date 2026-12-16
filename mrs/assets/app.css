@@ -1362,6 +1362,14 @@ details.wl-sec > summary { padding: 0; margin: 0; } details.wl-sec > summary h3 
 .pair .diag-okrow #diag-save { flex: 0 0 auto; }
 #sec-5 .sec-final { margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid var(--line); }
 #sec-5 #final { height: 108px; min-height: 108px; }
+/* 2026-12-16: ③ 은 [저장]만, 보고서 파일은 ⑥ 최종 확정 때 */
+.pair > .card > .foot:has(.diag-okrow) { flex-direction: column; align-items: stretch; gap: 4px; }
+.pair .foot .diag-okrow { margin-top: 0; width: 100%; }
+.pair .diag-next { line-height: 1.45; }
+#sec-5 .fin-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--brand-soft, rgba(37, 99, 235, .06)); border: 1px solid var(--line); }
+#sec-5 .fin-row .fin-no { font-weight: 800; font-size: 18px; color: var(--brand, #2563eb); }
+#sec-5 .fin-row .grow { min-width: 200px; }
+@media (max-width: 640px) { #sec-5 .fin-row > .btn { flex: 1 1 auto; } }
 /* 고객 양식 전체 미리보기 (2026-12-11) */
 .fpv-pdf { padding: 0; overflow: hidden; display: flex; } .fpv-pdf iframe { flex: 1; width: 100%; height: 100%; border: 0; border-radius: 8px; }
 .fpv-pdf .fpv-wait { margin: auto; }
