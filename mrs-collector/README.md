@@ -17,6 +17,29 @@ MobaXterm 이 COM 포트를 그대로 잡고(평소 작업도 그대로), 수집
 MobaXterm 세션 로그 파일을 읽어 프롬프트를 확인합니다. 연결 칸 아래 한 줄에 MobaXterm 상태(정상 / 실행 안 됨 / 로그 폴더 확인 필요)가
 보이고, 실행 안 됐으면 그 옆에 [MobaXterm 실행] 단추가 생깁니다. (예전의 맨 앞 알림 창은 다른 창을 가려 멈춘 것처럼 보여서 없앴습니다.)
 
+### 프롬프트·로그인 인지 (2026-12-16, 2.2.2)
+
+MobaXterm 의 시리얼·텔넷·SSH 세션 모두 같은 방식으로 읽습니다.
+
+- **줄 끝 모양으로 판단**: 줄 앞에 MobaXterm 시각 표시(어떤 모양이든 [..] 안), 터미널 제목 제어 글자, cDOT 명령 디렉토리가 붙어도 알아봅니다.
+- **로그인 질문**: `login:` · `login as:`(SSH) · `Username:` · `User Name:` → ID, `Password:` · `admin@x's password:` · `Password for admin:` → 비밀번호.
+  틀리면(Login incorrect / Access denied) 멈추고 알려 줍니다.
+- **그 자리에서 배우기**: Enter 사이로 같은 프롬프트 줄이 두 번 나오면 그 줄을 이 장비의 프롬프트로 배우고, 점검 중에는 그 장비 이름의 프롬프트만 인정합니다(출력 속 우연한 `>` 무시).
+- **프롬프트 상태면 언제든 실행**: 어디에 있든 명령 프롬프트로 돌아온 뒤 점검합니다.
+
+| 화면 | 수집기가 하는 일 |
+|---|---|
+| `cluster1::storage aggregate>`, `cluster1::vserver*>` (cDOT 명령 디렉토리) | `top` |
+| `cluster1-01>` (cDOT 에서 노드쉘) | `exit` (한 번 해도 그대로면 7-Mode 장비인지 확인 안내) |
+| `cluster1-01%` (systemshell) | `exit` |
+| `SP cluster1-01>` (서비스 프로세서) | `system console` → 로그인 |
+| `Press <space> to page down ... 'q' to quit` | `q` |
+| 알 수 없는 화면 | Enter 세 번 뒤 Ctrl+C 한 번 (돌던 명령·치다 만 글자 정리) |
+| 7-Mode 로 등록했는데 `cluster1::>` | 모드를 cDOT 로 바꾸라는 안내 |
+
+- **못 찾으면**: "수집기가 마지막으로 본 화면" 끝 8줄(비밀번호는 가림)을 안내 창과 `error.log` 에 남깁니다.
+- [설정]의 '추가 프롬프트 패턴'(정규식)은 특이한 프롬프트일 때만 씁니다.
+
 브라우저(MRS 화면)는 MobaXterm 창에 입력할 수 없어서, 이 기능은 설치형 프로그램으로 만들었습니다.
 
 ## 2. 처음 한 번

@@ -4,7 +4,9 @@
 가상 NetApp 콘솔(로그인 → 프롬프트 → 명령어 출력)의 화면 내용을 세션 로그 파일에 줄 앞 시각과 함께 기록한다.
 수집기의 MobaTransport(창 찾기·앞으로 가져오기·글자 입력·Ctrl+C·로그 파일 읽기)를 그대로 시험한다.
 
-python tests/fake_moba_win.py <로그 폴더> [호스트 이름] [cdot|7mode]
+python tests/fake_moba_win.py <로그 폴더> [호스트 이름] [cdot|7mode] [ssh,dir]
+  ssh: SSH 처럼 'login as: ' → "admin@10.9.9.11's password: " (2026-12-16 사용자 화면)
+  dir: 로그인하면 cDOT 명령 디렉토리 안(호스트::storage aggregate>)에서 시작 → 수집기가 top 으로 돌아와야 함
 """
 import datetime
 import os
@@ -15,6 +17,7 @@ import tkinter as tk
 log_dir = sys.argv[1]
 host = sys.argv[2] if len(sys.argv) > 2 else "fas-e2e"
 mode = sys.argv[3] if len(sys.argv) > 3 else "cdot"
+FLAGS = set(filter(None, (sys.argv[4] if len(sys.argv) > 4 else "").split(",")))
 USER, PASSWORD = "admin", "netapp1!"
 os.makedirs(log_dir, exist_ok=True)
 log = open(os.path.join(log_dir, f"{datetime.datetime.now():%Y%m%d_%H%M%S}_{host}_COM3.log"), "a", encoding="utf-8")
@@ -25,7 +28,7 @@ root.title(f"COM3 ({host}) - MobaXterm Personal Edition")
 root.geometry("640x420+380+40")
 txt = tk.Text(root, bg="black", fg="#d0d0d0", font=("Consolas", 9))
 txt.pack(fill="both", expand=True)
-st = {"state": "login", "buf": "", "priv": ""}
+st = {"state": "login", "buf": "", "priv": "", "dir": ""}
 
 
 def out(text):
@@ -44,11 +47,11 @@ def out(text):
 
 def prompt():
     if st["state"] == "login":
-        out("login: ")
+        out("login as: " if "ssh" in FLAGS else "login: ")
     elif st["state"] == "password":
-        out("Password:")
+        out(f"{st.get('user')}@10.9.9.11's password: " if "ssh" in FLAGS else "Password:")
     else:
-        out(f"{host}::{st['priv']}> " if mode == "cdot" else f"{host}{st['priv']}> ")
+        out(f"{host}::{st['dir']}{st['priv']}> " if mode == "cdot" else f"{host}{st['priv']}> ")
 
 
 def run(line):
@@ -75,10 +78,13 @@ def enter():
     elif st["state"] == "password":
         if st.get("user") == USER and line == PASSWORD:
             st["state"] = "shell"
+            st["dir"] = "storage aggregate" if "dir" in FLAGS else ""
             out("\nLast login time: now\n")
         else:
-            out("Login incorrect\n")
+            out("Access denied\n" if "ssh" in FLAGS else "Login incorrect\n")
             st["state"] = "login"
+    elif line == "top":
+        st["dir"] = ""
     elif line in ("exit", "logout"):
         st["state"] = "login"
     elif line:

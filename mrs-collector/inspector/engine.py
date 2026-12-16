@@ -13,14 +13,20 @@ import re
 import threading
 import time
 
+from . import prompts
 from .commands import LEVELS, MODES
 
+# OSC(터미널 제목 바꾸기 등: ESC ] ... BEL/ESC \) 를 통째로 먼저 지운다 → '0;title' 같은 글자가 프롬프트 앞에 남지 않게
+OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-LEAD_TS_RE = re.compile(r"^\[?\d{4}[-/.]\d{2}[-/.]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\]?\s?")
+# MobaXterm 줄 앞 시각 표시: 2026-12-16 10:00:00 / [16/12/2026 10:00:00] / [10:00:00] / [10:00:00.123]
+# (괄호 없는 12/15/2026 10:20:30 은 장비 이벤트 시각일 수 있어 지우지 않는다)
+LEAD_TS_RE = re.compile(r"^(?:\[?\d{4}[-/.]\d{2}[-/.]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\]?"
+                        r"|\[(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}[ T])?\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\])\s?")
 HOST_RE = re.compile(r"^([A-Za-z0-9_.\-]+)")
-LOGIN_RE = re.compile(r"(login|username|user name)\s*:\s*$", re.I)
-PASS_RE = re.compile(r"password\s*:\s*$", re.I)
-LOGIN_FAIL_RE = re.compile(r"login incorrect|access denied|authentication failed", re.I)
+LOGIN_RE = prompts.LOGIN_RE
+PASS_RE = prompts.PASS_RE
+LOGIN_FAIL_RE = prompts.LOGIN_FAIL_RE
 
 
 def clean_text(text, strip_timestamps=False):
@@ -28,7 +34,7 @@ def clean_text(text, strip_timestamps=False):
     text = text.replace("\r\n", "\n")
     # 단독 \r 은 같은 줄 덮어쓰기 → 줄바꿈으로 취급하지 않고 버린다
     text = text.replace("\r", "")
-    text = ANSI_RE.sub("", text.replace("\t", "    "))
+    text = ANSI_RE.sub("", OSC_RE.sub("", text.replace("\t", "    ")))
     if strip_timestamps:
         text = "\n".join(LEAD_TS_RE.sub("", ln) for ln in text.split("\n"))
     return text
@@ -65,8 +71,13 @@ class Runner:
         self.out_dir = out_dir
         self.s = settings
         self.on_event = on_event            # on_event(kind, data) → GUI 로 전달
-        self.prompt_re = re.compile(settings["prompt_cdot"] if mode == "cdot"
-                                    else settings["prompt_7mode"])
+        # 설정 화면의 '추가 프롬프트 패턴'(정규식). 기본 모양은 prompts.py 가 줄 끝으로 알아본다.
+        try:
+            self.extra_re = re.compile(settings.get("prompt_cdot" if mode == "cdot" else "prompt_7mode") or "(?!)")
+        except re.error:
+            self.extra_re = re.compile("(?!)")
+        self.host_key = ""                  # 배운 프롬프트의 장비 이름 (점검 중에는 이 이름의 프롬프트만 인정)
+        self._seen = ""                     # 프롬프트를 찾는 동안 본 화면 (못 찾으면 끝 몇 줄을 알려 줌)
         self.idle_timeout = float(settings.get("idle_timeout", 120))
         self._cancel = threading.Event()
         self.log_path = None
@@ -104,22 +115,56 @@ class Runner:
             self._emit("raw", data)
         return data
 
+    def _prompt_of(self, line):
+        """줄 끝이 프롬프트 모양이면 prompts.Prompt (앞에 무엇이 붙든)."""
+        p = prompts.find(line)
+        if p is None:
+            m = self.extra_re.search(line.strip())
+            if m:
+                p = prompts.find(m.group(0)) or prompts.custom(m.group(0))
+        return p
+
     def _last_line_is_prompt(self, text):
-        lines = text.rstrip().split("\n")
-        return bool(lines) and bool(self.prompt_re.match(lines[-1].strip()))
+        p = self._prompt_of(prompts.last_line(text))
+        if p is None:
+            return False
+        # 점검 중에는 배운 장비 이름의 프롬프트만 (출력 속 우연히 '>' 로 끝나는 줄 무시)
+        return not self.host_key or p.name.lower() == self.host_key.lower()
+
+    def screen_tail(self, n=8):
+        """프롬프트·로그인 화면을 못 찾았을 때 알려 줄, 수집기가 마지막으로 본 화면 몇 줄."""
+        lines = [ln.rstrip() for ln in self._seen.rstrip().split("\n") if ln.strip()][-n:]
+        text = "\n".join(lines)
+        if self.password:
+            text = text.replace(self.password, "********")
+        return text or "(아무 글자도 들어오지 않았습니다. MobaXterm 창 선택과 '세션 로그 저장' 설정을 확인해 주세요)"
+
+    def _with_tail(self, msg):
+        return f"{msg}\n\n수집기가 마지막으로 본 화면:\n{self.screen_tail()}"
 
     # ------------------------------------------------------------ 프롬프트
     def _sync_prompt(self, timeout=15.0):
-        """Enter 를 보내 프롬프트가 나오는지 확인. 프롬프트 문자열을 돌려준다.
+        """Enter 를 보내 프롬프트를 찾고, 그 자리에서 배운다. 프롬프트 문자열을 돌려준다.
 
-        로그인 화면(login: / Password:)이 나오면 등록된 ID/비밀번호로 자동 로그인한다.
+        · 줄 앞에 무엇이 붙든 줄 끝 모양으로 판단 (prompts.py)
+        · 같은 프롬프트 줄이 Enter 사이로 두 번 나오면 그 줄을 이 장비의 프롬프트로 배운다
+        · 명령 디렉토리·노드쉘·systemshell·SP 에 있으면 top / exit / system console 로 돌아온다
+          (사용자 2026-12-16 "프롬프트 상태일 때 어느 때건 명령을 실행하라고 하면 실행이 되게")
+        · 로그인 화면(login: / login as: / Username: / ...password:)이면 등록된 ID/비밀번호로 자동 로그인
         """
         self._drain(0.5)
+        self._seen = ""
         buf = ""
-        tries = 0
+        enters = 0
         logins = 0
+        pw_tries = 0                        # 비밀번호를 보낸 횟수
+        pagers = 0
+        fixes = {}
+        cand, seen = None, 0
+        ctrl_c_sent = False
         deadline = time.monotonic() + timeout
         next_enter = 0.0
+        gap = max(2.0, timeout / 5)
         user_sent_at = None                 # ID 를 보낸 시각 (비밀번호 질문 대기 중)
         while time.monotonic() < deadline:
             self._check_cancel()
@@ -130,27 +175,89 @@ class Runner:
                 buf = ""
                 user_sent_at = None
                 self._send_password()
+                pw_tries += 1
                 deadline = time.monotonic() + timeout
-                tries = 3
+                enters = 3
                 next_enter = time.monotonic() + 8
                 continue
-            if now >= next_enter and tries < 4:
-                self.t.send_line("")
-                tries += 1
-                next_enter = now + max(2.0, timeout / 4)
+            if now >= next_enter and enters < 7:
+                if enters == 3 and cand is None and not ctrl_c_sent:
+                    # Enter 를 세 번 보내도 모르는 화면 → 명령이 돌고 있거나 치다 만 글자가 있을 수 있어 Ctrl+C 한 번
+                    self.t.send_ctrl_c()
+                    ctrl_c_sent = True
+                else:
+                    self.t.send_line("")
+                enters += 1
+                next_enter = now + gap
             chunk = self._read()
             if not chunk:
                 time.sleep(0.05)
                 continue
-            buf += clean_text(chunk, self.t.strip_timestamps)
-            last = buf.rstrip().split("\n")[-1].strip() if buf.strip() else ""
-            if self._last_line_is_prompt(buf):
-                self._drain(0.7)
-                self.prompt = last
-                return last
-            if LOGIN_FAIL_RE.search(buf[-200:]) and logins >= 1:
+            text = clean_text(chunk, self.t.strip_timestamps)
+            buf += text
+            self._seen = (self._seen + text)[-3000:]
+            last = prompts.last_line(buf)
+            p = self._prompt_of(last)
+            if p is not None:
+                st = p.state(self.mode)
+                if st == prompts.READY:
+                    if p.text == cand:
+                        seen += 1
+                    else:
+                        cand, seen = p.text, 1
+                    if seen >= 2:
+                        self._drain(0.7)
+                        self.prompt = p.text
+                        self.host_key = p.name
+                        self.hostname = p.host
+                        return p.text
+                    # 한 번 더 Enter → 같은 줄이 또 나오면 이 장비의 프롬프트로 배운다
+                    buf = ""
+                    self._drain(0.3)
+                    self.t.send_line("")
+                    next_enter = time.monotonic() + gap
+                    continue
+                if st == prompts.WRONG_MODE:
+                    raise LoginError(f"화면에 cDOT 프롬프트({p.text})가 보입니다.\n"
+                                     "장비 관리에서 이 장비의 모드를 cDOT 로 바꿔 주세요.")
+                n = fixes.get(st, 0)
+                if n >= (1 if st == prompts.NODESHELL else 2):
+                    if st == prompts.NODESHELL:
+                        raise LoginError(f"cDOT 프롬프트(이름::>)가 나오지 않고 '{p.text}' 가 보입니다.\n"
+                                         "7-Mode 장비라면 장비 관리에서 모드를 7-Mode 로 바꿔 주세요.")
+                    raise LoginError(f"'{p.text}' 에서 명령 프롬프트로 돌아오지 못했습니다.\n"
+                                     "MobaXterm 에서 직접 프롬프트로 돌아온 뒤 다시 실행해 주세요.")
+                fixes[st] = n + 1
+                self._emit("status", f"{prompts.FIX_LABEL[st]} ({p.text})")
+                buf, cand, seen = "", None, 0
+                self._drain(0.3)
+                self.t.send_line(prompts.FIX[st])
+                deadline = time.monotonic() + timeout
+                next_enter = time.monotonic() + gap
+                continue
+            if prompts.PAGER_RE.search(last) and pagers < 3:
+                # 앞 명령 출력이 페이지에서 멈춰 있음 → q 로 끝내기
+                pagers += 1
+                buf = ""
+                self.t.send_line("q")
+                next_enter = time.monotonic() + gap
+                continue
+            if LOGIN_FAIL_RE.search(buf[-200:]) and (logins or pw_tries):
                 raise LoginError("로그인 실패: ID 또는 비밀번호를 확인해 주세요.")
-            if LOGIN_RE.search(last):
+            if prompts.is_password(last):
+                if pw_tries >= 2:
+                    raise LoginError("로그인 실패: 비밀번호를 다시 묻습니다. ID 또는 비밀번호를 확인해 주세요.")
+                time.sleep(0.3)
+                buf = ""
+                cand = None
+                user_sent_at = None
+                self._send_password()
+                pw_tries += 1
+                deadline = time.monotonic() + timeout
+                enters = 3                           # 로그인 후 프롬프트가 안 오면 Enter 한 번 더
+                ctrl_c_sent = True                   # 로그인 직후에는 Ctrl+C 보내지 않음
+                next_enter = time.monotonic() + 8
+            elif prompts.is_login(last):
                 if not self.username and self.mode == "7mode":
                     # 7-Mode 콘솔은 root 만 있으면 'Password:' 만 묻고, 다른 관리자 계정이 있으면 'login:' 을 먼저 묻는다
                     # (NetApp 7-Mode 관리 안내서 '콘솔 접속'). ID 를 비워 둔 7-Mode 는 root 로 로그인.
@@ -163,19 +270,13 @@ class Runner:
                 self._emit("status", f"자동 로그인 중... (ID: {self.username})")
                 time.sleep(0.3)
                 buf = ""
+                cand = None
                 self.t.send_line(self.username)
                 user_sent_at = time.monotonic()
                 logins += 1
                 deadline = time.monotonic() + timeout
-                tries = 4
-            elif PASS_RE.search(last):
-                time.sleep(0.3)
-                buf = ""
-                user_sent_at = None
-                self._send_password()
-                deadline = time.monotonic() + timeout
-                tries = 3                            # 로그인 후 프롬프트가 안 오면 Enter 한 번 더
-                next_enter = time.monotonic() + 8
+                enters = 4
+                ctrl_c_sent = True
         return None
 
     def _send_password(self):
@@ -199,15 +300,12 @@ class Runner:
         except Cancelled:
             return None
         except (LoginError, IOError) as e:
-            self._emit("error", str(e))
+            self._emit("error", self._with_tail(str(e)))
             return None
         if not prompt:
-            self._emit("error", f"{MODES[self.mode]} 프롬프트를 찾지 못했습니다. 연결 상태와 "
-                       "cDOT / 7-Mode 선택을 확인해 주세요.")
+            self._emit("error", self._with_tail(f"{MODES[self.mode]} 프롬프트를 찾지 못했습니다. 연결 상태와 "
+                                                "cDOT / 7-Mode 선택을 확인해 주세요."))
             return None
-        m = HOST_RE.match(prompt)
-        if m:
-            self.hostname = m.group(1)
         warn = self._node_mismatch()
         if warn:
             self._emit("error", warn)
@@ -266,7 +364,7 @@ class Runner:
 
     def _strip_section(self, text):
         lines = text.rstrip().split("\n")
-        while lines and self.prompt_re.match(lines[-1].strip()):
+        while lines and lines[-1].strip() and self._last_line_is_prompt(lines[-1]):
             lines.pop()                    # 끝의 프롬프트 줄(들) 제거
         while lines and not lines[0].strip():
             lines.pop(0)
@@ -289,20 +387,17 @@ class Runner:
             try:
                 prompt = self._sync_prompt(timeout=20)
             except LoginError as e:
-                self._emit("error", str(e))
+                self._emit("error", self._with_tail(str(e)))
                 status = "시작 실패"
                 return None
             if not prompt:
-                self._emit("error",
+                self._emit("error", self._with_tail(
                            f"{MODES[self.mode]} 프롬프트를 찾지 못했습니다.\n\n"
                            "· 스토리지에 로그인되어 있는지\n"
                            "· cDOT / 7-Mode 선택이 맞는지\n"
-                           "· 연결(포트/창) 설정이 맞는지 확인해 주세요.")
+                           "· 연결(포트/창) 설정이 맞는지 확인해 주세요."))
                 status = "시작 실패"
                 return None
-            m = HOST_RE.match(prompt)
-            if m:
-                self.hostname = m.group(1)
             stamp = started.strftime("%Y%m%d_%H%M%S")
             prefix = safe_name(self.label) + "_" if self.label else ""
             name = f"{prefix}{self.hostname}_{MODES[self.mode]}_{LEVELS[self.level]}_{stamp}.log"

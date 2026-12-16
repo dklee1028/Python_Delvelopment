@@ -17,7 +17,7 @@ from transport_serial import SerialTransport  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def run_case(mode, level, password="netapp1!", cancel_after=None, controller=None, username="admin", fake_args=()):
+def run_case(mode, level, password="netapp1!", cancel_after=None, controller=None, username="admin", fake_args=(), mode_override=None):
     tmp = tempfile.mkdtemp()
     a, b = os.path.join(tmp, "ttyA"), os.path.join(tmp, "ttyB")
     socat = subprocess.Popen(["socat", f"pty,raw,echo=0,link={a}", f"pty,raw,echo=0,link={b}"],
@@ -26,7 +26,7 @@ def run_case(mode, level, password="netapp1!", cancel_after=None, controller=Non
         if os.path.exists(a) and os.path.exists(b):
             break
         time.sleep(0.1)
-    fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_netapp.py"), b, mode, *fake_args])
+    fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_netapp.py"), b, mode_override or mode, *fake_args])
     time.sleep(0.5)
     t = SerialTransport(a, 9600)
     t.open()

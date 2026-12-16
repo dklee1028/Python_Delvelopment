@@ -532,7 +532,7 @@ def main():
         raise SystemExit("임시 MRS 를 띄우지 못함")
     site = json.load(open(os.path.join(site_dir, "site.json"), encoding="utf-8"))
     log(f"임시 MRS: {site['base']}")
-    moba = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_moba_win.py"), moba_dir, DEV, "cdot"])
+    moba = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_moba_win.py"), moba_dir, DEV, "cdot", "ssh,dir"])
     files = SF.make_all(os.path.join(WORK, "files"))
 
     from inspector import gui, settings as settings_mod
@@ -569,6 +569,11 @@ def main():
     perf = [p for p in dump["perf"] if eq and p["equipment_id"] == eq[0]["id"]]
     check("MRS: 성능 아카이브 1건 받고 분석 끝", len(perf) == 1 and perf[0]["status"] == "done" and perf[0]["received_bytes"] == perf[0]["size_bytes"],
           [(p["original_name"], p["status"], p["received_bytes"], p["size_bytes"]) for p in dump["perf"]])
+    # 2026-12-16: SSH 'login as:' 로그인 + 명령 디렉토리 안에서 시작 → top 으로 돌아와 점검
+    mlog = "".join(open(os.path.join(moba_dir, n), encoding="utf-8", errors="replace").read() for n in os.listdir(moba_dir))
+    check("MobaXterm: SSH 'login as:' 로 자동 로그인", "login as: admin" in mlog and "'s password:" in mlog, mlog[:400])
+    check("MobaXterm: 명령 디렉토리(::storage aggregate>) → top 후 점검", "storage aggregate> top" in mlog
+          and f"{DEV}::> " in mlog, mlog[:600])
     err = os.path.join(os.environ["MRS_COLLECTOR_HOME"], "MRSCollector")
     for n in ("error.log", "hang.log"):
         if os.path.exists(os.path.join(err, n)):

@@ -167,6 +167,15 @@ def write_error(where, exc_type, exc, tb):
     return text
 
 
+def write_note(where, text):
+    """점검 중 안내(오류)를 error.log 에 남김 (비밀번호는 엔진에서 이미 가림)."""
+    try:
+        with open(_log_path("error.log"), "a", encoding="utf-8") as f:
+            f.write(f"===== {_dt.datetime.now():%Y-%m-%d %H:%M:%S} {where} (v{VERSION})\n{text}\n\n")
+    except OSError:
+        pass
+
+
 def install_error_handlers(root):
     import sys
     import faulthandler
@@ -682,6 +691,7 @@ class App:
             self.progress["value"] = n - 1
             self.lbl_status.config(text=f"[{n}/{total}]  {cmd}")
         elif kind == "error":
+            write_note("점검", data)          # 프롬프트·로그인 못 찾음 등: 마지막 화면 줄과 함께 error.log 에도
             messagebox.showerror(APP_TITLE, data)
         elif kind == "login_done":
             self._set_busy(False)
@@ -2011,10 +2021,10 @@ class SettingsDialog(tk.Toplevel):
              "출력이 이 시간 동안 없으면 Ctrl+C 후 다음 명령어로 넘어갑니다."),
             ("cDOT 페이지 멈춤 방지", ttk.Checkbutton(f, text="점검 시작 시 'set -rows 0' 전송",
                                                 variable=self.vars["cdot_set_rows"]), ""),
-            ("cDOT 프롬프트 패턴", ttk.Entry(f, textvariable=self.vars["prompt_cdot"], width=34),
-             "예) cluster1::>  cluster1::*>"),
-            ("7-Mode 프롬프트 패턴", ttk.Entry(f, textvariable=self.vars["prompt_7mode"], width=34),
-             "예) filer1>  filer1*>"),
+            ("cDOT 추가 프롬프트 패턴", ttk.Entry(f, textvariable=self.vars["prompt_cdot"], width=34),
+             "보통은 그대로 두세요. 프롬프트는 줄 끝 모양으로 자동 인지합니다."),
+            ("7-Mode 추가 프롬프트 패턴", ttk.Entry(f, textvariable=self.vars["prompt_7mode"], width=34),
+             "보통은 그대로 두세요 (특이한 프롬프트만 정규식으로)."),
             ("MobaXterm 입력 간격(ms)", ttk.Entry(f, textvariable=self.vars["type_delay_ms"], width=8),
              "글자가 빠지면 값을 늘려 주세요 (Windows 전용)."),
             ("MRS 주소", ttk.Entry(f, textvariable=self.vars["mrs_url"], width=34),
