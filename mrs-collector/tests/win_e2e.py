@@ -476,8 +476,18 @@ def scenario(site, moba_dir, files):
         check("수집기가 아이디·비밀번호를 치지 않음", "login as: admin" not in mlog0 and "netapp1!" not in mlog0, mlog0[-300:])
         wait_until(lambda: not app.busy, 30, "점검 끝")
         # 4-2) 사람이 MobaXterm 에서 직접 로그인 (SSH login as: → 비밀번호)
-        user32.SetForegroundWindow(moba_hwnd)
-        time.sleep(0.8)
+        #     (사람처럼 MobaXterm 창을 마우스로 눌러 앞으로 → 앞에 왔는지 확인하고 침. 안 오면 몇 번 다시)
+        class _R(ctypes.Structure):
+            _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long), ("r", ctypes.c_long), ("b", ctypes.c_long)]
+        for _try in range(5):
+            rc = _R()
+            user32.GetWindowRect(moba_hwnd, ctypes.byref(rc))
+            click_xy((rc.l + rc.r) // 2, (rc.t + rc.b) // 2)
+            user32.SetForegroundWindow(moba_hwnd)
+            time.sleep(0.8)
+            if fg()[0] == moba_hwnd:
+                break
+        check("사람이 MobaXterm 창을 눌러 앞으로 가져옴", fg()[0] == moba_hwnd, fg()[1])
         type_text("admin")
         press(0x0D)
         time.sleep(0.8)
