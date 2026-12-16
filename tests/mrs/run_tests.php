@@ -354,6 +354,13 @@ t('정 담당은 담당 배정 표의 내 줄(kind=main)로만 가림, 나머지
 t('장비 4대 이상은 목록, 3대까지는 단추', [strpos($js, 'eqs.length >= 4') !== false, strpos($js, 'wl-eqlist') !== false, strpos($css, '.wl-eqlist') !== false], [true, true, true]);
 t('분류 6개는 한 줄, 내용 칸은 넓게', [(bool)preg_match('/\.wl-kinds\s*\{[^}]*grid-template-columns:\s*repeat\(6,/', $css), (bool)preg_match('/#wl-body\s*\{[^}]*min-height:\s*190px/', $css)], [true, true]);
 
+echo "[PMS 장비 동기화] PMS 표는 읽기만 (2026-12-16 사용자 지시 \"기준은 pms데이타가 주 데이타\", 운영 DB 는 표를 더하기만)\n";
+$all = api_src($api) . file_get_contents("$api/lib.php"); foreach (glob("$api/inc/*.php") as $f) $all .= file_get_contents($f);
+t('MRS 코드 어디에도 pms_ 표를 쓰거나 바꾸는 SQL 이 없음 (INSERT·UPDATE·DELETE·ALTER·DROP)', preg_match_all('/(INSERT\s+INTO|UPDATE|DELETE\s+FROM|ALTER\s+TABLE|DROP\s+TABLE)\s+[`"]?pms_/i', $all), 0);
+$ps = file_get_contents("$api/routes/pms_sync.php");
+t('PMS 장비 동기화: mrs_ 표는 PMS 장비 표로 고를 수 없음, PMS 가 MRS 에서 가져간 줄(src=mrs)은 잇기만', [strpos($ps, "strpos(\$t, 'mrs_') === 0") !== false, strpos($ps, "'echo'") !== false], [true, true]);
+t('PMS 장비 동기화 길이 index.php 목록에 있음', in_array('pms_sync', api_route_files($api), true), true);
+
 echo "[코드 구조] 기능별 파일로 나눔 (사용자 지시 2026-12-10: 모듈화, 쓰레기 코드 정리)\n";
 $rf = api_route_files($api); $onDisk = array_map(function ($p) { return basename($p, '.php'); }, glob("$api/routes/*.php")); sort($onDisk); $rs = $rf; sort($rs);
 t('서버 길 파일: index.php 의 목록과 routes/ 폴더의 파일이 같음', [$rs, count($rf) >= 10], [$onDisk, true]);

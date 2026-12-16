@@ -19,12 +19,13 @@ function collector_gone($kc, $ke) {
 }
 route('GET', 'collect/catalog', function () {
     $u = need('log.upload'); $uid = (int)$u['id']; $sc = g('scope'); $main = in_array($sc, ['main', 'mine'], true);
+    if (function_exists('pms_eq_auto')) pms_eq_auto(); // 수집기가 목록을 받기 전에 PMS 대상장비를 먼저 맞춤 (수집기가 같은 장비를 따로 만들지 않게)
     $rows = all("SELECT c.id, c.name, a.kind FROM mrs_customer c JOIN mrs_customer_assign a ON a.customer_id=c.id AND a.user_id=? AND a.kind='main' ORDER BY c.name", [$uid]);
     // scope=mine (수집기 2.4.0~, 사용자 지시 2026-12-16 "정 담당 고객사와 부 담당 고객사를 두칸으로… 부로 되어 있는 것도 데이타 동시 업데이트"): 정 담당 + 부 담당(정이 아닌 고객 = 부, MRS 규칙)
     if ($sc === 'mine' || (!$main && ($sc === 'all' || !$rows))) { $seen = array_column($rows, 'id'); foreach (all("SELECT id, name, '' kind FROM mrs_customer ORDER BY name") as $c) if (!in_array($c['id'], $seen)) $rows[] = $sc === 'mine' ? ['kind' => 'sub'] + $c : $c; }
     $cs = [];
     foreach (array_slice($rows, 0, $sc === 'mine' ? 1000 : 300) as $c) {
-        $eqs = array_map(function ($e) { $d = eq_out($e); return array_intersect_key($d, array_flip(['id', 'name', 'vendor', 'model', 'serial', 'os_version', 'mgmt_host', 'access', 'last_log'])); },
+        $eqs = array_map(function ($e) { $d = eq_out($e); return array_intersect_key($d, array_flip(['id', 'name', 'vendor', 'model', 'serial', 'os_version', 'mgmt_host', 'access', 'last_log', 'equip_class', 'pms'])); },
             all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL AND is_active=1 ORDER BY name", [$c['id']]));
         $cs[] = ['id' => (int)$c['id'], 'name' => $c['name'], 'my_role' => $c['kind'] ?: '', 'equipment' => $eqs];
     }
@@ -131,15 +132,16 @@ function collector_equipment($cid, $in, &$made) {
         if ($e['disposed_at']) fail("'{$e['name']}' 장비는 MRS 에서 파기 처리되어 로그를 올릴 수 없습니다. $how", 410);
         return $e; }
     $name = s($in['equipment_name'] ?? '', 100); $ser = s($in['serial'] ?? '', 200); if ($name === '') fail('장비 이름이 없습니다.');
+    $pms = function_exists('pms_eq_sync_customer') && pms_eq_sync_customer($cid); // PMS 대상장비를 먼저 가져와 같은 시리얼이면 그 장비에 올림 (중복 장비를 만들지 않음)
     $rows = all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL ORDER BY id", [$cid]);
-    if ($ser !== '') foreach ($rows as $e) if ($e['serial'] && stripos($e['serial'], $ser) !== false) return $e;
+    if ($ser !== '') foreach ($rows as $e) if ($e['serial'] && (stripos($e['serial'], $ser) !== false || pms_serial_match($e['serial'], $ser))) return $e;
     foreach ($rows as $e) if (collector_key($e['name']) === collector_key($name)) return $e;
     $nodes = []; foreach ((array)jd((string)($in['nodes'] ?? ''), []) as $n) { $nn = s($n['node'] ?? '', 60); $ip = s($n['ip'] ?? '', 60); if ($nn !== '' && $ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) $nodes[$nn] = $ip; }
     $mode = ($in['mode'] ?? '') === '7mode' ? '7mode' : 'cdot';
     $d = ['name' => $name, 'vendor' => 'NetApp', 'model' => s($in['model'] ?? '', 100), 'serial' => $ser, 'os_version' => '', 'memo' => 'MRS 수집기에서 자동 등록 (' . ($mode === '7mode' ? '7-Mode' : 'cDOT') . ')',
-        'is_active' => 1, 'equip_class' => 'maint', 'mgmt_host' => $nodes ? (string)array_values($nodes)[0] : '', 'access_info' => $nodes ? je(['cluster_mgmt' => '', 'node_mgmt' => $nodes, 'sp' => [], 'at' => now()]) : null,
+        'is_active' => 1, 'equip_class' => $pms ? 'self' : 'maint', /* PMS 동기화가 켜져 있는데 PMS 대상장비에 없으면 자체 지원 (대상 밖은 대부분 자체 지원, 사용자 2026-12-16. 나중에 PMS 에 들어오면 동기화 때 유지보수로 바뀜) */ 'mgmt_host' => $nodes ? (string)array_values($nodes)[0] : '', 'access_info' => $nodes ? je(['cluster_mgmt' => '', 'node_mgmt' => $nodes, 'sp' => [], 'at' => now()]) : null,
         'customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()];
-    $id = ins('mrs_equipment', $d); audit_eq('equipment.create', $id, $name, '수집기 자동 등록'); $made = true;
+    $id = ins('mrs_equipment', $d); audit_eq('equipment.create', $id, $name, '수집기 자동 등록' . ($pms ? ' · PMS 대상장비에 없어 자체 지원' : '')); $made = true;
     return one("SELECT * FROM mrs_equipment WHERE id=?", [$id]);
 }
 // 수집기 → MRS: 로그 한 개 (+ 필요하면 고객·장비 자동 등록)

@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '43';
+const SCHEMA_V = '44';
 
 function cfg() {
     static $c = false;
@@ -193,6 +193,9 @@ function schema_sql($driver) {
     // v43: MRS 수집기(윈도우 프로그램) 전용 열쇠. 수집기에서 한 번 로그인(메일 인증 코드 포함)하면 받는 열쇠로 collect/ 길만 씀. token_hash = sha256, 원래 값은 저장 안 함 (2026-12-15)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_collector_token (id $pk, user_id INT NOT NULL, token_hash VARCHAR(64) NOT NULL, device VARCHAR(100) NOT NULL DEFAULT '', created_at VARCHAR(19), last_used_at VARCHAR(19), last_ip VARCHAR(45), revoked_at VARCHAR(19))$end";
     $t[] = "CREATE INDEX idx_coltok_hash ON mrs_collector_token (token_hash)";
+    // v44: PMS 유지보수 대상장비 동기화 (2026-12-16). MRS 에서 지운 PMS 장비는 다시 가져오지 않게 적어 둠 (PMS 표는 바꾸지 않음)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_pms_eq_skip (id $pk, pms_eq_id VARCHAR(64) NOT NULL, customer_id INT, name VARCHAR(100), serial VARCHAR(200), reason VARCHAR(200), by_user INT, created_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX ix_mrs_pmsskip ON mrs_pms_eq_skip (pms_eq_id)";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',
@@ -227,7 +230,7 @@ function install_schema($pdo, $driver) {
     // v19 → v20: 로그 수집 일시의 근거 (mrs_log_file.collected_src: putty·date·asup = 파일 내용, input = 엔지니어 입력, 빈칸 = 확인 안 됨),
     //            보고서 점검일의 근거 (mrs_report.inspection_src: log = 로그 수집일자, input = 엔지니어 입력, 빈칸 = 확인 안 됨)
     $add['mrs_log_file']['collected_src'] = 'VARCHAR(10)'; $add['mrs_report']['inspection_src'] = 'VARCHAR(10)';
-    // v20 → v21: 장비 구분 (mrs_equipment.equip_class: maint = 유지보수 대상장비, percall = 퍼콜 대상장비, adhoc = 임의 장비). 이미 등록된 장비는 기본값으로 유지보수
+    // v20 → v21: 장비 구분 (mrs_equipment.equip_class: maint = 유지보수 대상장비, percall = 퍼콜 대상장비, adhoc = 기타 장비(예전 이름 임의 장비), v44 에서 self = 자체 지원 추가). 이미 등록된 장비는 기본값으로 유지보수
     $add['mrs_equipment']['equip_class'] = "VARCHAR(10) NOT NULL DEFAULT 'maint'";
     // v21 → v22: 유지보수 중단 (기한 만료·중도 해지): mrs_equipment.maint_off_at(중단 시각), maint_off_reason(사유). 중단된 장비는 새 보고서에 넣을 수 없음
     $add['mrs_equipment']['maint_off_at'] = 'VARCHAR(19)'; $add['mrs_equipment']['maint_off_reason'] = 'VARCHAR(500)';
@@ -271,6 +274,9 @@ function install_schema($pdo, $driver) {
     $add['mrs_form'] += ['fill_mode' => 'VARCHAR(10)', 'fill_map' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
     // v41 → v42: MRS 디자인 변형본 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가"). variant_of = 원본 모양 양식 번호, ai_note = 변형에 대한 AI 의견 JSON
     $add['mrs_form'] += ['variant_of' => 'INT', 'ai_note' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
+    // v43 → v44: PMS 장비 동기화. mrs_equipment.pms_eq_id = 이어진 PMS 장비 번호, pms_base = 지난번에 받은 PMS 값(JSON, 바뀐 칸만 덮어쓰려고), pms_synced_at = 마지막 동기화,
+    //   pms_gone_at = PMS 대상에서 빠진 때, pms_echo = PMS 가 MRS 에서 가져간 줄과 이어짐(덮어쓰지 않음)
+    $add['mrs_equipment'] += ['pms_eq_id' => 'VARCHAR(64)', 'pms_base' => 'TEXT', 'pms_synced_at' => 'VARCHAR(19)', 'pms_gone_at' => 'VARCHAR(19)', 'pms_echo' => 'INT NOT NULL DEFAULT 0'];
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
@@ -284,7 +290,7 @@ function install_schema($pdo, $driver) {
         }
     };
     $addCols();
-    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','percall','adhoc')");
+    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','self','percall','adhoc')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
         foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) {

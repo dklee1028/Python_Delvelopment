@@ -74,6 +74,11 @@ function eq_out($e) {
     $n = eq_log_counts($e['customer_id'])[$e['id']] ?? [0, 0];
     $d['n_logs'] = $n[0]; $d['n_cur_logs'] = $n[1]; // 보관 로그 수, 이번 점검(초기화 전) 로그 수
     $d['mgmt_host'] = $e['mgmt_host'] ?? ''; $d['access'] = jd($e['access_info'] ?? '', null) ?: null;
+    // PMS 유지보수 대상장비와 이어진 장비 (v44): pms = 이어짐, pms_lock = 구분이 '유지보수 대상장비'로 고정, pms_base = 마지막으로 받은 PMS 값 (MRS 에서 고친 칸은 화면에서 표시)
+    $pb = !empty($e['pms_eq_id']) ? (jd((string)($e['pms_base'] ?? ''), []) ?: []) : [];
+    $d['pms'] = !empty($e['pms_eq_id']); $d['pms_eq_id'] = (string)($e['pms_eq_id'] ?? ''); $d['pms_echo'] = !empty($e['pms_echo']); $d['pms_gone'] = !empty($e['pms_gone_at']);
+    $d['pms_lock'] = $d['pms'] && !$d['pms_echo'] && !$d['pms_gone']; $d['pms_synced_at'] = substr((string)($e['pms_synced_at'] ?? ''), 0, 16);
+    $d['pms_base'] = $d['pms_echo'] ? null : ($pb ?: null);
     return $d;
 }
 /* 로그에서 찾은 관리 IP 를 장비에 저장 (관리 IP 칸이 비어 있으면 클러스터 관리 IP 로 채움) */
@@ -133,6 +138,7 @@ function customer_out($cid, $detail = false) {
         'main' => $main, 'subs' => $subs, 'my_role' => $main && $main['id'] === $uid ? 'main' : 'sub', // 정이 아니면 모두 부
         'can_archive_logs' => can_archive_logs(me(), $cid), 'vendor_id' => (int)($c['vendor_id'] ?? 0) ?: null, 'vendor_name' => ($vv = vendor_resolve($c)) ? $vv['name'] : '',
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
+        'pms_eq_on' => function_exists('pms_eq_ready') && (bool)pms_eq_ready(), // PMS 장비 동기화가 켜져 있으면 장비 추가 기본 구분 = 자체 지원
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
         'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'scan_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$cid]) + (int)val("SELECT COUNT(*) FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
     if ($detail) {
@@ -145,6 +151,7 @@ function customer_out($cid, $detail = false) {
 }
 /* 고객 현황표: scope=mine(내 정·부 고객, 기본) / all(전체).  한 줄에 담당자·장비 수·현재 문제·최근 로그/보고서를 보여 줍니다. */
 route('GET', 'customers', function () {
+    if (function_exists('pms_eq_auto')) pms_eq_auto(); // PMS 유지보수 대상장비 자동 동기화 (한 시간에 한 번)
     $u = need('customer.view'); $uid = (int)$u['id']; $kw = trim((string)g('q')); $scope = g('scope', 'mine'); $p = []; $w = [];
     if ($kw !== '') { $w[] = "(c.name LIKE ? OR c.address LIKE ? OR c.site LIKE ?)"; array_push($p, "%$kw%", "%$kw%", "%$kw%"); }
     // 정: 내가 정(주) 담당인 사이트 / 부: 내가 정이 아닌 모든 사이트
@@ -160,7 +167,7 @@ route('GET', 'customers', function () {
     $in = count($rows) > 150 ? '' : (implode(',', array_map('intval', array_column($rows, 'id'))) ?: '0');
     $cf = function ($col) use ($in) { return $in === '' ? '1=1' : "$col IN ($in)"; };
     $as = []; foreach (all("SELECT a.customer_id, a.user_id, a.kind, u.full_name, u.username FROM mrs_customer_assign a JOIN mrs_user u ON u.id=a.user_id WHERE {$cf('a.customer_id')} ORDER BY a.id") as $a) $as[$a['customer_id']][] = $a;
-    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='percall' THEN 1 ELSE 0 END) pc, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='adhoc' THEN 1 ELSE 0 END) ah, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NOT NULL THEN 1 ELSE 0 END) mo FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
+    $eq = []; foreach (all("SELECT customer_id, SUM(CASE WHEN disposed_at IS NULL THEN 1 ELSE 0 END) act, SUM(CASE WHEN disposed_at IS NULL THEN 0 ELSE 1 END) disp, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='percall' THEN 1 ELSE 0 END) pc, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='adhoc' THEN 1 ELSE 0 END) ah, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NULL AND equip_class='self' THEN 1 ELSE 0 END) sf, SUM(CASE WHEN disposed_at IS NULL AND maint_off_at IS NOT NULL THEN 1 ELSE 0 END) mo FROM mrs_equipment WHERE {$cf('customer_id')} GROUP BY customer_id") as $e) $eq[$e['customer_id']] = $e;
     $st = []; // 사용 중 장비별 최신 로그 기준 현재 상태
     foreach (all("SELECT l.customer_id, l.status, l.n_crit, l.n_warn, l.collected_at FROM mrs_log_file l JOIN mrs_equipment e ON e.id=l.equipment_id AND e.disposed_at IS NULL
         JOIN (SELECT equipment_id, MAX(collected_at) m FROM mrs_log_file WHERE equipment_id IS NOT NULL AND kind IS NULL AND {$cf('customer_id')} GROUP BY equipment_id) x ON x.equipment_id=l.equipment_id AND l.kind IS NULL AND x.m=l.collected_at") as $l) {
@@ -178,7 +185,7 @@ route('GET', 'customers', function () {
         $s = $st[$c['id']] ?? null; $r = $rp[$c['id']] ?? null;
         return ['id' => (int)$c['id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'linked' => (bool)$c['legacy_customer_id'], 'legacy_customer_id' => $c['legacy_customer_id'],
             'main' => $main, 'subs' => $subs, 'my_role' => $my === 'main' ? 'main' : 'sub', 'my_assigned' => $my, // 내가 정이 아니면 모두 '부'
-            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'maint_off_count' => (int)($eq[$c['id']]['mo'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
+            'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'self_count' => (int)($eq[$c['id']]['sf'] ?? 0), 'maint_off_count' => (int)($eq[$c['id']]['mo'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,
             'last_report' => $r ? ['no' => $r['report_no'], 'date' => $r['inspection_date'], 'status' => $r['status'], 'type' => REPORT_TYPES[$r['report_type']] ?? $r['report_type']] : null,
             'inspect' => $due[(int)$c['id']] ?? null, 'ended' => retention_info($c), 'report_mode' => report_mode($c['report_mode'] ?? '')];
@@ -234,6 +241,7 @@ route('DELETE', 'customers/(\d+)', function ($id) {
     foreach (array_merge(all("SELECT stored_path FROM mrs_log_file WHERE customer_id=?", [$id]), all("SELECT stored_path FROM mrs_perf_archive WHERE customer_id=?", [$id])) as $l) if ($l['stored_path']) @unlink(data_dir() . '/' . $l['stored_path']);
     q("DELETE FROM mrs_ignore_rule WHERE equipment_id IN (SELECT id FROM mrs_equipment WHERE customer_id=?)", [$id]);
     q("DELETE FROM mrs_perf_archive WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_form WHERE customer_id=?", [$id]);
+    foreach (all("SELECT * FROM mrs_equipment WHERE customer_id=? AND pms_eq_id IS NOT NULL AND pms_eq_id<>''", [$id]) as $pe) pms_eq_skip_add($pe, 'MRS 에서 고객 삭제'); // PMS 동기화가 고객·장비를 되살리지 않게
     q("DELETE FROM mrs_log_file WHERE customer_id=?", [$id]); q("DELETE FROM mrs_equipment WHERE customer_id=?", [$id]); q("DELETE FROM mrs_customer_contact WHERE customer_id=?", [$id]);
     q("DELETE FROM mrs_customer_assign WHERE customer_id=?", [$id]); q("DELETE FROM mrs_inspect_history WHERE customer_id=?", [$id]); q("DELETE FROM mrs_site WHERE customer_id=?", [$id]);
     rrmdir(data_dir() . '/scans/c' . (int)$id); q("DELETE FROM mrs_customer_scan WHERE customer_id=?", [$id]);
@@ -262,8 +270,10 @@ route('DELETE', 'contacts/(\d+)', function ($id) {
     need('customer.edit'); $ct = one("SELECT * FROM mrs_customer_contact WHERE id=?", [$id]); if (!$ct) fail('담당자를 찾을 수 없습니다.', 404);
     q("DELETE FROM mrs_customer_contact WHERE id=?", [$id]); audit('contact.delete', $ct['name']); out(['ok' => true]);
 });
-// 장비 구분: 유지보수 대상장비(기본) / 퍼콜(per-call) 대상장비 / 임의 장비
-const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'percall' => '퍼콜 대상장비', 'adhoc' => '임의 장비'];
+// 장비 구분: 유지보수 대상장비(기본, PMS 대상장비) / 자체 지원 / 퍼콜(per-call) 대상장비 / 기타 장비
+// 2026-12-16 사용자 지시: "대상 밖은 임의 장비라기보다 자체 지원일 경우가 대부분이고 임의 장비는 극소수이니 등록시 구분 가능하도록", "임의 장비 보다 기타 장비로 해줘"
+//   → self(자체 지원) 추가, adhoc 이름은 '기타 장비' (저장 값 adhoc 은 그대로라 예전 장비도 그대로 기타 장비)
+const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'self' => '자체 지원', 'percall' => '퍼콜 대상장비', 'adhoc' => '기타 장비'];
 // 유지보수 중단(maint_off_at) 장비는 새 보고서에 넣을 수 없음 (화면에서 고를 수 없고 서버에서도 막음)
 function eq_class($v) { $v = (string)$v; return isset(EQ_CLASSES[$v]) ? $v : 'maint'; }
 function eq_data($in) {
@@ -274,9 +284,16 @@ function eq_data($in) {
     if (array_key_exists('site_id', $in)) $d['site_id'] = (int)$in['site_id'] ?: null; // 소속 사이트 (고객 소속인지는 저장하는 곳에서 확인)
     $d['is_active'] = b($in['is_active'] ?? true) ? 1 : 0; if ($d['name'] === '') fail('시스템명을 입력하세요.'); return $d;
 }
-route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); eq_site_check($d, $cid); $d['equip_class'] = $d['equip_class'] ?? 'maint'; $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equipment.edit'); customer_out($cid); $d = eq_data($in); eq_site_check($d, $cid);
+    // PMS 동기화가 켜져 있으면 이 고객의 PMS 장비를 먼저 가져오고, 같은 시리얼의 PMS 대상장비가 이미 있으면 새로 만들지 않음 (중복 방지)
+    if ($d['serial'] !== '' && function_exists('pms_eq_sync_customer') && pms_eq_sync_customer($cid))
+        foreach (all("SELECT id, name, serial FROM mrs_equipment WHERE customer_id=? AND pms_eq_id IS NOT NULL AND pms_eq_id<>'' AND disposed_at IS NULL", [$cid]) as $x)
+            if (pms_serial_match($x['serial'], $d['serial'])) fail("같은 시리얼의 PMS 유지보수 대상장비 '{$x['name']}' 가 이미 있습니다. 그 장비를 고쳐 쓰세요.", 409);
+    $d['equip_class'] = $d['equip_class'] ?? (function_exists('pms_eq_ready') && pms_eq_ready() ? 'self' : 'maint'); $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+// PMS 유지보수 대상장비는 구분이 '유지보수 대상장비'로 고정 (PMS 가 주). PMS 대상에서 빠졌거나 PMS 가 MRS 에서 가져간 줄과 이어진 것은 자유
+function eq_pms_locked($id) { $e = one("SELECT pms_eq_id, pms_echo, pms_gone_at FROM mrs_equipment WHERE id=?", [$id]); return $e && !empty($e['pms_eq_id']) && empty($e['pms_echo']) && empty($e['pms_gone_at']); }
 function eq_site_check($d, $cid) { if (!empty($d['site_id']) && !site_get($d['site_id'], (int)$cid)) fail('이 고객의 사이트가 아닙니다.'); }
-route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!($e0 = one("SELECT id, customer_id FROM mrs_equipment WHERE id=?", [$id]))) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); eq_site_check($d, $e0['customer_id']); upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
+route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!($e0 = one("SELECT id, customer_id FROM mrs_equipment WHERE id=?", [$id]))) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); eq_site_check($d, $e0['customer_id']); if (eq_pms_locked($id)) $d['equip_class'] = 'maint'; upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 // 장비 이력: 등록 정보, 이 장비가 들어간 보고서, 등록·수정·구분 변경·파기 등 기록 (로그 보관함에서 장비를 펼칠 때)
 route('GET', 'equipment/(\d+)/history', function ($id) {
     need('customer.view'); $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$id]); if (!$e) fail('장비를 찾을 수 없습니다.', 404);
@@ -354,7 +371,7 @@ route('POST', 'equipment/(\d+)/purge', function ($id) use ($in) {
         q("UPDATE mrs_worklog_file SET equipment_id=NULL WHERE equipment_id=?", [$id]);
         q("DELETE FROM mrs_report_log_used WHERE log_id IN (SELECT id FROM mrs_log_file WHERE equipment_id=?)", [$id]);
         q("DELETE FROM mrs_log_file WHERE equipment_id=?", [$id]); q("DELETE FROM mrs_perf_archive WHERE equipment_id=?", [$id]);
-        q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); q("DELETE FROM mrs_equipment WHERE id=?", [$id]);
+        q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); pms_eq_skip_add($e, 'MRS 에서 완전 삭제'); q("DELETE FROM mrs_equipment WHERE id=?", [$id]);
         $pdo->commit();
     } catch (Throwable $x) { $pdo->rollBack(); throw $x; }
     foreach ($files as $f) if ($f['stored_path']) @unlink(data_dir() . '/' . $f['stored_path']);
@@ -372,6 +389,7 @@ route('DELETE', 'equipment/(\d+)', function ($id) use ($in) {
         }
         fail('로그나 보고서 이력이 있는 장비는 삭제하지 않고 "파기"로 처리합니다. 파기하면 현황에서는 빠지고, "파기장비 포함"을 켜면 로그와 함께 다시 볼 수 있습니다.');
     }
+    pms_eq_skip_add($e, 'MRS 에서 삭제'); // PMS 장비면 다음 동기화 때 다시 가져오지 않게 (동기화 창에서 [다시 가져오기])
     q("DELETE FROM mrs_ignore_rule WHERE equipment_id=?", [$id]); // 이 장비 전용 무시 규칙도 함께 (전체 규칙은 그대로)
     q("DELETE FROM mrs_equipment WHERE id=?", [$id]); audit_eq('equipment.delete', $id, $e['name']); out(['ok' => true, 'deleted' => true]);
 });

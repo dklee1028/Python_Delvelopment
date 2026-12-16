@@ -121,7 +121,7 @@ function route($m, $pat, $fn) { global $R; $R[] = [$m, '#^' . $pat . '$#', $fn];
 
 /* 길(route)은 기능별 파일에 있습니다. 위에서부터 차례로 등록하고, 먼저 등록한 길이 먼저 맞습니다.
    새 기능은 routes/ 에 파일을 하나 더 만들고 아래 목록에 이름만 넣으면 됩니다. */
-foreach (['auth_users', 'customers', 'logs', 'forms', 'collect', 'report_core', 'report_parts', 'reports', 'sign_sheet', 'settings'] as $rf) require __DIR__ . "/routes/$rf.php";
+foreach (['auth_users', 'customers', 'logs', 'forms', 'collect', 'pms_sync', 'report_core', 'report_parts', 'reports', 'sign_sheet', 'settings'] as $rf) require __DIR__ . "/routes/$rf.php";
 worklog_routes($in); incident_routes($in); wlextra_routes($in); // 작업 일지 (v31) · 장애 건과 벤더 케이스 (v32)
 
 /* ---------- 실행 ---------- */
