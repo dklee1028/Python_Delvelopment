@@ -1517,6 +1517,26 @@ ok('로그에 사양·LUN 이 없으면 고를 수 없고 보고서에도 빈 �
 ok('고객 양식에도: 장비 스펙의 Memory·NVRAM 칸은 로그 값(131072 MB · 8190 MB), 견본 값(999 MB · 1 MB)은 남지 않음', mb_strpos($wl, '131072 MB') !== false && mb_strpos($wl, '8190 MB') !== false && mb_strpos($wl, '999 MB') === false, mb_substr($wl, 0, 500));
 hasnt('서버 기록에 PHP 경고·오류가 없음 (사양·LUN)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('성능 파일 값이 고객 양식 칸으로 (2026-12-16 "안한것 다해주고": 성능 로그 값 연결을 실제 성능 파일로 확인)');
+$r = post('customers', ['name' => '성능값고객', 'address' => '서울 성능로 7']); $cPF = (int)$r[1]['id']; $ePF = (int)$mkEq($cPF, 'PF', ['serial' => 'SN-PF-1'])[1]['id'];
+upload("customers/$cPF/logs", ['equipment_id' => $ePF], 'PF.txt', fx_log(['name' => 'PF', 'date' => 'Tue Dec  1 10:00:00 2026']));
+$r = post("equipment/$ePF/perf", ['name' => 'perf_archive.7z', 'size' => 10, 'upload' => false]); $pid = (int)($r[1]['id'] ?? 0);
+$sum = ['period' => ['from' => date('Y-m-d', strtotime('-3 days')) . ' 00:00:00', 'to' => date('Y-m-d', strtotime('-2 days')) . ' 00:00:00'], 'metrics' => [
+    ['group' => 'latency', 'object' => 'volume', 'counter' => 'avg_latency', 'unit' => 'us', 'n' => 100, 'avg' => 1850, 'p95' => 4000, 'max' => 9000],
+    ['group' => 'ops', 'object' => 'system', 'counter' => 'total_ops', 'unit' => '/s', 'n' => 100, 'avg' => 12345, 'p95' => 20000, 'max' => 30000],
+    ['group' => 'throughput', 'object' => 'system', 'counter' => 'read_data', 'unit' => 'MB/s', 'n' => 100, 'avg' => 210.5, 'p95' => 300, 'max' => 400]]];
+$r = post("perf/$pid/summary", ['summary' => $sum, 'ai' => false]);
+ok('성능 아카이브 요약을 올리면 분석까지 끝남', $r[0] === 200 && in_array($r[1]['status'] ?? '', ['done', 'unreadable'], true), [detail($r), $r[1]['status'] ?? null]);
+$r = upload('forms', ['name' => '성능값 양식', 'customer_id' => $cPF, 'report_type' => 'regular'], 'pfform.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fPF = (int)($r[1]['id'] ?? 0);
+post("customers/$cPF/forms", ['report_type' => 'regular', 'form_id' => $fPF]);
+$r = post('reports', ['customer_id' => $cPF, 'report_type' => 'regular', 'equipment_ids' => [$ePF]], 'eng1'); $RPF = (int)($r[1]['id'] ?? 0);
+$pi = []; foreach (get("reports/$RPF", 'eng1')[1]['form_inputs']['eq'] ?? [] as $i) $pi[$i['key']] = [$i['value'], !empty($i['auto'])];
+ok('정기점검이라도 고객 양식을 쓰면 성능 파일에서 지연(1850us → 1.85 ms)·IOPS(12,345)를 읽어 칸을 미리 채우고 [로그] 표시', ($pi['latency'] ?? null) === ['1.85 ms', true] && ($pi['iops'] ?? null) === ['12,345', true], $pi);
+$g = $mkDocs($RPF, [$ePF]); $fl = array_values(array_filter($g[1]['files'] ?? [], function ($x) { return $x['kind'] === 'form' && $x['format'] === 'pdf'; })); $wp = pdf_words($fl ? file_bytes($RPF, $fl[0]['id'], 'eng1') : '');
+ok('만든 양식 PDF 에 성능 값이 들어가고 견본 값(9 ms · 9999)은 남지 않음', $g[0] === 200 && mb_strpos($wp, '1.85 ms') !== false && mb_strpos($wp, '12,345') !== false && mb_strpos($wp, '9999') === false, mb_substr($wp, 0, 400));
+ok('점검일(로그 받은 날 2026-12-01)보다 뒤에 올린 성능 파일도 씀: 화면에 보인 값과 만든 파일의 값이 같음', (get("reports/$RPF", 'eng1')[1]['inspection_date'] ?? '') < substr((string)$pdo->query("SELECT created_at FROM mrs_perf_archive WHERE id=$pid")->fetchColumn(), 0, 10) && mb_strpos($wp, '1.85 ms') !== false);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (성능 값)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 section('MRS 기존 디자인 변형본: 원본 모양 양식은 그대로, 변형본을 하나 더 (2026-12-11 "원본모양 그대로는 유지하고 MRS기존 디자인으로 변형을 추가 하는것을 선택", "변형할 경우 AI의견", "둘다 양식선택에서 보이게")');
 $r = post('customers', ['name' => '변형본고객', 'address' => '서울 변형로 3']); $cW = (int)$r[1]['id'];
 $r = upload('forms', ['name' => '변형 시험 양식', 'customer_id' => $cW, 'report_type' => 'regular'], 'vform.pdf', fx_form_pdf_lv(), 'admin', 'file'); $fW = (int)($r[1]['id'] ?? 0);
