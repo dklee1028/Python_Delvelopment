@@ -360,7 +360,10 @@ t('MRS 코드 어디에도 pms_ 표를 쓰거나 바꾸는 SQL 이 없음 (INSER
 $ps = file_get_contents("$api/routes/pms_sync.php");
 t('PMS 장비 동기화: mrs_ 표는 PMS 장비 표로 고를 수 없음, PMS 가 MRS 에서 가져간 줄(src=mrs)은 잇기만', [strpos($ps, "strpos(\$t, 'mrs_') === 0") !== false, strpos($ps, "'echo'") !== false], [true, true]);
 preg_match_all('/^(.*)\n.*pms_eq_auto\(\);/m', api_src($api), $pa);
-t('자동 동기화는 로그인·권한 확인(need) 다음 줄에서만 (고객 현황·대시보드·수집기 목록 3곳)', [count($pa[1]), count(array_filter($pa[1], function ($l) { return strpos($l, 'need(') !== false; }))], [3, 3]);
+t('자동 동기화는 로그인·권한 확인(need) 다음 줄에서만 (고객 현황·대시보드·수집기 목록·센터별 장비 배분 4곳)', [count($pa[1]), count(array_filter($pa[1], function ($l) { return strpos($l, 'need(') !== false; }))], [4, 4]);
+$sp = file_get_contents("$api/routes/site_split.php");
+t('센터(사이트)별 장비 배분 길이 index.php 목록에 있고, 새 표 없이 기존 사이트(mrs_site)와 장비 소속(site_id)만 씀', [in_array('site_split', api_route_files($api), true), (bool)preg_match('/pms_|CREATE TABLE/i', preg_replace('/pms_eq_(auto|ready)|pms_eq_id|pms_gone_at|pms_base|pms_name|pms_site|pms_sync\.php/', '', $sp)), strpos($sp, 'mrs_site') !== false], [true, false, true]);
+t('센터별 장비 배분 화면이 메뉴·화면 목록·sw.js·index.php 에 있고, 엔지니어 배치 화면은 없음 (사용자 2026-12-17 "엔지니어에게 배치보다…")', [strpos(file_get_contents("$api/../assets/js/nav.js"), 'sitesplit: pageSiteSplit') !== false, strpos(file_get_contents("$api/../sw.js"), '"sitesplit"') !== false, strpos(file_get_contents("$api/../index.php"), "'sitesplit'") !== false, is_file("$api/routes/site_assign.php") || is_file("$api/../assets/js/assign.js")], [true, true, true, false]);
 t('PMS 장비 동기화 길이 index.php 목록에 있음', in_array('pms_sync', api_route_files($api), true), true);
 
 echo "[코드 구조] 기능별 파일로 나눔 (사용자 지시 2026-12-10: 모듈화, 쓰레기 코드 정리)\n";

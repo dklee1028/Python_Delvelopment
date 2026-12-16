@@ -32,12 +32,15 @@ const PMS_EQ_FIELDS = [ // 키 => [이름, 필수, 자동 짝 후보 (앞에 있
     'start' => ['유지보수 시작일', false, ['maint_start', 'ma_start', 'contract_start', 'start_date']],
     'end' => ['유지보수 종료일 (지나면 대상 아님)', false, ['maint_end', 'maint_end_date', 'ma_end', 'ma_end_date', 'contract_end', 'contract_end_date', 'end_date', 'expire_date', 'warranty_end']],
     'active' => ['상태 칸 (운영·사용·Y·1 = 대상, 철수·해지 = 아님)', false, ['status', 'is_maint', 'maint_yn', 'is_target', 'target_yn', 'is_active', 'active', 'use_yn']],
+    // 2026-12-16 (1.0.151) 사용자 "한사이트에 지역별로 센터가 있을 수 있다. 전체유지보수 대상장비를 센터별(사이트)로 배분": PMS 사이트 이름 → MRS 센터(사이트)
+    'site' => ['센터·사이트 (MRS 사이트로 배분)', false, ['site_name', 'site', 'install_site', 'site_nm', 'center', 'idc']],
     'src' => ['출처 칸 (mrs = MRS 에서 PMS 로 가져간 줄)', false, ['src', 'source', 'origin']],
     'src_key' => ['출처 번호 (MRS 장비 번호)', false, ['src_key', 'source_key', 'origin_key']],
 ];
 const PMS_EQ_OWNED = ['name' => 100, 'serial' => 200, 'model' => 100, 'vendor' => 50, 'location' => 200, 'installed' => 10]; // PMS 가 주인 칸 (MRS 칸 크기)
 const PMS_EQ_COL = ['name' => 'name', 'serial' => 'serial', 'model' => 'model', 'vendor' => 'vendor', 'location' => 'location', 'installed' => 'installed_at'];
 const PMS_GONE_REASON = 'PMS 유지보수 대상에서 빠짐';
+const PMS_EQ_SHARED = ['site']; // 다른 칸과 같은 PMS 칸을 써도 되는 키. 1.0.150 에서 저장한 설정에는 없으므로 칸 이름으로 자동 짝 (설정 v2 부터는 저장한 값)
 
 function pms_ident($c) { return is_string($c) && preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $c); }
 function pms_q($c) { return driver() === 'sqlite' ? "\"$c\"" : "`$c`"; }
@@ -52,6 +55,7 @@ function pms_eq_ready($m = null) {
     if (!pms_ident($t) || strpos($t, 'mrs_') === 0 || !has_table($t)) return null;
     $have = table_columns($t); $cols = [];
     foreach (PMS_EQ_FIELDS as $k => $f) { $c = (string)($m['cols'][$k] ?? ''); if ($c !== '' && in_array($c, $have, true)) $cols[$k] = $c; elseif ($f[1]) return null; }
+    if (empty($m['v'])) { $g = pms_eq_guess($have); foreach (PMS_EQ_SHARED as $k) if (!isset($cols[$k]) && isset($g[$k])) $cols[$k] = $g[$k]; }
     if (!isset($cols['customer']) && !isset($cols['customer_name'])) return null;
     if (!isset($cols['name']) && !isset($cols['model']) && !isset($cols['serial'])) return null;
     return [$t, $cols];
@@ -59,7 +63,8 @@ function pms_eq_ready($m = null) {
 /* 칸 이름으로 자동 짝 맞추기 */
 function pms_eq_guess($have) {
     $low = []; foreach ($have as $c) $low[strtolower($c)] = $c; $o = []; $used = [];
-    foreach (PMS_EQ_FIELDS as $k => $f) foreach ($f[2] as $cand) if (isset($low[$cand]) && !in_array($low[$cand], $used, true)) { $o[$k] = $low[$cand]; $used[] = $low[$cand]; break; }
+    foreach (PMS_EQ_FIELDS as $k => $f) foreach ($f[2] as $cand) { $share = in_array($k, PMS_EQ_SHARED, true); // 사이트 칸은 '설치 위치'와 같은 칸이어도 됨
+        if (isset($low[$cand]) && ($share || !in_array($low[$cand], $used, true))) { $o[$k] = $low[$cand]; if (!$share) $used[] = $low[$cand]; break; } }
     return $o;
 }
 /* PMS 쪽 표 목록 (mrs_ 표 빼고). 장비 표일 것 같은 표를 먼저 */
@@ -91,7 +96,8 @@ function pms_eq_rows($rd) {
         $d['serial'] = implode(', ', pms_serial_parts($d['serial'])) ?: $d['serial']; // "SN1,SN2 / SN3" → "SN1, SN2, SN3"
         $d['installed'] = pms_date($r['x_installed'] ?? ''); $d['start'] = pms_date($r['x_start'] ?? ''); $end = pms_date($r['x_end'] ?? '');
         $d['target'] = (!isset($cols['active']) || pms_truthy($r['x_active'] ?? '')) && ($end === '' || $end >= $today);
-        $d['end'] = $end; $o[$d['pid']] = $d;
+        $d['end'] = $end; $d['site'] = mb_substr(trim((string)($r['x_site'] ?? '')), 0, 100);
+        $o[$d['pid']] = $d;
     }
     return $o;
 }
@@ -136,7 +142,7 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '') {
     $m = pms_eq_map(); $rd = pms_eq_ready($m); if (!$rd) fail('PMS 장비 동기화 설정이 끝나지 않았습니다. [설정 › PMS 장비 동기화]에서 PMS 장비 표와 칸을 골라 주세요.');
     if (!legacy_table()) fail('기존 고객 DB(PMS 고객 표)를 읽을 수 없습니다. [설정 › 기존 고객 DB 연동]을 확인해 주세요.');
     $rows = pms_eq_rows($rd); $by = pms_cust_index(); $has_name = isset($rd[1]['name']);
-    $plan = ['new' => [], 'link' => [], 'update' => [], 'gone' => [], 'back' => [], 'conflict' => [], 'skipped' => [], 'echo' => [], 'same' => 0, 'not_target' => 0, 'cust_new' => [], 'cust_link' => [], 'no_customer' => []];
+    $plan = ['new' => [], 'link' => [], 'update' => [], 'gone' => [], 'back' => [], 'conflict' => [], 'skipped' => [], 'echo' => [], 'same' => 0, 'not_target' => 0, 'cust_new' => [], 'cust_link' => [], 'no_customer' => [], 'site_new' => []];
     $only_legacy = null;
     if ($only_cid) { $only_legacy = (string)val("SELECT legacy_customer_id FROM mrs_customer WHERE id=?", [$only_cid]); if ($only_legacy === '') return $plan; }
     $skip = []; foreach (all("SELECT pms_eq_id FROM mrs_pms_eq_skip") as $s) $skip[(string)$s['pms_eq_id']] = 1;
@@ -171,7 +177,8 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '') {
             if (!$e) { // 새로 등록
                 $d = ['customer_id' => $cid, 'name' => pms_new_name($p, $cid), 'vendor' => mb_substr($p['vendor'], 0, 50), 'model' => mb_substr($p['model'], 0, 100), 'serial' => mb_substr($p['serial'], 0, 200),
                     'os_version' => mb_substr($p['os'], 0, 100), 'location' => mb_substr($p['location'], 0, 200), 'installed_at' => $p['installed'] !== '' && $p['installed'] <= today() ? $p['installed'] : null,
-                    'memo' => 'PMS 유지보수 대상장비에서 가져옴', 'is_active' => 1, 'equip_class' => 'maint', 'pms_eq_id' => $pid, 'pms_base' => je(pms_base_of($p)), 'pms_synced_at' => now(), 'created_at' => now(), 'updated_at' => now()];
+                    'memo' => 'PMS 유지보수 대상장비에서 가져옴', 'is_active' => 1, 'equip_class' => 'maint', 'pms_eq_id' => $pid, 'pms_base' => je(pms_base_of($p)), 'pms_synced_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+                    'site_id' => $p['site'] !== '' ? pms_site_id($cid, $src['name'], $p['site'], $dry, $plan) : null];
                 $plan['new'][] = ['pid' => $pid, 'name' => $d['name'], 'customer' => $src['name'], 'serial' => $p['serial']];
                 if (!$dry) { $id = ins('mrs_equipment', $d); audit_eq('equipment.create', $id, $d['name'], 'PMS 동기화' . ($who ? " ($who)" : '')); }
                 continue;
@@ -189,11 +196,17 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '') {
             if ($cur !== $pv) { $d[$col] = $pv; $chg[] = ['field' => $k, 'from' => $cur, 'to' => $pv, 'edited' => array_key_exists($k, $base) && $cur !== $base[$k]]; }
         }
         if (trim((string)$e['os_version']) === '' && $p['os'] !== '') $d['os_version'] = mb_substr($p['os'], 0, 100);
+        // 사이트: PMS 사이트가 바뀌었을 때(또는 MRS 에 사이트가 없을 때)만 옮김. 엔지니어가 MRS 에서 고른 사이트(대장)는 PMS 가 그대로면 그대로
+        if ($p['site'] !== '' && (array_key_exists('site', $base) ? $base['site'] !== $p['site'] : empty($e['site_id']))) {
+            $sid = pms_site_id((int)$e['customer_id'], $src['name'], $p['site'], $dry, $plan);
+            if ((string)$sid !== (string)($e['site_id'] ?? '') && ($sid || $dry)) { $d['site_id'] = $sid; $chg[] = ['field' => 'site', 'from' => (string)val("SELECT name FROM mrs_site WHERE id=?", [(int)$e['site_id']]), 'to' => $p['site'], 'edited' => false]; }
+        }
         if ($e['equip_class'] !== 'maint' && empty($e['pms_gone_at'])) { $d['equip_class'] = 'maint'; $chg[] = ['field' => 'class', 'from' => EQ_CLASSES[eq_class($e['equip_class'])], 'to' => EQ_CLASSES['maint'], 'edited' => false]; }
         $back = !empty($e['pms_gone_at']);
         if ($back) { $d['pms_gone_at'] = null; $d['equip_class'] = 'maint'; if (strpos((string)$e['maint_off_reason'], PMS_GONE_REASON) === 0) { $d['maint_off_at'] = null; $d['maint_off_reason'] = null; } $plan['back'][] = ['id' => (int)$e['id'], 'name' => $e['name']]; }
         if ((string)$e['customer_id'] !== (string)($src_cid = (int)val("SELECT id FROM mrs_customer WHERE legacy_customer_id=?", [$src['id']])) && $src_cid)
             $plan['conflict'][] = ['pid' => $pid, 'name' => $e['name'], 'why' => "PMS 에서는 고객이 '{$src['name']}' 입니다. MRS 에서 장비 고객을 확인해 주세요 (보고서 이력이 있어 자동으로 옮기지 않음).", 'equipment_id' => (int)$e['id']];
+        if ($dry) unset($d['site_id']); // 미리 보기: 아직 없는 사이트 번호를 적지 않음
         if ($chg) $plan['update'][] = ['id' => (int)$e['id'], 'name' => $e['name'], 'changes' => $chg];
         if (!$chg && !$back && !$how_link) $plan['same']++;
         if (!$dry) {
@@ -213,14 +226,27 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '') {
         if (!$dry) { $d = ['pms_gone_at' => now(), 'updated_at' => now()]; if (!$e['maint_off_at']) $d += ['maint_off_at' => now(), 'maint_off_reason' => mb_substr($why, 0, 500)];
             upd('mrs_equipment', $d, $e['id']); audit_eq('equipment.maint_off', $e['id'], $e['name'], $why); }
     }
-    $plan['total'] = count($rows); $plan['dry'] = $dry; $plan['at'] = now();
+    unset($plan['_site']); $plan['total'] = count($rows); $plan['dry'] = $dry; $plan['at'] = now();
     if (!$dry && !$only_cid) {
         set_setting('pms_eq_last', je(['at' => now(), 'by' => $who, 'new' => count($plan['new']), 'link' => count($plan['link']), 'update' => count($plan['update']), 'gone' => count($plan['gone']), 'back' => count($plan['back']), 'conflict' => count($plan['conflict']), 'total' => $plan['total']]));
         audit('equipment.pms_sync', '', sprintf('새로 %d · 이음 %d · 바뀜 %d · 대상 빠짐 %d · 돌아옴 %d · 확인 필요 %d', count($plan['new']), count($plan['link']), count($plan['update']), count($plan['gone']), count($plan['back']), count($plan['conflict'])));
     }
     return $plan;
 }
-function pms_base_of($p) { $o = []; foreach (PMS_EQ_OWNED as $k => $n) $o[$k] = mb_substr((string)$p[$k], 0, $n); $o['start'] = $p['start']; $o['end'] = $p['end']; return $o; }
+function pms_base_of($p) { $o = []; foreach (PMS_EQ_OWNED as $k => $n) $o[$k] = mb_substr((string)$p[$k], 0, $n); $o['start'] = $p['start']; $o['end'] = $p['end']; $o['site'] = $p['site']; return $o; }
+/* PMS 사이트 이름 → 그 고객의 MRS 사이트(점검 이력 대장). 없으면 만듦 (미리 보기에서는 만들 목록에만 적음) */
+function pms_site_id($cid, $cname, $name, $dry, &$plan) {
+    $name = mb_substr(trim($name), 0, 100); if ($name === '') return null;
+    $k = $cid . '|' . $name;
+    if ($cid > 0 && ($id = val("SELECT id FROM mrs_site WHERE customer_id=? AND (pms_name=? OR name=?) ORDER BY CASE WHEN pms_name=? THEN 0 ELSE 1 END, id LIMIT 1", [$cid, $name, $name, $name]))) {
+        if (!$dry && !val("SELECT pms_name FROM mrs_site WHERE id=?", [$id])) upd('mrs_site', ['pms_name' => $name], $id);
+        return (int)$id; }
+    if (!isset($plan['_site'][$k])) { $plan['_site'][$k] = 1; $plan['site_new'][] = ['customer' => $cname, 'name' => $name]; }
+    if ($dry || $cid <= 0) return null;
+    $id = ins('mrs_site', ['customer_id' => $cid, 'name' => $name, 'note' => 'PMS 사이트에서 가져옴', 'pms_name' => $name, 'created_at' => now(), 'updated_at' => now()]);
+    audit('site.add', $cname, $name . ' (PMS 장비 동기화)');
+    return (int)$id;
+}
 /* PMS 에 시스템명이 없을 때 새 장비 이름: 모델 (같은 고객에 같은 이름이 있으면 시리얼을 붙임) */
 function pms_new_name($p, $cid) {
     if ($p['name'] !== '') $nm = $p['name']; else $nm = $p['model'] !== '' ? $p['model'] : ($p['serial'] !== '' ? $p['serial'] : 'PMS 장비 #' . $p['pid']);
@@ -251,6 +277,7 @@ function pms_eq_skip_add($e, $why) {
 
 route('GET', 'pms-eq/setup', function () {
     need('settings.manage'); $m = pms_eq_map(); $tables = pms_tables(); $sel = null;
+    if (empty($m['v']) && ($rd = pms_eq_ready($m))) $m['cols'] += $rd[1]; // 1.0.150 에서 저장한 설정: 자동으로 짝지은 센터(사이트) 칸도 화면에 보이게
     foreach ($tables as $t) if ($t['name'] === $m['table']) $sel = $t;
     out(['map' => $m, 'ready' => (bool)pms_eq_ready($m), 'legacy_ok' => (bool)legacy_table(), 'fields' => array_map(function ($f) { return ['label' => $f[0], 'required' => $f[1]]; }, PMS_EQ_FIELDS),
         'tables' => array_map(function ($t) { return ['name' => $t['name'], 'columns' => $t['columns'], 'guess' => $t['guess'], 'score' => $t['score']]; }, array_slice($tables, 0, 200)),
@@ -265,7 +292,7 @@ route('PUT', 'pms-eq/setup', function () use ($in) {
         if (!in_array($c, $have, true)) fail("'$t' 표에 '$c' 칸이 없습니다."); $cols[$k] = $c; }
     if ($t !== '' && !isset($cols['customer']) && !isset($cols['customer_name'])) fail('고객 번호나 고객명 칸 중 하나는 골라 주세요.');
     if ($t !== '' && !isset($cols['name']) && !isset($cols['model']) && !isset($cols['serial'])) fail('시스템명·모델·시리얼 중 하나는 골라 주세요.');
-    $m = ['table' => $t, 'cols' => $cols, 'auto' => !empty($in['auto']) ? 1 : 0];
+    $m = ['table' => $t, 'cols' => $cols, 'auto' => !empty($in['auto']) ? 1 : 0, 'v' => 2]; // v2: 센터(사이트) 칸도 고른 그대로 (비우면 안 씀)
     set_setting('pms_eq_map', je($m), false, $me['id']); audit('settings.update', '', 'PMS 장비 동기화 설정: ' . ($t ?: '끔'));
     out(['ok' => true, 'map' => $m, 'ready' => (bool)pms_eq_ready($m)]);
 });

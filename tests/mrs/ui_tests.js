@@ -36,7 +36,7 @@ const section = (t) => console.log('\n[' + t + ']');
     section('로그인 · 왼쪽 메뉴');
     ok('로그인하면 대시보드가 열림', /대시보드/.test(await text(page, 'body')));
     const menu = await page.$$eval('#nav a[data-r], nav a[data-r]', (a) => a.map((x) => x.dataset.r));
-    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 4개, 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,logs,collect,templates,fwrules,users,settings', menu.join(','));
+    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 5개(센터별 장비 배분, 2026-12-17), 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,sitesplit,logs,collect,templates,fwrules,users,settings', menu.join(','));
     const groups = await page.$$eval('.ng-h', (h) => h.map((x) => x.innerText.trim()));
     ok('메뉴 대분류: 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
 
@@ -774,6 +774,33 @@ const section = (t) => console.log('\n[' + t + ']');
       const ct = await page.evaluate(() => (document.querySelector('#col-app') || {}).innerText || '');
       ok('오프라인 수집함 맨 아래에 MRS 수집기 칸: 자동 올리기·자동 등록 안내와 연결된 수집기 목록', /MRS 수집기/.test(ct) && /자동 등록/.test(ct) && /연결된 수집기/.test(ct), ct.slice(0, 300));
       await shot3(page, '101_오프라인수집함_MRS수집기.png').catch(() => {});
+    }
+
+    section('센터(사이트)별 장비 배분 (2026-12-17 "한사이트에 지역별로 센터가 있을 수 있다. 전체유지보수 대상장비를 센터별(사이트)로 배분")');
+    {
+      await go(page, '#/sitesplit'); await page.waitForSelector('.sp-c', { timeout: 8000 }).catch(() => {});
+      const st = await page.evaluate(() => ({ title: document.querySelector('#page-title').innerText, help: (document.querySelector('.sp-help') || {}).innerText || '', cust: document.querySelectorAll('.sp-c').length,
+        on: !!document.querySelector('.sp-c.on'), sites: [...document.querySelectorAll('.sp-s')].map((x) => x.innerText.replace(/\s+/g, ' ')), rows: document.querySelectorAll('.sp-t tbody tr[data-e]').length }));
+      ok('메뉴 [센터(사이트)별 장비 배분]: 안내·고객 목록·고른 고객의 센터 카드(전체·센터 미지정)·장비 표', st.title === '센터(사이트)별 장비 배분' && /유지보수 대상장비 전체/.test(st.help) && st.cust > 0 && st.on && /^전체/.test(st.sites[0] || '') && /센터 미지정/.test(st.sites[st.sites.length - 1] || ''), st);
+      await page.uncheck('#sp-mo').catch(() => {}); await page.waitForTimeout(200);
+      await page.click('#sp-addsite'); await page.waitForSelector('.modal input', { timeout: 4000 });
+      await page.fill('.modal input', 'UI 시험 센터'); await page.click('.modal .actions .btn.primary'); await page.waitForTimeout(900);
+      const s2 = await page.evaluate(() => ({ on: (document.querySelector('.sp-s.on') || {}).innerText || '', t: [...document.querySelectorAll('.toast')].map((x) => x.innerText).join(' ') }));
+      ok('[＋ 센터 등록] → 기존 사이트 등록과 같은 사이트가 생기고 그 센터 카드가 골라짐', /UI 시험 센터/.test(s2.on) && /등록했습니다/.test(s2.t), s2);
+      await page.click('.sp-s[data-site="all"]'); await page.waitForTimeout(200);
+      const n0 = await page.evaluate(() => document.querySelectorAll('.sp-t tbody tr[data-e]').length);
+      ok('장비 표에 장비가 보임', n0 > 0, n0);
+      const eid = await page.evaluate(() => document.querySelector('.sp-c[data-e]') ? document.querySelector('.sp-c[data-e]').dataset.e : document.querySelector('.sp-t .sp-c').dataset.e);
+      await page.click(`.sp-t .sp-c[data-e="${eid}"]`);
+      ok('장비를 체크하면 선택 수가 바뀜', (await page.innerText('#sp-n')).trim() === '1');
+      const to = await page.evaluate(() => [...document.querySelectorAll('#sp-to option')].find((o) => o.innerText === 'UI 시험 센터').value); await page.selectOption('#sp-to', to);
+      await page.click('#sp-move'); await page.waitForTimeout(900);
+      const s3 = await page.evaluate((eid) => ({ t: [...document.querySelectorAll('.toast')].map((x) => x.innerText).join(' '), sel: (document.querySelector(`.sp-one[data-e="${eid}"]`) || {}).selectedOptions?.[0]?.innerText || '' }), eid);
+      ok("[이 센터로 옮기기] → '1대를 …(으)로 옮겼습니다', 장비 줄의 센터가 바뀜", /1대를 'UI 시험 센터'/.test(s3.t) && s3.sel === 'UI 시험 센터', s3);
+      await page.selectOption(`.sp-one[data-e="${eid}"]`, '0'); await page.waitForTimeout(900);
+      ok('줄의 센터 칸에서 한 대씩 바꿀 수 있음 (센터 미지정으로)', await page.evaluate((eid) => document.querySelector(`.sp-one[data-e="${eid}"]`).value === '0', eid));
+      await shot3(page, '102_센터별장비배분.png').catch(() => {});
+      await go(page, '#/customers'); ok('고객 현황에 [센터별 장비 배분] 버튼', await page.evaluate(() => !!document.querySelector('a[href="#/sitesplit"].btn')));
     }
 
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));

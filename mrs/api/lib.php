@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '44';
+const SCHEMA_V = '45';
 
 function cfg() {
     static $c = false;
@@ -276,6 +276,8 @@ function install_schema($pdo, $driver) {
     $add['mrs_form'] += ['variant_of' => 'INT', 'ai_note' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
     // v43 → v44: PMS 장비 동기화. mrs_equipment.pms_eq_id = 이어진 PMS 장비 번호, pms_base = 지난번에 받은 PMS 값(JSON, 바뀐 칸만 덮어쓰려고), pms_synced_at = 마지막 동기화,
     //   pms_gone_at = PMS 대상에서 빠진 때, pms_echo = PMS 가 MRS 에서 가져간 줄과 이어짐(덮어쓰지 않음)
+    // v44 → v45: 센터(사이트)별 장비 배분. mrs_site.pms_name = 이어진 PMS 사이트 이름 (PMS 동기화가 그 이름의 센터에 장비를 처음 넣음)
+    $add['mrs_site'] = ($add['mrs_site'] ?? []) + ['pms_name' => 'VARCHAR(100)'];
     $add['mrs_equipment'] += ['pms_eq_id' => 'VARCHAR(64)', 'pms_base' => 'TEXT', 'pms_synced_at' => 'VARCHAR(19)', 'pms_gone_at' => 'VARCHAR(19)', 'pms_echo' => 'INT NOT NULL DEFAULT 0'];
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
