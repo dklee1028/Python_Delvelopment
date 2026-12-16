@@ -195,7 +195,7 @@ $diag = "# 종합 의견\n1. TESTC aggr1 사용률 96%\n  - 증설 검토\n| 항
 $r = put("reports/$R1/diagnosis", ['diagnosis' => $diag, 'reviewed' => true], 'eng1');
 ok('엔지니어가 AI 조언을 고쳐서 진단 의견으로 확정', $r[0] === 200 && $r[1]['diagnosis'] === $diag && $r[1]['diagnosis_reviewed'] === true, $r[1]);
 $r = put("reports/$R1/finalize", ['visual_inspection' => [], 'final_comment' => 'x'], 'eng1');
-ok('검토본을 만들기 전에는 최종 확정 불가', $r[0] >= 400, $r[1]);
+ok('육안 점검을 고르지 않으면 최종 확정 불가 (검토본은 없어도 됨, 2026-12-16)', $r[0] >= 400 && mb_strpos(detail($r), '육안점검') !== false, $r[1]);
 $r = post("reports/$R1/generate", [], 'eng1'); $F = array_column($r[1]['files'] ?? [], null, 'format');
 ok('PPT · 엑셀 · PDF 세 가지가 항상 같이 만들어짐', $r[0] === 200 && isset($F['pptx'], $F['xlsx'], $F['pdf']), $r[1]['files'] ?? $r[1]);
 has('확정 전 파일 이름에 검토본', $F['pdf']['filename'] ?? '', '검토본');
@@ -246,6 +246,25 @@ $sizes = [];
 foreach ([[$R2, [$e2]], [$R3, [$e1, $e2, $e3, $e4]]] as [$rid, $eids]) { $r = $mkDocs($rid, $eids); $f = array_column($r[1]['files'] ?? [], null, 'format'); ok("점검 건 $rid: 세 파일 생성", isset($f['pptx'], $f['xlsx'], $f['pdf']), $r[1]); $sizes[$rid] = pdf_text(file_bytes($rid, $f['pdf']['id'] ?? 0)); }
 if ($sizes[$R2] !== null) ok('1대용과 4대 이상용 문서는 구성이 다름', squash($sizes[$R2]) !== squash($sizes[$R3]) && mb_strpos(squash($sizes[$R3]), 'TESTD') !== false && mb_strpos(squash($sizes[$R2]), 'TESTD') === false);
 has('특별점검 보고서 제목', get("reports/$R2", 'eng1')[1]['title'], '특별점검');
+
+section('보고서 생성은 최종 확정 때 (2026-12-16 "AI조언 다음 저장만 하고 최종 엔지니어 의견 넣고 확정할때 보고서 생성")');
+$R5 = (int)post('reports', ['customer_id' => $cA, 'report_type' => 'regular', 'equipment_ids' => [$e1]], 'eng1')[1]['id'];
+$r = put("reports/$R5/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '의견'], 'eng1');
+ok('2026-12-16 AI 진단 조언 없이는 최종 확정 불가', $r[0] >= 400 && mb_strpos(detail($r), 'AI 진단 조언') !== false, $r[1]);
+post("reports/$R5/ai-advice", [], 'eng1'); $x = get("reports/$R5", 'eng1')[1];
+$r = put("reports/$R5/diagnosis", ['diagnosis' => $x['ai_advice'], 'reviewed' => true], 'eng1');
+ok('2026-12-16 ③ [저장]은 진단 의견만 저장하고 파일은 만들지 않음 (작성 중 그대로)', $r[0] === 200 && $r[1]['status'] === 'draft' && !array_filter($r[1]['files'], function ($f) { return !in_array($f['kind'] ?? '', ['sheet', 'scan', 'signed'], true); }), [$r[1]['status'] ?? null, $r[1]['files'] ?? null]);
+$r = put("reports/$R5/final-draft", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '엔지니어 임시 의견'], 'eng1');
+ok('2026-12-16 육안 점검·엔지니어 의견 임시 저장 (파일 없음, 상태 그대로)', $r[0] === 200 && $r[1]['final_comment'] === '엔지니어 임시 의견' && $r[1]['status'] === 'draft' && !in_array('엔지니어 의견', $r[1]['missing'], true) && !$r[1]['files'], [$r[0], $r[1]['missing'] ?? detail($r)]);
+$r = post("reports/$R5/step-back", [], 'eng1');
+ok('2026-12-16 이전 단계로 = ③ 진단 의견 검토로 (확정 체크만 풀림, 입력값 그대로)', $r[0] === 200 && $r[1]['stepped'] === 'diagnosis' && $r[1]['diagnosis_reviewed'] === false && $r[1]['final_comment'] === '엔지니어 임시 의견', [$r[0], detail($r)]);
+$r = put("reports/$R5/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => '최종 의견'], 'eng1');
+ok('2026-12-16 진단 의견 확정을 풀면 최종 확정 불가', $r[0] >= 400 && mb_strpos(detail($r), '진단 의견') !== false, $r[1]);
+put("reports/$R5/diagnosis", ['diagnosis' => $x['ai_advice'], 'reviewed' => true], 'eng1');
+$r = put("reports/$R5/finalize", ['visual_inspection' => $visAll([$e1]), 'final_comment' => "최종 확정 때 만든 의견"], 'eng1'); $F5 = array_column($r[1]['files'] ?? [], null, 'format');
+ok('2026-12-16 검토본 없이(작성 중에서) [최종 확정]을 누르면 PPT·엑셀·PDF 최종본이 만들어지고 완료', $r[0] === 200 && $r[1]['status'] === 'completed' && $r[1]['locked'] === true && isset($F5['pptx'], $F5['xlsx'], $F5['pdf']), [$r[0], detail($r)]);
+if (isset($F5['pdf'])) { hasnt('2026-12-16 최종 확정 때 만든 파일 이름에 검토본 없음', $F5['pdf']['filename'], '검토본'); $t5 = pdf_text(file_bytes($R5, $F5['pdf']['id'])); if ($t5 !== null) has('2026-12-16 최종 확정 때 만든 PDF 에 엔지니어 의견이 들어감', squash($t5), squash('최종 확정 때 만든 의견')); }
+ok('2026-12-16 최종 확정 뒤에는 임시 저장도 막힘', put("reports/$R5/final-draft", ['final_comment' => '바꿈'], 'eng1')[0] >= 400);
 
 
 section('완료된 보고서 잠금 · 정정본 (2026-11-29, 2026-12-09 "사인이 완료된 것은 더이상 수정이나 변경이 불가능하도록")');

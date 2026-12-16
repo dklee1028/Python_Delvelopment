@@ -128,7 +128,7 @@ async function scanReadDialog(R, fileId, reload) {
     if (!$("#sr-ok", m).checked) return toast("스캔과 대조해 확인했다는 체크를 해 주세요.", "err");
     const values = {}; $$("[data-sr]", m).forEach((x) => { if (x.value) (values[x.dataset.sr] = values[x.dataset.sr] || {})[x.dataset.k] = x.value; });
     const r = await api(`reports/${R.id}/files/${fileId}/read`, { method: "PUT", body: { confirmed: true, values, memo: $("#sr-memo", m).value, memo_to_comment: $("#sr-mc", m).checked } });
-    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ⑤ 육안 점검에서 다시 확인하고 ⑥ 엔지니어 의견을 적은 뒤 최종 확정하세요.`);
+    m.remove(); await reload(`육안 점검 ${r.applied}칸을 반영했습니다. ④ 육안 점검에서 다시 확인하고 ⑤ 엔지니어 의견을 적은 뒤 ⑥ 최종 확정을 누르세요.`);
   });
 }
 function asFormDialog(R, fileId) {
@@ -415,7 +415,7 @@ async function histCardLoad(R, editable, reload) {
         ${ed ? `<td class="nowrap"><button class="btn sm ghost" data-hxe="${i}">수정</button><button class="btn sm ghost danger" data-hxd="${i}">삭제</button></td>` : ""}</tr>`).join("")}
       ${cur ? `<tr class="hx-cur"><td class="mono">${d.rows.length + 1}</td><td class="mono">${esc(cur.date || "-")}</td><td>${esc(cur.kind)}</td><td>${esc(cur.engineer)}</td><td>${cur.result ? chip(cur.result, cur.result_label) : '<span class="muted">-</span>'}</td>
         <td>${editable ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><input id="hx-cur-note" maxlength="500" value="${esc(cur.note)}" placeholder="${esc(cur.summary ? "비우면: " + cur.summary : "이번 점검의 주요 내용 (예: 디스크 1개 교체, 이상 없음)")}" style="min-width:180px;flex:1"><button class="btn sm" id="hx-cur-save">저장</button></div>
-          <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑥ 엔지니어 의견의 첫 줄을 가져옵니다">엔지니어 의견에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
+          <div class="small" style="margin-top:4px"><button class="btn sm ghost" id="hx-cur-fc" title="⑤ 엔지니어 의견의 첫 줄을 가져옵니다">엔지니어 의견에서 가져오기</button></div>` : esc(cur.note || cur.summary)}</td>
         <td><span class="chip sent">이번 점검</span></td>${ed ? "<td></td>" : ""}</tr>` : ""}</tbody></table></div>
     ${ed ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" id="hx-add2">＋ 과거 이력 넣기</button><button class="btn sm ghost" id="hx-all2">대장 전체 보기 · 사이트 관리</button></div>` : ""}`;
   $$("[data-hxe]", box).forEach((b) => b.onclick = () => historyForm(c, d.rows[+b.dataset.hxe], again, d.site.id, d.sites));

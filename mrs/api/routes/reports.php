@@ -247,10 +247,10 @@ function can_log_reset($me, $r) { return $me && in_array('log.upload', $me['perm
    최종 확정·발송·서명한 보고서는 되돌릴 수 없고 정정본으로만 엽니다 */
 route('POST', 'reports/(\d+)/step-back', function ($id) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
-    if ($r['status'] === 'review') { upd('mrs_report', ['status' => 'draft', 'updated_at' => now()], $id); $to = 'generate'; }
-    elseif ((int)$r['diagnosis_reviewed']) { upd('mrs_report', ['diagnosis_reviewed' => 0, 'updated_at' => now()], $id); $to = 'diagnosis'; }
+    // 2026-12-16: 보고서 생성이 최종 확정으로 옮겨져 '보고서 생성 전으로' 단계는 없음. 확정 체크를 풀고 (검토본을 미리 만들었으면) 초안 상태로
+    if ((int)$r['diagnosis_reviewed'] || $r['status'] === 'review') { upd('mrs_report', ['diagnosis_reviewed' => 0, 'status' => 'draft', 'updated_at' => now()], $id); $to = 'diagnosis'; }
     else fail('더 돌아갈 단계가 없습니다. 로그와 기본 정보는 [정보 수정]과 [로그 넣기]로 고칠 수 있습니다.');
-    audit('report.step_back', $r['report_no'], $to === 'generate' ? '보고서 생성 전으로' : '진단 의견 검토로');
+    audit('report.step_back', $r['report_no'], '진단 의견 검토로');
     out(report_detail($id) + ['stepped' => $to]);
 });
 route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
@@ -264,14 +264,24 @@ route('POST', 'reports/(\d+)/log-reset', function ($id) use ($in) {
     }
     out(report_detail($id));
 });
+/* 육안 점검·엔지니어 의견 임시 저장 (최종 확정 전, 파일은 만들지 않음) — 2026-12-16 */
+route('PUT', 'reports/(\d+)/final-draft', function ($id) use ($in) {
+    need('report.edit'); $r = report_get($id); report_lock_check($r);
+    $vis = []; foreach ((array)($in['visual_inspection'] ?? []) as $eid => $items) foreach ((array)$items as $k => $v) if (in_array($v, VISUAL_CHOICES, true)) $vis[(string)$eid][$k] = $v;
+    upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id);
+    audit('report.final_draft', $r['report_no'], '육안 점검·엔지니어 의견 임시 저장'); out(report_detail($id));
+});
 route('PUT', 'reports/(\d+)/finalize', function ($id) use ($in) {
     need('report.edit'); $r = report_get($id); report_lock_check($r);
-    if ($r['status'] === 'draft') fail('먼저 보고서(검토본)를 생성하세요.');
+    /* 2026-12-16 사용자 요청: AI 조언 뒤에는 [저장]만, 육안 점검·엔지니어 의견을 넣고 [최종 확정]을 누를 때 보고서 파일을 만듦.
+       그래서 검토본을 먼저 만들지 않아도(draft) 바로 최종 확정할 수 있습니다 */
+    if (!$r['ai_advice']) fail('AI 진단 조언을 먼저 받아야 합니다. (필수)');
     $vis = []; foreach ((array)($in['visual_inspection'] ?? []) as $eid => $items) foreach ((array)$items as $k => $v) if (in_array($v, VISUAL_CHOICES, true)) $vis[(string)$eid][$k] = $v;
     upd('mrs_report', ['visual_inspection' => je((object)$vis), 'final_comment' => trim((string)($in['final_comment'] ?? '')), 'updated_at' => now()], $id); // 입력값은 임시 저장
     $miss = missing_for_completion(report_get($id));
     if ($miss) fail('필수 항목 누락: ' . implode(' / ', $miss));
-    $warn = generate_files(report_get($id), true);
+    if (!class_exists('ZipArchive')) fail('서버에 PHP zip 확장이 없어 PPT/엑셀을 만들 수 없습니다. 호스팅 관리 화면에서 zip 확장을 켜 주세요.', 500);
+    run_analysis(report_get($id)); $warn = generate_files(report_get($id), true);
     upd('mrs_report', ['status' => 'completed', 'completed_at' => now()], $id); history_sync_report(report_get($id));
     inc_close_by_report(report_get($id), me()); // 점검 분류 지원 건은 최종 확정으로 자동 완료 (v37)
     // 점검 이력에 이번 점검 한 줄 (자동)

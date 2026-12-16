@@ -67,8 +67,8 @@ function scan_file_get($rid, $fid) {
 function scan_read_eqs($rid) { return array_map(function ($e) { return ['id' => (int)$e['id'], 'seq' => (int)$e['seq'], 'name' => $e['name'], 'model' => $e['model'] ?: '-']; }, report_eq_links($rid)); }
 route('POST', 'reports/(\d+)/files/(\d+)/read', function ($rid, $fid) {
     $me = need('report.edit'); $r = report_get($rid); report_lock_check($r); $f = scan_file_get($rid, $fid);
-    if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 스캔을 AI 로 보낼 수 없습니다. 스캔을 보면서 ⑤ 육안 점검에 직접 넣어 주세요.');
-    if (!conf('anthropic_key')) fail('AI 설정(API 키)이 없어 스캔을 읽을 수 없습니다. [시스템 설정]에서 넣거나, 스캔을 보면서 ⑤ 육안 점검에 직접 넣어 주세요.');
+    if ((int)val("SELECT ai_off FROM mrs_customer WHERE id=?", [$r['customer_id']])) fail('이 고객은 "AI 사용 안 함"으로 설정되어 있어 스캔을 AI 로 보낼 수 없습니다. 스캔을 보면서 ④ 육안 점검에 직접 넣어 주세요.');
+    if (!conf('anthropic_key')) fail('AI 설정(API 키)이 없어 스캔을 읽을 수 없습니다. [시스템 설정]에서 넣거나, 스캔을 보면서 ④ 육안 점검에 직접 넣어 주세요.');
     @set_time_limit(150);
     try { $p = scan_read_ai(data_dir() . '/' . $f['stored_path'], $f['file_format'], scan_read_eqs($rid)); }
     catch (Exception $e) { audit('report.scan_read_fail', $r['report_no'], $f['filename'] . ' · ' . mb_substr($e->getMessage(), 0, 150)); fail('스캔을 읽지 못했습니다: ' . $e->getMessage() . ' 스캔을 보면서 직접 넣어 주세요.', 502); }
