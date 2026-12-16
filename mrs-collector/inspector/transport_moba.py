@@ -59,25 +59,66 @@ if IS_WINDOWS:
         user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
 
 
+def _pid_of(hwnd):
+    p = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+    return p.value
+
+
+# 제목에 'MobaXterm' 이 들어갈 수 있지만 MobaXterm 이 아닌 흔한 창 (웹 브라우저·파일 탐색기·메모장 등)
+_NOT_MOBA = {"Chrome_WidgetWin_1", "MozillaWindowClass", "CabinetWClass", "ApplicationFrameWindow",
+             "Notepad", "Notepad++", "IEFrame", "OpusApp", "XLMAIN", "PPTFrameClass"}
+
+
 def list_moba_windows():
-    """[(hwnd, 창 제목)] - 제목에 MobaXterm 이 들어간 보이는 창."""
+    """[(hwnd, 이름)] - MobaXterm 프로그램마다 실제 큰 창 하나.
+
+    2026-12-16 사용자 화면: MobaXterm 창 제목은 탭에 따라 '192.168.0.130' 처럼 바뀌고, 제목이 'MobaXterm' 인
+    작은(크기 0) 보조 창이 따로 있어 그 창을 골랐다가 '앞으로 가져오지 못했습니다'로 멈췄다.
+    → 창 하나의 제목이 아니라 프로그램 단위로 찾는다: 어느 창이든 제목·창 종류 이름에 MobaXterm 이 있는 프로그램의,
+    보이는 창 가운데 가장 큰 창(실제 MobaXterm 화면)을 쓴다.
+    이름은 탭이 바뀌어도 그대로인 'MobaXterm' (여러 개 켜 있으면 'MobaXterm 1', 'MobaXterm 2' …)."""
     if not IS_WINDOWS:
         return []
-    found = []
+    me = os.getpid()
+    moba_pids, cands = set(), []
     EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def cb(hwnd, _):
+        pid = _pid_of(hwnd)
+        if pid == me:
+            return True
+        n = user32.GetWindowTextLengthW(hwnd)
+        title = ""
+        if n:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            title = buf.value
+        cls = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW(hwnd, cls, 128)
+        # 프로그램 표시: 그 프로그램의 창(숨은 창 포함) 가운데 제목이나 창 종류 이름에 MobaXterm 이 있으면 MobaXterm
+        if "mobaxterm" in title.lower() or "mobaxterm" in cls.value.lower():
+            moba_pids.add(pid)
         if user32.IsWindowVisible(hwnd):
-            n = user32.GetWindowTextLengthW(hwnd)
-            if n:
-                buf = ctypes.create_unicode_buffer(n + 1)
-                user32.GetWindowTextW(hwnd, buf, n + 1)
-                if "mobaxterm" in buf.value.lower():
-                    found.append((hwnd, buf.value))
+            r = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r))
+            w, h = r.right - r.left, r.bottom - r.top
+            if w >= 200 and h >= 120:                     # 크기 없는 보조 창·작은 알림 창 제외
+                cands.append((pid, w * h, hwnd, cls.value))
         return True
 
+    best = {}                                             # pid → (넓이, hwnd)
     user32.EnumWindows(EnumProc(cb), 0)
-    return found
+    for pid, area, hwnd, cls_name in cands:
+        if cls_name in _NOT_MOBA:
+            moba_pids.discard(pid)          # 탭 제목에 'MobaXterm' 이 든 브라우저·탐색기 창은 아님
+    for pid, area, hwnd, cls_name in cands:
+        if pid in moba_pids and area > best.get(pid, (0, None))[0]:
+            best[pid] = (area, hwnd)
+    pids = sorted(best)
+    if len(pids) == 1:
+        return [(best[pids[0]][1], "MobaXterm")]
+    return [(best[p][1], f"MobaXterm {i}") for i, p in enumerate(pids, 1)]
 
 
 class MobaTransport:
@@ -99,15 +140,18 @@ class MobaTransport:
     # ------------------------------------------------------------ 창 / 입력
     def _find_window(self):
         wins = list_moba_windows()
-        for hwnd, title in wins:
-            if title == self.window_title:
+        for hwnd, name in wins:
+            if name == self.window_title:
                 return hwnd
-        if len(wins) == 1:
+        if wins:                                  # 예전 설정(창 제목)이 남아 있거나 하나만 켜 있음
             return wins[0][0]
-        for hwnd, title in wins:                  # 제목 일부가 바뀐 경우
-            if self.window_title and self.window_title.split(" - ")[0] in title:
-                return hwnd
         return None
+
+    def _is_front(self):
+        """맨 앞 창이 고른 MobaXterm 프로그램의 창인가 (창 번호가 아니라 프로그램으로 비교:
+        MobaXterm 은 탭·안쪽 창이 맨 앞 창으로 잡히기도 한다)."""
+        fg = user32.GetForegroundWindow()
+        return bool(fg) and bool(self.hwnd) and (fg == self.hwnd or _pid_of(fg) == _pid_of(self.hwnd))
 
     def _focus(self):
         if not self.hwnd or not user32.IsWindow(self.hwnd):
@@ -115,7 +159,7 @@ class MobaTransport:
             if not self.hwnd:
                 raise IOError("MobaXterm 창을 찾을 수 없습니다.")
         for attempt in range(40):
-            if user32.GetForegroundWindow() == self.hwnd:
+            if self._is_front():
                 return
             if user32.IsIconic(self.hwnd):
                 user32.ShowWindow(self.hwnd, SW_RESTORE)
@@ -125,15 +169,16 @@ class MobaTransport:
             time.sleep(0.15)
             if attempt == 5 and self.on_warning:
                 self.on_warning("MobaXterm 창을 앞으로 가져오는 중... (다른 창을 클릭하지 마세요)")
-        if user32.GetForegroundWindow() != self.hwnd:
-            raise IOError("MobaXterm 창을 앞으로 가져오지 못했습니다. (다른 창에 글자가 들어가지 않도록 멈췄습니다)")
+        if not self._is_front():
+            raise IOError("MobaXterm 창을 앞으로 가져오지 못했습니다. (다른 창에 글자가 들어가지 않도록 멈췄습니다)\n"
+                          "MobaXterm 창을 한 번 눌러 앞으로 가져온 뒤 다시 [점검]을 눌러 주세요.")
 
     def _type(self, text):
         """글자를 하나씩 보냄. 보내기 전마다 맨 앞 창이 고른 MobaXterm 창인지 확인 — 그사이 사용자가 다른 창을
         눌렀으면 다른 프로그램에 글자가 들어가지 않도록 MobaXterm 창을 다시 앞으로 가져오고, 안 되면 멈춘다.
         (2026-12-15 보안 점검: 키 입력은 MobaXterm 창에만)"""
         for ch in text:
-            if user32.GetForegroundWindow() != self.hwnd:
+            if not self._is_front():
                 self._focus()
             code = ord(ch)
             _send(_key(scan=code, flags=KEYEVENTF_UNICODE),
@@ -144,7 +189,7 @@ class MobaTransport:
     def send_line(self, text):
         self._focus()
         self._type(text)
-        if user32.GetForegroundWindow() != self.hwnd:
+        if not self._is_front():
             self._focus()
         _send(_key(VK_RETURN), _key(VK_RETURN, flags=KEYEVENTF_KEYUP))
 

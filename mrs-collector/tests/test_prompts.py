@@ -77,6 +77,19 @@ assert "wrong" not in errs[0], "비밀번호가 안내에 보임"
 print("[OK] SSH 잘못된 비밀번호: 로그인 실패 안내 (비밀번호는 가림)")
 
 
+# 2026-12-16 사용자: 로그인은 MobaXterm 에서 직접 → 수집기는 로그인 화면이면 아무것도 치지 않고 안내
+for flags, title in (("ssh", "SSH login as:"), ("", "콘솔 login:")):
+    path, ev, items, tmp = test_engine.run_case("cdot", "regular", username="", password="",
+                                                fake_args=("admin", "netapp1!", "", flags))
+    errs = [d for k, d in ev if k == "error"]
+    assert path is None and errs and "직접 로그인" in errs[0], (title, errs)
+    print(f"[OK] 로그인 안 된 화면({title}) → 'MobaXterm 에서 직접 로그인' 안내, 아이디·비밀번호 안 침")
+path, ev, items, tmp = test_engine.run_case("cdot", "regular", username="", password="",
+                                            fake_args=("admin", "netapp1!", "", "shell"))
+assert path and "결과 : 완료" in open(path, encoding="utf-8-sig").read(), ev[-3:]
+print("[OK] 이미 로그인된 프롬프트 → 계정 없이 바로 점검")
+
+
 # ---------------------------------------------------------------- 3) MobaXterm 처럼 줄 단위 기록 + 다른 시각 모양
 class MobaLike(SerialTransport):
     needs_probe = True

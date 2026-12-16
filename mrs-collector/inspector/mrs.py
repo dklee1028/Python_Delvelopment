@@ -5,7 +5,7 @@ MRS API: <MRS 주소>/api/index.php?p=<길>.  상태를 바꾸는 요청은 머�
 
 로그인 순서 (처음 한 번):
   auth/login(아이디·비밀번호) → 메일 인증 코드가 필요하면 auth/otp(코드) → collect/token(이 PC 이름)
-  → 받은 수집기 열쇠를 프로그램 비밀번호로 암호화해 customers.json 에 보관 → auth/logout.
+  → 받은 수집기 열쇠를 암호화해(키는 윈도우 사용자 보호) customers.json 에 보관 → auth/logout.
 이후에는 X-MRS-Collector: <열쇠> 머리글로 collect/ 길만 씀 (catalog, sync, me, tokens).
 """
 import base64

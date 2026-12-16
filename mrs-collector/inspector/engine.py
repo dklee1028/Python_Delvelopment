@@ -53,6 +53,11 @@ class LoginError(Exception):
     pass
 
 
+LOGIN_FIRST = ("스토리지가 로그인 화면입니다.\n"
+               "MobaXterm 에서 직접 로그인해서 프롬프트(예: cluster1::>  filer1>)가 보이게 한 뒤 다시 [점검]을 눌러 주세요.\n"
+               "(수집기는 장비 ID·비밀번호를 저장하지 않습니다)")
+
+
 class Runner:
     """점검 한 번을 실행한다. 별도 스레드에서 run() 을 호출한다.
 
@@ -150,7 +155,8 @@ class Runner:
         · 같은 프롬프트 줄이 Enter 사이로 두 번 나오면 그 줄을 이 장비의 프롬프트로 배운다
         · 명령 디렉토리·노드쉘·systemshell·SP 에 있으면 top / exit / system console 로 돌아온다
           (사용자 2026-12-16 "프롬프트 상태일 때 어느 때건 명령을 실행하라고 하면 실행이 되게")
-        · 로그인 화면(login: / login as: / Username: / ...password:)이면 등록된 ID/비밀번호로 자동 로그인
+        · 로그인 화면(login: / login as: / Username: / ...password:)이면: 계정을 받은 경우(시험)만 자동 로그인,
+          수집기 화면에서는 계정을 넘기지 않으므로 "MobaXterm 에서 직접 로그인" 안내 (2026-12-16)
         """
         self._drain(0.5)
         self._seen = ""
@@ -244,6 +250,9 @@ class Runner:
                 continue
             if LOGIN_FAIL_RE.search(buf[-200:]) and (logins or pw_tries):
                 raise LoginError("로그인 실패: ID 또는 비밀번호를 확인해 주세요.")
+            if (prompts.is_password(last) or prompts.is_login(last)) and not self.password:
+                # 2026-12-16 사용자: "깔끔하게 로그인 된 상태에서 할 수 있도록" → 수집기는 로그인하지 않는다
+                raise LoginError(LOGIN_FIRST)
             if prompts.is_password(last):
                 if pw_tries >= 2:
                     raise LoginError("로그인 실패: 비밀번호를 다시 묻습니다. ID 또는 비밀번호를 확인해 주세요.")

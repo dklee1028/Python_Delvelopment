@@ -28,6 +28,7 @@ jobs:
       - run: python tests/test_engine.py
       - run: python tests/test_moba_like.py
       - run: python tests/test_prompts.py
+      - run: python tests/test_registry.py
       - run: python tests/test_preview.py
       - run: python tests/test_security.py
       - run: xvfb-run -a python tests/test_gui_smoke.py

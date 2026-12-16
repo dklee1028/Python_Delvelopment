@@ -42,7 +42,6 @@ WORK = tempfile.mkdtemp(prefix="mrs_win_e2e_")
 os.environ["MRS_COLLECTOR_HOME"] = os.path.join(WORK, "home")
 SHOTS = os.environ.get("MRS_SHOT") or os.path.join(WORK, "shots")
 os.makedirs(SHOTS, exist_ok=True)
-MASTER = "Win!e2e-1234"
 CUST, DEV, NODE, IP = "윈도우시험고객", "fas-e2e", "fas-e2e-01", "10.9.9.11"
 NODE2, IP2 = "fas-e2e-02", "10.9.9.12"
 
@@ -352,17 +351,10 @@ def lbl(widget_name):
 # ------------------------------------------------------------------ 시험 순서 (별도 스레드)
 def scenario(site, moba_dir, files):
     try:
-        # 1) 처음 실행: 프로그램 비밀번호 정하기
-        d = wait_top("MasterLoginDialog", 40)
-        check("처음 실행: 프로그램 비밀번호 설정 창", d is not None)
-        shot("master_setup")
-        front_is(d, "프로그램 비밀번호 설정")
-        e1, e2 = entries(d)[:2]
-        type_into(e1, MASTER)
-        type_into(e2, MASTER)
-        click_text(d, "설정")
-        app = wait_until(lambda: STATE["app"], 30, "메인 화면")
-        check("비밀번호 설정 → 메인 화면", app is not None and wait_gone(d))
+        # 1) 처음 실행: 시작 비밀번호 없이 바로 메인 화면 (2026-12-16 사용자: "아이디와 패스워드 관리는 없는 것이 나을 듯")
+        app = wait_until(lambda: STATE["app"], 40, "메인 화면")
+        check("처음 실행: 비밀번호 묻지 않고 바로 메인 화면", app is not None and not any(
+            w.__class__.__name__ in ("MasterLoginDialog", "PasswordPrompt") for w in toplevels()))
         time.sleep(1.5)
         shot("main_first")
 
@@ -410,8 +402,7 @@ def scenario(site, moba_dir, files):
         face = tk_do(ime_face)
         check("한글 입력 중(조합 중) 글자도 맑은 고딕 (입력기 조합 글꼴)", face == "Malgun Gothic", face)
         check("입력 칸 글꼴 = 맑은 고딕", tk_do(lambda: tkfont.Font(font=r.e_name.cget("font") or "TkTextFont").actual("family")) == "Malgun Gothic")
-        type_into(r.e_user, "admin")
-        type_into(r.e_pw, "netapp1!")
+        check("장비 창에 ID·비밀번호 칸 없음", not tk_do(lambda: r.e_user.winfo_ismapped() or r.e_pw.winfo_ismapped()))
         type_into(r.e_cnode, NODE)
         type_into(r.e_cip, IP)
         click(lambda: r.btn_cadd)
@@ -427,20 +418,10 @@ def scenario(site, moba_dir, files):
         check("등록된 장비에 노드 추가: 비밀번호를 묻지 않음", wait_top("PasswordPrompt", 3) is None)
         check("노드 2개가 됨", wait_until(lambda: len((app.reg.device(CUST, DEV) or {}).get("controllers", [])) == 2, 10, "노드 추가"))
         shot("node_added")
-        # 내용 수정: [보기 / 수정] → 비밀번호 한 번 → 메모 고치고 저장 (또 묻지 않음)
-        click(lambda: r.btn_unlock)
-        pp = wait_top("PasswordPrompt")
-        check("수정: [보기 / 수정] 에서 프로그램 비밀번호 확인 창", pp is not None)
-        if pp:
-            front_is(pp, "수정 비밀번호 확인")
-            shot("edit_password")
-            type_into(entries(pp)[0], MASTER)
-            click_text(pp, "확인")
-            wait_gone(pp)
-        check("비밀번호 확인 뒤 ID·비밀번호 보임", tk_do(lambda: (r.v_user.get(), r.v_pw.get())) == ("admin", "netapp1!"))
+        # 내용 수정: 비밀번호 확인 없이 바로 고치고 저장
         type_into(r.e_memo, "현장 메모")
         click(lambda: r.btn_save)
-        check("수정 저장: 비밀번호를 두 번 묻지 않음", wait_top("PasswordPrompt", 3) is None)
+        check("내용 수정 저장: 비밀번호를 묻지 않음", wait_top("PasswordPrompt", 3) is None)
         check("메모 저장됨", wait_until(lambda: (app.reg.device(CUST, DEV) or {}).get("memo") == "현장 메모", 10, "메모"))
         check("관리 창이 다시 입력 가능 (멈춤 없음)", tk_do(lambda: str(r.grab_current()) == str(r)) and fg()[1] == tk_do(lambda: r.title()),
               f"grab={tk_do(lambda: str(r.grab_current()))} fg={fg()[1]}")
@@ -449,8 +430,8 @@ def scenario(site, moba_dir, files):
         check("관리 창 닫기", wait_gone(r))
         reg = app.reg
         dv = reg.device(CUST, DEV) or {}
-        check("이 PC 목록에 장비·컨트롤러 2개·계정 저장(암호화)", dv.get("controllers") == [{"node": NODE, "ip": IP}, {"node": NODE2, "ip": IP2}]
-              and reg.credentials(CUST, DEV) == ("admin", "netapp1!"), dv)
+        check("이 PC 목록에 장비·컨트롤러 2개 (장비 계정은 저장 안 함)", dv.get("controllers") == [{"node": NODE, "ip": IP}, {"node": NODE2, "ip": IP2}]
+              and "secret" not in dv and reg.credentials(CUST, DEV) == ("", ""), dv)
 
         # 4) MobaXterm(시험용) 으로 cDOT 평시 점검
         def pick():
@@ -460,9 +441,35 @@ def scenario(site, moba_dir, files):
             app.var_mobalog.set(moba_dir)
             return app.cb_moba.get()
         moba_title = tk_do(pick)
-        check("MobaXterm 창을 찾음", "MobaXterm" in moba_title, moba_title)
+        check("MobaXterm 창을 찾음 (이름 'MobaXterm')", moba_title == "MobaXterm", moba_title)
+        from inspector.transport_moba import list_moba_windows
+        mw = list_moba_windows()
+        check("제목이 탭 이름인 실제 MobaXterm 창을 고름 ('MobaXterm' 제목의 작은 보조 창이 아님)",
+              len(mw) == 1 and window_text(mw[0][0]) == "6. 10.9.9.11", [(h, window_text(h)) for h, _ in mw])
+        moba_hwnd = mw[0][0] if mw else None
         check("MobaXterm 상태 표시 정상", wait_until(lambda: "MobaXterm 정상" in tk_do(lambda: str(app.lbl_health.cget("text"))), 10, "상태"))
         shot("ready_to_run")
+        # 4-1) 아직 로그인 안 된 화면에서 [평시 점검] → 아무것도 치지 않고 'MobaXterm 에서 직접 로그인' 안내
+        click(lambda: app.run_buttons[("cdot", "regular")])
+        h, t = wait_native("MRS 수집기", 90)
+        check("로그인 화면이면 'MobaXterm 에서 직접 로그인' 안내 창 (맨 앞)", h is not None and fg()[0] == h, fg()[1])
+        shot("login_first")
+        if h:
+            user32.SetForegroundWindow(h)
+            press(0x0D)
+        mlog0 = "".join(open(os.path.join(moba_dir, n), encoding="utf-8", errors="replace").read() for n in os.listdir(moba_dir))
+        check("수집기가 아이디·비밀번호를 치지 않음", "login as: admin" not in mlog0 and "netapp1!" not in mlog0, mlog0[-300:])
+        wait_until(lambda: not app.busy, 30, "점검 끝")
+        # 4-2) 사람이 MobaXterm 에서 직접 로그인 (SSH login as: → 비밀번호)
+        user32.SetForegroundWindow(moba_hwnd)
+        time.sleep(0.8)
+        type_text("admin")
+        press(0x0D)
+        time.sleep(0.8)
+        type_text("netapp1!")
+        press(0x0D)
+        time.sleep(1.5)
+        # 4-3) 수집기 창을 눌러 앞으로 가져온 뒤 [평시 점검] → 수집기가 MobaXterm 을 앞으로 가져와 점검
         click(lambda: app.run_buttons[("cdot", "regular")])
         pv = wait_top("PreviewDialog", 600)
         check("점검 끝 → 미리보기 창이 뜸", pv is not None, lbl("lbl_status"))
@@ -532,11 +539,11 @@ def main():
         raise SystemExit("임시 MRS 를 띄우지 못함")
     site = json.load(open(os.path.join(site_dir, "site.json"), encoding="utf-8"))
     log(f"임시 MRS: {site['base']}")
-    moba = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_moba_win.py"), moba_dir, DEV, "cdot", "ssh,dir"])
+    moba = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_moba_win.py"), moba_dir, DEV, "cdot", "ssh,dir,tabtitle"])
     files = SF.make_all(os.path.join(WORK, "files"))
     # 실제 현장처럼 MobaXterm 이 먼저 떠 있는 상태에서 수집기를 켠다 (가짜 창이 늦게 떠서 비밀번호 창을 가리는 경쟁 막기)
     for _ in range(60):
-        if user32.FindWindowW(None, f"COM3 ({DEV}) - MobaXterm Personal Edition"):
+        if user32.FindWindowW(None, "6. 10.9.9.11"):
             break
         time.sleep(0.5)
     time.sleep(1.0)
@@ -577,14 +584,16 @@ def main():
           [(p["original_name"], p["status"], p["received_bytes"], p["size_bytes"]) for p in dump["perf"]])
     # 2026-12-16: SSH 'login as:' 로그인 + 명령 디렉토리 안에서 시작 → top 으로 돌아와 점검
     mlog = "".join(open(os.path.join(moba_dir, n), encoding="utf-8", errors="replace").read() for n in os.listdir(moba_dir))
-    check("MobaXterm: SSH 'login as:' 로 자동 로그인", "login as: admin" in mlog and "'s password:" in mlog, mlog[:400])
+    check("MobaXterm: 사람이 SSH 'login as:' 로 로그인한 뒤 점검", "login as: admin" in mlog and "'s password:" in mlog, mlog[:400])
     check("MobaXterm: 명령 디렉토리(::storage aggregate>) → top 후 점검", "storage aggregate> top" in mlog
           and f"{DEV}::> " in mlog, mlog[:600])
     err = os.path.join(os.environ["MRS_COLLECTOR_HOME"], "MRSCollector")
     for n in ("error.log", "hang.log"):
         if os.path.exists(os.path.join(err, n)):
             log(f"{n}:\n" + open(os.path.join(err, n), encoding="utf-8", errors="replace").read()[-3000:])
-    check("오류·멈춤 기록 없음 (error.log / hang.log)", not any(os.path.exists(os.path.join(err, n)) for n in ("error.log", "hang.log")))
+    el = open(os.path.join(err, "error.log"), encoding="utf-8", errors="replace").read() if os.path.exists(os.path.join(err, "error.log")) else ""
+    check("error.log 에는 '직접 로그인' 안내만 (프로그램 오류 없음), hang.log 없음",
+          "직접 로그인" in el and "Traceback" not in el and not os.path.exists(os.path.join(err, "hang.log")), el[-800:])
 
     print(f"\n{len(RESULTS) - len(FAILS)} / {len(RESULTS)} 통과")
     for f in FAILS:

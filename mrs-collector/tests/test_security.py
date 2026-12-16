@@ -61,8 +61,10 @@ print("[OK] 자동 실행 등록·키보드 훅·셸 실행·eval·인증서 확
 
 # 4) 키 입력(SendInput)은 MobaXterm 창에만: 보내기 전마다 맨 앞 창 확인
 tm = open(os.path.join(ROOT, "inspector", "transport_moba.py"), encoding="utf-8").read()
-assert '"mobaxterm" in buf.value.lower()' in tm and tm.count("GetForegroundWindow() != self.hwnd") >= 3, "MobaXterm 창 확인"
-print("[OK] 키 입력은 제목에 MobaXterm 이 있는 창에만, 글자마다 맨 앞 창 확인")
+# 2026-12-16: MobaXterm 은 프로그램(MobaXterm*.exe 또는 제목)으로 찾고, 글자마다 맨 앞 창이 그 프로그램인지 확인
+assert '"mobaxterm" in cls.value.lower()' in tm and tm.count("if not self._is_front():") >= 3 \
+    and "_pid_of(fg) == _pid_of(self.hwnd)" in tm, "MobaXterm 창 확인"
+print("[OK] 키 입력은 MobaXterm 프로그램 창에만, 글자마다 맨 앞 창 확인")
 
 # 5) 빌드: UPX 압축 안 씀(백신 오탐 원인), 버전 정보(회사·제품) 넣음, 설치는 사용자 권한
 wf = open(os.path.join(ROOT, "..", ".github", "workflows", "mrs-collector.yml"), encoding="utf-8").read()

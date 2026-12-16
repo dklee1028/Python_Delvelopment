@@ -1,6 +1,12 @@
-"""고객사 / 장비 목록과 접속 계정(ID·비밀번호) 관리 - 암호화 저장.
+"""고객사 / 장비 목록 관리.
 
-보안 방식
+2026-12-16 사용자: "수집기에 아이디와 패스워드 관리는 없는 것이 나을 듯" →
+  · 장비 ID·비밀번호는 저장하지 않는다 (로그인은 MobaXterm 에서 직접). 예전에 저장된 것은 처음 실행 때 지운다.
+  · 프로그램 시작 비밀번호도 없앤다. MRS 연결 열쇠(수집기 토큰)만 무작위 256비트 키로 AES-256-GCM 암호화하고,
+    그 키는 윈도우 사용자 보호(DPAPI, CryptProtectData)로 감싸 둔다 → 이 PC 의 이 윈도우 사용자만 풀 수 있다.
+  · 예전 방식(프로그램 비밀번호로 만든 키)으로 암호화된 MRS 열쇠는 풀 수 없어 지운다 → [MRS 연결]을 한 번 다시.
+
+예전 보안 방식 (2.2.1 까지)
   · 프로그램 비밀번호(마스터 비밀번호)는 어디에도 저장하지 않는다.
     PBKDF2-HMAC-SHA256 (60만 회 반복, 무작위 salt) 로 256비트 키를 만든다.
   · 각 장비의 ID·비밀번호는 그 키로 AES-256-GCM 암호화하여 customers.json 에 저장한다.
@@ -14,16 +20,12 @@ import json
 import os
 
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from .paths import config_dir
 
-KDF_ITERATIONS = 600_000
 MAX_CONTROLLERS = {"cdot": 24, "7mode": 2}    # cDOT 최대 24개, 7-Mode 는 1대(단일) 또는 2대(HA 쌍)
 MIN_CONTROLLERS = {"cdot": 1, "7mode": 1}     # 2026-12-15: 7-Mode 단일 컨트롤러 장비도 있어 1개부터, 나중에 더 추가 가능
-CHECK_TEXT = b"NetAppInspector-vault-check"
 
 
 def _b64e(b):
@@ -32,11 +34,6 @@ def _b64e(b):
 
 def _b64d(s):
     return base64.b64decode(s.encode("ascii"))
-
-
-def _derive(password, salt, iterations):
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=iterations)
-    return kdf.derive(password.encode("utf-8"))
 
 
 def _encrypt(key, plain: bytes):
@@ -53,12 +50,67 @@ class WrongPassword(Exception):
     pass
 
 
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    """윈도우 사용자 보호(DPAPI). 윈도우가 아니면(개발·시험용 리눅스) 그대로 돌려준다."""
+    import sys
+    if not sys.platform.startswith("win"):
+        return data
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    buf = ctypes.create_string_buffer(data, len(data))
+    src = BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    out = BLOB()
+    if protect:
+        ok = crypt32.CryptProtectData(ctypes.byref(src), ctypes.c_wchar_p("MRS Collector"), None, None, None,
+                                      0x1, ctypes.byref(out))          # 0x1 = 화면 묻지 않음
+    else:
+        ok = crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out))
+    if not ok:
+        raise ValueError("윈도우 사용자 보호(DPAPI) 실패")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        kernel32.LocalFree(out.pbData)
+
+
 class Registry:
     def __init__(self, path=None):
         self.path = path or os.path.join(config_dir(), "customers.json")
         self.data = {"vault": None, "customers": [], "mrs": {}}
         self._key = None
+        self.notice = ""            # 처음 실행 때 사용자에게 알릴 것 (예전 계정·MRS 열쇠 정리)
         self.load()
+        self._open_key()
+
+    def _open_key(self):
+        """윈도우 사용자 보호로 감싼 키를 연다. 없으면 만들고, 예전 데이터(비밀번호 방식)는 정리한다."""
+        wk = self.data.get("wkey")
+        if wk:
+            try:
+                self._key = _dpapi(_b64d(wk), False)
+                return
+            except (ValueError, OSError):
+                pass                # 다른 윈도우 사용자·다른 PC 로 옮긴 파일 → 새 키
+        had_old = bool(self.data.get("vault")) or bool(self.data.get("mrs", {}).get("token"))
+        had_secret = any(d.pop("secret", None) for c in self.data["customers"] for d in c.get("devices", []))
+        self.data["vault"] = None
+        if self.data.get("mrs", {}).get("token"):
+            self.data["mrs"].pop("token", None)
+        self._key = os.urandom(32)
+        self.data["wkey"] = _b64e(_dpapi(self._key, True))
+        if had_old or had_secret:
+            self.notice = ("새 버전부터는 프로그램 비밀번호와 장비 ID·비밀번호를 쓰지 않습니다.\n"
+                           "저장돼 있던 장비 계정은 지웠고, 고객사·장비·컨트롤러 목록은 그대로입니다.\n"
+                           "MRS 연결은 [MRS 연결]에서 한 번 다시 해 주세요.")
+        try:
+            self.save()
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- 파일
     def load(self):
@@ -67,6 +119,8 @@ class Registry:
                 d = json.load(f)
             if isinstance(d, dict) and isinstance(d.get("customers"), list):
                 self.data = {"vault": d.get("vault"), "customers": d["customers"], "mrs": d.get("mrs") or {}}
+                if d.get("wkey"):
+                    self.data["wkey"] = d["wkey"]
         except (OSError, ValueError):
             pass
 
@@ -76,86 +130,9 @@ class Registry:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path)
 
-    # ------------------------------------------------------ 프로그램 비밀번호
-    def has_master(self):
-        return bool(self.data.get("vault"))
-
     @property
     def unlocked(self):
         return self._key is not None
-
-    def set_master(self, password):
-        """처음 설정. 기존 계정 정보가 있으면(분실 초기화 후 등) 모두 지운다."""
-        if len(password) < 4:
-            raise ValueError("비밀번호는 4자 이상으로 정해 주세요.")
-        salt = os.urandom(16)
-        key = _derive(password, salt, KDF_ITERATIONS)
-        self.data["vault"] = {"kdf": "pbkdf2-sha256", "iterations": KDF_ITERATIONS,
-                              "salt": _b64e(salt), "check": _encrypt(key, CHECK_TEXT)}
-        for c in self.data["customers"]:
-            for d in c["devices"]:
-                d.pop("secret", None)
-        self.data.setdefault("mrs", {}).pop("token", None)
-        self._key = key
-        self.save()
-
-    def _key_for(self, password):
-        v = self.data.get("vault")
-        if not v:
-            raise WrongPassword("프로그램 비밀번호가 설정되지 않았습니다.")
-        key = _derive(password, _b64d(v["salt"]), int(v["iterations"]))
-        try:
-            if _decrypt(key, v["check"]) != CHECK_TEXT:
-                raise WrongPassword("비밀번호가 맞지 않습니다.")
-        except (InvalidTag, ValueError):
-            raise WrongPassword("비밀번호가 맞지 않습니다.") from None
-        return key
-
-    def unlock(self, password):
-        self._key = self._key_for(password)
-
-    def verify(self, password):
-        """보기/수정/삭제 전 비밀번호 재확인."""
-        try:
-            return self._key_for(password) == self._key
-        except WrongPassword:
-            return False
-
-    def change_master(self, old, new):
-        old_key = self._key_for(old)
-        secrets = {}
-        for c in self.data["customers"]:
-            for d in c["devices"]:
-                if d.get("secret"):
-                    secrets[id(d)] = _decrypt(old_key, d["secret"])
-        mrs_tok = _decrypt(old_key, self.data["mrs"]["token"]) if self.data.get("mrs", {}).get("token") else None
-        if len(new) < 4:
-            raise ValueError("비밀번호는 4자 이상으로 정해 주세요.")
-        salt = os.urandom(16)
-        key = _derive(new, salt, KDF_ITERATIONS)
-        for c in self.data["customers"]:
-            for d in c["devices"]:
-                if id(d) in secrets:
-                    d["secret"] = _encrypt(key, secrets[id(d)])
-        if mrs_tok is not None:
-            self.data["mrs"]["token"] = _encrypt(key, mrs_tok)
-        self.data["vault"] = {"kdf": "pbkdf2-sha256", "iterations": KDF_ITERATIONS,
-                              "salt": _b64e(salt), "check": _encrypt(key, CHECK_TEXT)}
-        self._key = key
-        self.save()
-
-    def reset_all_secrets(self):
-        """비밀번호 분실 시: 저장된 모든 ID/비밀번호를 지우고 비밀번호를 새로 정하게 한다."""
-        for c in self.data["customers"]:
-            for d in c["devices"]:
-                d.pop("secret", None)
-        self.data.setdefault("mrs", {}).pop("token", None)
-        self.data["vault"] = None
-        self._key = None
-        self.save()
-
-    def lock(self):
-        self._key = None
 
     # -------------------------------------------------------------- 고객사
     def customers(self):
@@ -235,20 +212,13 @@ class Registry:
         target = next((d for d in c["devices"] if d["name"] == old_name), None) if old_name else None
         if any(d["name"] == name and d is not target for d in c["devices"]):
             raise ValueError(f"'{name}' 장비가 이미 있습니다.")
-        old_user, old_pw = self.credentials(customer, old_name) if target else ("", "")
         ctrls = self.check_controllers(
             mode, (target or {}).get("controllers", []) if controllers is None else controllers)
         if target is None:
             target = {}
             c["devices"].append(target)
-        user = old_user if username is None else username.strip()
-        pw = old_pw if password is None else password
         target.update({"name": name, "mode": mode, "memo": memo, "controllers": ctrls})
-        if user or pw:
-            target["secret"] = _encrypt(self._key, json.dumps(
-                {"username": user, "password": pw}, ensure_ascii=False).encode("utf-8"))
-        else:
-            target.pop("secret", None)
+        target.pop("secret", None)          # 2026-12-16: 장비 ID·비밀번호는 저장하지 않음
         c["devices"].sort(key=lambda d: d["name"])
         self.save()
 
@@ -263,19 +233,10 @@ class Registry:
             self.save()
 
     def has_credentials(self, customer, device):
-        d = self.device(customer, device)
-        return bool(d and d.get("secret"))
+        return False                        # 2026-12-16: 장비 계정은 저장하지 않음
 
     def credentials(self, customer, device):
-        """(ID, 비밀번호) 복호화. 잠겨 있거나 없으면 ('', '')."""
-        d = self.device(customer, device)
-        if not d or not d.get("secret") or not self.unlocked:
-            return "", ""
-        try:
-            obj = json.loads(_decrypt(self._key, d["secret"]).decode("utf-8"))
-            return obj.get("username", ""), obj.get("password", "")
-        except (InvalidTag, ValueError):
-            return "", ""
+        return "", ""
 
 
 def controller_label(c):

@@ -4,8 +4,9 @@
 가상 NetApp 콘솔(로그인 → 프롬프트 → 명령어 출력)의 화면 내용을 세션 로그 파일에 줄 앞 시각과 함께 기록한다.
 수집기의 MobaTransport(창 찾기·앞으로 가져오기·글자 입력·Ctrl+C·로그 파일 읽기)를 그대로 시험한다.
 
-python tests/fake_moba_win.py <로그 폴더> [호스트 이름] [cdot|7mode] [ssh,dir]
+python tests/fake_moba_win.py <로그 폴더> [호스트 이름] [cdot|7mode] [ssh,dir,tabtitle]
   ssh: SSH 처럼 'login as: ' → "admin@10.9.9.11's password: " (2026-12-16 사용자 화면)
+  tabtitle: 창 제목은 탭 이름, 'MobaXterm' 제목은 작은 보조 창에만 (사용자 화면에서 '앞으로 못 가져옴' 났던 모양)
   dir: 로그인하면 cDOT 명령 디렉토리 안(호스트::storage aggregate>)에서 시작 → 수집기가 top 으로 돌아와야 함
 """
 import datetime
@@ -24,7 +25,16 @@ log = open(os.path.join(log_dir, f"{datetime.datetime.now():%Y%m%d_%H%M%S}_{host
 at_line_start = True
 
 root = tk.Tk()
-root.title(f"COM3 ({host}) - MobaXterm Personal Edition")
+if "tabtitle" in FLAGS:
+    # 2026-12-16 사용자 화면처럼: 실제 화면 창 제목은 탭 이름(MobaXterm 글자 없음), 제목이 'MobaXterm' 인 작은 보조 창이 따로 있음
+    root.title("6. 10.9.9.11")
+    helper = tk.Toplevel(root)
+    helper.title("MobaXterm")
+    helper.geometry("120x30+0+0")
+    helper.overrideredirect(True)
+    helper.lower()
+else:
+    root.title(f"COM3 ({host}) - MobaXterm Personal Edition")
 root.geometry("640x420+380+40")
 txt = tk.Text(root, bg="black", fg="#d0d0d0", font=("Consolas", 9))
 txt.pack(fill="both", expand=True)

@@ -15,7 +15,7 @@ from . import APP_TITLE, VERSION, box, commands, preview, settings as settings_m
 from .engine import Runner
 from .mrs import Client, MrsError
 from .paths import IS_WINDOWS, box_dir, commands_dir, config_dir, open_in_editor
-from .registry import MAX_CONTROLLERS, Registry, WrongPassword, controller_label
+from .registry import MAX_CONTROLLERS, Registry, controller_label
 from .transport_moba import MobaTransport, list_moba_windows
 
 NO_DEVICE = "(선택 안 함)"
@@ -254,6 +254,8 @@ class App:
         self._health_ok = None
         root.after(800, self._monitor)
         root.after(1500, self._sync_tick)
+        if getattr(reg, "notice", ""):
+            root.after(600, lambda: messagebox.showinfo(APP_TITLE, reg.notice, parent=root))
 
     def _fit_screen(self):
         """창 아래쪽 단추([MRS 연결]·[파일 등록]·[수집한 로그])가 작업 표시줄에 가리지 않게 화면 안으로 (2026-12-15,
@@ -329,9 +331,10 @@ class App:
         # ---- 점검 버튼
         f3 = ttk.LabelFrame(top, text=" 점검 ")
         f3.pack(fill="x", pady=(6, 0))
-        self.btn_login = ttk.Button(f3, text="접속\n(자동 로그인)", style="Run.TButton",
-                                    command=self._start_login)
-        self.btn_login.grid(row=0, column=0, rowspan=2, sticky="ns", **pad)
+        # 2026-12-16: [접속(자동 로그인)] 없앰 → MobaXterm 에서 직접 로그인한 뒤 점검만
+        self.btn_login = ttk.Button(f3, text="접속", command=self._start_login)   # 화면에 두지 않음
+        ttk.Label(f3, text="MobaXterm 에서\n먼저 로그인", foreground="#8a5a00", justify="center").grid(
+            row=0, column=0, rowspan=2, sticky="ns", **pad)
         ttk.Separator(f3, orient="vertical").grid(row=0, column=1, rowspan=2, sticky="ns", padx=4)
         self.run_buttons = {}
         for row, mode in enumerate(("cdot", "7mode")):
@@ -435,8 +438,7 @@ class App:
         self.s["last_controller"] = ctrl["node"] if ctrl else ""
         if dev:
             mode = commands.MODES[dev["mode"]]
-            acct = "계정 등록됨 (암호화)" if self.reg.has_credentials(self.cb_customer.get(), dev["name"]) \
-                else "계정 미등록"
+            acct = "로그인은 MobaXterm 에서"
             n = len(dev.get("controllers", []))
             where = f"  ·  연결할 컨트롤러: {controller_label(ctrl)}" if ctrl else ""
             c = self.reg.customer(self.cb_customer.get()) or {}
@@ -692,7 +694,8 @@ class App:
             self.lbl_status.config(text=f"[{n}/{total}]  {cmd}")
         elif kind == "error":
             write_note("점검", data)          # 프롬프트·로그인 못 찾음 등: 마지막 화면 줄과 함께 error.log 에도
-            messagebox.showerror(APP_TITLE, data)
+            _bring_front(self.root)           # 점검 중 MobaXterm 이 맨 앞이라 안내 창이 그 뒤에 숨지 않게
+            messagebox.showerror(APP_TITLE, data, parent=self.root)
         elif kind == "login_done":
             self._set_busy(False)
             self.lbl_status.config(text=f"접속 완료: {data}" if data else "접속 실패")
@@ -872,8 +875,7 @@ MASK = "●●●●●●●●"
 
 
 class RegistryDialog(tk.Toplevel):
-    """고객사·장비 등록/삭제. ID·비밀번호는 평소 가려져 있고,
-    보기·수정·삭제 할 때 프로그램 비밀번호를 다시 입력해야 한다."""
+    """고객사·장비(시스템)·컨트롤러 등록/수정/삭제. 장비 ID·비밀번호는 다루지 않는다 (2026-12-16)."""
 
     def __init__(self, master, reg, on_close):
         super().__init__(master)
@@ -923,22 +925,12 @@ class RegistryDialog(tk.Toplevel):
         for rb in self.rb_modes:
             rb.pack(side="left", padx=(0, 8))
         r += 1
-        ttk.Label(right, text="ID").grid(row=r, column=0, sticky="w", pady=3)
+        # 2026-12-16 사용자: "수집기에 아이디와 패스워드 관리는 없는 것이 나을 듯" → 로그인은 MobaXterm 에서 직접.
+        # (아래 칸은 만들기만 하고 화면에 두지 않음 → 예전 코드와 맞물리는 곳만 남김)
         self.e_user = ttk.Entry(right, textvariable=self.v_user)
-        self.e_user.grid(row=r, column=1, columnspan=2, sticky="ew", pady=3)
-        r += 1
-        # 콘솔 로그인 방식 안내 (2026-12-15 사용자: "7모드시에는 패스워드만 입력하게 되어 있지 않나?")
-        #  cDOT: 항상 login: → Password:  /  7-Mode: root 만 있으면 Password: 만, 관리자 계정이 더 있으면 login: → Password:
-        self.lbl_login_hint = ttk.Label(right, text="", foreground="#666", wraplength=420)
-        self.lbl_login_hint.grid(row=r, column=1, columnspan=2, sticky="w")
-        r += 1
-        ttk.Label(right, text="비밀번호").grid(row=r, column=0, sticky="w", pady=3)
         self.e_pw = ttk.Entry(right, textvariable=self.v_pw, show="●")
-        self.e_pw.grid(row=r, column=1, sticky="ew", pady=3)
-        self.cb_show = ttk.Checkbutton(right, text="표시", variable=self.v_showpw,
-                                       command=self._toggle_pw_visible)
-        self.cb_show.grid(row=r, column=2, sticky="w", padx=4)
-        r += 1
+        self.cb_show = ttk.Checkbutton(right, text="표시", variable=self.v_showpw, command=self._toggle_pw_visible)
+        self.lbl_login_hint = ttk.Label(right, text="", foreground="#666", wraplength=420)
         ttk.Label(right, text="메모").grid(row=r, column=0, sticky="w", pady=3)
         self.e_memo = ttk.Entry(right, textvariable=self.v_memo)
         self.e_memo.grid(row=r, column=1, columnspan=2, sticky="ew", pady=3)
@@ -986,13 +978,12 @@ class RegistryDialog(tk.Toplevel):
         r += 1
         bf3 = ttk.Frame(right)
         bf3.grid(row=r, column=0, columnspan=3, sticky="e")
-        self.btn_unlock = ttk.Button(bf3, text="보기 / 수정 (비밀번호 확인)", command=self._unlock_device)
-        self.btn_unlock.pack(side="left", padx=4)
+        self.btn_unlock = ttk.Button(bf3, text="보기 / 수정", command=self._unlock_device)   # 화면에 두지 않음
         self.btn_save = ttk.Button(bf3, text="저장", command=self._save_device)
         self.btn_save.pack(side="left")
         right.columnconfigure(1, weight=1)
-        ttk.Label(right, text="ID·비밀번호는 AES-256 으로 암호화 저장되며, 보기·수정·삭제할 때 "
-                              "프로그램 비밀번호를 다시 묻습니다. (같은 시스템의 컨트롤러는 같은 계정 사용)",
+        ttk.Label(right, text="장비 ID·비밀번호는 수집기에 저장하지 않습니다. MobaXterm 에서 직접 로그인한 뒤 "
+                              "수집기에서 [평시/상세 점검]을 누르세요.",
                   foreground="#1a4fa0", wraplength=420).grid(row=r + 1, column=0, columnspan=3,
                                                               sticky="w", pady=(8, 0))
         self.editing = None       # 수정 중인 기존 장비 이름 (None = 새 장비)
@@ -1003,17 +994,12 @@ class RegistryDialog(tk.Toplevel):
 
     # ------------------------------------------------------------ 공용
     def _confirm(self, why):
-        pw = PasswordPrompt.ask(self, "프로그램 비밀번호 확인", f"{why}\n프로그램 비밀번호를 입력하세요.")
-        if pw is None:
-            return False
-        if not self.reg.verify(pw):
-            messagebox.showerror("비밀번호 확인", "비밀번호가 맞지 않습니다.", parent=self)
-            return False
-        return True
+        return True                 # 2026-12-16: 프로그램 비밀번호 없앰 (삭제는 바로 앞의 '삭제할까요?' 확인으로 충분)
 
     def _login_hint(self):
         if not hasattr(self, "lbl_login_hint"):
             return
+        return
         self.lbl_login_hint.config(text=(
             "7-Mode 콘솔: root 만 있으면 비밀번호만 묻습니다 → ID 는 비워 두어도 됩니다(물으면 root 로 로그인). "
             "다른 관리자 계정으로 들어가려면 ID 를 넣으세요." if self.v_mode.get() == "7mode" else
@@ -1144,25 +1130,20 @@ class RegistryDialog(tk.Toplevel):
             self.v_user.set(MASK if has else "")
             self.v_pw.set(MASK if has else "")
             self.ctrls = [dict(c) for c in d.get("controllers", [])]
-            self._set_fields(editable=False, secret_visible=False)
-            # 등록된 장비에도 컨트롤러(노드)는 비밀번호 없이 계속 추가 가능 (2026-12-15 사용자 지시).
-            # 이름·모드·ID·비밀번호·메모를 바꾸거나 컨트롤러를 바꾸고 지울 때만 [보기 / 수정]에서 비밀번호 확인.
-            self.add_only = True
-            for w in (self.e_cnode, self.e_cip, self.btn_cadd, self.btn_save):
-                w.state(["!disabled"])
-            self.btn_unlock.state(["!disabled"])
+            self._set_fields(editable=True, secret_visible=False)
+            self.unlocked = True        # 2026-12-16: 비밀번호 없이 바로 고침
+            self.add_only = False
             c = self.reg.customer(cust) or {}
             mrs = (f"MRS 장비 #{d['mrs_id']}" if d.get("mrs_id") and c.get("mrs_id") else
                    "MRS 미등록 (이 장비 로그를 올릴 때 MRS 에 자동 등록)")
-            self.lbl_state.config(text=("계정 등록됨 (암호화되어 가려져 있음)" if has else "계정 미등록")
-                                  + " - 컨트롤러 추가는 바로, 내용을 고치려면 [보기 / 수정]\n" + mrs)
+            self.lbl_state.config(text="고친 뒤 [저장]. 컨트롤러(노드)는 계속 추가할 수 있습니다.\n" + mrs)
         else:
             self.add_only = False
             for v in (self.v_name, self.v_user, self.v_pw, self.v_memo):
                 v.set("")
             self.ctrls = []
             self.v_mode.set("cdot")
-            self._set_fields(editable=bool(cust), secret_visible=bool(cust))
+            self._set_fields(editable=bool(cust), secret_visible=False)
             self.btn_unlock.state(["disabled"])
             self.lbl_state.config(text="새 시스템 정보와 컨트롤러를 입력하고 [저장]" if cust else
                                   "왼쪽에서 고객사를 먼저 추가/선택하세요.")
@@ -1251,7 +1232,6 @@ class RegistryDialog(tk.Toplevel):
             return
         try:
             self.reg.save_device(cust, self.v_name.get(), self.v_mode.get(),
-                                 username=self.v_user.get(), password=self.v_pw.get(),
                                  memo=self.v_memo.get(), old_name=self.editing,
                                  controllers=self.ctrls)
         except Exception as e:
@@ -1260,7 +1240,7 @@ class RegistryDialog(tk.Toplevel):
         name = self.v_name.get().strip()
         self._load_devices(name)
         self.lbl_state.config(text=("저장했습니다. " if is_edit else "등록했습니다. ") +
-                              "컨트롤러(노드)는 비밀번호 없이 계속 추가할 수 있습니다. 내용을 바꾸려면 [보기 / 수정].")
+                              "컨트롤러(노드)는 계속 추가할 수 있습니다.")
 
     def _close(self):
         for v in (self.v_user, self.v_pw):
@@ -1301,179 +1281,6 @@ class SimpleInput(tk.Toplevel):
         self.destroy()
 
 
-# ========================================================= 비밀번호 관련 창
-class PasswordPrompt(tk.Toplevel):
-    """비밀번호 한 칸 입력. 취소하면 None."""
-
-    @classmethod
-    def ask(cls, master, title, message):
-        d = cls(master, title, message)
-        master.wait_window(d)
-        return d.value
-
-    def __init__(self, master, title, message):
-        super().__init__(master)
-        self.value = None
-        self.title(title)
-        self.transient(master)
-        self.resizable(False, False)
-        ttk.Label(self, text=message, justify="left").pack(padx=14, pady=(14, 6), anchor="w")
-        self.v = tk.StringVar()
-        e = ttk.Entry(self, textvariable=self.v, show="●", width=28)
-        e.pack(padx=14)
-        e.bind("<Return>", lambda _e: self._ok())
-        bf = ttk.Frame(self)
-        bf.pack(pady=12)
-        ttk.Button(bf, text="확인", command=self._ok).pack(side="left", padx=4)
-        ttk.Button(bf, text="취소", command=self.destroy).pack(side="left", padx=4)
-        _center(self, master)
-        _modal(self)
-        e.focus_set()
-
-    def _ok(self):
-        self.value = self.v.get()
-        self.destroy()
-
-
-class MasterLoginDialog(tk.Toplevel):
-    """프로그램 시작 시 비밀번호 입력 (처음이면 비밀번호 설정)."""
-
-    @classmethod
-    def run(cls, root, reg):
-        d = cls(root, reg)
-        root.wait_window(d)
-        return d.ok
-
-    def __init__(self, root, reg):
-        super().__init__(root)
-        self.reg = reg
-        self.ok = False
-        self.fails = 0
-        self.title(APP_TITLE)
-        self.resizable(False, False)
-        self.protocol("WM_DELETE_WINDOW", self.destroy)
-        self.body = ttk.Frame(self, padding=18)
-        self.body.pack(fill="both")
-        self._build()
-        self.update_idletasks()
-        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
-        self.geometry(f"+{(self.winfo_screenwidth() - w) // 2}+{(self.winfo_screenheight() - h) // 3}")
-        _bring_front(self)          # 다른 프로그램(MobaXterm 등)이 맨 앞이어도 비밀번호 창이 그 뒤에 숨지 않게
-
-    def _build(self):
-        for w in self.body.winfo_children():
-            w.destroy()
-        b = self.body
-        ttk.Label(b, text=APP_TITLE, font=(FONT[0], FONT[1] + 4, "bold")).pack(anchor="w")
-        self.v1, self.v2 = tk.StringVar(), tk.StringVar()
-        if self.reg.has_master():
-            ttk.Label(b, text="프로그램 비밀번호를 입력하세요.").pack(anchor="w", pady=(10, 4))
-            e1 = ttk.Entry(b, textvariable=self.v1, show="●", width=30)
-            e1.pack(anchor="w")
-            e1.bind("<Return>", lambda _e: self._login())
-            self.msg = ttk.Label(b, text="", foreground="#b00020")
-            self.msg.pack(anchor="w", pady=(4, 0))
-            bf = ttk.Frame(b)
-            bf.pack(fill="x", pady=(10, 0))
-            ttk.Button(bf, text="비밀번호를 잊었어요", command=self._forgot).pack(side="left")
-            ttk.Button(bf, text="종료", command=self.destroy).pack(side="right")
-            ttk.Button(bf, text="로그인", command=self._login).pack(side="right", padx=4)
-        else:
-            ttk.Label(b, text="처음 사용합니다. 프로그램 비밀번호를 정해 주세요.\n"
-                              "고객 장비의 ID·비밀번호를 암호화하는 데 쓰입니다.\n"
-                              "※ 잊어버리면 저장된 계정 정보를 되살릴 수 없습니다.",
-                      justify="left").pack(anchor="w", pady=(10, 6))
-            ttk.Label(b, text="새 비밀번호 (4자 이상)").pack(anchor="w")
-            e1 = ttk.Entry(b, textvariable=self.v1, show="●", width=30)
-            e1.pack(anchor="w")
-            ttk.Label(b, text="비밀번호 확인").pack(anchor="w", pady=(6, 0))
-            e2 = ttk.Entry(b, textvariable=self.v2, show="●", width=30)
-            e2.pack(anchor="w")
-            e2.bind("<Return>", lambda _e: self._do_setup())
-            self.msg = ttk.Label(b, text="", foreground="#b00020")
-            self.msg.pack(anchor="w", pady=(4, 0))
-            bf = ttk.Frame(b)
-            bf.pack(fill="x", pady=(10, 0))
-            ttk.Button(bf, text="종료", command=self.destroy).pack(side="right")
-            ttk.Button(bf, text="설정", command=self._do_setup).pack(side="right", padx=4)
-        e1.focus_set()
-
-    def _login(self):
-        self.msg.config(text="확인 중...")
-        self.update_idletasks()
-        try:
-            self.reg.unlock(self.v1.get())
-        except WrongPassword:
-            self.fails += 1
-            self.v1.set("")
-            self.msg.config(text=f"비밀번호가 맞지 않습니다. ({self.fails}회)")
-            if self.fails >= 5:
-                self.after(3000, lambda: None)
-            return
-        self.ok = True
-        self.destroy()
-
-    def _do_setup(self):
-        p1, p2 = self.v1.get(), self.v2.get()
-        if p1 != p2:
-            self.msg.config(text="두 비밀번호가 다릅니다.")
-            return
-        try:
-            self.reg.set_master(p1)
-        except ValueError as e:
-            self.msg.config(text=str(e))
-            return
-        self.ok = True
-        self.destroy()
-
-    def _forgot(self):
-        if messagebox.askyesno(
-                "비밀번호 초기화",
-                "프로그램 비밀번호를 새로 정합니다.\n\n"
-                "보안을 위해 저장된 모든 장비의 ID·비밀번호가 삭제됩니다.\n"
-                "(고객사·장비 목록은 남습니다)\n\n계속할까요?", parent=self):
-            self.reg.reset_all_secrets()
-            self._build()
-
-
-class ChangeMasterDialog(tk.Toplevel):
-    def __init__(self, master, reg):
-        super().__init__(master)
-        self.reg = reg
-        self.title("프로그램 비밀번호 변경")
-        self.transient(master)
-        self.resizable(False, False)
-        f = ttk.Frame(self, padding=14)
-        f.pack()
-        self.vs = [tk.StringVar() for _ in range(3)]
-        for i, label in enumerate(("현재 비밀번호", "새 비밀번호", "새 비밀번호 확인")):
-            ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", pady=3)
-            ttk.Entry(f, textvariable=self.vs[i], show="●", width=24).grid(row=i, column=1, pady=3)
-        bf = ttk.Frame(f)
-        bf.grid(row=9, column=0, columnspan=2, pady=(10, 0), sticky="e")
-        ttk.Button(bf, text="변경", command=self._ok).pack(side="left", padx=4)
-        ttk.Button(bf, text="닫기", command=self.destroy).pack(side="left")
-        _modal(self)
-
-    def _ok(self):
-        old, new, new2 = (v.get() for v in self.vs)
-        if new != new2:
-            messagebox.showwarning("비밀번호 변경", "새 비밀번호가 서로 다릅니다.", parent=self)
-            return
-        try:
-            self.reg.change_master(old, new)
-        except WrongPassword:
-            messagebox.showerror("비밀번호 변경", "현재 비밀번호가 맞지 않습니다.", parent=self)
-            return
-        except ValueError as e:
-            messagebox.showwarning("비밀번호 변경", str(e), parent=self)
-            return
-        messagebox.showinfo("비밀번호 변경", "변경했습니다. 저장된 계정 정보도 새 비밀번호로 "
-                            "다시 암호화했습니다.", parent=self)
-        self.destroy()
-
-
-# =============================================================== MRS 연결 창
 class MrsDialog(tk.Toplevel):
     """MRS 주소 + MRS 아이디·비밀번호(+메일 인증 코드)로 한 번 로그인 → 수집기 열쇠를 받아 암호화 보관."""
 
@@ -1500,7 +1307,7 @@ class MrsDialog(tk.Toplevel):
         pw.grid(row=3, column=1, sticky="w", pady=3)
         pw.bind("<Return>", lambda _e: self._connect())
         ttk.Label(f, text="처음 한 번만 로그인합니다. MRS 가 메일로 인증 코드를 보내면 그 코드를 넣습니다.\n"
-                          "MRS 비밀번호는 저장하지 않고, MRS 가 준 수집기 열쇠만 프로그램 비밀번호로 암호화해 둡니다.\n"
+                          "MRS 비밀번호는 저장하지 않고, MRS 가 준 수집기 열쇠만 이 PC 의 윈도우 사용자 보호로 암호화해 둡니다.\n"
                           "MRS [오프라인 수집함] 화면에서 이 PC 연결을 끊을 수 있습니다.",
                   foreground="#1a4fa0", justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.msg = ttk.Label(f, text="", foreground="#b00020", wraplength=420)
@@ -1699,8 +1506,8 @@ class BoxDialog(tk.Toplevel):
         msg = f"고른 {len(p)}건을 이 PC 에서 지울까요?" + ("\n\nMRS 에 아직 올리지 않은 로그가 있습니다. 지우면 되살릴 수 없습니다." if unsent else "")
         if not messagebox.askyesno("수집한 로그 삭제", msg, parent=self):
             return
-        if unsent and not self.app.reg.verify(PasswordPrompt.ask(self, "프로그램 비밀번호 확인",
-                                                                 "올리지 않은 로그를 지웁니다.\n프로그램 비밀번호를 입력하세요.") or ""):
+        if unsent and not messagebox.askyesno("수집한 로그 삭제", "정말 지울까요? MRS 에 올리지 않은 로그는 되살릴 수 없습니다.",
+                                              icon="warning", default="no", parent=self):
             return
         for jp, _k, _m in p:
             box.delete(jp)
@@ -2039,15 +1846,10 @@ class SettingsDialog(tk.Toplevel):
                 ttk.Label(f, text=hint, foreground="#666").grid(row=i * 2 + 1, column=1, sticky="w")
         bf = ttk.Frame(f)
         bf.grid(row=99, column=0, columnspan=2, pady=(12, 0), sticky="e")
-        if self.reg:
-            ttk.Button(bf, text="프로그램 비밀번호 변경", command=self._change_master).pack(side="left", padx=4)
         ttk.Button(bf, text="기본값", command=self._defaults).pack(side="left", padx=4)
         ttk.Button(bf, text="저장", command=self._save).pack(side="left", padx=4)
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="left")
         _modal(self)
-
-    def _change_master(self):
-        ChangeMasterDialog(self, self.reg)
 
     def _defaults(self):
         d = settings_mod.DEFAULTS
@@ -2093,10 +1895,7 @@ def main():
     setup_fonts(root)
     _set_icon(root)
     commands_dir()                      # 처음 실행 시 기본 명령어 파일 복사
-    reg = Registry()
-    if not MasterLoginDialog.run(root, reg):
-        root.destroy()
-        return
+    reg = Registry()                    # 2026-12-16: 시작 비밀번호 없음 (MRS 연결 열쇠는 윈도우 사용자 보호로 저장)
     root.deiconify()
     App(root, reg)
     root.mainloop()

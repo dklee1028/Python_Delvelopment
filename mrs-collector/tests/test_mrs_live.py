@@ -26,7 +26,6 @@ out["login"] = kind
 tok = cli.issue_token()
 out["token_len"] = len(tok["token"])
 reg = Registry()
-reg.set_master("1234")
 reg.set_mrs_token(tok["token"], user)
 out["token_saved"] = reg.mrs_token() == tok["token"]
 raw = open(reg.path, encoding="utf-8").read()
