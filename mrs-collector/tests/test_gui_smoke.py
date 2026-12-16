@@ -180,7 +180,9 @@ mA = box.items("pending")[[jp for jp, _ in box.items("pending")].index(jpA)][1]
 mA.update({"customer_mrs_id": 7, "device_mrs_id": 70}); box._write_json(jpA, mA)
 box.hold_gone({}, {"70": "MRS 에서 파기됨"})
 app._mrs_event("catalog", {"at": "2026-12-16 12:00:00", "scope": "main", "gone": {"customers": {}, "equipment": {"70": "MRS 에서 파기됨"}},
-                           "customers": [{"id": 7, "name": "MRS고객A", "my_role": "main", "equipment": []}],
+                           "customers": [{"id": 7, "name": "MRS고객A", "my_role": "main", "equipment": []},
+                                         {"id": 9, "name": "현장고객(수집기 입력)", "my_role": "main",
+                                          "equipment": [{"id": 90, "name": "fas2750", "access": {}}]}],
                            "cmd_scripts": {"regular": "version\n", "special": "version\n", "regular_7mode": "version\n", "special_7mode": "version\n"}})
 app.cb_customer.set("MRS고객A"); app._refresh_devices()
 assert "aff-a250" not in app.cb_device["values"] and "삭제된 것 1" in app.lbl_status.cget("text"), (app.cb_device["values"], app.lbl_status.cget("text"))
