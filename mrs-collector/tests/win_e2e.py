@@ -494,8 +494,18 @@ def scenario(site, moba_dir, files):
         type_text("netapp1!")
         press(0x0D)
         time.sleep(1.5)
-        # 4-3) 수집기 창을 눌러 앞으로 가져온 뒤 [평시 점검] → 수집기가 MobaXterm 을 앞으로 가져와 점검
+        # 4-3) 수집기 창을 앞으로 가져온 뒤 [평시 점검] → 수집기가 MobaXterm 을 앞으로 가져와 점검
+        #     (MobaXterm 창이 수집기 단추를 가리고 있으면 마우스가 MobaXterm 을 누르게 되므로 먼저 앞으로)
+        root_h = int(tk_do(lambda: root.wm_frame()), 16)
+        for _try in range(5):
+            tk_do(lambda: (root.deiconify(), root.lift(), root.focus_force()))
+            user32.SetForegroundWindow(root_h)
+            time.sleep(0.6)
+            if fg()[0] == root_h:
+                break
+        check("수집기 창을 앞으로 가져옴 (점검 단추가 보임)", fg()[0] == root_h, fg()[1])
         click(lambda: app.run_buttons[("cdot", "regular")])
+        check("[평시 점검] 눌림 → 점검 시작", wait_until(lambda: app.busy or wait_top("PreviewDialog", 0.1) is not None, 20, "점검 시작"), lbl("lbl_status"))
         pv = wait_top("PreviewDialog", 600)
         check("점검 끝 → 미리보기 창이 뜸", pv is not None, lbl("lbl_status"))
         if pv:
