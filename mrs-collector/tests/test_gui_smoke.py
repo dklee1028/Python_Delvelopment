@@ -206,11 +206,47 @@ rd._ok()
 assert rd.value == ("현장고객(수집기 입력)", "fas2750")
 m = gui.MrsDialog(root, app)
 root.update()
+# 2026-12-16: 연결된 상태에서는 주소·아이디·비밀번호 칸이 잠기고 [고객사 동기화]가 있음, 수집기 버전 표시
+assert all(e.instate(["disabled"]) for e in (m.e_url, m.e_id, m.e_pw)), "연결 중에는 입력 칸 잠김"
+assert m.btn_sync.winfo_exists()
+assert any(f"v{gui.VERSION}" in str(w.cget("text")) for w in m.winfo_children()[0].winfo_children() if isinstance(w, gui.ttk.Label))
 shot(m, "3_mrs.png")
 m.destroy()
+reg.clear_mrs_token()
+m = gui.MrsDialog(root, app)
+root.update()
+assert not any(e.instate(["disabled"]) for e in (m.e_url, m.e_id, m.e_pw)), "연결 전에는 입력 칸 열림"
+m.destroy()
+reg.set_mrs_token("a" * 64, "김엔지")
+# [고객사 동기화]: 로그는 올리지 않고 목록만, 끝나면 정·부 담당 곳 수 안내
+got = []
+app.sync_running = False
+gui.syncer.run = lambda cli, put, *a, **k: (got.append(k.get("uploads")), put("catalog", {"at": "t", "scope": "mine", "gone": {}, "customers": [
+    {"id": 7, "name": "MRS고객A", "my_role": "main", "equipment": []},
+    {"id": 9, "name": "현장고객(수집기 입력)", "my_role": "main", "equipment": [{"id": 90, "name": "fas2750", "access": {}}]},
+    {"id": 21, "name": "부담당고객B", "my_role": "sub", "equipment": [{"id": 210, "name": "sub-fas", "access": {}}]}],
+    "cmd_scripts": {}}), put("end", None))
+msgs = []
+app.sync_customers(msgs.append)
+t0 = time.time()
+while not msgs and time.time() - t0 < 10:
+    root.update()
+    time.sleep(0.05)
+assert got == [False] and msgs and msgs[0].startswith("동기화 완료") and "정 담당 2곳 · 부 담당 1곳" in msgs[0], (got, msgs)
+assert "부담당고객B" in app.cb_customer["values"], "부 담당 고객도 점검 목록에"
+r = gui.RegistryDialog(root, reg, on_close=lambda: None, app=app)
+root.update()
+assert "부담당고객B" in r.lb_sub.get(0, "end") and "부담당고객B" not in r.lb_cust.get(0, "end"), "부 담당은 아래 칸"
+assert "MRS고객A" in r.lb_cust.get(0, "end")
+r.lb_cust.selection_clear(0, "end")
+r.lb_sub.selection_set(list(r.lb_sub.get(0, "end")).index("부담당고객B"))
+r._pick_list(r.lb_sub)
+assert r._sel(r.lb_cust) == "부담당고객B" and "sub-fas" in r.lb_dev.get(0, "end")
+shot(r, "11_registry_two_lists.png")
+r.destroy()
 shot(root, "0_main_end.png")
 # 장비 등록: ID·비밀번호 칸 없음, 비밀번호 확인 없이 등록·추가·수정 (2026-12-16 사용자: "아이디와 패스워드 관리는 없는 것이 나을 듯")
-r = gui.RegistryDialog(root, reg, on_close=lambda: None)
+r = gui.RegistryDialog(root, reg, on_close=lambda: None, app=app)
 root.update()
 assert not r.e_user.winfo_ismapped() and not r.e_pw.winfo_ismapped() and not r.btn_unlock.winfo_ismapped(), "ID·비밀번호 칸 없음"
 reg.add_customer("등록규칙고객")

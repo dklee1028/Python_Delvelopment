@@ -1795,6 +1795,22 @@ ok('지운 장비 번호로 올리면 새로 만들지 않고 410 거절', $r[0]
     && !array_filter(get("customers/$CN", 'eng1')[1]['equipment'] ?? [], function ($e) { return $e['name'] === 'gone-eq2'; }), $r);
 $r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_name' => 'brand-new-eq', 'mode' => 'cdot'], ['new5.log', $insp() . "\n# 번호 없는 새 장비\n"]);
 ok('번호 없이 수집기에서 처음 넣은 장비는 지금처럼 자동 등록', $r[0] === 200 && ($r[1]['equipment']['created'] ?? false) === true, $r);
+// 2026-12-16 사용자 "수집기에서는 아이디 패스워드로 연결되게 해주고 … 정 담당 고객사와 부 담당 고객사를 두칸(위/아래)으로 … 부로 되어 있는 것도 데이타 동시 업데이트", "버전정보도 계속 업데이트"
+$r = post('collect/login', ['username' => 'eng1', 'password' => E2E_PW, 'device' => 'FIELD-PC9'], 'view1'); $TK9 = $r[1]['token'] ?? ''; $ID9 = (int)($r[1]['id'] ?? 0);
+ok('수집기 연결: 아이디·비밀번호만으로 열쇠 (메일 인증 코드 없음)', $r[0] === 200 && strlen($TK9) === 64 && empty($r[1]['otp_required']) && ($r[1]['user']['username'] ?? '') === 'eng1', $r);
+$me9 = $ctok('GET', 'collect/me', $TK9)[1];
+preg_match('/mrs-shell-v(\d+)/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/sw.js'), $swm);
+eq('그 열쇠로 collect/me, 연결된 MRS 버전도 알려 줌', [$me9['user']['username'] ?? '', $me9['mrs_version'] ?? ''], ['eng1', '1.0.' . $swm[1]]);
+eq('그 열쇠로도 collect/ 밖의 길은 못 씀', $ctok('GET', 'customers', $TK9)[0], 401);
+eq('틀린 비밀번호는 거절', post('collect/login', ['username' => 'eng1', 'password' => 'wrong-pw', 'device' => 'X'], 'view1')[0], 401);
+eq('로그 올리기 권한이 없는 계정은 수집기 연결 불가', post('collect/login', ['username' => 'view1', 'password' => E2E_PW, 'device' => 'X'], 'view1')[0], 403);
+has('감사 기록: 수집기에서 아이디·비밀번호로 연결', json_encode(get('audit?q=' . urlencode('수집기 연결'), 'admin')[1], JSON_UNESCAPED_UNICODE), '수집기에서 아이디·비밀번호');
+ok('MRS 화면 내 수집기 목록에 새 PC (여기서 끊을 수 있음)', in_array('FIELD-PC9', array_column(get('collect/tokens', 'eng1')[1]['items'] ?? [], 'device'), true));
+$mine = $ctok('GET', "collect/catalog?scope=mine&known_c=$CN&known_e=$EN", $TK9);
+$roles = []; foreach ($mine[1]['customers'] ?? [] as $c) $roles[$c['id']] = $c['my_role'];
+ok('수집기 목록(scope=mine): 정 담당은 main, 나머지 고객은 부 담당(sub)으로 함께 (장비까지)', $mine[0] === 200 && ($mine[1]['scope'] ?? '') === 'mine' && ($roles[$CN] ?? '') === 'main'
+    && in_array('sub', $roles, true) && !array_diff(array_unique(array_values($roles)), ['main', 'sub']) && isset($mine[1]['gone']), [$mine[1]['scope'] ?? null, array_count_values($roles)]);
+ok('시험용 FIELD-PC9 연결 끊기 (아래 시험은 FIELD-PC1 기준)', del('collect/tokens/' . $ID9, [], 'eng1')[0] === 200 && $ctok('GET', 'collect/me', $TK9)[0] === 401);
 $r = $ctok('GET', 'collect/catalog', $TK);
 ok('화면용 목록(scope 없음)은 예전 그대로 (gone 없음)', $r[0] === 200 && !isset($r[1]['gone']), array_keys((array)$r[1]));
 has('감사 기록에 수집기 자동 등록', json_encode(get('audit?q=' . urlencode('수집기'), 'admin')[1], JSON_UNESCAPED_UNICODE), '수집기 자동 등록');
@@ -1807,6 +1823,8 @@ $pyo = (string)shell_exec($cmd); $lines = array_values(array_filter(explode("\n"
 if (!is_array($PJ) && strpos($pyo, 'ModuleNotFoundError') !== false) echo "  (건너뜀: 파이썬 cryptography 없음)\n";
 else {
     ok('수집기: MRS 로그인·열쇠 받기·암호화 보관 (파일에 열쇠 원문 없음)', is_array($PJ) && $PJ['login'] === 'ok' && $PJ['token_len'] === 64 && $PJ['token_saved'] && !$PJ['token_plain_in_file'], $pyo);
+    ok('수집기: 아이디·비밀번호로 연결, 틀린 비밀번호는 401', is_array($PJ) && ($PJ['bad_pw'] ?? 0) === 401, $pyo);
+    ok('수집기: 정·부 담당 고객을 함께 받아 위(정)·아래(부) 두 칸으로', is_array($PJ) && ($PJ['catalog_scope'] ?? '') === 'mine' && ($PJ['roles'] ?? []) === ['main', 'sub'] && ($PJ['role_lists'][0] ?? 0) > 0 && ($PJ['role_lists'][1] ?? 0) > 0, $pyo);
     ok('수집기: MRS 고객·장비 목록과 MRS 명령어를 받아 씀', is_array($PJ) && ($PJ['catalog'][0] ?? 0) > 0 && $PJ['mrs_cmd_file'] && $PJ['mrs_cmd_has_df'], $pyo);
     ok('수집기: 수집기에서 넣은 고객·장비 → 보관함에서 자동으로 올리며 MRS 자동 등록, 번호 기록', is_array($PJ) && $PJ['sent'] === 1 && $PJ['created'] === [true, true] && $PJ['ids'] === $PJ['res_ids'] && $PJ['pending_after'] === 0 && $PJ['sent_box'] === ['sent'], $pyo);
     ok('수집기: 로그마다 MRS 올림 상태 — 올리는 중 → 올림 완료, 수집 확인 요약 유지', is_array($PJ) && $PJ['uploading_before_sent'] === true && $PJ['sent_label'] === ['올림 완료'] && $PJ['sent_check'] === [true], $pyo);

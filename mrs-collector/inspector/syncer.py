@@ -12,7 +12,7 @@ from . import box
 from .mrs import MrsError, Offline
 
 
-def run(cli, put, want_catalog=True, only=None, manual=False, known=None):
+def run(cli, put, want_catalog=True, only=None, manual=False, known=None, uploads=True):
     try:
         put("online", cli.me())
         if want_catalog:
@@ -22,7 +22,7 @@ def run(cli, put, want_catalog=True, only=None, manual=False, known=None):
                 box.hold_gone({str(k): v for k, v in (g.get("customers") or {}).items()},
                               {str(k): v for k, v in (g.get("equipment") or {}).items()})
             put("catalog", cat)
-        for jp, meta in box.items("pending"):
+        for jp, meta in (box.items("pending") if uploads else []):   # uploads=False: [고객사 동기화] (목록만)
             if only and jp != only:
                 continue
             if meta.get("state") == "hold":
