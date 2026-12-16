@@ -5,8 +5,10 @@
   · 열쇠가 끊겼으면(401) 멈춤 → 화면이 'MRS 로그인 필요' 표시
   · MRS 에서 지운 고객·장비(410)면 그 로그만 '보류'로 두고 다음 로그로 (새로 만들지 않음, 2026-12-16)
   · 그 밖의 거절은 그 로그만 '올리지 못함'으로 두고 다음 로그로
+  · 예전에 올린 것이 MRS 에서 지워졌는지 목록 받을 때 확인 → '올렸으나 MRS 에서 지워짐'으로 표시만 하고 다시 올리지 않음 (2026-12-16)
+  · 자동으로 올리는 것은 처음 올리는 파일만 (이미 올린 것과 내용이 같은 파일은 '이미 올린 파일'로 두고 골라서 [올리기])
   · 올리기 직전에 그 로그를 '올리는 중'으로 적어 둠 → 화면 목록에 진행 상태가 보임. 끊기면 다시 '대기'
-put(kind, data) 로 알림: online, catalog, uploading, sent, item_error, offline, auth, error, done, end
+put(kind, data) 로 알림: online, catalog, server_check, uploading, sent, item_error, offline, auth, error, done, end
 """
 from . import box
 from .mrs import MrsError, Offline
@@ -22,10 +24,11 @@ def run(cli, put, want_catalog=True, only=None, manual=False, known=None, upload
                 box.hold_gone({str(k): v for k, v in (g.get("customers") or {}).items()},
                               {str(k): v for k, v in (g.get("equipment") or {}).items()})
             put("catalog", cat)
+            check_server(cli, put)
         for jp, meta in (box.items("pending") if uploads else []):   # uploads=False: [고객사 동기화] (목록만)
             if only and jp != only:
                 continue
-            if meta.get("state") == "hold":
+            if meta.get("state") in box.AUTO_SKIP and jp != only:   # 보류·이미 올린 파일: 골라서 [올리기]만
                 continue
             box.mark_uploading(jp, meta)
             put("uploading", meta)
@@ -62,3 +65,23 @@ def run(cli, put, want_catalog=True, only=None, manual=False, known=None, upload
         put("error", f"{type(e).__name__}: {e}")
     finally:
         put("end", None)
+
+
+def check_server(cli, put):
+    """올린 로그·성능 아카이브가 MRS 에 아직 있는지 확인 (지워진 것은 표시만, 다시 올리지 않음). 예전 MRS 면 건너뜀."""
+    logs, perf = box.sent_ids()
+    if not logs and not perf:
+        return
+    logs, perf = logs[-3000:], perf[-3000:]
+    try:
+        have = cli.exists(logs, perf)
+    except (Offline, MrsError):
+        raise
+    except Exception as e:                   # 확인이 안 돼도 올리기는 계속
+        put("server_check", {"error": f"{type(e).__name__}: {e}"})
+        return
+    if have is None:
+        put("server_check", {"unsupported": True})
+        return
+    n = box.mark_server(have, logs, perf)
+    put("server_check", {"new_removed": n, "removed": box.counts()["removed"]})

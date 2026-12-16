@@ -129,6 +129,80 @@ assert cn["sent"] == 1 and cn["pending"] == cn["uploading"] == cn["error"] == 0,
 sm = box.items("sent")[0][1]
 assert sm["state"] == "sent" and box.STATES[sm["state"]] == "올림 완료" and sm["check_ok"]
 print("[OK] 대기 → 올리는 중 → 올림 완료 (보낸 뒤에도 수집 확인 요약 유지)")
+
+# 2026-12-16 사용자 요청: 올린 로그는 서버에 없다고 다시 올리지 않음 · MRS 에서 지워졌으면 '올렸으나 MRS 에서 지워짐' ·
+# 골라서 다시 올리기 · 자동으로 올리는 것은 처음 올리는 파일만
+import shutil  # noqa: E402
+
+
+class Cli2:
+    def __init__(self, have=None, old=False):
+        self.have, self.old, self.synced, self.asked = have if have is not None else {"logs": set(), "perf": set()}, old, [], []
+
+    def me(self):
+        return {"user": {"username": "eng1"}}
+
+    def catalog(self, *known):
+        return {}
+
+    def exists(self, logs, perf):
+        self.asked.append((list(logs), list(perf)))
+        return None if self.old else self.have
+
+    def sync(self, path, meta):
+        self.synced.append(os.path.basename(path))
+        return {"customer": {"id": 1, "name": "현장고객"}, "equipment": {"id": 2, "name": "fas2750"},
+                "duplicate": False, "log": {"id": 30 + len(self.synced)}}
+
+
+assert box.sent_ids() == ([3], [])
+ev2 = []
+c = Cli2(have={"logs": {3}, "perf": set()})
+syncer.run(c, lambda k, d: ev2.append((k, d)))
+assert c.asked == [([3], [])] and box.items("sent")[0][1]["state"] == "sent" and box.counts()["removed"] == 0
+print("[OK] MRS 에 아직 있는 로그 → 올림 완료 그대로")
+c = Cli2(old=True)
+ev2.clear()
+syncer.run(c, lambda k, d: ev2.append((k, d)))
+assert ("server_check", {"unsupported": True}) in ev2 and box.items("sent")[0][1]["state"] == "sent"
+print("[OK] 예전 MRS(확인 기능 없음) → 건너뜀")
+c = Cli2()
+ev2.clear()
+syncer.run(c, lambda k, d: ev2.append((k, d)))
+sj, sm = box.items("sent")[0]
+assert sm["state"] == "removed" and box.STATES["removed"] == "올렸으나 MRS 에서 지워짐" and sm.get("removed_seen_at"), sm
+assert c.synced == [] and box.counts()["pending"] == 0 and box.counts()["removed"] == 1, "지워졌다고 자동으로 다시 올리지 않음"
+assert ("server_check", {"new_removed": 1, "removed": 1}) in ev2, ev2
+syncer.run(c, lambda k, d: None)
+assert c.synced == [] and box.items("sent")[0][1]["state"] == "removed", "다음 바퀴에도 다시 올리지 않음"
+print("[OK] MRS 에서 지운 로그 → '올렸으나 MRS 에서 지워짐' 표시만, 다시 올리지 않음")
+
+# 같은 내용의 파일을 또 담으면(파일 등록 등) → '이미 올린 파일', 자동으로 안 올림
+twin = os.path.join(box_dir("pending"), "again.log")
+shutil.copy(box.log_path(sj), twin)
+tj = box.add(twin, {"customer": "현장고객", "device": "fas2750"})
+tm = box.items("pending")[0][1]
+assert tm["state"] == "same" and "이미 올린 파일" in tm["error"] and box.pending_count() == 0, tm
+fresh = write("fresh.log", S.make(S.GOOD) + "\n# 다른 내용")
+box.add(fresh, {"customer": "현장고객", "device": "fas2750"})
+assert {m["file"]: m["state"] for _j, m in box.items("pending")} == {"again.log": "same", "fresh.log": "pending"}
+c = Cli2(have={"logs": set(), "perf": set()})
+syncer.run(c, lambda k, d: None)
+assert c.synced == ["fresh.log"], c.synced
+print("[OK] 자동으로 올리는 것은 처음 올리는 파일만 (같은 내용은 '이미 올린 파일')")
+
+# 사용자가 골라서 다시 올리기: 지워진 로그 → 대기 → 올림 / '이미 올린 파일'도 [올리기]로 올림
+sj = [j for j, m in box.items("sent") if m["state"] == "removed"][0]
+nj = box.reupload(sj, box.items("sent")[[j for j, _m in box.items("sent")].index(sj)][1])
+nm = [m for j, m in box.items("pending") if j == nj][0]
+assert nm["state"] == "pending" and nm["reupload_of"]["state"] == "removed" and "result" not in nm, nm
+tj, tm = [(j, m) for j, m in box.items("pending") if m["state"] == "same"][0]
+box.release(tj, tm)
+c = Cli2(have={"logs": {31}, "perf": set()})
+syncer.run(c, lambda k, d: None)
+assert sorted(c.synced) == ["again.log", "good.log"], c.synced
+assert box.counts()["pending"] == 0 and box.counts()["removed"] == 0, box.counts()
+print("[OK] 골라서 다시 올리기 (지워진 로그·이미 올린 파일)")
 for k, v in {"pending": "대기", "uploading": "올리는 중", "hold": "보류", "error": "실패", "sent": "올림 완료"}.items():
     assert box.STATES[k].startswith(v), (k, box.STATES[k])
 print("모든 미리보기·올림 상태 시험 통과")

@@ -1785,6 +1785,16 @@ $r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' =>
 ok('MRS 번호로 올리기 (이미 등록된 고객·장비)', $r[0] === 200 && ($r[1]['equipment']['id'] ?? 0) === $EN, $r);
 eq('고객 이름이 같은 고객은 하나만', count(array_filter(get('customers?scope=all', 'admin')[1], function ($c) use ($CN) { return $c['id'] === $CN; })), 1);
 $r = $ctok('POST', 'collect/sync', $TK, ['customer_name' => $nm], ['x.log', 'x']); eq('장비 이름 없으면 거절', $r[0], 400);
+// 2026-12-16 사용자 "로그파일 올린것은 추가로 없다고 또 올리지 말고 MRS에서 지웠을수도 있으니 확인하여 서버에 없으면 올렸으나 서버에는 지워짐을 알아 볼수있게"
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $EN], ['exists-chk.log', $insp('cl1') . "\n# 있는지 확인 시험\n"]); $LX = (int)($r[1]['log']['id'] ?? 0);
+$x = $ctok('POST', 'collect/exists', $TK, ['logs' => "$LX,99999999", 'perf' => '99999998']);
+ok('collect/exists: 남아 있는 번호만 돌려줌', $x[0] === 200 && ($x[1]['logs'] ?? null) === [$LX] && ($x[1]['perf'] ?? null) === [], $x);
+eq('collect/exists: 로그 올리기 권한 필요', post('collect/exists', ['logs' => (string)$LX], 'view1')[0], 403);
+ok('MRS 화면에서 로그 삭제', del("logs/$LX", [], 'admin')[0] === 200);
+$x = $ctok('POST', 'collect/exists', $TK, ['logs' => (string)$LX]);
+ok('지운 로그는 collect/exists 에서 빠짐 (수집기가 "올렸으나 MRS 에서 지워짐"으로 표시)', $x[0] === 200 && ($x[1]['logs'] ?? null) === [], $x);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $EN], ['exists-chk.log', $insp('cl1') . "\n# 있는지 확인 시험\n"]);
+ok('사용자가 골라 다시 올리면 새로 저장 (중복 아님)', $r[0] === 200 && ($r[1]['duplicate'] ?? 1) === false && (int)($r[1]['log']['id'] ?? 0) !== $LX, $r);
 // 2026-12-16 사용자 "정담당만 받아야 하는데" + MRS 에서 고치거나 지운 것을 수집기에 반영, 지운 것은 되살리지 않음
 $cm = $ctok('GET', 'collect/catalog?scope=main', $TK);
 $cmIds = array_map(function ($c) { return $c['id']; }, $cm[1]['customers'] ?? []);
@@ -1848,6 +1858,8 @@ else {
     ok('수집기: 수집기에서 넣은 고객·장비 → 보관함에서 자동으로 올리며 MRS 자동 등록, 번호 기록', is_array($PJ) && $PJ['sent'] === 1 && $PJ['created'] === [true, true] && $PJ['ids'] === $PJ['res_ids'] && $PJ['pending_after'] === 0 && $PJ['sent_box'] === ['sent'], $pyo);
     ok('수집기: 로그마다 MRS 올림 상태 — 올리는 중 → 올림 완료, 수집 확인 요약 유지', is_array($PJ) && $PJ['uploading_before_sent'] === true && $PJ['sent_label'] === ['올림 완료'] && $PJ['sent_check'] === [true], $pyo);
     ok('수집기: 같은 로그 다시 → 이미 MRS 에 있음', is_array($PJ) && $PJ['again_dup'] === true && in_array('dup', $PJ['again_state'], true), $pyo);
+    ok('수집기: 이미 올린 것과 같은 파일은 자동으로 안 올림 (골라서 [올리기]하면 올림), 올린 로그가 MRS 에 있는지 확인', is_array($PJ) && ($PJ['again_auto'] ?? null) === ['same'] && ($PJ['again_auto_sent'] ?? 1) === 0
+        && ($PJ['server_check'][0]['new_removed'] ?? null) === 0 && ($PJ['perf_again_auto'] ?? null) === ['same'], $pyo);
     ok('수집기: 인터넷 안 되면 보관함에 그대로 (다음에 다시)', is_array($PJ) && $PJ['offline_event'] === 'offline' && $PJ['offline_state'] === ['pending'], $pyo);
     ok('수집기: 중간에 끊긴 로그(보류)는 자동으로 안 올림', is_array($PJ) && $PJ['hold_kept'] === true, $pyo);
     ok('수집기: PC 폴더 파일 등록 — AutoSupport·성능 아카이브·perfstat 텍스트를 MRS 에 올리고 고객·장비 자동 등록', is_array($PJ) && ($PJ['files_sent'] ?? null) === ['asup', 'perf', 'text'] && !$PJ['files_errors'] && $PJ['files_same_equipment'] && $PJ['files_created'] === [true, true] && $PJ['files_box_state'] === ['sent', 'sent', 'sent'], $pyo);

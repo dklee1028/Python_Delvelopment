@@ -130,6 +130,18 @@ class Client:
             q["known_e"] = ",".join(str(int(x)) for x in known_e)
         return self._send("GET", "collect/catalog", query=q)
 
+    def exists(self, log_ids=(), perf_ids=()):
+        """예전에 올린 로그·성능 아카이브 번호 중 MRS 에 아직 남아 있는 번호 {"logs": [...], "perf": [...]} (2026-12-16, MRS 1.0.148).
+        MRS 에서 지운 것을 '올렸으나 서버에서 지워짐'으로 보이려고 씀. 예전 MRS(이 기능 없음)면 None."""
+        try:
+            r = self._send("POST", "collect/exists", body={"logs": ",".join(str(int(x)) for x in log_ids),
+                                                           "perf": ",".join(str(int(x)) for x in perf_ids)})
+        except MrsError as e:
+            if e.status == 404:
+                return None
+            raise
+        return {"logs": {int(x) for x in r.get("logs") or []}, "perf": {int(x) for x in r.get("perf") or []}}
+
     def revoke_self(self):
         me = self.me()
         if me.get("collector"):

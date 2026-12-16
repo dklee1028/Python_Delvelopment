@@ -85,6 +85,14 @@ with open(log2, "w", encoding="utf-8-sig") as f:
     f.write(open(sys.argv[4], encoding="utf-8").read())
 box.add(log2, {"customer": "파이썬수집고객", "customer_mrs_id": out.get("res_ids", [0])[0], "device": "py-cl1",
                "device_mrs_id": out.get("res_ids", [0, 0])[1], "mode": "cdot", "level": "regular", "collected_at": "2026-12-14 10:00:00"})
+# 2026-12-16: 이미 올린 것과 내용이 같으면 자동으로 안 올림 ('이미 올린 파일') → 사용자가 골라 [올리기] 하면 올림
+out["again_auto"] = [m["state"] for _, m in box.items("pending")]
+events.clear()
+syncer.run(cli, lambda k, d: events.append((k, d)), want_catalog=True)   # 목록 반영(put)은 건너뜀
+out["again_auto_sent"] = len([1 for k, _ in events if k == "sent"])
+out["server_check"] = [d for k, d in events if k == "server_check"]
+for jp, m in box.items("pending"):
+    box.release(jp, m)
 events.clear()
 syncer.run(cli, put, want_catalog=False)
 again = [d for k, d in events if k == "sent"]
@@ -141,6 +149,9 @@ m = dict(base)
 m.update(info)
 m["customer_mrs_id"], m["device_mrs_id"] = out["files_ids"]["customer"], out["files_ids"]["equipment"]
 box.add(dst, m)
+out["perf_again_auto"] = [m["state"] for _, m in box.items("pending")]
+for jp, m in box.items("pending"):
+    box.release(jp, m)
 events.clear()
 syncer.run(cli, put, want_catalog=False)
 out["perf_again_dup"] = [r.get("duplicate") for k, (mm, r) in [(k, d) for k, d in events if k == "sent"]]

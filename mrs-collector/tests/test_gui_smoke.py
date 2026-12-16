@@ -196,6 +196,24 @@ mA = [mm for jp, mm in box.items("pending") if jp == jpA][0]
 assert mA["state"] == "pending" and mA["device"] == "fas2750" and mA["device_mrs_id"] == 90 and mA["customer_mrs_id"] == 9, mA
 b.destroy()
 app.sync_running = False
+# 2026-12-16 사용자: 올린 로그가 MRS 에서 지워졌으면 '올렸으나 MRS 에서 지워짐'으로 보이고, 골라서 다시 올릴 수 있음 (자동으로는 안 올림)
+box.mark_sent(jpA, mA, {"customer": {"id": 9}, "equipment": {"id": 90}, "log": {"id": 777}})
+assert box.mark_server({"logs": set(), "perf": set()}, [777], []) == 1
+sjA = [jp for jp, mm in box.items("sent") if (mm.get("result") or {}).get("log_id") == 777][0]
+b = gui.BoxDialog(root, app)
+root.update()
+assert str(b.tv.item(sjA)["values"][0]) == "✖ 올렸으나 MRS 에서 지워짐" and "자동으로 다시 올리지 않음" in str(b.tv.item(sjA)["values"][6])
+assert "그중 MRS 에서 지워짐 1건" in b.lbl_count.cget("text"), b.lbl_count.cget("text")
+shot(b, "11_removed.png")
+_calls, _sync = [], app._sync_now
+app._sync_now = lambda manual=False, only=None: _calls.append(manual)
+gui.messagebox.askyesno = lambda *a, **k: True
+b.tv.selection_set(sjA); b._upload()
+gui.messagebox.askyesno = lambda *a, **k: False
+assert _calls == [True] and not [1 for jp, _ in box.items("sent") if jp == sjA], "골라서 다시 올리기 → 대기로"
+assert [mm for _jp, mm in box.items("pending") if (mm.get("reupload_of") or {}).get("state") == "removed"][0]["state"] == "pending"
+app._sync_now = _sync
+b.destroy()
 rd = gui.RetargetDialog(root, reg, mA)
 root.update()
 assert "MRS고객A" in rd.cb_c["values"] and "현장고객(수집기 입력)" in rd.cb_c["values"]

@@ -163,6 +163,17 @@ route('POST', 'collect/sync', function () {
     out(['customer' => ['id' => $cid, 'name' => $cust['name'], 'created' => $cmade], 'equipment' => ['id' => (int)$eq['id'], 'name' => $eq['name'], 'created' => $emade],
         'duplicate' => $one['dup'], 'log' => log_out(one("SELECT * FROM mrs_log_file WHERE id=?", [$one['id']]), $names), 'warnings' => $one['warn']]);
 });
+// 수집기가 예전에 올린 로그·성능 아카이브가 MRS 에 아직 있는지 확인 (2026-12-16 사용자 요청: "MRS에서 지웠을수도 있으니 확인하여 서버에 없으면
+// 올렸으나 서버에는 지워짐을 알아 볼수있게"). 번호만 받아 남아 있는 번호만 돌려줌. 수집기는 지워진 것을 다시 올리지 않고 표시만 함.
+route('POST', 'collect/exists', function () use ($in) {
+    need('log.upload'); $r = []; $src = $in ?: $_POST;
+    foreach (['logs' => 'mrs_log_file', 'perf' => 'mrs_perf_archive'] as $k => $t) {
+        $ids = collector_ids($src[$k] ?? ''); $r[$k] = [];
+        foreach (array_chunk($ids, 500) as $part)
+            foreach (q("SELECT id FROM $t WHERE id IN (" . implode(',', $part) . ")")->fetchAll() as $row) $r[$k][] = (int)$row['id'];
+    }
+    out($r + ['at' => now()]);
+});
 // 수집기 → MRS: 성능 아카이브(perf_archive.7z 등) 원본을 나눠 올리고, 수집기가 PC 에서 풀어 만든 요약을 보냄 (2026-12-15 사용자 요청
 // "넷앱스토리지에서 나오는 perf_status나 아카이브 자료, 오토서포트자료 들을 등록"). 화면의 성능 아카이브 올리기와 같은 규칙(이름·크기 같으면 중복).
 // 고객·장비가 MRS 에 없으면 로그와 같은 규칙으로 자동 등록.

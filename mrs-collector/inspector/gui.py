@@ -827,6 +827,8 @@ class App:
         if c["error"]:
             parts.append(f"실패 {c['error']}건")
         parts.append(f"올림 완료 {c['sent']}건")
+        if c["removed"]:
+            parts.append(f"그중 MRS 에서 지워짐 {c['removed']}건")
         if self.last_sent:
             parts.append(f"최근 올림 {self.last_sent}")
         if self.mrs_msg:
@@ -909,6 +911,10 @@ class App:
                                                 + (f" · MRS 에서 삭제된 것 {ng} (점검 목록에서 뺌)" if ng else ""))
                 if not self.busy:
                     self._refresh_customers(self.cb_customer.get())
+        elif kind == "server_check":
+            if data.get("new_removed"):
+                self.lbl_status.config(text=f"예전에 올린 로그 {data['new_removed']}건이 MRS 에서 지워져 있습니다. 다시 올리지 않습니다 "
+                                            "(필요하면 [수집한 로그]에서 골라 [올리기]).")
         elif kind == "uploading":
             self.uploading = data
             self.lbl_status.config(text=f"MRS 에 올리는 중: {data.get('customer', '')} / {data.get('device', '')}")
@@ -1676,6 +1682,7 @@ class BoxDialog(tk.Toplevel):
         busy = self.app.sync_running
         self.lbl_count.config(text=f"대기 {c['pending']}건   ·   올리는 중 {c['uploading']}건   ·   보류 {c['hold']}건   ·   "
                                    f"실패 {c['error']}건   ·   올림 완료 {c['sent']}건"
+                                   + (f" (그중 MRS 에서 지워짐 {c['removed']}건)" if c["removed"] else "")
                                    + ("      (지금 MRS 와 맞추는 중...)" if busy else ""))
         for kind in ("pending", "sent"):
             its = box.items(kind)
@@ -1684,7 +1691,10 @@ class BoxDialog(tk.Toplevel):
             for jp, m in its:
                 st = m.get("state", "pending")
                 res = m.get("result") or {}
-                if st in ("sent", "dup"):
+                if st == "removed":
+                    note = (f"{m.get('sent_at', '')} 올림 · {m.get('removed_seen_at', '')} 확인: MRS 에서 지워짐 "
+                            "(자동으로 다시 올리지 않음, 필요하면 골라서 [올리기])")
+                elif st in ("sent", "dup"):
                     cu, e = res.get("customer") or {}, res.get("equipment") or {}
                     made = [x for x, y in (("고객", cu), ("장비", e)) if y.get("created")]
                     note = f"{m.get('sent_at', '')} 올림" + (f" · {'·'.join(made)} 자동 등록" if made else "") + \
@@ -1697,7 +1707,8 @@ class BoxDialog(tk.Toplevel):
                 if st == "pending" and m.get("tries"):
                     label += f" · {m['tries']}번 시도"
                 self.tv.insert("", "end", iid=jp, tags=(st,),
-                               values=(("⟳ " if st == "uploading" else "✔ " if st in ("sent", "dup") else "") + label,
+                               values=(("⟳ " if st == "uploading" else "✔ " if st in ("sent", "dup") else
+                                        "✖ " if st == "removed" else "") + label,
                                        m.get("customer", ""), m.get("device", ""), m.get("kind_label", ""),
                                        m.get("collected_at", ""), m.get("check", ""), note))
                 self.rows[jp] = (kind, m)
@@ -1718,14 +1729,28 @@ class BoxDialog(tk.Toplevel):
             open_in_editor(box.log_path(jp))
 
     def _upload(self):
-        p = [(jp, m) for jp, k, m in self._picked() if k == "pending"]
-        if not p:
-            messagebox.showinfo("수집한 로그", "아직 안 올린 로그(대기·보류·실패)를 골라 주세요.", parent=self)
+        """고른 로그를 MRS 에 올림. 이미 올린 로그(MRS 에서 지워진 것 등)도 골라서 다시 올릴 수 있음 (2026-12-16 사용자 요청
+        "추가로 올리고 싶으면 재선텍하여 올릴수 있게"). 자동으로는 다시 올리지 않음."""
+        picked = self._picked()
+        p = [(jp, m) for jp, k, m in picked if k == "pending" and m.get("state") != "uploading"]
+        again = [(jp, m) for jp, k, m in picked if k == "sent"]
+        if not p and not again:
+            messagebox.showinfo("수집한 로그", "올릴 로그를 골라 주세요.", parent=self)
             return
+        if again:
+            gone = sum(1 for _jp, m in again if m.get("state") == "removed")
+            msg = (f"이미 올린 로그 {len(again)}건을 다시 올릴까요?"
+                   + (f"\n\n그중 {gone}건은 MRS 에서 지워진 로그라 새로 저장됩니다." if gone else "")
+                   + ("\n\nMRS 에 아직 있는 로그는 같은 파일로 보고 새로 저장하지 않습니다." if gone < len(again) else ""))
+            if not messagebox.askyesno("다시 올리기", msg, parent=self):
+                again = []
         for jp, m in p:
-            if m.get("state") in ("hold", "error"):
+            if m.get("state") in ("hold", "error", "same"):
                 box.release(jp, m)
-        self.app._sync_now(manual=True)
+        for jp, m in again:
+            box.reupload(jp, m)
+        if p or again:
+            self.app._sync_now(manual=True)
         self._load()
 
     def _retarget(self):
