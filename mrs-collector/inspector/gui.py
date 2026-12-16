@@ -398,7 +398,7 @@ class App:
 
     # ============================================================ 고객/장비
     def _refresh_customers(self, select=None):
-        names = self.reg.customers()
+        names = self.reg.usable_customers()      # 정 담당(MRS) + 이 PC 에서 넣은 것 (정 담당 아님·MRS 에서 삭제됨은 뺌)
         self.cb_customer["values"] = [NO_DEVICE] + names
         want = select or self.s.get("last_customer", "")
         self.cb_customer.set(want if want in names else NO_DEVICE)
@@ -406,7 +406,7 @@ class App:
 
     def _refresh_devices(self, select=None):
         cust = self.cb_customer.get()
-        names = [d["name"] for d in self.reg.devices(cust)] if cust != NO_DEVICE else []
+        names = [d["name"] for d in self.reg.usable_devices(cust)] if cust != NO_DEVICE else []
         self.cb_device["values"] = [NO_DEVICE] + names
         self.cb_device.set(select if select in names else (names[0] if len(names) == 1 else NO_DEVICE))
         self._refresh_controllers(self.s.get("last_controller", ""))
@@ -584,6 +584,12 @@ class App:
             messagebox.showwarning(APP_TITLE, "고객사와 시스템을 먼저 골라 주세요.\n\n"
                                    "목록에 없으면 [관리]에서 추가하면 됩니다. 수집한 로그를 MRS 에 올릴 때\n"
                                    "그 고객·장비도 MRS 에 자동으로 등록됩니다.")
+            return
+        why = self.reg.gone_reason(cust, dev["name"])
+        if why:
+            messagebox.showwarning(APP_TITLE, why + "\n\nMRS 에서 지웠거나 파기한 고객·장비는 점검할 수 없습니다. "
+                                   "다시 쓰려면 MRS 에서 확인한 뒤 [관리]에서 새로 등록해 주세요.", parent=self.root)
+            self._refresh_customers()
             return
         c = self.reg.customer(cust) or {}
         ctrl = self._current_controller()
@@ -778,9 +784,10 @@ class App:
         self.sync_running = True
         url = self.s.get("mrs_url", "")
         q = self.events
+        known = self.reg.known_mrs_ids() if want_cat else None   # MRS 에 '지운 것 있나' 물어볼 번호
 
         def work():
-            syncer.run(Client(url, token), lambda k, d: q.put(("mrs", (k, d))), want_cat, only, manual)
+            syncer.run(Client(url, token), lambda k, d: q.put(("mrs", (k, d))), want_cat, only, manual, known)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -795,13 +802,14 @@ class App:
         elif kind == "catalog":
             self.catalog_at = time.monotonic()
             try:
-                nc, nd = self.reg.merge_catalog(data)
+                nc, nd, ng = self.reg.merge_catalog(data)
                 commands.save_mrs_scripts(data.get("cmd_scripts"), data.get("at", ""))
             except Exception as e:
                 self.mrs_msg = f"MRS 목록 반영 실패: {e}"
             else:
-                if nc or nd:
-                    self.lbl_status.config(text=f"MRS 목록을 받았습니다: 새 고객 {nc} · 새 장비 {nd}")
+                if nc or nd or ng:
+                    self.lbl_status.config(text=f"MRS 목록을 받았습니다: 새 고객 {nc} · 새 장비 {nd}"
+                                                + (f" · MRS 에서 삭제된 것 {ng} (점검 목록에서 뺌)" if ng else ""))
                 if not self.busy:
                     self._refresh_customers(self.cb_customer.get())
         elif kind == "uploading":
@@ -1093,6 +1101,9 @@ class RegistryDialog(tk.Toplevel):
         self.lb_cust.delete(0, "end")
         for i, n in enumerate(self.reg.customers()):
             self.lb_cust.insert("end", n)
+            c = self.reg.customer(n) or {}
+            if c.get("gone") or c.get("not_mine"):          # MRS 에서 삭제됨 / 내 정 담당 아님 → 회색 (점검 화면에는 안 보임)
+                self.lb_cust.itemconfig(i, fg="#999999")
             if n == select:
                 self.lb_cust.selection_set(i)
         if select is None and self.lb_cust.size():
@@ -1104,6 +1115,8 @@ class RegistryDialog(tk.Toplevel):
         cust = self._sel(self.lb_cust)
         for i, d in enumerate(self.reg.devices(cust) if cust else []):
             self.lb_dev.insert("end", d["name"])
+            if d.get("gone"):
+                self.lb_dev.itemconfig(i, fg="#999999")
             if d["name"] == select:
                 self.lb_dev.selection_set(i)
         self._show_device()
@@ -1136,6 +1149,10 @@ class RegistryDialog(tk.Toplevel):
             c = self.reg.customer(cust) or {}
             mrs = (f"MRS 장비 #{d['mrs_id']}" if d.get("mrs_id") and c.get("mrs_id") else
                    "MRS 미등록 (이 장비 로그를 올릴 때 MRS 에 자동 등록)")
+            if c.get("gone") or d.get("gone"):
+                mrs += f"  ·  {c.get('gone') or d.get('gone')} → 점검 화면에서 뺐습니다. 필요 없으면 [삭제]."
+            elif c.get("not_mine"):
+                mrs += "  ·  내가 정 담당인 고객이 아니어서 점검 화면에서 뺐습니다."
             self.lbl_state.config(text="고친 뒤 [저장]. 컨트롤러(노드)는 계속 추가할 수 있습니다.\n" + mrs)
         else:
             self.add_only = False
@@ -1248,6 +1265,52 @@ class RegistryDialog(tk.Toplevel):
         self.grab_release()
         self.destroy()
         self.on_close_cb()
+
+
+class RetargetDialog(tk.Toplevel):
+    """올릴 곳(고객·장비) 고르기. 점검 화면과 같은 목록(정 담당 + 이 PC 에서 넣은 것, 삭제된 것 빼고)."""
+    @classmethod
+    def ask(cls, master, reg, meta):
+        d = cls(master, reg, meta)
+        master.wait_window(d)
+        return d.value
+
+    def __init__(self, master, reg, meta):
+        super().__init__(master)
+        self.reg, self.value = reg, None
+        self.title("올릴 곳 바꾸기")
+        self.transient(master)
+        self.resizable(False, False)
+        f = ttk.Frame(self, padding=12)
+        f.pack()
+        ttk.Label(f, text=f"지금: {meta.get('customer', '')} / {meta.get('device', '')}\n"
+                          f"{meta.get('error', '')}", foreground="#666", wraplength=380).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(f, text="고객사").grid(row=1, column=0, sticky="w", pady=(8, 2))
+        self.cb_c = ttk.Combobox(f, state="readonly", width=34, values=reg.usable_customers())
+        self.cb_c.grid(row=1, column=1, pady=(8, 2))
+        ttk.Label(f, text="시스템").grid(row=2, column=0, sticky="w", pady=2)
+        self.cb_d = ttk.Combobox(f, state="readonly", width=34)
+        self.cb_d.grid(row=2, column=1, pady=2)
+        self.cb_c.bind("<<ComboboxSelected>>", lambda e: self._devs())
+        bf = ttk.Frame(f)
+        bf.grid(row=3, column=0, columnspan=2, pady=(10, 0))
+        ttk.Button(bf, text="바꾸고 올리기", command=self._ok).pack(side="left", padx=4)
+        ttk.Button(bf, text="취소", command=self.destroy).pack(side="left", padx=4)
+        _center(self, master)
+        _modal(self)
+
+    def _devs(self):
+        names = [d["name"] for d in self.reg.usable_devices(self.cb_c.get())]
+        self.cb_d["values"] = names
+        self.cb_d.set(names[0] if len(names) == 1 else "")
+
+    def _ok(self):
+        c, d = self.cb_c.get(), self.cb_d.get()
+        if not (c and d):
+            messagebox.showinfo("올릴 곳 바꾸기", "고객사와 시스템을 골라 주세요.", parent=self)
+            return
+        self.value = (c, d)
+        self.destroy()
 
 
 class SimpleInput(tk.Toplevel):
@@ -1423,7 +1486,8 @@ class BoxDialog(tk.Toplevel):
         ttk.Button(bf, text="로그 열기", command=self._open_file).pack(side="left", padx=4)
         ttk.Button(bf, text="폴더 열기", command=lambda: open_in_editor(os.path.dirname(box_dir("pending")))).pack(side="left")
         ttk.Button(bf, text="올리기", command=self._upload).pack(side="left", padx=4)
-        ttk.Button(bf, text="삭제", command=self._delete).pack(side="left")
+        ttk.Button(bf, text="올릴 곳 바꾸기", command=self._retarget).pack(side="left")
+        ttk.Button(bf, text="삭제", command=self._delete).pack(side="left", padx=4)
         ttk.Button(bf, text="닫기", command=self.destroy).pack(side="right")
         ttk.Button(bf, text="새로 고침", command=self._load).pack(side="right", padx=4)
         self.rows = {}
@@ -1492,6 +1556,25 @@ class BoxDialog(tk.Toplevel):
         for jp, m in p:
             if m.get("state") in ("hold", "error"):
                 box.release(jp, m)
+        self.app._sync_now(manual=True)
+        self._load()
+
+    def _retarget(self):
+        """아직 안 올린 로그를 다른 고객·장비로 (MRS 에서 지운 장비로 가던 로그 등, 2026-12-16)."""
+        p = [(jp, m) for jp, k, m in self._picked() if k == "pending" and m.get("state") != "uploading"]
+        if not p:
+            messagebox.showinfo("수집한 로그", "아직 안 올린 로그(대기·보류·실패)를 골라 주세요.", parent=self)
+            return
+        reg = self.app.reg
+        got = RetargetDialog.ask(self, reg, p[0][1])
+        if not got:
+            return
+        cust, dev = got
+        c, d = reg.customer(cust) or {}, reg.device(cust, dev) or {}
+        for jp, m in p:
+            box.retarget(jp, m, cust, c.get("mrs_id"), dev, d.get("mrs_id"),
+                         {"mode": d.get("mode", m.get("mode")), "nodes": d.get("controllers", []),
+                          "model": d.get("model", ""), "serial": d.get("serial", "")})
         self.app._sync_now(manual=True)
         self._load()
 

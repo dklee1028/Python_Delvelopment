@@ -3,7 +3,8 @@
 순서: MRS 확인(collect/me) → 필요하면 고객·장비·명령어 목록 받기 → 보관함 '올릴 것'을 오래된 것부터 한 개씩 올림.
   · 인터넷·MRS 에 닿지 않으면(Offline) 바로 멈추고 다음 바퀴에 다시 (파일은 그대로 pending)
   · 열쇠가 끊겼으면(401) 멈춤 → 화면이 'MRS 로그인 필요' 표시
-  · 그 밖의 거절(장비 파기 등)은 그 로그만 '올리지 못함'으로 두고 다음 로그로
+  · MRS 에서 지운 고객·장비(410)면 그 로그만 '보류'로 두고 다음 로그로 (새로 만들지 않음, 2026-12-16)
+  · 그 밖의 거절은 그 로그만 '올리지 못함'으로 두고 다음 로그로
   · 올리기 직전에 그 로그를 '올리는 중'으로 적어 둠 → 화면 목록에 진행 상태가 보임. 끊기면 다시 '대기'
 put(kind, data) 로 알림: online, catalog, uploading, sent, item_error, offline, auth, error, done, end
 """
@@ -11,11 +12,16 @@ from . import box
 from .mrs import MrsError, Offline
 
 
-def run(cli, put, want_catalog=True, only=None, manual=False):
+def run(cli, put, want_catalog=True, only=None, manual=False, known=None):
     try:
         put("online", cli.me())
         if want_catalog:
-            put("catalog", cli.catalog())
+            cat = cli.catalog(*known) if known else cli.catalog()
+            if cat.get("gone"):              # 화면이 목록을 맞추기 전에 올리지 않도록 여기서 먼저 보류
+                g = cat["gone"]
+                box.hold_gone({str(k): v for k, v in (g.get("customers") or {}).items()},
+                              {str(k): v for k, v in (g.get("equipment") or {}).items()})
+            put("catalog", cat)
         for jp, meta in box.items("pending"):
             if only and jp != only:
                 continue
@@ -35,6 +41,10 @@ def run(cli, put, want_catalog=True, only=None, manual=False):
                 if e.status == 401:
                     box.mark_waiting(jp, meta, "MRS 로그인이 필요합니다.")
                     raise
+                if e.status == 410:
+                    box.mark_hold(jp, meta, str(e))
+                    put("item_error", (meta, str(e)))
+                    continue
                 box.mark_error(jp, meta, e)
                 put("item_error", (meta, str(e)))
                 continue

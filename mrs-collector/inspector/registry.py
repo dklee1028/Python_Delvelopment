@@ -298,25 +298,57 @@ def clear_mrs_token(self):
     self.save()
 
 
+def _merge_ctrls(d, mrs_list):
+    """MRS 관리 IP 를 이 PC 컨트롤러 목록에 맞춤: 같은 노드는 MRS IP 로, MRS 에만 있는 노드는 더함, 이 PC 에서만 넣은 노드는 그대로."""
+    cur = d.setdefault("controllers", [])
+    hi = MAX_CONTROLLERS.get(d.get("mode", "cdot"), 24)
+    for m in mrs_list:
+        c = next((x for x in cur if x["node"].lower() == m["node"].lower()), None)
+        if c is None:
+            if len(cur) < hi:
+                cur.append(dict(m))
+        elif m.get("ip") and c.get("ip") != m["ip"]:
+            c["ip"] = m["ip"]
+
+
+def _rename_ok(items, obj, new):
+    return new and obj["name"] != new and not any(x is not obj and x["name"] == new for x in items)
+
+
 def merge_catalog(self, cat):
-    """MRS 고객·장비 목록을 이 PC 목록에 합침. 이 PC 에서 넣은 계정·컨트롤러는 그대로 둠.
-    같은 MRS 번호 → 같은 것, 번호가 없으면 이름(빈칸·대소문자 무시)이 같은 것과 이음. 돌려주는 값: (새 고객 수, 새 장비 수)."""
+    """MRS 고객·장비 목록을 이 PC 목록에 맞춤 (2026-12-16 사용자 "정담당만 받아야" + MRS 에서 고치거나 지운 것 반영).
+    · 같은 MRS 번호 → 같은 것, 번호가 없으면 이름(빈칸·대소문자 무시)이 같은 것과 이음.
+    · MRS 번호로 이어진 고객·장비는 이름·모델·시리얼·OS·관리 IP 를 MRS 값으로 (이 PC 에서만 넣은 컨트롤러는 그대로).
+    · 목록(scope=main)에 없는 MRS 고객 → not_mine(정 담당 아님, 화면 목록에서 숨김), gone 에 있으면 gone(삭제·파기, 점검 막음).
+    돌려주는 값: (새 고객 수, 새 장비 수, 이번에 새로 '삭제됨'이 된 수)."""
     nc = nd = 0
+    main_scope = cat.get("scope") == "main"
+    gone = cat.get("gone") or {}
+    gone_c = {str(k): v for k, v in (gone.get("customers") or {}).items()}
+    gone_e = {str(k): v for k, v in (gone.get("equipment") or {}).items()}
+    seen_c, seen_e = set(), set()
+    custs = self.data["customers"]
     for mc in cat.get("customers") or []:
         cid = int(mc["id"])
-        c = next((x for x in self.data["customers"] if x.get("mrs_id") == cid), None) or \
-            next((x for x in self.data["customers"] if not x.get("mrs_id") and _key(x["name"]) == _key(mc["name"])), None)
+        seen_c.add(cid)
+        c = next((x for x in custs if x.get("mrs_id") == cid), None) or \
+            next((x for x in custs if not x.get("mrs_id") and _key(x["name"]) == _key(mc["name"])), None)
         if c is None:
             name = mc["name"]
             if self._customer(name):
                 name = f"{name} (#{cid})"
             c = {"name": name, "memo": "", "devices": []}
-            self.data["customers"].append(c)
+            custs.append(c)
             nc += 1
+        elif _rename_ok(custs, c, mc["name"]):
+            c["name"] = mc["name"]                       # MRS 에서 바꾼 고객 이름
         c["mrs_id"] = cid
         c["my_role"] = mc.get("my_role", "")
+        c.pop("gone", None)
+        c.pop("not_mine", None)
         for me in mc.get("equipment") or []:
             eid = int(me["id"])
+            seen_e.add(eid)
             d = next((x for x in c["devices"] if x.get("mrs_id") == eid), None) or \
                 next((x for x in c["devices"] if not x.get("mrs_id") and _key(x["name"]) == _key(me["name"])), None)
             mode = mrs_mode(me)
@@ -327,17 +359,73 @@ def merge_catalog(self, cat):
                 d = {"name": name, "mode": mode, "memo": "", "controllers": mrs_controllers(me, mode)}
                 c["devices"].append(d)
                 nd += 1
-            elif not d.get("controllers"):
-                d["controllers"] = mrs_controllers(me, d.get("mode", mode))
+            else:
+                if _rename_ok(c["devices"], d, me["name"]):
+                    d["name"] = me["name"]               # MRS 에서 바꾼 장비 이름
+                _merge_ctrls(d, mrs_controllers(me, d.get("mode", mode)))
             d["mrs_id"] = eid
+            d.pop("gone", None)
             for k in ("model", "serial", "os_version"):
                 if me.get(k):
                     d[k] = me[k]
         c["devices"].sort(key=lambda x: x["name"])
-    self.data["customers"].sort(key=lambda x: x["name"])
+    newly = 0
+    if main_scope:
+        for c in custs:
+            cid = c.get("mrs_id")
+            if cid and cid not in seen_c:
+                if str(cid) in gone_c:
+                    newly += 0 if c.get("gone") else 1
+                    c["gone"] = gone_c[str(cid)]
+                    c.pop("not_mine", None)
+                else:
+                    c["not_mine"] = True              # MRS 에 있지만 내가 정 담당이 아님 → 화면 목록에서 숨김
+                    c.pop("gone", None)
+            for d in c["devices"]:
+                eid = d.get("mrs_id")
+                if not eid or eid in seen_e:
+                    continue
+                why = gone_e.get(str(eid)) or ("MRS 목록에 없음" if cid in seen_c else None)
+                if why:
+                    newly += 0 if d.get("gone") else 1
+                    d["gone"] = why
+                else:
+                    d.pop("gone", None)
+    custs.sort(key=lambda x: x["name"])
     _reg_mrs(self)["catalog_at"] = cat.get("at", "")
     self.save()
-    return nc, nd
+    return nc, nd, newly
+
+
+def known_mrs_ids(self):
+    """MRS 에 '지운 것 있나' 물어볼 번호들: ([고객 번호], [장비 번호])."""
+    cs, es = [], []
+    for c in self.data["customers"]:
+        if c.get("mrs_id"):
+            cs.append(int(c["mrs_id"]))
+        es += [int(d["mrs_id"]) for d in c["devices"] if d.get("mrs_id")]
+    return cs, es
+
+
+def usable_customers(self):
+    """점검 화면에 보일 고객: 정 담당(MRS) + 이 PC 에서 넣은 것. 정 담당 아님·삭제됨은 뺌."""
+    return [c["name"] for c in self.data["customers"] if not c.get("gone") and not c.get("not_mine")]
+
+
+def usable_devices(self, customer):
+    return [d for d in self.devices(customer) if not d.get("gone")]
+
+
+def gone_reason(self, customer, device=None):
+    """점검을 막아야 하면 그 까닭, 아니면 ''."""
+    c = self._customer(customer) or {}
+    if c.get("gone"):
+        return f"'{customer}' 고객은 {c['gone']} 상태입니다."
+    if device:
+        d = self.device(customer, device) or {}
+        if d.get("gone"):
+            return f"'{device}' 장비는 {d['gone']} 상태입니다."
+    return ""
 
 
 def set_mrs_ids(self, customer, cid=None, device=None, eid=None, new_customer_name=None):
@@ -358,5 +446,9 @@ Registry.set_mrs_token = set_mrs_token
 Registry.mrs_token = mrs_token
 Registry.clear_mrs_token = clear_mrs_token
 Registry.merge_catalog = merge_catalog
+Registry.known_mrs_ids = known_mrs_ids
+Registry.usable_customers = usable_customers
+Registry.usable_devices = usable_devices
+Registry.gone_reason = gone_reason
 Registry.set_mrs_ids = set_mrs_ids
 Registry.mrs_info = lambda self: dict(_reg_mrs(self))

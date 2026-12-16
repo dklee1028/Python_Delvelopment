@@ -78,6 +78,8 @@ class Cli:
             raise Offline("no net")
         if self.fail == "refuse":
             raise MrsError("장비가 파기되었습니다", 400)
+        if self.fail == "gone":
+            raise MrsError("MRS 에서 삭제된 장비입니다(번호 2).", 410)
         return {"customer": {"id": 1, "name": "현장고객"}, "equipment": {"id": 2, "name": "fas2750"},
                 "duplicate": False, "log": {"id": 3}}
 
@@ -95,6 +97,20 @@ c = Cli("refuse")
 syncer.run(c, put, want_catalog=False)
 assert box.items("pending")[0][1]["state"] == "error" and box.counts()["error"] == 1
 print("[OK] 올리는 중 → MRS 거절 → 실패 (올리지 못함)")
+
+# 2026-12-16: MRS 에서 지운 고객·장비 → 새로 만들지 않고(410) 보류, [올릴 곳 바꾸기]로 다른 장비를 고르면 다시 대기
+jp, m = box.items("pending")[0]
+box.release(jp, m)
+syncer.run(Cli("gone"), put, want_catalog=False)
+jp, m = box.items("pending")[0]
+assert m["state"] == "hold" and "삭제된 장비" in m["error"], m
+box.retarget(jp, m, "현장고객", 1, "fas2750", 2)
+m = box.items("pending")[0][1]
+assert m["state"] == "pending" and m["device"] == "fas2750" and m["device_mrs_id"] == 2 and m["tries"] == 0, m
+assert box.hold_gone({}, {"2": "MRS 에서 삭제됨"}) == 1 and box.items("pending")[0][1]["state"] == "hold", "목록에서 삭제를 알게 되면 올리기 전에 보류"
+jp, m = box.items("pending")[0]
+box.release(jp, m)
+print("[OK] MRS 에서 지운 장비로 가던 로그 → 보류 → 올릴 곳 바꾸기 → 대기")
 
 # 수집기가 올리던 중에 꺼진 경우
 jp, m = box.items("pending")[0]

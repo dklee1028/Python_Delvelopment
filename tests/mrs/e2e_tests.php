@@ -1766,6 +1766,37 @@ $r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' =>
 ok('MRS 번호로 올리기 (이미 등록된 고객·장비)', $r[0] === 200 && ($r[1]['equipment']['id'] ?? 0) === $EN, $r);
 eq('고객 이름이 같은 고객은 하나만', count(array_filter(get('customers?scope=all', 'admin')[1], function ($c) use ($CN) { return $c['id'] === $CN; })), 1);
 $r = $ctok('POST', 'collect/sync', $TK, ['customer_name' => $nm], ['x.log', 'x']); eq('장비 이름 없으면 거절', $r[0], 400);
+// 2026-12-16 사용자 "정담당만 받아야 하는데" + MRS 에서 고치거나 지운 것을 수집기에 반영, 지운 것은 되살리지 않음
+$cm = $ctok('GET', 'collect/catalog?scope=main', $TK);
+$cmIds = array_map(function ($c) { return $c['id']; }, $cm[1]['customers'] ?? []);
+ok('수집기 목록(scope=main): 내가 정 담당인 고객만 (방금 자동 등록된 고객 포함, 다른 사람 고객 없음)', $cm[0] === 200 && ($cm[1]['scope'] ?? '') === 'main' && in_array($CN, $cmIds, true)
+    && !array_filter($cm[1]['customers'], function ($c) { return $c['my_role'] !== 'main'; }) && count($cmIds) < count($cat[1]['customers'] ?? []), [$cmIds, count($cat[1]['customers'] ?? [])]);
+$cm2 = $ctok('GET', 'collect/catalog?scope=main', post('collect/token', ['device' => 'V2'], 'eng2')[1]['token'] ?? '');
+ok('정 담당 고객이 없으면 빈 목록 (전체를 대신 주지 않음)', $cm2[0] === 200 && !array_filter($cm2[1]['customers'] ?? [], function ($c) use ($CN) { return $c['id'] === $CN; }), $cm2[1]['customers'] ?? $cm2);
+// 지울 고객·장비 하나씩 만들어 두기 (eng1 정 담당)
+$gn = '수집기삭제시험 ' . bin2hex(random_bytes(2));
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_name' => $gn, 'equipment_name' => 'gone-cl', 'mode' => 'cdot'], ['gone.log', $insp() . "\n# 삭제 시험\n"]);
+$GC = (int)($r[1]['customer']['id'] ?? 0); $GE = (int)($r[1]['equipment']['id'] ?? 0);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'customer_name' => $nm, 'equipment_name' => 'gone-eq2', 'mode' => 'cdot'], ['gone2.log', $insp() . "\n# 장비 삭제 시험\n"]); $GE2 = (int)($r[1]['equipment']['id'] ?? 0);
+ok('지울 시험 고객·장비 준비', $GC > 0 && $GE > 0 && $GE2 > 0 && $GE2 !== $EN, [$GC, $GE, $GE2]);
+$g0 = $ctok('GET', "collect/catalog?scope=main&known_c=$CN,$GC&known_e=$EN,$GE,$GE2", $TK)[1]['gone'] ?? null;
+eq('아무것도 안 지웠으면 gone 비어 있음', [count((array)($g0['customers'] ?? [1])), count((array)($g0['equipment'] ?? [1]))], [0, 0]);
+$rn = put("equipment/$EN", ['name' => 'new-cl1-renamed', 'vendor' => 'NetApp', 'mgmt_host' => '10.20.30.41'], 'admin');
+$cmr = $ctok('GET', 'collect/catalog?scope=main', $TK)[1]['customers'] ?? []; $myc = array_values(array_filter($cmr, function ($c) use ($CN) { return $c['id'] === $CN; }))[0] ?? [];
+ok('MRS 에서 바꾼 장비 이름이 목록에 그대로 (수집기가 맞춤)', in_array('new-cl1-renamed', array_column($myc['equipment'] ?? [], 'name'), true), [$rn[0], array_column($myc['equipment'] ?? [], 'name')]);
+$d1 = post("equipment/$GE2/purge", ['confirm' => 'gone-eq2'], 'admin');
+$d2 = del("customers/$GC", ['confirm' => $gn], 'admin');
+$g1 = $ctok('GET', "collect/catalog?scope=main&known_c=$CN,$GC&known_e=$EN,$GE,$GE2", $TK)[1]['gone'] ?? [];
+ok('MRS 에서 지운 고객·장비 → gone 으로 알려 줌 (남은 것은 안 알림)', isset($g1['customers'][(string)$GC]) && isset($g1['equipment'][(string)$GE2]) && isset($g1['equipment'][(string)$GE]) && !isset($g1['customers'][(string)$CN]) && !isset($g1['equipment'][(string)$EN]), [$d1[0], $d2[0], $g1]);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $GC, 'customer_name' => $gn, 'equipment_name' => 'gone-cl', 'mode' => 'cdot'], ['gone3.log', $insp() . "\n# 지운 뒤\n"]);
+ok('지운 고객 번호로 올리면 새로 만들지 않고 410 거절', $r[0] === 410 && strpos(json_encode($r[1], JSON_UNESCAPED_UNICODE), '삭제된 고객') !== false && !array_filter(get('customers?scope=all', 'admin')[1], function ($c) use ($gn) { return $c['name'] === $gn; }), $r);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_id' => $GE2, 'equipment_name' => 'gone-eq2', 'mode' => 'cdot'], ['gone4.log', $insp() . "\n# 지운 장비\n"]);
+ok('지운 장비 번호로 올리면 새로 만들지 않고 410 거절', $r[0] === 410 && strpos(json_encode($r[1], JSON_UNESCAPED_UNICODE), '삭제된 장비') !== false
+    && !array_filter(get("customers/$CN", 'eng1')[1]['equipment'] ?? [], function ($e) { return $e['name'] === 'gone-eq2'; }), $r);
+$r = $ctok('POST', 'collect/sync', $TK, ['customer_id' => $CN, 'equipment_name' => 'brand-new-eq', 'mode' => 'cdot'], ['new5.log', $insp() . "\n# 번호 없는 새 장비\n"]);
+ok('번호 없이 수집기에서 처음 넣은 장비는 지금처럼 자동 등록', $r[0] === 200 && ($r[1]['equipment']['created'] ?? false) === true, $r);
+$r = $ctok('GET', 'collect/catalog', $TK);
+ok('화면용 목록(scope 없음)은 예전 그대로 (gone 없음)', $r[0] === 200 && !isset($r[1]['gone']), array_keys((array)$r[1]));
 has('감사 기록에 수집기 자동 등록', json_encode(get('audit?q=' . urlencode('수집기'), 'admin')[1], JSON_UNESCAPED_UNICODE), '수집기 자동 등록');
 $tl = get('collect/tokens', 'eng1')[1]['items'] ?? []; ok('내 수집기 목록에 이 PC', ($tl[0]['device'] ?? '') === 'FIELD-PC1', $tl);
 ok('다른 엔지니어의 수집기는 못 끊음', del('collect/tokens/' . (int)($tl[0]['id'] ?? 0), [], 'eng2')[0] === 404);

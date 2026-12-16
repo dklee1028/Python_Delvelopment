@@ -13,6 +13,10 @@ $r = post('users', ['username' => 'eng1', 'full_name' => '김엔지', 'password'
 if ($r[0] !== 200) { echo "엔지니어 만들기 실패: " . json_encode($r[1], JSON_UNESCAPED_UNICODE) . "\n"; exit(2); }
 $c = post('customers', ['name' => 'MRS등록고객', 'address' => '서울 시험로 9'])[1];
 post("customers/{$c['id']}/equipment", ['name' => 'aff-mrs', 'vendor' => 'NetApp', 'model' => 'AFF-A250', 'serial' => '952000000001', 'os_version' => '9.13.1P5']);
+// 2026-12-16 "정담당만 받아야": eng1 은 MRS등록고객의 정 담당, 남의고객은 담당이 아님 → 수집기에는 MRS등록고객만
+post("customers/{$c['id']}/assign", ['kind' => 'main', 'user_id' => (int)$r[1]['id']]);
+$o = post('customers', ['name' => '남의고객', 'address' => '서울 시험로 10'])[1];
+post("customers/{$o['id']}/equipment", ['name' => 'aff-other', 'vendor' => 'NetApp']);
 file_put_contents("$out/site.json", json_encode(['base' => $E2E['base'], 'user' => 'eng1', 'pw' => E2E_PW], JSON_UNESCAPED_UNICODE));
 echo "READY {$E2E['base']}\n";
 for ($i = 0; $i < 3600 && !is_file("$out/stop"); $i++) usleep(500000);

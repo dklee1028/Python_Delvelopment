@@ -129,8 +129,14 @@ class Client:
     def me(self):
         return self._send("GET", "collect/me", timeout=10)
 
-    def catalog(self):
-        return self._send("GET", "collect/catalog", query={"scope": "all"})
+    def catalog(self, known_c=(), known_e=()):
+        """내가 정 담당인 고객·장비 (2026-12-16 사용자 "정담당만 받아야"). known_*: 이 PC 가 아는 MRS 번호 → 지운 것을 gone 으로 받음."""
+        q = {"scope": "main"}
+        if known_c:
+            q["known_c"] = ",".join(str(int(x)) for x in known_c)
+        if known_e:
+            q["known_e"] = ",".join(str(int(x)) for x in known_e)
+        return self._send("GET", "collect/catalog", query=q)
 
     def revoke_self(self):
         me = self.me()

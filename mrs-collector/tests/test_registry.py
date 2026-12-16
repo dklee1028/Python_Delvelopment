@@ -41,4 +41,42 @@ print("[OK] MRS 열쇠: 파일에는 암호문만, 다시 켜도 그대로")
 r2.save_device("고객A", "fas2", "7mode", "root", "pw", controllers=[{"node": "filer1", "ip": "10.0.0.9"}])
 assert "secret" not in open(p, encoding="utf-8").read() and "pw" not in json.dumps(r2.device("고객A", "fas2"))
 print("[OK] 장비 저장: ID·비밀번호는 저장하지 않음")
+
+# 4) MRS 목록 맞추기 (2026-12-16 사용자: "MRS연결하면 내가 담당하는 고객사와 장비가 업데이트 되나 또 MRS 고객이 수정되거나 삭제되면 반영되나?",
+#    "정담당만 받아야 하는데")
+def eqm(i, name, nodes):
+    return {"id": i, "name": name, "model": "AFF-A250", "serial": f"S{i}", "os_version": "9.13.1",
+            "access": {"node_mgmt": nodes}}
+
+
+cat1 = {"at": "t1", "scope": "main", "gone": {"customers": {}, "equipment": {}}, "customers": [
+    {"id": 11, "name": "정담당고객", "my_role": "main", "equipment": [eqm(101, "cl1", {"cl1-01": "10.1.1.1"}), eqm(102, "cl2", {})]},
+    {"id": 12, "name": "지울고객", "my_role": "main", "equipment": [eqm(201, "x1", {})]},
+    {"id": 13, "name": "넘길고객", "my_role": "main", "equipment": []}]}
+assert r2.merge_catalog(cat1) == (3, 3, 0)
+r2.save_device("정담당고객", "cl1", "cdot", old_name="cl1", controllers=[{"node": "cl1-01", "ip": "10.1.1.1"}, {"node": "cl1-02", "ip": "10.1.1.2"}])
+assert [sorted(x) for x in r2.known_mrs_ids()] == [[11, 12, 13], [101, 102, 201]], r2.known_mrs_ids()
+cat2 = {"at": "t2", "scope": "main", "gone": {"customers": {"12": "MRS 에서 삭제됨"}, "equipment": {"102": "MRS 에서 파기됨", "201": "MRS 에서 삭제됨"}},
+        "customers": [{"id": 11, "name": "정담당고객(주)", "my_role": "main",
+                       "equipment": [eqm(101, "cl1-renamed", {"cl1-01": "10.9.9.1", "cl1-03": "10.9.9.3"})]}]}
+nc, nd, ng = r2.merge_catalog(cat2)
+assert (nc, nd) == (0, 0) and ng == 3, (nc, nd, ng)
+assert "정담당고객(주)" in r2.customers() and "정담당고객" not in r2.customers(), "MRS 에서 바꾼 고객 이름"
+d = r2.device("정담당고객(주)", "cl1-renamed")
+assert d, "MRS 에서 바꾼 장비 이름"
+assert d["controllers"] == [{"node": "cl1-01", "ip": "10.9.9.1"}, {"node": "cl1-02", "ip": "10.1.1.2"}, {"node": "cl1-03", "ip": "10.9.9.3"}], d["controllers"]
+print("[OK] MRS 에서 바꾼 고객·장비 이름·관리 IP 를 맞춤 (이 PC 에서만 넣은 노드는 그대로)")
+assert r2.usable_customers() == ["고객A", "정담당고객(주)"], r2.usable_customers()
+assert [x["name"] for x in r2.usable_devices("정담당고객(주)")] == ["cl1-renamed"], "파기된 장비는 점검 목록에서 뺌"
+assert r2.customer("지울고객")["gone"] == "MRS 에서 삭제됨" and r2.customer("넘길고객").get("not_mine")
+assert "삭제" in r2.gone_reason("지울고객") and "파기" in r2.gone_reason("정담당고객(주)", "cl2") and not r2.gone_reason("정담당고객(주)", "cl1-renamed")
+print("[OK] 정 담당만: 지운 고객·파기 장비는 '삭제됨'으로 막고, 담당이 바뀐 고객은 점검 목록에서 숨김, 이 PC 에서 넣은 고객은 그대로")
+assert r2.merge_catalog(cat2)[2] == 0, "같은 삭제는 두 번 세지 않음"
+cat3 = {"at": "t3", "scope": "main", "gone": {}, "customers": cat2["customers"] + [{"id": 13, "name": "넘길고객", "my_role": "main", "equipment": []}]}
+r2.merge_catalog(cat3)
+assert "넘길고객" in r2.usable_customers(), "다시 정 담당이 되면 다시 보임"
+old_cat = {"at": "t4", "customers": [{"id": 11, "name": "정담당고객(주)", "equipment": []}]}
+r2.merge_catalog(old_cat)
+assert "넘길고객" in r2.usable_customers(), "scope 없는(예전 서버) 목록으로는 숨기지 않음"
+print("[OK] 담당이 돌아오면 다시 보이고, 예전 서버 목록으로는 숨기지 않음")
 print("모든 저장 방식 시험 통과")

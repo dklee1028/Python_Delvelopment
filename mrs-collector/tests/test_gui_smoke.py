@@ -174,6 +174,34 @@ assert any(str(v[3]) == "성능 아카이브" for v in vals) and any(str(v[3]) =
 shot(b, "9_list_files.png")
 b.destroy()
 
+# 2026-12-16 "정담당만 받아야" + MRS 에서 지운 장비 → 점검 목록에서 빼고, 그 장비로 가던 로그는 보류 → [올릴 곳 바꾸기]
+jpA = [jp for jp, mm in box.items("pending") if mm.get("device") == "aff-a250"][0]
+mA = box.items("pending")[[jp for jp, _ in box.items("pending")].index(jpA)][1]
+mA.update({"customer_mrs_id": 7, "device_mrs_id": 70}); box._write_json(jpA, mA)
+box.hold_gone({}, {"70": "MRS 에서 파기됨"})
+app._mrs_event("catalog", {"at": "2026-12-16 12:00:00", "scope": "main", "gone": {"customers": {}, "equipment": {"70": "MRS 에서 파기됨"}},
+                           "customers": [{"id": 7, "name": "MRS고객A", "my_role": "main", "equipment": []}],
+                           "cmd_scripts": {"regular": "version\n", "special": "version\n", "regular_7mode": "version\n", "special_7mode": "version\n"}})
+app.cb_customer.set("MRS고객A"); app._refresh_devices()
+assert "aff-a250" not in app.cb_device["values"] and "삭제된 것 1" in app.lbl_status.cget("text"), (app.cb_device["values"], app.lbl_status.cget("text"))
+assert [mm for jp, mm in box.items("pending") if jp == jpA][0]["state"] == "hold"
+gui.RetargetDialog.ask = classmethod(lambda cls, master, reg_, meta: ("현장고객(수집기 입력)", "fas2750"))
+b = gui.BoxDialog(root, app)
+root.update()
+app.sync_running = True
+b.tv.selection_set(jpA); b._retarget()
+mA = [mm for jp, mm in box.items("pending") if jp == jpA][0]
+assert mA["state"] == "pending" and mA["device"] == "fas2750" and mA["device_mrs_id"] == 90 and mA["customer_mrs_id"] == 9, mA
+b.destroy()
+app.sync_running = False
+rd = gui.RetargetDialog(root, reg, mA)
+root.update()
+assert "MRS고객A" in rd.cb_c["values"] and "현장고객(수집기 입력)" in rd.cb_c["values"]
+rd.cb_c.set("현장고객(수집기 입력)"); rd._devs()
+assert rd.cb_d.get() == "fas2750", rd.cb_d["values"]
+shot(rd, "10_retarget.png")
+rd._ok()
+assert rd.value == ("현장고객(수집기 입력)", "fas2750")
 m = gui.MrsDialog(root, app)
 root.update()
 shot(m, "3_mrs.png")

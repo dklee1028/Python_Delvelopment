@@ -4,17 +4,32 @@
 if (!function_exists('route')) { http_response_code(404); exit; }
 
 /* ===== 오프라인 수집함: 담당 고객의 장비·관리 IP·명령어를 한 번에 받아 PC 에 보관 ===== */
+// scope=main (MRS 수집기 2.4.0~): 내가 정 담당인 고객만, 없으면 빈 목록 (사용자 지시 2026-12-16 "정담당만 받아야 하는데").
+//   known_c·known_e(쉼표로 이은 MRS 번호)를 주면, 그중 MRS 에서 지웠거나 파기·사용 안 함인 것을 gone 으로 알려 줌 → 수집기가 표시하고 점검을 막음.
+// 그 밖(화면의 오프라인 수집함): 예전 그대로 정 담당 먼저, scope=all 이거나 정 담당이 없으면 전체.
+function collector_ids($v) { return array_slice(array_values(array_unique(array_filter(array_map('intval', explode(',', (string)$v)), function ($x) { return $x > 0; }))), 0, 3000); }
+function collector_gone($kc, $ke) {
+    $gc = []; $ge = [];
+    if ($kc) { $have = array_map('intval', array_column(all('SELECT id FROM mrs_customer WHERE id IN (' . implode(',', array_fill(0, count($kc), '?')) . ')', $kc), 'id'));
+        foreach ($kc as $id) if (!in_array($id, $have, true)) $gc[(string)$id] = 'MRS 에서 삭제됨'; }
+    if ($ke) { $rows = []; foreach (all('SELECT id, disposed_at, is_active FROM mrs_equipment WHERE id IN (' . implode(',', array_fill(0, count($ke), '?')) . ')', $ke) as $r) $rows[(int)$r['id']] = $r;
+        foreach ($ke as $id) { $r = $rows[$id] ?? null;
+            if (!$r) $ge[(string)$id] = 'MRS 에서 삭제됨'; elseif ($r['disposed_at']) $ge[(string)$id] = 'MRS 에서 파기됨'; elseif (!(int)$r['is_active']) $ge[(string)$id] = 'MRS 에서 사용 안 함'; } }
+    return ['customers' => (object)$gc, 'equipment' => (object)$ge];
+}
 route('GET', 'collect/catalog', function () {
-    $u = need('log.upload'); $uid = (int)$u['id'];
+    $u = need('log.upload'); $uid = (int)$u['id']; $main = g('scope') === 'main';
     $rows = all("SELECT c.id, c.name, a.kind FROM mrs_customer c JOIN mrs_customer_assign a ON a.customer_id=c.id AND a.user_id=? AND a.kind='main' ORDER BY c.name", [$uid]);
-    if (g('scope') === 'all' || !$rows) { $seen = array_column($rows, 'id'); foreach (all("SELECT id, name, '' kind FROM mrs_customer ORDER BY name") as $c) if (!in_array($c['id'], $seen)) $rows[] = $c; }
+    if (!$main && (g('scope') === 'all' || !$rows)) { $seen = array_column($rows, 'id'); foreach (all("SELECT id, name, '' kind FROM mrs_customer ORDER BY name") as $c) if (!in_array($c['id'], $seen)) $rows[] = $c; }
     $cs = [];
     foreach (array_slice($rows, 0, 300) as $c) {
         $eqs = array_map(function ($e) { $d = eq_out($e); return array_intersect_key($d, array_flip(['id', 'name', 'vendor', 'model', 'serial', 'os_version', 'mgmt_host', 'access', 'last_log'])); },
             all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL AND is_active=1 ORDER BY name", [$c['id']]));
         $cs[] = ['id' => (int)$c['id'], 'name' => $c['name'], 'my_role' => $c['kind'] ?: '', 'equipment' => $eqs];
     }
-    out(['at' => now(), 'customers' => $cs, 'cmd_scripts' => cmd_scripts_all()]);
+    $o = ['at' => now(), 'customers' => $cs, 'cmd_scripts' => cmd_scripts_all()];
+    if ($main) $o += ['scope' => 'main', 'gone' => collector_gone(collector_ids(g('known_c')), collector_ids(g('known_e')))];
+    out($o);
 });
 
 /* ===== MRS 수집기 (윈도우 프로그램, 2026-12-15) =====
@@ -72,7 +87,9 @@ function collector_find_legacy($name) { // 기존 고객 DB(PMS)에 같은 이�
 }
 function collector_customer($in, $u, &$made) {
     $made = false; $cid = (int)($in['customer_id'] ?? 0);
-    if ($cid) { $c = one("SELECT id, name FROM mrs_customer WHERE id=?", [$cid]); if ($c) return $c; } // MRS 에서 지운 고객이면 이름으로 다시 찾음
+    // MRS 번호를 붙여 보냈는데 그 고객을 MRS 에서 지웠으면 새로 만들지 않고 거절 (2026-12-16: 지운 고객이 수집기 로그로 되살아나지 않게)
+    if ($cid) { $c = one("SELECT id, name FROM mrs_customer WHERE id=?", [$cid]); if ($c) return $c;
+        fail("MRS 에서 삭제된 고객입니다(번호 $cid). 수집기 [수집한 로그]에서 [올릴 곳 바꾸기]로 다른 고객·장비를 골라 주세요.", 410); }
     $name = s($in['customer_name'] ?? '', 200); if ($name === '') fail('고객 이름이 없습니다.');
     if ($c = collector_find_customer($name)) return $c;
     $lg = collector_find_legacy($name); $by = $u['full_name'] ?: $u['username'];
@@ -84,7 +101,12 @@ function collector_customer($in, $u, &$made) {
 }
 function collector_equipment($cid, $in, &$made) {
     $made = false; $eid = (int)($in['equipment_id'] ?? 0);
-    if ($eid && ($e = one("SELECT * FROM mrs_equipment WHERE id=? AND customer_id=?", [$eid, $cid]))) { if ($e['disposed_at']) fail("'{$e['name']}' 장비는 MRS 에서 파기 처리되어 로그를 올릴 수 없습니다."); return $e; }
+    if ($eid) { // MRS 번호로 왔으면 그 장비만 씀: 지웠거나 다른 고객으로 옮겼거나 파기했으면 새로 만들지 않고 거절 (2026-12-16)
+        $e = one("SELECT * FROM mrs_equipment WHERE id=?", [$eid]); $how = '수집기 [수집한 로그]에서 [올릴 곳 바꾸기]로 다른 장비를 골라 주세요.';
+        if (!$e) fail("MRS 에서 삭제된 장비입니다(번호 $eid). $how", 410);
+        if ((int)$e['customer_id'] !== (int)$cid) fail("'{$e['name']}' 장비는 MRS 에서 다른 고객으로 옮겨졌습니다. $how", 410);
+        if ($e['disposed_at']) fail("'{$e['name']}' 장비는 MRS 에서 파기 처리되어 로그를 올릴 수 없습니다. $how", 410);
+        return $e; }
     $name = s($in['equipment_name'] ?? '', 100); $ser = s($in['serial'] ?? '', 200); if ($name === '') fail('장비 이름이 없습니다.');
     $rows = all("SELECT * FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL ORDER BY id", [$cid]);
     if ($ser !== '') foreach ($rows as $e) if ($e['serial'] && stripos($e['serial'], $ser) !== false) return $e;

@@ -383,6 +383,8 @@ def scenario(site, moba_dir, files):
         ok = wait_until(lambda: "MRS 연결됨" in lbl("lbl_mrs") and "MRS등록고객" in tk_do(lambda: list(app.cb_customer["values"])), 60,
                         "MRS 목록")
         check("MRS 연결됨 + MRS 고객 목록 받아 옴", ok is True, lbl("lbl_mrs"))
+        check("MRS 목록은 내가 정 담당인 고객만 (남의고객 없음)", "남의고객" not in tk_do(lambda: list(app.cb_customer["values"])),
+              tk_do(lambda: list(app.cb_customer["values"])))
 
         # 3) [관리] 에서 고객·장비·컨트롤러 등록 (멈춤이 났던 곳)
         click_text(root, "관리")

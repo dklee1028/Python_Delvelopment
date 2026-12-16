@@ -15,7 +15,7 @@ import shutil
 from .paths import box_dir
 
 # MRS 올림 상태 (2026-12-15, 사용자 지시: "업로드 되었는지 안되었는지 진행중인지도 표시")
-STATES = {"pending": "대기 (아직 안 올림)", "uploading": "올리는 중", "hold": "보류 (중간에 끊김)",
+STATES = {"pending": "대기 (아직 안 올림)", "uploading": "올리는 중", "hold": "보류 (자동으로 안 올림)",
           "error": "실패 (올리지 못함)", "sent": "올림 완료", "dup": "올림 완료 (이미 MRS 에 있음)"}
 STATE_COLORS = {"pending": "#8a5a00", "uploading": "#1a4fa0", "hold": "#666666", "error": "#b00020",
                 "sent": "#1b7f1b", "dup": "#1b7f1b"}
@@ -179,3 +179,36 @@ def remap(old_customer, new_customer=None, customer_mrs_id=None, device=None, de
         if device and device_mrs_id and meta.get("device") == device:
             meta["device_mrs_id"] = device_mrs_id
         _write_json(jp, meta)
+
+
+def mark_hold(jp, meta, msg):
+    """자동으로 올리지 않고 보류 (중간에 끊긴 로그, MRS 에서 지운 고객·장비 등). [올리기]를 누르면 다시 올림."""
+    meta["state"] = "hold"
+    meta["error"] = str(msg)[:500]
+    meta["last_try"] = _now()
+    _write_json(jp, meta)
+
+
+def hold_gone(gone_c, gone_e):
+    """MRS 에서 지운(파기·사용 안 함 포함) 고객·장비로 갈 로그를 보류로 돌림 (2026-12-16). 돌려주는 값: 보류로 돌린 건수.
+    gone_c, gone_e: {MRS 번호(문자열): 까닭}."""
+    n = 0
+    for jp, meta in items("pending"):
+        if meta.get("state") in ("uploading", "hold"):
+            continue
+        why = gone_c.get(str(meta.get("customer_mrs_id") or "")) or gone_e.get(str(meta.get("device_mrs_id") or ""))
+        if why:
+            mark_hold(jp, meta, f"{why} → [올릴 곳 바꾸기]로 다른 고객·장비를 골라 주세요.")
+            n += 1
+    return n
+
+
+def retarget(jp, meta, customer, customer_mrs_id, device, device_mrs_id, extra=None):
+    """아직 안 올린 로그를 올릴 고객·장비를 바꿈 (MRS 에서 지운 장비로 가던 로그 등). 바꾼 뒤 '대기'로."""
+    meta.update({"customer": customer, "customer_mrs_id": customer_mrs_id or None,
+                 "device": device, "device_mrs_id": device_mrs_id if customer_mrs_id else None})
+    meta.update(extra or {})
+    meta["state"] = "pending"
+    meta["error"] = ""
+    meta["tries"] = 0
+    _write_json(jp, meta)
