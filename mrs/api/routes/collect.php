@@ -83,7 +83,7 @@ route('POST', 'collect/login', function () use ($in) {
     out($r);
 });
 // mrs_version: 수집기 [MRS 연결] 창에 연결된 MRS 버전을 보여 줌 (사용자 지시 2026-12-16 "버전정보도 계속 업데이트 해줘 헷갈리게 하지 말고")
-function mrs_app_version() { return preg_match('/mrs-shell-v(\d+)/', (string)@file_get_contents(dirname(__DIR__, 2) . '/sw.js'), $m) ? '1.0.' . $m[1] : ''; }
+function mrs_app_version() { return preg_match('/mrs-shell-v(\d+(?:\.\d+){0,2})/', (string)@file_get_contents(dirname(__DIR__, 2) . '/sw.js'), $m) ? (strpos($m[1], '.') === false ? '1.0.' . $m[1] : $m[1]) : ''; }
 route('GET', 'collect/me', function () { $u = need('log.upload'); out(['user' => user_out($u), 'at' => now(), 'collector' => (int)($GLOBALS['MRS_COLLECTOR_TOKEN'] ?? 0), 'mrs_version' => mrs_app_version()]); });
 // 내 수집기 목록 · 끊기 (MRS 화면의 오프라인 수집함, 또는 수집기의 [MRS 연결 끊기])
 // 윈도우 수집기 설치 파일 (GitHub 자동 빌드에서 받아 이 자리에 올림). 2026-12-15: 시작 메뉴·바탕화면 바로가기를 만드는 설치 프로그램

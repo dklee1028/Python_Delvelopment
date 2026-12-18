@@ -22,8 +22,8 @@ ok('설치 아이콘: 192 · 512 · 휴대폰용 세 가지 모두 제 크기의
 ok('설치 아이콘 주소에 판 번호(?v=)가 붙어 있고 세 아이콘이 같은 번호 (아이콘 그림을 바꾸면 이 번호를 올려야 이미 설치한 PC 에 새 아이콘이 제안됨)', count(array_unique(array_map(function ($i) { return preg_match('/\\.png\\?v=(\\d+)$/', $i['src'], $x) ? $x[1] : 'none' . $i['src']; }, $mf['icons'] ?? []))) === 1 && preg_match('/\\?v=[2-9]\\d*$/', $mf['icons'][0]['src'] ?? ''), $mf['icons'] ?? null);
 ok('아이콘 색 톤은 PMS(파랑)와 다른 보라: 오른쪽 위 빛이 파랑보다 붉은 기가 많음', (function () { if (!function_exists('imagecreatefromstring')) return true; $b = page('assets/icons/mrs-512.png')[1]; $g = imagecreatefromstring(substr($b, strpos($b, "\r\n\r\n") + 4)); $c = imagecolorsforindex($g, imagecolorat($g, 480, 20)); return $c['blue'] > 150 && $c['red'] > $c['green']; })());
 // 2026-12-11 "메인화면에 갱신된 프로그램 버전정보를 수정할때마다 갱신해줘"
-preg_match('/<meta name="mrs-version" content="1\\.0\\.(\\d+)\\|(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})">/', $html, $vm); preg_match('/mrs-shell-v(\\d+)/', page('sw.js')[1], $sm);
-ok('첫 화면의 버전 번호가 sw.js 의 번호와 같고(1.0.번호) 갱신 일시가 붙음', $vm && $sm && $vm[1] === $sm[1] && (int)$vm[1] >= 113, [$vm, $sm[1] ?? null]);
+preg_match('/<meta name="mrs-version" content="(\\d+\\.\\d+\\.\\d+)\\|(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})">/', $html, $vm); preg_match('/mrs-shell-v(\\d+\\.\\d+\\.\\d+)/', page('sw.js')[1], $sm);
+ok('첫 화면의 버전이 sw.js 의 버전과 같고(주.부.수, 2026-12-18 "2.x.x" 로 2.0.0 부터) 갱신 일시가 붙음', $vm && $sm && $vm[1] === $sm[1] && version_compare($vm[1], '2.0.0', '>='), [$vm, $sm[1] ?? null]);
 ok('갱신 일시는 가장 늦게 바뀐 파일의 시각: 파일을 올리면 저절로 바뀜', (function () use ($vm) { global $E2E; $f = $E2E['dir'] . '/mrs/api/inc/util.php'; touch($f, strtotime('2031-03-04 05:06:00 Asia/Seoul')); clearstatcache(); $h = page('index.php')[1]; touch($f); return strpos($h, '|2031-03-04 05:06">') !== false; })());
 preg_match_all('#<script src="(assets/js/[a-z]+\.js)#', $html, $m);
 ok('화면 파일을 모두 부르고 모두 있음', count($m[1]) >= 17 && !array_filter($m[1], function ($s) { return page($s)[0] !== 200; }), $m[1]);
@@ -1849,8 +1849,8 @@ ok('번호 없이 수집기에서 처음 넣은 장비는 지금처럼 자동 �
 $r = post('collect/login', ['username' => 'eng1', 'password' => E2E_PW, 'device' => 'FIELD-PC9'], 'view1'); $TK9 = $r[1]['token'] ?? ''; $ID9 = (int)($r[1]['id'] ?? 0);
 ok('수집기 연결: 아이디·비밀번호만으로 열쇠 (메일 인증 코드 없음)', $r[0] === 200 && strlen($TK9) === 64 && empty($r[1]['otp_required']) && ($r[1]['user']['username'] ?? '') === 'eng1', $r);
 $me9 = $ctok('GET', 'collect/me', $TK9)[1];
-preg_match('/mrs-shell-v(\d+)/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/sw.js'), $swm);
-eq('그 열쇠로 collect/me, 연결된 MRS 버전도 알려 줌', [$me9['user']['username'] ?? '', $me9['mrs_version'] ?? ''], ['eng1', '1.0.' . $swm[1]]);
+preg_match('/mrs-shell-v(\d+\.\d+\.\d+)/', (string)file_get_contents(dirname(__DIR__, 2) . '/mrs/sw.js'), $swm);
+eq('그 열쇠로 collect/me, 연결된 MRS 버전도 알려 줌 (주.부.수)', [$me9['user']['username'] ?? '', $me9['mrs_version'] ?? ''], ['eng1', $swm[1] ?? 'sw.js 에 버전 없음']);
 eq('그 열쇠로도 collect/ 밖의 길은 못 씀', $ctok('GET', 'customers', $TK9)[0], 401);
 eq('틀린 비밀번호는 거절', post('collect/login', ['username' => 'eng1', 'password' => 'wrong-pw', 'device' => 'X'], 'view1')[0], 401);
 eq('로그 올리기 권한이 없는 계정은 수집기 연결 불가', post('collect/login', ['username' => 'view1', 'password' => E2E_PW, 'device' => 'X'], 'view1')[0], 403);

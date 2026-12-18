@@ -54,14 +54,25 @@ const section = (t) => console.log('\n[' + t + ']');
 
     section('메인 화면의 프로그램 버전 (2026-12-11 "버전정보를 수정할때마다 갱신")');
     const vr = await page.evaluate(() => ({ line: (document.querySelector('#ver-line') || {}).innerText || '', date: (document.querySelector('#ver-date') || {}).innerText || '', shown: !!document.querySelector('#ver-date') && document.querySelector('#ver-date').getBoundingClientRect().height > 0 }));
-    ok('왼쪽 아래에 MRS v1.0.번호 · 역할, 그 아래에 갱신 일시가 보임', /^MRS v1\.0\.\d{3,} · /.test(vr.line.trim()) && /^갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(vr.date.trim()) && vr.shown, vr);
+    ok('왼쪽 아래에 MRS v주.부.수(2.0.0 부터, 2026-12-18) · 역할, 그 아래에 갱신 일시가 보임', /^MRS v[2-9]\d*\.\d+\.\d+ · /.test(vr.line.trim()) && /^갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(vr.date.trim()) && vr.shown, vr);
     { const lp = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' }); await lp.route(/^https?:\/\/(?!127\.0\.0\.1)/, (x) => x.abort()); const pg = await lp.newPage(); await pg.goto(info.base); await pg.waitForSelector('#lg-ver');
-      ok('로그인 화면에도 같은 버전과 갱신 일시', /^MRS v1\.0\.\d{3,} · 갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test((await pg.innerText('#lg-ver')).trim()) && (await pg.innerText('#lg-ver')).includes(vr.line.trim().split(' · ')[0])); await lp.close(); }
+      ok('로그인 화면에도 같은 버전과 갱신 일시', /^MRS v[2-9]\d*\.\d+\.\d+ · 갱신 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test((await pg.innerText('#lg-ver')).trim()) && (await pg.innerText('#lg-ver')).includes(vr.line.trim().split(' · ')[0])); await lp.close(); }
 
     section('이름: Maintenance Report System (2026-12-11 "유지보수 리포트 시스템 이라면 달라야", "바꿔줘")');
     ok('창 제목과 왼쪽 위 이름이 Maintenance Report System', (await page.title()) === 'MRS · Maintenance Report System' && (await page.innerText('.brand')).replace(/\s+/g, ' ').trim() === 'MRS Maintenance Report System' && !/Management Report/.test(await page.content()), await page.innerText('.brand'));
     { const lp = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'block' }); await lp.route(/^https?:\/\/(?!127\.0\.0\.1)/, (x) => x.abort()); const pg = await lp.newPage(); await pg.goto(info.base); await pg.waitForSelector('#login-form');
       ok('로그인 화면의 큰 이름도 Maintenance Report System', (await pg.innerText('#login-form h1')).trim() === 'Maintenance Report System'); await lp.close(); }
+
+    section('샘플화면 디자인 (2026-12-18 "샘플화면으로 디자인 해줘", MRS 2.0.0)');
+    { const sx = await page.evaluate(() => { const s = document.querySelector('.shell > .side'), t = document.querySelector('.shell > .top'); return { rail: Math.round(s.getBoundingClientRect().width), topH: Math.round(t.getBoundingClientRect().height), bg: getComputedStyle(s).backgroundColor, links: [...document.querySelectorAll('.top-links .tlk')].map((x) => x.id) }; });
+      ok('왼쪽은 104px 회청색 메뉴 줄, 위는 72px 흰 띠 + 글자 메뉴(내 서명·비밀번호·로그아웃)', sx.rail === 104 && sx.topH === 72 && sx.bg === 'rgb(74, 85, 103)' && ['mysign-btn', 'pw-btn', 'logout-btn'].every((i) => sx.links.includes(i)), sx); }
+    await go(page, '#/customers');
+    { const sn = await page.$$eval('#subnav a[data-sr]', (a) => a.map((x) => x.dataset.sr + (x.classList.contains('on') ? '*' : '')));
+      ok('본문 위에 같은 묶음의 하위 메뉴 탭 (고객 · 장비 5개, 지금 화면에 표시)', sn.join(',') === 'customers*,sitesplit,logs,collect,templates', sn); }
+    await page.hover('.ng-h[data-g="관리"]'); await page.waitForTimeout(200);
+    ok('메뉴 묶음에 마우스를 올리면 하위 메뉴가 옆으로 펼쳐짐', await page.evaluate(() => getComputedStyle(document.querySelector('.ng-h[data-g="관리"] + .ng-c')).display === 'block'));
+    await page.mouse.move(700, 500); await page.waitForTimeout(150);
+    ok('메뉴 묶음을 누르면 그 묶음 첫 화면으로 감 (작업 일지 → 기록 추가)', await page.evaluate(() => document.querySelector('.ng-h[data-g="작업 일지"]').getAttribute('href') === '#/wlnew'));
 
     section('모든 화면이 오류 없이 열림');
     const screens = [['dashboard', '진행 중인 지원 건'], ['wlnew', '분류'], ['incidents', '지원 건'], ['overdue', '미해결'], ['worklog', '찾는 말'], ['wlstats', '기간 보고 엑셀'], ['new', '고객 선택'], ['reports', '보고서'], ['customers', '고객'], [`customers/${info.customer}`, '화면고객'],

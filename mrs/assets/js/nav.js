@@ -29,14 +29,26 @@ const NAV_GROUPS = [
   ["고객 · 장비", I.server, ["customers", "sitesplit", "logs", "collect", "templates"]],
   ["관리", I.gear, ["fwrules", "users", "settings"]],
 ];
+/* 2.0.0 샘플화면 디자인(사용자 2026-12-18 "샘플화면으로 디자인 해줘"): 왼쪽은 아이콘 위·글자 아래의 좁은 메뉴 줄(묶음 5개).
+   묶음을 누르면 그 묶음의 첫 화면으로 가고, 마우스를 올리면 하위 메뉴가 옆으로 펼쳐집니다. 본문 위에는 같은 묶음의 하위 메뉴가 탭으로 보입니다. */
+const navGroupOf = (r) => NAV_GROUPS.find((g) => g[2].includes(r === "report" ? "reports" : r === "incident" ? "incidents" : r));
+const navOk = (r) => can(r[3]) && (!S.offline || r[0] === "collect" || (r[0] === "wlnew" && !S.standalone));
 function navHtml() {
-  const ok = ROUTES.filter((r) => can(r[3]) && (!S.offline || r[0] === "collect" || (r[0] === "wlnew" && !S.standalone)));
+  const ok = ROUTES.filter(navOk);
   return NAV_GROUPS.map(([t, ico, ids]) => {
     const items = ok.filter((r) => ids.includes(r[0]));
     if (!items.length) return "";
     if (!t) return items.map((r) => `<a class="ng-top" href="#/${r[0]}" data-r="${r[0]}">${ico}<span>${r[1]}</span></a>`).join("");
-    return `<div class="ng"><div class="ng-h">${ico}<span>${t}</span></div><div class="ng-c">${items.map((r) => `<a href="#/${r[0]}" data-r="${r[0]}"><span>${r[1]}</span></a>`).join("")}</div></div>`;
+    return `<div class="ng"><a class="ng-h" href="#/${items[0][0]}" data-g="${esc(t)}" aria-haspopup="true">${ico}<span>${t}</span></a><div class="ng-c"><div class="ng-ct" aria-hidden="true">${esc(t)}</div>${items.map((r) => `<a href="#/${r[0]}" data-r="${r[0]}"><span>${r[1]}</span></a>`).join("")}</div></div>`;
   }).join("");
+}
+// 본문 위 탭 줄: 지금 화면이 든 묶음의 하위 메뉴 (메뉴 줄과 같은 권한 규칙)
+function subnavHtml(r) {
+  const g = navGroupOf(r); if (!g || !g[0]) return "";
+  const items = ROUTES.filter((x) => g[2].includes(x[0]) && navOk(x));
+  if (items.length < 2) return "";
+  const cur = r === "report" ? "reports" : r === "incident" ? "incidents" : r;
+  return `<div class="subnav-in" role="tablist" aria-label="${esc(g[0])}">${items.map((x) => `<a href="#/${x[0]}" data-sr="${x[0]}" role="tab" aria-selected="${x[0] === cur}" class="${x[0] === cur ? "on" : ""}">${x[1]}</a>`).join("")}</div>`;
 }
 let deferredInstall = null;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; installBtnSync(); });
@@ -82,22 +94,24 @@ function render() {
   $("#app").innerHTML = `
   <a class="skip" href="#" id="skip">본문으로 건너뛰기</a>
   <div class="shell">
+    <header class="top">
+      <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
+      <a class="top-logo" href="#/dashboard" title="대시보드"><img src="assets/icons/mrs-192.png" alt="MRS"></a>
+      <div class="top-t"><h1 id="page-title">MRS</h1><div class="brand"><b>MRS</b> <span>Maintenance Report System</span></div></div>
+      <div class="right row top-links">
+        <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="st-dot${S.offline ? " off" : ""}" aria-hidden="true"></i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
+        ${S.standalone ? "" : `<button class="tlk" id="install-btn">${I.down} 내 PC에 MRS 설치</button>`}
+        ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="tlk" id="mysign-btn" title="보고서·점검표 서명란에 넣을 내 서명을 미리 등록합니다">내 서명</button><button class="tlk" id="pw-btn">비밀번호</button>'}
+        <button class="tlk tlk-i" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
+        ${S.offline ? "" : '<button class="tlk" id="logout-btn">로그아웃</button>'}
+      </div>
+    </header>
     <aside class="side" id="side">
-      <div class="brand"><img src="assets/icons/mrs-192.png" alt=""><div><b>MRS</b><span>Maintenance Report System</span></div></div>
       <nav class="nav" aria-label="주 메뉴">${navHtml()}</nav>
       <div class="foot"><div class="dx"><img src="assets/img/logo_color.png" alt="DATANEX"></div><span id="ver-line">MRS v${esc(MRS_VER.v)} · ${esc(S.me.role_label)}</span>${MRS_VER.d ? `<span class="ver-d" id="ver-date" title="프로그램을 마지막으로 고쳐 올린 시각">갱신 ${esc(MRS_VER.d)}</span>` : ""}</div>
     </aside>
     <div class="main">
-      <header class="top">
-        <button class="btn ghost burger" id="burger" aria-label="메뉴 열기">${I.menu}</button>
-        <h1 id="page-title">MRS</h1>
-        <div class="right row">
-          ${S.standalone ? "" : `<button class="btn sm install" id="install-btn">${I.down} 내 PC에 MRS 설치</button>`}
-          <button class="btn sm ghost" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
-          <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="av" aria-hidden="true">${esc([...(S.me.full_name || S.me.username || "?")][0])}</i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
-          ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="btn sm ghost" id="mysign-btn" title="보고서·점검표 서명란에 넣을 내 서명을 미리 등록합니다">내 서명</button><button class="btn sm ghost" id="pw-btn">비밀번호</button><button class="btn sm ghost" id="logout-btn">로그아웃</button>'}
-        </div>
-      </header>
+      <div class="subnav" id="subnav" hidden></div>
       <main class="content" id="view" tabindex="-1"></main>
     </div>
   </div>`;
@@ -125,7 +139,8 @@ async function route() {
   if (!S.me) return;
   const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
   const r = S.offline ? (name === "wlnew" && !S.standalone && can("worklog.write") ? "wlnew" : "collect") : name === "equipment" ? "customers" : (name || "dashboard");
-  $$(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === r || (r === "report" && a.dataset.r === "reports") || (r === "incident" && a.dataset.r === "incidents")));
+  $$(".nav a[data-r]").forEach((a) => a.classList.toggle("on", a.dataset.r === r || (r === "report" && a.dataset.r === "reports") || (r === "incident" && a.dataset.r === "incidents")));
+  { const g = navGroupOf(r); $$(".nav .ng-h").forEach((a) => a.classList.toggle("on", !!g && a.dataset.g === g[0])); const sn = $("#subnav"); if (sn) { sn.innerHTML = subnavHtml(r); sn.hidden = !sn.innerHTML; } }
   $("#side")?.classList.remove("open");
   // 화면을 옮길 때마다 본문 틀을 새것으로 바꿉니다. 앞 화면이 늦게 받은 자료로 지금 화면을 덮어쓰거나 오류를 띄우지 못하게 합니다
   const my = ++routeSeq, old = $("#view"), view = old.cloneNode(false); old.replaceWith(view);
