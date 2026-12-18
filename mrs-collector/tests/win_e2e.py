@@ -389,7 +389,7 @@ def scenario(site, moba_dir, files):
               tk_do(lambda: "MRS등록고객" in app.cb_customer.main["values"] and "남의고객" in app.cb_customer.sub["values"]))
         check("MRS 목록: 정 담당(MRS등록고객)과 부 담당(남의고객) 함께, 정 담당 먼저",
               "남의고객" in vals and "MRS등록고객" in vals and vals.index("MRS등록고객") < vals.index("남의고객"), vals)
-        check("메인 화면에 연결된 MRS 버전 표시", "MRS v1.0." in lbl("lbl_mrs"), lbl("lbl_mrs"))
+        check("메인 화면에 연결된 MRS 버전 표시 (주.부.수, 2026-12-18 MRS 2.0.0 부터)", __import__("re").search(r"MRS v\d+\.\d+\.\d+", lbl("lbl_mrs")) is not None, lbl("lbl_mrs"))
         click_text(root, "MRS 연결")
         m = wait_top("MrsDialog")
         check("연결된 뒤 [MRS 연결] 창: 주소·아이디·비밀번호 칸 잠김", m is not None and tk_do(lambda: all(e.instate(["disabled"]) for e in (m.e_url, m.e_id, m.e_pw))))

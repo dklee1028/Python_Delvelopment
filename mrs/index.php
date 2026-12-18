@@ -8,9 +8,9 @@ header('X-Content-Type-Options: nosniff');
 /* 화면 코드는 기능별 파일입니다. 아래 순서대로 부릅니다 (core 가 맨 앞, boot 가 맨 뒤). 새 화면은 파일을 만들고 이 목록과 sw.js 의 JS 목록에 이름을 넣습니다. */
 $JS = ['core', 'nav', 'worklog', 'incident', 'auth', 'dashboard', 'wizard', 'report', 'reports', 'customers', 'sitesplit', 'equipment', 'logs', 'forms', 'users', 'settings', 'collect', 'boot'];
 $v = @filemtime(__DIR__ . '/assets/app.css') ?: 1; foreach ($JS as $j) $v = max($v, (int)@filemtime(__DIR__ . "/assets/js/$j.js")); // 파일 하나만 바뀌어도 새로 받게
-/* 화면에 보이는 프로그램 버전 (사용자 지시 2026-12-11 "버전정보를 수정할때마다 갱신"): 1.0.<sw.js 의 캐시 번호> 와 가장 늦게 바뀐 파일의 시각.
+/* 화면에 보이는 프로그램 버전 (사용자 지시 2026-12-11 "버전정보를 수정할때마다 갱신", 2026-12-18 "2.x.x"): sw.js 의 mrs-shell-v주.부.수 (예전 번호 하나 N 은 1.0.N) 와 가장 늦게 바뀐 파일의 시각.
    번호는 수정할 때마다 sw.js 에서 올리고(안 올리면 시험이 실패), 시각은 서버에 올린 파일 시각에서 저절로 나옵니다. */
-$vn = preg_match('/mrs-shell-v(\d+)/', (string)@file_get_contents(__DIR__ . '/sw.js'), $vm) ? (int)$vm[1] : 0;
+$vn = preg_match('/mrs-shell-v(\d+(?:\.\d+){0,2})/', (string)@file_get_contents(__DIR__ . '/sw.js'), $vm) ? (strpos($vm[1], '.') === false ? '1.0.' . $vm[1] : $vm[1]) : '';
 $vt = $v; foreach (array_merge([__FILE__, __DIR__ . '/sw.js', __DIR__ . '/manifest.webmanifest', __DIR__ . '/sign.php', __DIR__ . '/api/index.php', __DIR__ . '/api/lib.php'], glob(__DIR__ . '/api/inc/*.php') ?: [], glob(__DIR__ . '/api/routes/*.php') ?: []) as $vf) $vt = max($vt, (int)@filemtime($vf));
 $vd = (new DateTime('@' . $vt))->setTimezone(new DateTimeZone('Asia/Seoul'))->format('Y-m-d H:i');
 ?><!doctype html>
@@ -20,7 +20,7 @@ $vd = (new DateTime('@' . $vt))->setTimezone(new DateTimeZone('Asia/Seoul'))->fo
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>MRS · Maintenance Report System</title>
-<meta name="mrs-version" content="1.0<?= $vn ? ".$vn" : "" ?>|<?= $vd ?>">
+<meta name="mrs-version" content="<?= $vn !== '' ? htmlspecialchars($vn) : '1.0' ?>|<?= $vd ?>">
 <meta name="description" content="DATANEX 유지보수 보고서 자동 생성 시스템">
 <meta name="theme-color" content="#1969A5">
 <link rel="manifest" href="manifest.webmanifest">

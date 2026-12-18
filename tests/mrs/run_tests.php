@@ -521,7 +521,7 @@ require_once __DIR__ . '/version_lock.php';
 [$vok, $vwhy] = mrs_version_check(dirname(__DIR__, 2));
 t('mrs/ 파일을 고치면 버전 번호(sw.js 의 mrs-shell-v)를 올리고 기록(version_lock.json)을 남김' . ($vok ? '' : ' → ' . $vwhy), $vok, true);
 $ix = file_get_contents(dirname($api) . '/index.php');
-t('첫 화면이 버전(1.0.번호)과 갱신 일시(한국 시각)를 머리에 적어 줌, 화면은 그것을 읽어 왼쪽 아래와 로그인 칸에 보여 줌', [strpos($ix, 'name="mrs-version"') !== false, strpos($ix, "mrs-shell-v") !== false, strpos($ix, 'Asia/Seoul') !== false, strpos($js, 'const MRS_VER') !== false, strpos($js, 'MRS v${esc(MRS_VER.v)}') !== false, strpos($js, 'MRS v1.0 ·') === false], [true, true, true, true, true, true]);
+t('첫 화면이 버전(주.부.수, 2026-12-18 2.0.0 부터)과 갱신 일시(한국 시각)를 머리에 적어 줌, 화면은 그것을 읽어 왼쪽 아래와 로그인 칸에 보여 줌', [strpos($ix, 'name="mrs-version"') !== false, strpos($ix, "mrs-shell-v") !== false, strpos($ix, 'Asia/Seoul') !== false, strpos($js, 'const MRS_VER') !== false, strpos($js, 'MRS v${esc(MRS_VER.v)}') !== false, strpos($js, 'MRS v1.0 ·') === false], [true, true, true, true, true, true]);
 
 echo "\n[이름: Maintenance Report System (2026-12-11 \"유지보수 리포트 시스템 이라면 달라야\", \"바꿔줘\")]\n";
 $nm = ''; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname($api), FilesystemIterator::SKIP_DOTS)) as $nf) { $np = str_replace('\\', '/', (string)$nf); if (strpos($np, '/vendor/') !== false || strpos($np, '/data/') !== false || !preg_match('/\.(php|js|css|md|sql|webmanifest|html|json)$/', $np)) continue; if (stripos((string)file_get_contents($np), 'Management Report') !== false) $nm .= basename($np) . ' '; }

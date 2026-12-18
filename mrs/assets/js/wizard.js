@@ -52,7 +52,7 @@ async function pageNew(v, arg) {
         ? `<b>현장용 출력은 분석 뒤에 합니다.</b> 고른 장비 ${W.eq.length}대 중 ${wzLogEq().length}대에 로그가 있습니다. [분석 시작]으로 점검 건을 만든 뒤, 점검 건 화면 맨 위 <b>[생성된 문서]</b> 칸의 [현장용 출력]에서 뽑으세요. ③ 진단 의견을 검토·확정하면 <b>진단 의견까지 담아</b> 출력할 수 있습니다.${W.eq.length > wzLogEq().length ? ` 로그가 없는 장비 ${W.eq.length - wzLogEq().length}대는 점검표에 손으로 적는 빈칸 표로 나옵니다.` : ""}`
         : `<b>고른 장비에 로그가 없습니다.</b> 현장에 먼저 가신다면 [빈 양식 현장 출력]으로 점검 건(번호)을 만들고 손으로 적을 양식을 뽑으세요. 분석 전이라 진단·의견 칸은 빈칸으로 나옵니다. 현장에서 돌아와 로그를 넣으면 같은 점검 건에서 분석과 진단이 이어집니다.`}</span></div>` : ""}
       <div class="row" style="margin-top:20px"><button class="btn" id="wz-prev" ${W.step === 1 ? "disabled" : ""}>← 이전</button><span class="right"></span>
-      ${W.step === 4 && W.type !== "custom" && !wzLogEq().length ? `<button class="btn" id="wz-field" title="아직 로그가 없을 때: 점검 건(번호)을 만들고, 현장에서 손으로 적을 빈 양식을 출력합니다. 진단·의견 칸은 빈칸입니다">🖨️ 빈 양식 현장 출력</button>` : ""}<button class="btn primary" id="wz-next">${W.step === 4 ? "✨ 분석 시작 & 보고서 초안 만들기" : "다음 →"}</button></div>`;
+      ${W.step === 4 && W.type !== "custom" && !wzLogEq().length ? `<button class="btn" id="wz-field" title="아직 로그가 없을 때: 점검 건(번호)을 만들고, 현장에서 손으로 적을 빈 양식을 출력합니다. 진단·의견 칸은 빈칸입니다">🖨️ 빈 양식 현장 출력</button>` : ""}<button class="btn primary${W.step === 4 ? " go" : ""}" id="wz-next">${W.step === 4 ? "✨ 분석 시작 & 보고서 초안 만들기" : "다음 →"}</button></div>`;
     $("#wz-field") && ($("#wz-field").onclick = async (e) => { // 현장에 먼저 갈 때: 점검 건(초안·번호)을 바로 만들고, 그 번호가 찍힌 현장용 문서를 출력합니다
       if (!W.eq.length) return toast("장비를 1대 이상 선택하세요.", "err");
       const btn = e.currentTarget; if (!(await wzHistAsk())) return;
