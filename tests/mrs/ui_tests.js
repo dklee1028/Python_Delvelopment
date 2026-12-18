@@ -71,7 +71,11 @@ const section = (t) => console.log('\n[' + t + ']');
       ok('본문 위에 같은 묶음의 하위 메뉴 탭 (고객 · 장비 5개, 지금 화면에 표시)', sn.join(',') === 'customers*,sitesplit,logs,collect,templates', sn); }
     await page.hover('.ng-h[data-g="관리"]'); await page.waitForTimeout(200);
     ok('메뉴 묶음에 마우스를 올리면 하위 메뉴가 옆으로 펼쳐짐', await page.evaluate(() => getComputedStyle(document.querySelector('.ng-h[data-g="관리"] + .ng-c')).display === 'block'));
+    await page.click('.ng-h[data-g="관리"] + .ng-c a[data-r="users"]'); await go(page, '#/users');
+    { const st = await page.evaluate(() => ({ d: getComputedStyle(document.querySelector('.ng-h[data-g="관리"] + .ng-c')).display, t: document.querySelector('#page-title').innerText }));
+      ok('2026-12-18 "명령을 누르고 메뉴판 영역을 벗어나면 자동으로 없어지게": 하위 메뉴를 누르면 화면이 바뀌고 펼친 메뉴는 바로 닫힘', st.d === 'none' && st.t === '사용자 · 권한', st); }
     await page.mouse.move(700, 500); await page.waitForTimeout(150);
+    ok('메뉴판을 벗어난 뒤에는 펼친 메뉴가 없고, 다시 올리면 또 펼쳐짐', await page.evaluate(() => getComputedStyle(document.querySelector('.ng-h[data-g="관리"] + .ng-c')).display === 'none') && await (async () => { await page.hover('.ng-h[data-g="관리"]'); await page.waitForTimeout(150); const d = await page.evaluate(() => getComputedStyle(document.querySelector('.ng-h[data-g="관리"] + .ng-c')).display); await page.mouse.move(700, 500); await page.waitForTimeout(150); return d === 'block'; })());
     ok('메뉴 묶음을 누르면 그 묶음 첫 화면으로 감 (작업 일지 → 기록 추가)', await page.evaluate(() => document.querySelector('.ng-h[data-g="작업 일지"]').getAttribute('href') === '#/wlnew'));
 
     section('모든 화면이 오류 없이 열림');

@@ -116,6 +116,12 @@ function render() {
     </div>
   </div>`;
   $("#burger").onclick = () => $("#side").classList.toggle("open");
+  /* 2.0.1 (사용자 2026-12-18 "해당 명령을 누르고 메뉴판 영역을 벗어나면 자동으로 없어졌으면"): 펼친 하위 메뉴에서 하나를 누르면 바로 닫고,
+     마우스가 그 묶음을 벗어나면 다음에 올릴 때 다시 펼칩니다. 누른 링크에 포커스가 남아 :focus-within 으로 계속 펼쳐져 있던 것을 막습니다. */
+  $$("#side .ng").forEach((g) => {
+    g.addEventListener("click", (e) => { if (!e.target.closest("a")) return; g.classList.add("shut"); if (g.contains(document.activeElement)) document.activeElement.blur(); });
+    g.addEventListener("mouseleave", () => { g.classList.remove("shut"); if (g.contains(document.activeElement)) document.activeElement.blur(); });
+  });
   $("#logout-btn") && ($("#logout-btn").onclick = async () => { await api("auth/logout", { method: "POST" }); S.me = null; try { localStorage.removeItem("mrs-off-me"); } catch (_) {} render(); });
   $("#theme-btn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("mrs-theme", t); } catch (_) {} };
   $("#skip").onclick = (e) => { e.preventDefault(); $("#view").focus(); }; // 메뉴를 건너뛰고 본문으로 (주소 # 경로는 건드리지 않음)

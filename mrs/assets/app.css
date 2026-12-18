@@ -1643,3 +1643,5 @@ table.t tbody tr:hover { background: #f7f9fb; }
   .subnav-in a { white-space: nowrap; padding: 6px 12px; }
   .shell .content { padding: 14px; }
 }
+/* 2.0.1: 하위 메뉴를 누르면 바로 닫힘 (마우스가 묶음을 벗어나면 .shut 이 풀림). 좁은 화면의 펼친 목록에는 쓰지 않음 */
+@media (min-width: 901px) { .side .ng.shut > .ng-c { display: none !important; } }
