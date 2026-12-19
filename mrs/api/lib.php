@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '46';
+const SCHEMA_V = '47';
 
 function cfg() {
     static $c = false;
@@ -276,13 +276,13 @@ function install_schema($pdo, $driver) {
     $add['mrs_form'] += ['variant_of' => 'INT', 'ai_note' => $driver === 'mysql' ? 'MEDIUMTEXT' : 'TEXT'];
     // v43 → v44: PMS 장비 동기화. mrs_equipment.pms_eq_id = 이어진 PMS 장비 번호, pms_base = 지난번에 받은 PMS 값(JSON, 바뀐 칸만 덮어쓰려고), pms_synced_at = 마지막 동기화,
     //   pms_gone_at = PMS 대상에서 빠진 때, pms_echo = PMS 가 MRS 에서 가져간 줄과 이어짐(덮어쓰지 않음)
-    // v44 → v45: 센터(사이트)별 장비 배분. mrs_site.pms_name = 이어진 PMS 사이트 이름 (PMS 동기화가 그 이름의 센터에 장비를 처음 넣음)
-    $add['mrs_site'] = ($add['mrs_site'] ?? []) + ['pms_name' => 'VARCHAR(100)'];
-    $add['mrs_equipment'] += ['pms_eq_id' => 'VARCHAR(64)', 'pms_base' => 'TEXT', 'pms_synced_at' => 'VARCHAR(19)', 'pms_gone_at' => 'VARCHAR(19)', 'pms_echo' => 'INT NOT NULL DEFAULT 0'];
+    //   (v44 의 pms_echo, v45 의 mrs_site.pms_name 은 2.1.1(v47) 에서 지움: 예전 PMS 장비 표 연동 정리)
+    $add['mrs_equipment'] += ['pms_eq_id' => 'VARCHAR(64)', 'pms_base' => 'TEXT', 'pms_synced_at' => 'VARCHAR(19)', 'pms_gone_at' => 'VARCHAR(19)'];
     // v45 → v46 (MRS 2.1.0, 2026-12-19): CMS 고객장비운용현황 연동. 워런티·백계약 표시 (원본 표에서 받은 값)
     //   pms_maint = 원본에서 유지보수 대상(구분 고정), warranty_on·warranty_end = 워런티 장비·종료일, bc_on·bc_info = 백계약 중·계약 정보 JSON(번호·벤더·SLA·기간)
     $add['mrs_equipment'] += ['pms_maint' => 'INT NOT NULL DEFAULT 0', 'warranty_on' => 'INT NOT NULL DEFAULT 0', 'warranty_end' => 'VARCHAR(10)', 'bc_on' => 'INT NOT NULL DEFAULT 0', 'bc_info' => 'TEXT'];
     $v46 = (int)get_setting('schema_v', '0') < 46;
+    $v47 = (int)get_setting('schema_v', '0') < 47;
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
@@ -297,8 +297,25 @@ function install_schema($pdo, $driver) {
     };
     $addCols();
     if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','self','percall','adhoc','warranty')");
+    // v47 (MRS 2.1.1, 2026-12-19 "기존쓰레기가 남는 것이없도로 없애주기 바란다"): 예전 PMS 장비 표 연동 정리
+    //   PMS [MRS 연동] 줄과 이어 두던 장비(pms_echo=1)는 연결만 뗌(MRS 가 원본인 장비) → pms_echo·mrs_site.pms_name 열 지움,
+    //   예전 PMS 장비 번호로 적힌 '다시 가져오지 않음' 기록은 CMS 번호와 맞지 않아 지움, 예전 PMS 장비 표 설정은 CMS 원본으로 바꾸고 자동 동기화는 끔(CMS 표가 없으면 동기화 자체를 끔).
+    //   예전 PMS 번호로 이어진 장비 자체는 여기서 지우지 않음 → [장비 동기화] 미리 보기에서 보여 주고 [동기화 실행] 때 정리 (pms_sync.php)
+    if ($v47 && has_table('mrs_equipment')) {
+        if (in_array('pms_echo', table_columns('mrs_equipment'), true)) {
+            q("UPDATE mrs_equipment SET pms_eq_id=NULL, pms_base=NULL, pms_synced_at=NULL WHERE pms_echo=1");
+            try { $pdo->exec("ALTER TABLE mrs_equipment DROP COLUMN pms_echo"); } catch (PDOException $e) { /* 못 지우면 쓰지 않는 열로 남김 */ }
+        }
+        if (has_table('mrs_site') && in_array('pms_name', table_columns('mrs_site'), true)) try { $pdo->exec("ALTER TABLE mrs_site DROP COLUMN pms_name"); } catch (PDOException $e) { /* 못 지우면 쓰지 않는 열로 남김 */ }
+        if (has_table('mrs_pms_eq_skip')) foreach (all("SELECT id, pms_eq_id FROM mrs_pms_eq_skip") as $k) if (!preg_match('/^[wm]\d+$/', (string)$k['pms_eq_id'])) q("DELETE FROM mrs_pms_eq_skip WHERE id=?", [$k['id']]);
+        $m = jd((string)get_setting('pms_eq_map', ''), []);
+        if (is_array($m) && !empty($m['table']) && $m['table'] !== '@cms') {
+            $cms = has_table('cms_mnt_equip') && has_table('cms_mnt_contracts');
+            set_setting('pms_eq_map', je(['table' => $cms ? '@cms' : '', 'auto' => 0, 'v' => 3, 'from_pms' => (string)$m['table']])); // 자동 동기화는 끔: 관리자가 [미리 보기 · 동기화]로 먼저 확인한 뒤 켬
+        }
+    }
     // v46: 예전에 PMS 동기화로 이어진 장비는 유지보수 대상(구분 고정) 그대로
-    if ($v46 && has_table('mrs_equipment')) q("UPDATE mrs_equipment SET pms_maint=1 WHERE pms_eq_id IS NOT NULL AND pms_eq_id<>'' AND pms_echo=0 AND (pms_gone_at IS NULL OR pms_gone_at='')");
+    if ($v46 && has_table('mrs_equipment')) q("UPDATE mrs_equipment SET pms_maint=1 WHERE pms_eq_id IS NOT NULL AND pms_eq_id<>'' AND (pms_gone_at IS NULL OR pms_gone_at='')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
         foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) {
