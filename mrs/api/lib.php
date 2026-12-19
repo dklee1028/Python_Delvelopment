@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '48';
+const SCHEMA_V = '49';
 
 function cfg() {
     static $c = false;
@@ -284,6 +284,9 @@ function install_schema($pdo, $driver) {
     // v47 → v48 (MRS 2.1.2, 2026-12-19 "CMS동기화 기준값은 고객을 중심으로… CMS의 고객(사이트 기준)으로", 카드 답 "거래처 = 고객, 사이트 = 센터"):
     //   mrs_customer.cms_partner_id = 이어진 CMS 거래처 번호, mrs_site.cms_site = 이어진 CMS 설치 사이트 이름 (CMS 동기화가 그 센터에 장비를 처음 넣음)
     $add['mrs_customer'] += ['cms_partner_id' => 'INT']; $add['mrs_site'] = ($add['mrs_site'] ?? []) + ['cms_site' => 'VARCHAR(100)'];
+    // v48 → v49 (MRS 2.1.3, 2026-12-19 "태평양… 2.1.2 업데이트하고 실행… 2.1.1하고 전혀 차이가 없다"): CMS 거래처 표에 없는 설치 사이트(PMS 에 없는 고객)는 사이트 이름 자체를 고객으로.
+    //   mrs_customer.cms_site_key = 이어진 CMS 사이트 ('s:' + 공백 없앤 소문자 이름)
+    $add['mrs_customer'] += ['cms_site_key' => 'VARCHAR(200)'];
     $v46 = (int)get_setting('schema_v', '0') < 46;
     $v47 = (int)get_setting('schema_v', '0') < 47;
     $v38 = (int)get_setting('schema_v', '0') < 38;

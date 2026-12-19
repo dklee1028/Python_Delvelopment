@@ -898,7 +898,7 @@ async function pmsSyncDialog(onDone, cid) {
   const FL = { serial: "S/N", model: "모델", vendor: "제조사", location: "위치", installed: "설치일", class: "구분", site: "센터", warranty: "워런티", bc: "백계약" };
   let load;
   const draw = (p, st) => {
-    const sec = [["cust_new", "① 새로 만들 고객 (CMS 거래처)", (x) => `<li><b>${esc(x.name)}</b>${x.pms ? ` <span class="muted">PMS 고객 ${esc(x.pms)} · PMS 담당자도 가져옴</span>` : ""}</li>`],
+    const sec = [["cust_new", "① 새로 만들 고객 (CMS 거래처 · 설치 사이트)", (x) => `<li><b>${esc(x.name)}</b>${x.from && x.from !== "CMS 거래처" ? ` <span class="chip gray" style="font-size:11px">${esc(x.from)}</span>` : ""}${x.pms ? ` <span class="muted">PMS 고객 ${esc(x.pms)} · PMS 담당자도 가져옴</span>` : ""}</li>`],
       ["cust_link", "① 이미 MRS 에 있어 CMS 거래처와 이을 고객", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.cms || "")}${x.by ? " · " + esc(x.by) + "이(가) 같음" : ""}</span></li>`],
       ["cust_end", cid ? "" : "① 계약·워런티가 모두 끝나 '계약 종료'로 표시할 고객 (지우지 않음)", (x) => `<li><b>${esc(x.name)}</b></li>`],
       ["cust_back", cid ? "" : "① CMS 계약이 다시 살아나 '계약 종료'를 풀 고객", (x) => `<li><b>${esc(x.name)}</b></li>`],
@@ -910,7 +910,8 @@ async function pmsSyncDialog(onDone, cid) {
       ["back", `③ ${P} 대상으로 돌아와 다시 시작할 장비`, (x) => `<li><b>${esc(x.name)}</b></li>`],
       ["cleanup", "예전 PMS 연동 정리 (CMS 와 이어지지 않은 예전 PMS 번호 장비)", (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.customer)} · ${esc(x.serial || "S/N 없음")} · PMS 번호 ${esc(x.old)}</span> ${x.act === "delete" ? '<span class="chip warning">지움</span>' : '<span class="chip gray">남기고 연결만 뗌</span>'} <span class="muted">${esc(x.why)}</span></li>`],
       ["conflict", "확인 필요 (자동으로 처리하지 않음)", (x) => `<li><b>${esc(x.name)}</b> <span class="t-red">${esc(x.why)}</span></li>`],
-      ["no_customer", `${P} 고객(사이트)을 MRS 고객과 잇지 못한 장비`, (x) => `<li><b>${esc(x.name)}</b> <span class="muted">고객 값 ${esc(x.customer || "(빈칸)")}</span></li>`]];
+      ["no_customer", `${P} 고객(사이트)을 MRS 고객과 잇지 못한 장비`, (x) => `<li><b>${esc(x.name)}</b> <span class="muted">고객 값 ${esc(x.customer || "(빈칸)")}${x.why ? " · " + esc(x.why) : ""}</span></li>`],
+      ["cust_skip", cid ? "" : `${P} 고객으로 만들지 않은 곳 (계약·워런티가 모두 끝남)`, (x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.why || "")}</span></li>`]];
     const n = (k) => (p[k] || []).length, any = ["new", "link", "update", "gone", "back", "cust_new", "cust_link", "site_new"].some((k) => n(k)) || (!cid && (n("cleanup") || n("cust_end") || n("cust_back")));
     $("#ps-b", m).innerHTML = `<div class="row small" style="gap:10px;flex-wrap:wrap"><span>${P} 고객(계약·워런티 중) <b>${p.customers ?? "-"}</b>곳</span><span>${P} 장비 <b>${p.total}</b>대</span><span>바뀔 것 없음 <b>${p.same}</b></span><span class="muted">대상 아님(해지·종료·만료) ${p.not_target}</span></div>
       ${sec.filter(([k, t]) => t && n(k)).map(([k, t, f]) => `<h4 style="margin:12px 0 4px">${t} <span class="chip gray">${n(k)}</span></h4>${L(p[k], f)}`).join("") || `<p class="small muted" style="margin-top:10px">MRS 가 이미 ${P} 와 같습니다.</p>`}
@@ -918,7 +919,7 @@ async function pmsSyncDialog(onDone, cid) {
       ${p.dry && !cid && n("cleanup") ? `<div class="hint-box warn" style="margin-top:10px">${I.info}<span>[동기화 실행]을 누르면 위 <b>예전 PMS 연동 정리</b>도 함께 합니다. '지움'은 예전 PMS 연동으로 만들어졌고 로그·보고서·작업 기록이 하나도 없는 장비만이며 되돌릴 수 없습니다. 기록이 있는 장비는 지우지 않고 PMS 연결만 떼고 유지보수 중단으로 둡니다.</span></div>` : ""}
       ${p.dry ? "" : `<div class="hint-box" style="margin-top:10px"><span>동기화를 마쳤습니다 (${esc(p.at)})${p.cleaned ? ` · 정리·계약 종료 표시 ${p.cleaned}건` : ""}.</span></div>`}
       ${st && st.skipped.length ? `<h4 style="margin:14px 0 4px">MRS 에서 지워 다시 가져오지 않는 ${P} 장비 <span class="chip gray">${st.skipped.length}</span></h4><ul class="small ps-list">${st.skipped.map((x) => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.serial || "")} · ${esc(x.reason)} ${esc(x.at)}</span> <button class="btn sm" data-unskip="${x.id}">다시 가져오기</button></li>`).join("")}</ul>` : ""}
-      <p class="small muted" style="margin-top:10px"><b>고객 기준</b>: ① CMS 거래처를 MRS 고객으로 먼저 맞추고(장비가 없어도 계약·워런티가 살아 있으면), ② 계약의 설치 사이트를 그 고객의 센터로, ③ 장비를 그 고객·센터 아래로 가져옵니다. 설치 사이트 이름이 거래처 이름과 같으면 고객 자체라 센터를 만들지 않습니다. ${P} 가 기준입니다. S/N·모델·제조사·위치·설치일은 ${P} 값이 바뀌었을 때만 덮어쓰고, MRS 에서 고친 값은 ${P} 값이 그대로면 유지합니다. 워런티로만 들어온 장비는 구분이 <b>워런티 장비</b>(점검 대상 아님)로 들어오고, 장비 수정에서 유지보수 대상장비로 바꿀 수 있습니다. 워런티·백계약 표시는 ${P} 값 그대로입니다. 시스템명·관리 IP·HA·디스크·메모·로그에서 읽은 OS 는 건드리지 않고, [센터별 장비 배분]에서 옮긴 센터는 CMS 설치 사이트가 바뀔 때만 따라갑니다. 대상장비 이외(자체 지원·퍼콜·기타 장비)는 장비 등록에서 직접 추가하세요.</p>`;
+      <p class="small muted" style="margin-top:10px"><b>고객 기준</b>: ① CMS 고객(계약의 설치 사이트 거래처, 거래처 표에 없으면 CMS 화면처럼 사이트 이름 자체)을 MRS 고객으로 먼저 맞추고(장비가 없어도 계약·워런티가 살아 있으면), ② 계약의 설치 사이트를 그 고객의 센터로, ③ 장비를 그 고객·센터 아래로 가져옵니다. 설치 사이트 이름이 거래처 이름과 같으면 고객 자체라 센터를 만들지 않습니다. ${P} 가 기준입니다. S/N·모델·제조사·위치·설치일은 ${P} 값이 바뀌었을 때만 덮어쓰고, MRS 에서 고친 값은 ${P} 값이 그대로면 유지합니다. 워런티로만 들어온 장비는 구분이 <b>워런티 장비</b>(점검 대상 아님)로 들어오고, 장비 수정에서 유지보수 대상장비로 바꿀 수 있습니다. 워런티·백계약 표시는 ${P} 값 그대로입니다. 시스템명·관리 IP·HA·디스크·메모·로그에서 읽은 OS 는 건드리지 않고, [센터별 장비 배분]에서 옮긴 센터는 CMS 설치 사이트가 바뀔 때만 따라갑니다. 대상장비 이외(자체 지원·퍼콜·기타 장비)는 장비 등록에서 직접 추가하세요.</p>`;
     $("#ps-go", m).disabled = !p.dry || !any;
     $$("[data-unskip]", m).forEach((b) => b.onclick = () => busy(b, async () => { await api("pms-eq/skip/" + b.dataset.unskip, { method: "DELETE" }); toast("다음 동기화 때 다시 가져옵니다.", "ok"); await load(); }));
   };

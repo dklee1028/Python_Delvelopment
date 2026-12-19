@@ -143,7 +143,7 @@ function customer_out($cid, $detail = false) {
         'can_archive_logs' => can_archive_logs(me(), $cid), 'vendor_id' => (int)($c['vendor_id'] ?? 0) ?: null, 'vendor_name' => ($vv = vendor_resolve($c)) ? $vv['name'] : '',
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'pms_eq_on' => function_exists('pms_eq_ready') && (bool)pms_eq_ready(), // CMS 장비 동기화가 켜져 있으면 장비 추가 기본 구분 = 자체 지원
-        'linked' => (bool)$c['legacy_customer_id'], 'cms_linked' => !empty($c['cms_partner_id']), 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
+        'linked' => (bool)$c['legacy_customer_id'], 'cms_linked' => !empty($c['cms_partner_id']) || !empty($c['cms_site_key']), 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
         'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'scan_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$cid]) + (int)val("SELECT COUNT(*) FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
     if ($detail) {
         $d['contacts'] = array_map('contact_out', all("SELECT * FROM mrs_customer_contact WHERE customer_id=? ORDER BY id", [$cid]));
@@ -188,7 +188,7 @@ route('GET', 'customers', function () {
         $main = null; $subs = []; $my = null;
         foreach ($as[$c['id']] ?? [] as $a) { if ($a['kind'] !== 'main') continue; $main = ['id' => (int)$a['user_id'], 'name' => $a['full_name'] ?: $a['username']]; if ((int)$a['user_id'] === $uid) $my = 'main'; }
         $s = $st[$c['id']] ?? null; $r = $rp[$c['id']] ?? null;
-        return ['id' => (int)$c['id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'linked' => (bool)$c['legacy_customer_id'], 'cms_linked' => !empty($c['cms_partner_id']), 'legacy_customer_id' => $c['legacy_customer_id'],
+        return ['id' => (int)$c['id'], 'name' => $c['name'], 'address' => $c['address'] ?: '', 'site' => $c['site'] ?: '', 'linked' => (bool)$c['legacy_customer_id'], 'cms_linked' => !empty($c['cms_partner_id']) || !empty($c['cms_site_key']), 'legacy_customer_id' => $c['legacy_customer_id'],
             'main' => $main, 'subs' => $subs, 'my_role' => $my === 'main' ? 'main' : 'sub', 'my_assigned' => $my, // 내가 정이 아니면 모두 '부'
             'equipment_count' => (int)($eq[$c['id']]['act'] ?? 0), 'percall_count' => (int)($eq[$c['id']]['pc'] ?? 0), 'adhoc_count' => (int)($eq[$c['id']]['ah'] ?? 0), 'self_count' => (int)($eq[$c['id']]['sf'] ?? 0), 'maint_off_count' => (int)($eq[$c['id']]['mo'] ?? 0), 'disposed_count' => (int)($eq[$c['id']]['disp'] ?? 0), 'contact_count' => $cc[$c['id']] ?? 0, 'report_count' => $rc[$c['id']] ?? 0,
             'health' => $s ? ['status' => $s['worst'], 'crit' => $s['crit'], 'warn' => $s['warn'], 'checked' => $s['checked'], 'last_log' => substr($s['last'], 0, 10)] : null,

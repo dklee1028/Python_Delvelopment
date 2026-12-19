@@ -1955,7 +1955,7 @@ $pdo->exec("DELETE FROM mrs_setting WHERE k='pms_eq_map'"); $pdo->exec("INSERT I
 $pdo->exec("UPDATE mrs_setting SET v='46' WHERE k='schema_v'");
 $S = get('pms-eq/setup')[1]; // 2.1.1 로 올리면 한 번만 정리 (v47)
 $ecols = $pdo->query("PRAGMA table_info(mrs_equipment)")->fetchAll(PDO::FETCH_COLUMN, 1); $scols = $pdo->query("PRAGMA table_info(mrs_site)")->fetchAll(PDO::FETCH_COLUMN, 1);
-ok('2.1.1 정리(v47): 안 쓰는 열 pms_echo·mrs_site.pms_name 을 지움', !in_array('pms_echo', $ecols, true) && !in_array('pms_name', $scols, true) && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === '48', [$ecols, $scols]);
+ok('2.1.1 정리(v47): 안 쓰는 열 pms_echo·mrs_site.pms_name 을 지움', !in_array('pms_echo', $ecols, true) && !in_array('pms_name', $scols, true) && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === '49', [$ecols, $scols]);
 eq('2.1.1 정리: PMS [MRS 연동] 줄과 이어 두던 장비는 PMS 연결만 뗌 (장비·이름은 그대로)', array_values(one_row($pdo, "SELECT pms_eq_id, pms_base FROM mrs_equipment WHERE id=$EN")), [null, null]);
 eq("2.1.1 정리: 예전 PMS 번호의 '다시 가져오지 않음' 기록은 지우고 CMS 번호 기록은 둠", $pdo->query("SELECT pms_eq_id FROM mrs_pms_eq_skip ORDER BY id")->fetchAll(PDO::FETCH_COLUMN), ['m999']);
 ok('2.1.1 정리: 예전 PMS 장비 표 설정은 CMS 원본으로 바꾸되 자동 동기화는 끔 (관리자가 미리 보기로 먼저 확인)', ($S['map']['table'] ?? '') === '@cms' && empty($S['map']['auto']) && !isset($S['map']['cols']) && ($S['map']['from_pms'] ?? '') === 'pms_equip' && ($S['ready'] ?? false) === true, $S['map'] ?? $S);
@@ -2145,6 +2145,25 @@ $pdo->exec("UPDATE cms_mnt_contracts SET state='active' WHERE id=17"); $p = post
 ok('CMS 계약이 다시 살아나면 CMS 가 붙인 계약 종료 표시만 풂', array_column($p['cust_back'] ?? [], 'name') === ['신규고객사'] && !$pdo->query("SELECT contract_ended_at FROM mrs_customer WHERE id=$cN")->fetchColumn(), $p['cust_back'] ?? $p);
 post("customers/$cH/contract", ['ended' => true, 'note' => '고객 요청 해지']); post('pms-eq/sync', ['clean' => 1], 'eng1');
 ok('사람이 직접 한 계약 종료는 CMS 계약이 살아 있어도 풀지 않음', (bool)$pdo->query("SELECT contract_ended_at FROM mrs_customer WHERE id=$cH")->fetchColumn());
+// 2.1.3 (2026-12-19 "태평양… 2.1.2업데이트하고 실행… 2.1.1하고 전혀 차이가 없다"): CMS 거래처 표에 없는 설치 사이트(PMS 에 없는 고객)는 CMS 화면처럼 사이트 이름 자체를 고객으로
+$pdo->exec("INSERT INTO cms_mnt_contracts (id,mnt_no,site_name,site_partner_id,partner_id,start_date,end_date,state,category) VALUES (30,'MA-2026-030','태평양',NULL,3,'2026-01-01','2027-12-31','active','maint'),(31,'MA-2026-031','(주)태평양',NULL,3,'2026-01-01','2027-12-31','active','maint'),(32,'MA-2024-032','끝난사이트',NULL,3,'2024-01-01','2024-12-31','active','maint')");
+$pdo->exec("INSERT INTO cms_mnt_equip (id,mnt_id,maker,equip_name,model,serial_no) VALUES (130,30,'NetApp','FAS2750','FAS2750','SNTPY30'),(131,31,'NetApp','FAS2554A','FAS2554','SNTPY31'),(132,32,'NetApp','E2824','E2824','SNEND32')");
+$pdo->exec("INSERT INTO cms_warranty (id,w_no,partner_id,site_name,equip_name,maker,model,serial_no,delivery_date,w_start,w_end,state,mnt_id) VALUES (30,'WR-2026-030',3,'수협은행','AFF A150','NetApp','AFF A150','SNSH30','2026-02-01','2026-02-01','2029-01-31','active',NULL)");
+$r = post('customers', ['name' => '수 협 은 행', 'address' => '서울 송파구 오금로 62']); $cSh = (int)$r[1]['id'];
+$p = post('pms-eq/sync', ['dry' => 1], 'eng1')[1]; $cn = array_column($p['cust_new'] ?? [], 'from', 'name');
+ok('2.1.3 미리 보기: 거래처 표에 없는 CMS 사이트(태평양·(주)태평양)를 새 고객으로, 같은 이름 MRS 고객(수협은행)은 이음, 장비는 고객을 잇지 못한 장비로 빠지지 않음',
+    ($cn['태평양'] ?? '') === 'CMS 사이트 이름 (거래처 표에 없음)' && isset($cn['(주)태평양']) && in_array('수 협 은 행', array_column($p['cust_link'] ?? [], 'name'), true) && !count($p['no_customer'] ?? []) && count(array_intersect(['m130', 'm131', 'w30'], array_column($p['new'] ?? [], 'pid'))) === 3, $p);
+ok('2.1.3 미리 보기: 계약이 모두 끝난 사이트는 만들지 않고 이유를 보여 줌', in_array('끝난사이트', array_column($p['cust_skip'] ?? [], 'name'), true) && strpos(json_encode($p['cust_skip'], JSON_UNESCAPED_UNICODE), '2024-12-31') !== false && !isset($cn['끝난사이트']), $p['cust_skip'] ?? $p);
+$p = post('pms-eq/sync', [], 'eng1')[1]; $cT = (int)$pdo->query("SELECT id FROM mrs_customer WHERE name='태평양'")->fetchColumn();
+ok('2.1.3 실행: 태평양 고객이 생기고 장비가 그 고객 아래로, 수협은행 워런티 장비는 기존 같은 이름 고객으로', $cT > 0 && (int)$pdo->query("SELECT customer_id FROM mrs_equipment WHERE pms_eq_id='m130'")->fetchColumn() === $cT && (int)$pdo->query("SELECT customer_id FROM mrs_equipment WHERE pms_eq_id='w30'")->fetchColumn() === $cSh
+    && (string)$pdo->query("SELECT cms_site_key FROM mrs_customer WHERE id=$cT")->fetchColumn() === 's:태평양' && !$pdo->query("SELECT COUNT(*) FROM mrs_customer WHERE name='끝난사이트'")->fetchColumn(), $p);
+$cl = array_column(get('customers?scope=all', 'admin')[1], 'cms_linked', 'id'); ok('2.1.3: 사이트 이름으로 이어진 고객도 고객 현황에 CMS 표시', !empty($cl[$cT]) && !empty($cl[$cSh]), [$cl[$cT] ?? null, $cl[$cSh] ?? null]);
+$p = post('pms-eq/sync', ['dry' => 1], 'eng1')[1]; ok('2.1.3 다시 동기화: 고객·장비가 더 생기지 않음', !count($p['cust_new']) && !count($p['new']) && !count($p['cust_link']), $p);
+$pdo->exec("INSERT INTO cms_partners (id,company_name) VALUES (9,'태평양')"); $p = post('pms-eq/sync', [], 'eng1')[1];
+ok('2.1.3: 나중에 CMS 거래처 표에 같은 이름 거래처가 생기면 같은 MRS 고객을 그 거래처와 이음 (고객을 새로 만들지 않음)', !count($p['cust_new']) && (int)$pdo->query("SELECT cms_partner_id FROM mrs_customer WHERE id=$cT")->fetchColumn() === 9 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_customer WHERE name='태평양'")->fetchColumn() === 1 && in_array($cT, array_column($p['cust_link'], 'id'), true), $p);
+$pdo->exec("UPDATE cms_mnt_contracts SET state='terminated' WHERE id=31"); $p = post('pms-eq/sync', ['dry' => 1], 'eng1')[1];
+ok('2.1.3: 사이트 이름으로 이어진 고객도 계약이 모두 끝나면 계약 종료 표시 대상', in_array('(주)태평양', array_column($p['cust_end'] ?? [], 'name'), true), $p['cust_end'] ?? $p);
+$pdo->exec("UPDATE cms_mnt_contracts SET state='active' WHERE id=31");
 put('pms-eq/setup', ['table' => '']); ok('설정을 끄면 준비 안 됨', (get('pms-eq/setup')[1]['ready'] ?? true) === false);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (센터별 장비 배분)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 

@@ -369,6 +369,7 @@ t('자동 동기화는 로그인·권한 확인(need) 다음 줄에서만 (고�
 $sp = file_get_contents("$api/routes/site_split.php");
 t('센터(사이트)별 장비 배분 길이 index.php 목록에 있고, 새 표 없이 기존 사이트(mrs_site)와 장비 소속(site_id)만 씀', [in_array('site_split', api_route_files($api), true), (bool)preg_match('/pms_|CREATE TABLE/i', preg_replace('/pms_eq_(auto|ready)|pms_eq_id|pms_gone_at|pms_sync\.php/', '', $sp)), strpos($sp, 'mrs_site') !== false], [true, false, true]);
 t('센터별 장비 배분 화면이 메뉴·화면 목록·sw.js·index.php 에 있고, 엔지니어 배치 화면은 없음 (사용자 2026-12-17 "엔지니어에게 배치보다…")', [strpos(file_get_contents("$api/../assets/js/nav.js"), 'sitesplit: pageSiteSplit') !== false, strpos(file_get_contents("$api/../sw.js"), '"sitesplit"') !== false, strpos(file_get_contents("$api/../index.php"), "'sitesplit'") !== false, is_file("$api/routes/site_assign.php") || is_file("$api/../assets/js/assign.js")], [true, true, true, false]);
+t('2.1.3: CMS 거래처 표에 없는 설치 사이트는 사이트 이름 자체를 고객으로 (cms_site_key, v49) — 장비가 "고객을 잇지 못한 장비"로 빠지지 않음 (사용자 2026-12-19 "2.1.1하고 전혀 차이가 없다")', [strpos($ps, "\$id = 's:' . \$k; cms_virtual(") !== false, strpos($lb, "'cms_site_key' => 'VARCHAR(200)'") !== false, strpos($ps, "'cust_skip'") !== false, strpos($cj, '"cust_skip"') !== false], [true, true, true, true]);
 t('PMS 장비 동기화 길이 index.php 목록에 있음', in_array('pms_sync', api_route_files($api), true), true);
 
 echo "[코드 구조] 기능별 파일로 나눔 (사용자 지시 2026-12-10: 모듈화, 쓰레기 코드 정리)\n";
