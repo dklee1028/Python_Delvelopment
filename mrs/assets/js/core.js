@@ -29,10 +29,11 @@ async function api(path, opt = {}) {
   if (!res.ok) throw new Error((data && data.detail) ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : res.statusText);
   return data;
 }
-const can = (p) => S.me && S.me.permissions.includes(p);
+const can = (p) => S.me && (p === "@admin" ? S.me.role === "admin" : S.me.permissions.includes(p)); // "@admin" = 관리자 역할만 (권한을 켜 줘도 다른 역할은 안 됨)
 
 const toastWarnings = (r) => ((r && r.warnings) || []).forEach((w) => toast(w, "err"));
 function toast(msg, kind = "") {
+  if (kind === "err" && typeof CLK !== "undefined") CLK.err(); // 2.2.0: 누른 뒤 3초 안에 뜬 오류 알림은 그 클릭에 '클릭 뒤 오류' 표시
   const t = document.createElement("div");
   t.className = "toast " + kind;
   t.setAttribute("role", kind === "err" ? "alert" : "status");

@@ -36,7 +36,7 @@ const section = (t) => console.log('\n[' + t + ']');
     section('로그인 · 왼쪽 메뉴');
     ok('로그인하면 대시보드가 열림', /대시보드/.test(await text(page, 'body')));
     const menu = await page.$$eval('#nav a[data-r], nav a[data-r]', (a) => a.map((x) => x.dataset.r));
-    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 5개(센터별 장비 배분, 2026-12-17), 관리 3개', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,sitesplit,logs,collect,templates,fwrules,users,settings', menu.join(','));
+    ok('왼쪽 메뉴 순서: 대시보드, 작업 일지 5개(미해결 장애 및 작업 포함, 2026-12-10), 점검·보고서 2개, 고객·장비 5개(센터별 장비 배분, 2026-12-17), 관리 4개(사용 기록 모니터링, 2026-12-19 관리자만)', menu.join(',') === 'dashboard,wlnew,incidents,overdue,worklog,wlstats,new,reports,customers,sitesplit,logs,collect,templates,fwrules,users,settings,usage', menu.join(','));
     const groups = await page.$$eval('.ng-h', (h) => h.map((x) => x.innerText.trim()));
     ok('메뉴 대분류: 작업 일지 / 점검 · 보고서 / 고객 · 장비 / 관리', groups.join('|') === '작업 일지|점검 · 보고서|고객 · 장비|관리', groups.join('|'));
 
@@ -816,6 +816,49 @@ const section = (t) => console.log('\n[' + t + ']');
       ok('줄의 센터 칸에서 한 대씩 바꿀 수 있음 (센터 미지정으로)', await page.evaluate((eid) => document.querySelector(`.sp-one[data-e="${eid}"]`).value === '0', eid));
       await shot3(page, '102_센터별장비배분.png').catch(() => {});
       await go(page, '#/customers'); ok('고객 현황에 [센터별 장비 배분] 버튼', await page.evaluate(() => !!document.querySelector('a[href="#/sitesplit"].btn')));
+    }
+
+    section('사용 기록 모니터링 (2026-12-19 "클릭위치마다 로그를남겨 데이타를 누적한다... 관리자만 볼수 있도록... 일/주/월/년간을 모니터링... 파일을 db에 보관하고 다운로드")');
+    {
+      await page.evaluate(() => CLK.flush()); await page.waitForTimeout(1200);
+      const hid = await page.evaluate(() => { const r = S.me.role; const out = {}; for (const x of ['manager', 'engineer', 'viewer']) { S.me.role = x; out[x] = navHtml().includes('#/usage'); } S.me.role = r; out.admin = navHtml().includes('#/usage'); return out; });
+      ok('메뉴 [사용 기록 모니터링]은 관리자에게만 보임 (팀장·엔지니어·조회자에게는 없음)', hid.admin && !hid.manager && !hid.engineer && !hid.viewer, hid);
+      await go(page, '#/usage'); await page.waitForSelector('.us-chart rect', { timeout: 8000 }).catch(() => {});
+      const st = await page.evaluate(() => ({ title: document.querySelector('#page-title').innerText, tabs: [...document.querySelectorAll('[data-ut]')].map((b) => b.innerText), kpi: [...document.querySelectorAll('.us-k')].map((k) => k.innerText.replace(/\s+/g, ' ')),
+        bars: document.querySelectorAll('.us-chart rect').length, per: [...document.querySelectorAll('[data-per]')].map((b) => b.innerText), pages: document.querySelectorAll('.us-list li').length, heat: document.querySelectorAll('.us-heat i').length, map: !!document.querySelector('#us-map') }));
+      ok('모니터링 화면: 탭 3개(모니터링·클릭 원본·보관 파일 · 설정), 일·주·월·년, 지표 5개, 주 막대 7개, 화면별 목록, 요일×시간 7×24, 클릭 위치 지도', st.title === '사용 기록 모니터링' && st.tabs.join('|') === '모니터링|클릭 원본|보관 파일 · 설정' && st.per.join('') === '일주월년' && st.kpi.length === 5 && st.bars === 7 && st.pages > 0 && st.heat === 168 && st.map, st);
+      const n0 = await page.evaluate(() => +document.querySelector('.us-k [data-count]').dataset.count);
+      ok('지금까지 이 시험에서 누른 클릭이 쌓여 있음 (화면이 몇 초마다 보냄)', n0 > 20, n0);
+      await shot3(page, '103_사용기록_모니터링_주.png').catch(() => {});
+      for (const [k, want] of [['day', 24], ['month', new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()], ['year', 12]]) {
+        await page.click(`[data-per="${k}"]`); await page.waitForTimeout(900);
+        const b = await page.evaluate(() => document.querySelectorAll('.us-chart rect').length); ok(`[${k === 'day' ? '일' : k === 'month' ? '월' : '년'}] 막대 ${want}개`, b === want, b);
+      }
+      const r1 = await page.innerText('.us-range'); await page.click('#us-prev'); await page.waitForTimeout(900); const r2 = await page.innerText('.us-range');
+      ok('◀ 앞 기간으로 옮김 (년 → 작년)', r1 !== r2 && +r2.slice(0, 4) === +r1.slice(0, 4) - 1, [r1, r2]);
+      await page.click('#us-today'); await page.click('[data-per="week"]'); await page.waitForTimeout(900);
+      await page.click('.us-pg'); await page.waitForTimeout(900);
+      ok('화면 이름을 누르면 그 화면만 보기', (await page.evaluate(() => document.querySelector('#us-page').value)) !== '', await page.evaluate(() => document.querySelector('#us-page').value));
+      await page.selectOption('#us-page', ''); await page.waitForTimeout(900);
+      await page.click('[data-ut="raw"]'); await page.waitForSelector('#ur-q', { timeout: 6000 });
+      await page.click('#ur-q'); await page.fill('#ur-q', '비밀값XYZ'); await page.click('#ur-go'); await page.waitForTimeout(800);
+      await page.evaluate(() => CLK.flush()); await page.waitForTimeout(1200);
+      const leak = await page.evaluate(async () => { const r = await api('usage/raw?q=' + encodeURIComponent('XYZ')); return r.total; });
+      const inp = await page.evaluate(async () => (await api('usage/raw?q=' + encodeURIComponent('입력칸'))).rows.map((r) => r.target));
+      ok('입력칸에 적은 값은 기록에 남지 않고 칸 이름만 남음', leak === 0 && inp.some((t) => /누른 곳·화면·사용자 찾기/.test(t)), [leak, inp.slice(0, 3)]);
+      await page.fill('#ur-q', '센터 등록'); await page.click('#ur-go'); await page.waitForTimeout(900);
+      const raw = await page.evaluate(() => [...document.querySelectorAll('#us-body tbody tr')].map((t) => t.innerText.replace(/\s+/g, ' ')));
+      ok('클릭 원본: 앞에서 누른 [＋ 센터 등록]이 시각·사용자·화면·위치와 함께 보임', raw.some((t) => /센터 등록/.test(t) && /센터\(사이트\)별 장비 배분/.test(t) && /\d+,\d+/.test(t)), raw.slice(0, 3));
+      await shot3(page, '104_사용기록_클릭원본.png').catch(() => {});
+      await page.click('[data-ut="files"]'); await page.waitForSelector('#uf-make', { timeout: 6000 });
+      await page.click('#uf-make'); await page.waitForTimeout(1500);
+      const fl = await page.evaluate(() => ({ rows: [...document.querySelectorAll('#us-body tbody tr')].map((t) => t.innerText.replace(/\s+/g, ' ')), href: (document.querySelector('#us-body a[href*="usage/files/"]') || {}).href || '' }));
+      ok('[파일 만들어 DB 에 보관] → 목록에 엑셀 파일과 내려받기 단추', fl.rows.some((t) => /MRS사용기록_.*\.xlsx/.test(t) && /직접/.test(t)) && /download/.test(fl.href), fl);
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#us-body a[href*="usage/files/"]')]);
+      const dlb = require('fs').readFileSync(await dl.path()); // (이 시험 브라우저는 모든 내려받기 이름을 'download' 로 보여 줌 — 파일 이름 머리는 e2e 시험이 확인)
+      ok('내려받기 → 엑셀(xlsx, zip 꼴) 파일이 받아짐', dlb.length > 1000 && dlb.slice(0, 2).toString() === 'PK', dlb.length);
+      await shot3(page, '105_사용기록_보관파일_설정.png').catch(() => {});
+      await page.click('[data-ut="mon"]'); await page.waitForTimeout(900);
     }
 
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));

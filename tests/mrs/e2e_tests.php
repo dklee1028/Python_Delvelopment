@@ -1955,7 +1955,7 @@ $pdo->exec("DELETE FROM mrs_setting WHERE k='pms_eq_map'"); $pdo->exec("INSERT I
 $pdo->exec("UPDATE mrs_setting SET v='46' WHERE k='schema_v'");
 $S = get('pms-eq/setup')[1]; // 2.1.1 로 올리면 한 번만 정리 (v47)
 $ecols = $pdo->query("PRAGMA table_info(mrs_equipment)")->fetchAll(PDO::FETCH_COLUMN, 1); $scols = $pdo->query("PRAGMA table_info(mrs_site)")->fetchAll(PDO::FETCH_COLUMN, 1);
-ok('2.1.1 정리(v47): 안 쓰는 열 pms_echo·mrs_site.pms_name 을 지움', !in_array('pms_echo', $ecols, true) && !in_array('pms_name', $scols, true) && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === '49', [$ecols, $scols]);
+ok('2.1.1 정리(v47): 안 쓰는 열 pms_echo·mrs_site.pms_name 을 지움', !in_array('pms_echo', $ecols, true) && !in_array('pms_name', $scols, true) && $pdo->query("SELECT v FROM mrs_setting WHERE k='schema_v'")->fetchColumn() === '50', [$ecols, $scols]); // 2.2.0 에서 스키마 v50 (클릭 기록 표)
 eq('2.1.1 정리: PMS [MRS 연동] 줄과 이어 두던 장비는 PMS 연결만 뗌 (장비·이름은 그대로)', array_values(one_row($pdo, "SELECT pms_eq_id, pms_base FROM mrs_equipment WHERE id=$EN")), [null, null]);
 eq("2.1.1 정리: 예전 PMS 번호의 '다시 가져오지 않음' 기록은 지우고 CMS 번호 기록은 둠", $pdo->query("SELECT pms_eq_id FROM mrs_pms_eq_skip ORDER BY id")->fetchAll(PDO::FETCH_COLUMN), ['m999']);
 ok('2.1.1 정리: 예전 PMS 장비 표 설정은 CMS 원본으로 바꾸되 자동 동기화는 끔 (관리자가 미리 보기로 먼저 확인)', ($S['map']['table'] ?? '') === '@cms' && empty($S['map']['auto']) && !isset($S['map']['cols']) && ($S['map']['from_pms'] ?? '') === 'pms_equip' && ($S['ready'] ?? false) === true, $S['map'] ?? $S);
@@ -2193,6 +2193,72 @@ foreach ($m['rows'] as $i => $rr) if ($rr['list'] === 'vol') foreach ($rr['cells
 $r = put("forms/$fS/fill", ['map' => $m]); $F = get("forms/$fS/fill")[1]; $vr = array_values(array_filter($F['rows'] ?? [], function ($x) { return $x['list'] === 'vol'; }));
 ok('관리자가 [채울 칸]에서 일부러 비운 칸은 다시 채우지 않음', $r[0] === 200 && !in_array('{{row.use}}', $vr[0]['cells'] ?? [], true) && in_array('{{row.snap}}', $vr[0]['cells'] ?? [], true), $vr);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (AGGR 실 사용·스냅미러·스냅샷)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
+
+section('사용 기록(화면 클릭) · 관리자 전용 모니터링 · DB 보관 파일 (2026-12-19 "클릭위치마다 로그를남겨 데이타를 누적한다... 관리자만 볼수 있도록... 일/주/월/년간을 모니터링... 파일을 db에 보관하고 다운로드")');
+$ev = [['page' => 'customers', 'title' => '고객 · 전산담당자', 't' => '고객 등록 › 저장', 'tag' => 'button', 'area' => 'modal', 'x' => 640, 'y' => 410, 'vw' => 1440, 'vh' => 900, 'dt' => 120000],
+    ['page' => 'customers', 'title' => '고객 · 전산담당자', 't' => '＋ 고객 등록', 'tag' => 'button', 'area' => 'view', 'x' => 1300, 'y' => 120, 'vw' => 1440, 'vh' => 900, 'flag' => 'rage', 'dt' => 1000],
+    ['page' => 'dash<b>board', 'title' => '대시보드', 't' => '  위험 ·   요주의  ', 'tag' => 'div', 'area' => 'zzz', 'x' => -5, 'y' => 99999999, 'vw' => 390, 'vh' => 800, 'flag' => 'bad', 'dt' => 0]];
+$r = post('track/clicks', ['sess' => 'abc123', 'ev' => $ev], 'eng1');
+ok('로그인한 사용자 화면이 보낸 클릭 3개를 저장 (모으기 켜짐)', $r[0] === 200 && ($r[1]['n'] ?? 0) === 3 && ($r[1]['on'] ?? null) === true, $r);
+$r = post('track/clicks', ['ev' => [['page' => 'reports', 't' => '보고서 열기', 'area' => 'view', 'flag' => 'err', 'x' => 500, 'y' => 300, 'vw' => 1440, 'vh' => 900]]], 'view1');
+ok('조회자 화면의 클릭도 모음', $r[0] === 200 && ($r[1]['n'] ?? 0) === 1, $r);
+ok('로그인하지 않으면 클릭을 받지 않음', post('track/clicks', ['ev' => $ev], 'nobody')[0] === 401);
+$bad = $pdo->query("SELECT page, target, area, x, y, flag FROM mrs_click_log WHERE target LIKE '위험%'")->fetch(PDO::FETCH_ASSOC);
+eq('이상한 값은 걸러 저장 (화면 이름 글자만, 빈칸 정리, 모르는 영역=기타, 좌표 범위, 모르는 표시는 버림)', array_map('strval', $bad ?: []), ['page' => 'dashbboard', 'target' => '위험 · 요주의', 'area' => 'other', 'x' => '0', 'y' => '100000', 'flag' => '']);
+$at = (string)$pdo->query("SELECT at FROM mrs_click_log WHERE target='고객 등록 › 저장'")->fetchColumn();
+ok('화면에 모아 둔 동안 지난 시간만큼 앞 시각으로 저장 (2분 전 클릭)', abs(time() - 120 - strtotime($at)) <= 5, $at);
+$r = post('track/clicks', ['ev' => array_fill(0, 400, ['page' => 'logs', 't' => '찾기', 'area' => 'view'])], 'eng2');
+ok('한 번에 300개까지만 받음', ($r[1]['n'] ?? 0) === 300, $r[1] ?? $r);
+foreach (['eng1', 'lead1', 'view1'] as $who) eq("관리자가 아니면 모니터링을 못 봄 ($who)", get('usage/summary', $who)[0], 403);
+put("users/$lead1", ['username' => 'lead1', 'full_name' => '이팀장', 'role' => 'manager', 'is_active' => true, 'overrides' => ['user.manage' => true, 'settings.manage' => true]]);
+eq('팀장에게 사용자·설정 권한을 모두 켜 줘도 모니터링은 관리자만', get('usage/summary', 'lead1')[0], 403);
+put("users/$lead1", ['username' => 'lead1', 'full_name' => '이팀장', 'role' => 'manager', 'is_active' => true, 'overrides' => []]);
+ok('관리자가 아니면 보관 파일·원본·설정도 못 씀', get('usage/files', 'eng1')[0] === 403 && get('usage/raw', 'eng1')[0] === 403 && put('usage/settings', ['on' => false], 'eng1')[0] === 403 && post('usage/files', ['from' => date('Y-m-d'), 'to' => date('Y-m-d')], 'eng1')[0] === 403);
+$sum = [];
+foreach (['day' => 24, 'week' => 7, 'month' => (int)date('t'), 'year' => 12] as $per => $nb) {
+    $d = get("usage/summary?period=$per&date=" . date('Y-m-d'))[1]; $sum[$per] = $d;
+    ok("모니터링 $per: 막대 $nb 개, 클릭 304 · 사람 3 · 반복 1 · 오류 1, 앞 기간 비교 값", count($d['series'] ?? []) === $nb && ($d['total']['n'] ?? 0) === 304 && $d['total']['u'] === 3 && $d['total']['r'] === 1 && $d['total']['e'] === 1 && array_sum(array_column($d['series'], 'n')) === 304 && isset($d['prev']['n']), [$per, $d['total'] ?? $d, count($d['series'] ?? [])]);
+}
+$w = $sum['week']; $tg = array_column($w['targets'], 'n', 'target');
+ok('주 단위: 월요일부터 일요일까지, 앞 기간은 그 앞 주', date('N', strtotime($w['from'])) === '1' && strtotime($w['to']) - strtotime($w['from']) === 6 * 86400 && $w['prev_to'] === date('Y-m-d', strtotime($w['from'] . ' -1 day')), [$w['from'], $w['to'], $w['prev_from'], $w['prev_to']]);
+ok('화면별·많이 누른 곳·사용자별·개선 참고(반복·오류) 값', ($w['pages'][0]['page'] ?? '') === 'logs' && ($tg['찾기'] ?? 0) === 300 && ($tg['고객 등록 › 저장'] ?? 0) === 1 && count($w['users']) === 3 && count($w['flags']) === 2 && $w['users'][0]['n'] === 300, [$w['pages'], $w['flags']]);
+ok('요일×시간 칸 합 = 클릭 수, 영역 비율, 좁은 화면 비율', array_sum(array_map('array_sum', $w['heat'])) === 304 && ($w['areas']['modal'] ?? 0) === 1 && $w['mobile']['m'] === 1, [$w['areas'], $w['mobile']]);
+$d = get('usage/summary?period=week&user=' . $eng1)[1]; ok('사용자 거르기', $d['total']['n'] === 3 && $d['total']['u'] === 1, $d['total']);
+$d = get('usage/summary?period=week&page=customers')[1]; ok('화면 거르기', $d['total']['n'] === 2, $d['total']);
+$p = get('usage/points?period=week&page=customers')[1]; ok('클릭 위치 지도: 그 화면의 좌표 (x·y·화면 폭)', count($p['points'] ?? []) === 2 && in_array([640, 410, 1440, 900, 'modal', '고객 등록 › 저장', ''], $p['points'], true), $p);
+$r = get('usage/raw?q=' . rawurlencode('저장'))[1]; ok('클릭 원본: 찾기', ($r['total'] ?? 0) === 1 && $r['rows'][0]['user_name'] === '김엔지', $r);
+$r = get('usage/raw?flag=rage')[1]; ok('클릭 원본: 반복 클릭만', ($r['total'] ?? 0) === 1, $r['total'] ?? $r);
+$r = get('usage/raw?off=100')[1]; ok('클릭 원본: 100줄씩 넘김', count($r['rows']) === 100 && $r['total'] === 304, [$r['total'], count($r['rows'])]);
+$r = post('usage/files', ['from' => date('Y-m-d', strtotime('-1 day')), 'to' => date('Y-m-d'), 'note' => '시험 보관']);
+ok('기간을 골라 파일 만들기 → DB 에 보관 (엑셀 1개)', $r[0] === 200 && count($r[1]['ids'] ?? []) === 1, $r);
+$fid = (int)($r[1]['ids'][0] ?? 0); $fl = get('usage/files')[1]; $f0 = $fl['files'][0] ?? [];
+ok('보관 파일 목록: 이름·기간·직접·엑셀·원본 줄 수·크기·만든 사람', $f0['id'] === $fid && $f0['kind'] === 'manual' && $f0['fmt'] === 'xlsx' && $f0['rows'] === 304 && $f0['size'] > 1000 && ($f0['by'] ?? '') !== '', $f0);
+$dl = get("usage/files/$fid/download"); $zt = zip_text($dl[1]);
+ok('내려받기: 엑셀 파일(요약·화면별·많이 누른 곳·사용자별·날짜별·원본)', $dl[0] === 200 && strncmp((string)$dl[1], 'PK', 2) === 0 && mb_strpos($zt, '고객 등록 › 저장') !== false && mb_strpos($zt, '많이 누른 곳') !== false && mb_strpos($zt, '반복 클릭') !== false && stripos($dl[2], '.xlsx') !== false, mb_substr($zt, 0, 300));
+$b64 = (string)$pdo->query("SELECT content FROM mrs_click_file WHERE id=$fid")->fetchColumn();
+ok('파일은 서버 폴더가 아니라 DB 칸에 들어 있음 (내려받은 것과 같은 내용)', $b64 !== '' && base64_decode($b64) === $dl[1] && !glob($E2E['dir'] . '/mrs/data/*click*'), strlen($b64));
+eq('관리자가 아니면 내려받기 못 함', get("usage/files/$fid/download", 'eng1')[0], 403);
+ok('기간이 거꾸로이거나 1년을 넘으면 거절', post('usage/files', ['from' => date('Y-m-d'), 'to' => date('Y-m-d', strtotime('-3 days'))])[0] === 400 && post('usage/files', ['from' => '2024-01-01', 'to' => '2025-06-01'])[0] === 400);
+$r = put('usage/settings', ['on' => false, 'keep_months' => 12]); ok('모으기 끄기·원본 보관 12개월', $r[0] === 200 && $r[1]['on'] === false && $r[1]['keep_months'] === 12, $r);
+$r = post('track/clicks', ['ev' => $ev], 'eng1'); ok('모으기를 끄면 화면이 보낸 클릭을 저장하지 않고 화면에 끄라고 알림', ($r[1]['on'] ?? null) === false && ($r[1]['n'] ?? -1) === 0 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_click_log")->fetchColumn() === 304, $r);
+put('usage/settings', ['on' => true]);
+$lm = date('Y-m-15', strtotime(date('Y-m-01') . ' -1 month')); $old = date('Y-m-15', strtotime(date('Y-m-01') . ' -30 months'));
+foreach ([$lm, $lm, $old] as $dd) $pdo->exec("INSERT INTO mrs_click_log (at, day, user_id, user_name, page, target, area) VALUES ('$dd 10:00:00', '$dd', $eng1, '김엔지', 'reports', '지난달 클릭', 'view')");
+$pdo->exec("UPDATE mrs_setting SET v='' WHERE k='click_archive_month'");
+$r = post('usage/archive'); $auto = $pdo->query("SELECT d_from, d_to, n_rows FROM mrs_click_file WHERE kind='auto' ORDER BY d_from")->fetchAll(PDO::FETCH_ASSOC);
+ok('매달 자동 보관: 지난달까지 파일이 없는 달마다 엑셀을 DB 에 만듦 (이번 달은 아직)', $r[0] === 200 && count($auto) === 2 && $auto[1]['d_from'] === substr($lm, 0, 8) . '01' && (int)$auto[1]['n_rows'] === 2 && $auto[1]['d_to'] === date('Y-m-t', strtotime($lm)), $auto);
+ok('보관 기간(12개월)이 지나고 그 달 파일이 있는 원본 줄만 지움 (지난달·이번 달 원본은 남음)', !(int)$pdo->query("SELECT COUNT(*) FROM mrs_click_log WHERE day='$old'")->fetchColumn() && (int)$pdo->query("SELECT COUNT(*) FROM mrs_click_log WHERE day='$lm'")->fetchColumn() === 2 && (int)$pdo->query("SELECT COUNT(*) FROM mrs_click_log WHERE day>='" . date('Y-m-01') . "'")->fetchColumn() >= 304);
+$n0 = (int)$pdo->query("SELECT COUNT(*) FROM mrs_click_file")->fetchColumn(); $pdo->exec("UPDATE mrs_setting SET v='' WHERE k='click_archive_month'"); post('usage/archive');
+eq('다시 돌려도 같은 달 파일을 또 만들지 않음', (int)$pdo->query("SELECT COUNT(*) FROM mrs_click_file")->fetchColumn(), $n0);
+eq('관리자가 아니면 보관 파일을 지우지 못함', del("usage/files/$fid", [], 'eng1')[0], 403);
+$r = del("usage/files/$fid"); ok('보관 파일 지우기', $r[0] === 200 && !(int)$pdo->query("SELECT COUNT(*) FROM mrs_click_file WHERE id=$fid")->fetchColumn());
+$au = $pdo->query("SELECT action FROM mrs_audit_log WHERE action LIKE 'usage.%'")->fetchAll(PDO::FETCH_COLUMN);
+ok('파일 만들기·내려받기·지우기·설정은 감사 기록에 남음', in_array('usage.file', $au, true) && in_array('usage.download', $au, true) && in_array('usage.file_delete', $au, true) && in_array('usage.settings', $au, true), $au);
+$bk = get('backup'); $bj = json_decode((string)zip_part($bk[1], 'db.json'), true);
+ok('백업(db.json)에 클릭 기록·합계·보관 파일 표가 들어감', isset($bj['tables']['mrs_click_log'], $bj['tables']['mrs_click_day'], $bj['tables']['mrs_click_file']), array_keys($bj['tables'] ?? []));
+hasnt('서버 기록에 PHP 경고·오류가 없음 (사용 기록)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+hasnt('서버 기록에 PHP 경고가 없음 (사용 기록, Warning)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Warning');
 
 
 e2e_done();
