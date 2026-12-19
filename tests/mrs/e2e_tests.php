@@ -2350,5 +2350,23 @@ put('settings', ['values' => ['site_url' => '']]);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (QR)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 hasnt('서버 기록에 PHP 경고가 없음 (QR, Warning)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Warning');
 
+section('로그 없이 현장 먼저 (2026-12-20 "로그없이 현장에 먼저갈때는 되는지 확인해줘… 4단계 점프가 안됨")');
+$cL = (int)post('customers', ['name' => '현장먼저고객'])[1]['id']; $eL = (int)$mkEq($cL, 'FF1')[1]['id'];
+$r = upload("customers/$cL/logs", ['equipment_id' => $eL], 'FF1_old.txt', fx_log(['name' => 'FF1'])); $lOld = (int)($r[1][0]['id'] ?? 0);
+$pdo->prepare("UPDATE mrs_log_file SET created_at=? WHERE id=?")->execute([date('Y-m-d H:i:s', time() - 40 * 86400), $lOld]); // 지난 점검 때 넣고 초기화하지 않은 로그
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'regular', 'equipment_ids' => [$eL], 'log_ids' => [], 'field_first' => true]); $RL = (int)($r[1]['id'] ?? 0);
+$logsOf = function ($rid) use ($pdo) { $a = json_decode((string)$pdo->query("SELECT analysis FROM mrs_report WHERE id=" . (int)$rid)->fetchColumn(), true) ?: []; $o = []; foreach ($a as $k => $x) $o = array_merge($o, (array)($x['log_ids'] ?? [])); return $o; };
+ok('남은 이번 점검 로그가 있어도 [로그 없이 현장 먼저]로 만든 점검 건은 그 로그를 쓰지 않음 (빈 양식으로 출력)', $r[0] === 200 && $RL && $logsOf($RL) === [], [$r[0], $logsOf($RL)]);
+$r = post("reports/$RL/relog", []); ok('다시 분석해도 옛 로그를 자동으로 집지 않음', $r[0] === 200 && $logsOf($RL) === [], [$r[0], $logsOf($RL)]);
+$b = get("reports/$RL/sheet?blank=1")[1]; ok('이 점검 건에서 빈 양식 현장용 PDF 가 나옴', strpos((string)$b, '%PDF') === 0, substr((string)$b, 0, 80));
+$b = get("reports/$RL/sheet")[1]; ok('이 점검 건에서 로그 값 포함 현장용 PDF 도 나옴 (로그 없는 칸은 손으로 적는 빈칸)', strpos((string)$b, '%PDF') === 0, substr((string)$b, 0, 80));
+$r = upload("customers/$cL/logs", ['equipment_id' => $eL], 'FF1_new.txt', fx_log(['name' => 'FF1', 'date' => 'Sat Dec 19 10:00:00 2026']) . "\n# 현장에서 새로 받은 로그\n"); $lNew = (int)($r[1][0]['id'] ?? 0);
+$r = post("reports/$RL/relog", []); ok('현장에서 돌아와 새로 넣은 로그로 [새 로그로 다시 분석] → 새 로그만 씀', $r[0] === 200 && $logsOf($RL) === [$lNew], [$r[0], $logsOf($RL), $lNew, $lOld]);
+$r = post('reports', ['customer_id' => $cL, 'report_type' => 'regular', 'equipment_ids' => [$eL], 'log_ids' => []]); $RL2 = (int)($r[1]['id'] ?? 0);
+ok('[분석 시작](보통 길)은 예전처럼 남은 로그를 자동으로 씀', $r[0] === 200 && count($logsOf($RL2)) === 1, $logsOf($RL2));
+$ui = ui_src();
+ok('화면: 4단계에 로그가 남아 있어도 [로그 없이 현장 먼저] 단추, 누르면 field_first 로 만들고 남은 로그는 안 보냄, 장비 1대면 3단계에서 미리 체크', mb_strpos($ui, '로그 없이 현장 먼저 (빈 양식)') !== false && strpos($ui, 'log_ids: [], field_first: true') !== false && mb_strpos($ui, '점검할 수 있는 장비가 1대뿐이면') !== false);
+hasnt('서버 기록에 PHP 경고가 없음 (현장 먼저)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Warning');
+
 
 e2e_done();
