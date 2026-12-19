@@ -2067,6 +2067,86 @@ hasnt('서버 기록에 PHP 경고·오류가 없음 (센터별 장비 배분)',
 put('pms-eq/setup', ['table' => '']); ok('설정을 끄면 준비 안 됨', (get('pms-eq/setup')[1]['ready'] ?? true) === false);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (PMS 장비 동기화)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 
+section('CMS 고객장비운용현황 연동 — 워런티 장비 + 유지보수 대상장비 + 백계약 (사용자 지시 2026-12-19 "PMS랑 연동하던 유지보수 대상장비와 백계약현황은 CMS의 고객장비운용현황이랑 연동하여 워런티 장비+유지보수대상장비 및 배계약현황등의 데이타를 연동", 답 "무조건 대상이 아니라 선택가능하게 해주고 우런티 일경우 항시 표시 해주고 백계약 대상장비이면 이것도 백계약중인 장비 임을 표시")');
+// CMS 1.26.7 의 표 모양 그대로 (같은 DB, MRS 는 읽기만 함)
+$pdo->exec("CREATE TABLE cms_partners (id INTEGER PRIMARY KEY, type TEXT, company_name TEXT NOT NULL, pms_customer_id TEXT, is_active INTEGER DEFAULT 1)");
+$pdo->exec("CREATE TABLE cms_mnt_contracts (id INTEGER PRIMARY KEY, mnt_no TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'own', category TEXT NOT NULL DEFAULT 'maint', site_name TEXT NOT NULL, site_partner_id INTEGER, partner_id INTEGER, partner_name TEXT, start_date TEXT NOT NULL, end_date TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active', renewed_from INTEGER, renewed_to INTEGER, deleted_at TEXT)");
+$pdo->exec("CREATE TABLE cms_mnt_equip (id INTEGER PRIMARY KEY, mnt_id INTEGER NOT NULL, src TEXT NOT NULL DEFAULT 'manual', warranty_id INTEGER, back_id INTEGER, maker TEXT, equip_name TEXT NOT NULL, model TEXT, serial_no TEXT, disk_type TEXT, sla TEXT, qty INTEGER NOT NULL DEFAULT 1, back_mode TEXT NOT NULL DEFAULT 'back', location TEXT, w_start TEXT, w_end TEXT, note TEXT, sort_order INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT)");
+$pdo->exec("CREATE TABLE cms_warranty (id INTEGER PRIMARY KEY, w_no TEXT NOT NULL, contract_id INTEGER, partner_id INTEGER, site_name TEXT NOT NULL, equip_name TEXT NOT NULL, maker TEXT, model TEXT, serial_no TEXT, qty INTEGER DEFAULT 1, location TEXT, delivery_date TEXT, w_start TEXT NOT NULL, w_end TEXT NOT NULL, vendor_name TEXT, vendor_w_end TEXT, state TEXT NOT NULL DEFAULT 'active', mnt_id INTEGER, deleted_at TEXT)");
+$pdo->exec("CREATE TABLE cms_backs (id INTEGER PRIMARY KEY, b_no TEXT NOT NULL, mnt_id INTEGER NOT NULL, vendor_name TEXT NOT NULL, contract_no TEXT, sla TEXT, start_date TEXT NOT NULL, end_date TEXT NOT NULL, amount INTEGER DEFAULT 0, deleted_at TEXT)");
+if (!$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='pms_bcontract'")->fetchColumn())
+    $pdo->exec("CREATE TABLE pms_bcontract (id INTEGER PRIMARY KEY, customer_id INTEGER, customer_name TEXT NOT NULL, site_name TEXT, equip_model TEXT NOT NULL, serial_no TEXT NOT NULL, vendor TEXT, contract_no TEXT, sla TEXT, start_date TEXT, end_date TEXT, is_active INTEGER NOT NULL DEFAULT 1)");
+$pdo->exec("INSERT INTO cms_partners (id,company_name,pms_customer_id) VALUES (1,'피엠에스은행','501'),(2,'피엠에스병원','502'),(3,'리셀러상사',NULL)");
+$pdo->exec("INSERT INTO cms_mnt_contracts (id,mnt_no,site_name,site_partner_id,partner_id,start_date,end_date,state,renewed_to,category) VALUES
+ (10,'MA-2025-010','피엠에스은행',1,1,'2025-01-01','2025-12-31','renewed',11,'maint'),
+ (11,'MA-2026-011','피엠에스은행',1,1,'2026-01-01','2027-12-31','active',NULL,'maint'),
+ (12,'MA-2026-012','피엠에스병원',2,2,'2026-01-01','2027-12-31','terminated',NULL,'maint'),
+ (13,'OT-2026-013','피엠에스은행',1,1,'2026-01-01','2027-12-31','active',NULL,'other')");
+$pdo->exec("INSERT INTO cms_backs (id,b_no,mnt_id,vendor_name,contract_no,sla,start_date,end_date) VALUES (1,'BC-2026-001',11,'한국넷앱파트너','NP-7788','4H','2026-01-01','2027-12-31')");
+$pdo->exec("INSERT INTO pms_bcontract (customer_name,equip_model,serial_no,vendor,contract_no,sla,start_date,end_date,is_active) VALUES ('피엠에스은행','FAS2720','SND555','PMS백계약사','PB-55','NBD','2026-01-01','2027-12-31',1)");
+$pdo->exec("INSERT INTO cms_warranty (id,w_no,partner_id,site_name,equip_name,maker,model,serial_no,location,delivery_date,w_start,w_end,state,mnt_id) VALUES
+ (5,'WR-2025-005',1,'피엠에스은행','FAS2820 HA','NetApp','FAS2820','SNW500','본점','2024-07-01','2024-07-01','2027-06-30','active',11),
+ (6,'WR-2026-006',1,'피엠에스은행','AFF C30 HA','NetApp','AFF C30','SNWTY6','본점 2층','2026-03-02','2026-03-02','2029-03-01','active',NULL),
+ (7,'WR-2022-007',1,'피엠에스은행','FAS2650','NetApp','FAS2650','SNWEXP7','','2022-01-01','2022-01-01','2025-01-01','active',NULL),
+ (8,'WR-2026-008',3,'피엠에스은행','E2824','NetApp','E2824','SNRES8','','2026-05-01','2026-05-01','2029-05-01','active',NULL)");
+$pdo->exec("INSERT INTO cms_mnt_equip (id,mnt_id,src,warranty_id,back_id,maker,equip_name,model,serial_no,back_mode,location,w_start,w_end) VALUES
+ (101,11,'pms',NULL,1,'NetApp','AFF A250','AFF A250','SNB100','back','본점 전산실',NULL,NULL),
+ (102,11,'pms',NULL,NULL,'NetApp','FAS2720','FAS2720','SND555','back','DR 센터',NULL,NULL),
+ (103,11,'warranty',5,NULL,'NetApp','FAS2820 HA','FAS2820','SNW500','self','본점','2024-07-01','2027-06-30'),
+ (100,10,'manual',NULL,NULL,'NetApp','옛 계약 장비','FAS2240','SNOLDREN','back','',NULL,NULL),
+ (104,12,'pms',NULL,NULL,'NetApp','FAS2750','FAS2750','SNA001, SNA002','back','평택',NULL,NULL),
+ (105,13,'manual',NULL,NULL,'NetApp','기타 매출 품목','X','SNOTHER','back','',NULL,NULL)");
+$cmsN = (int)$pdo->query('SELECT (SELECT COUNT(*) FROM cms_mnt_equip)+(SELECT COUNT(*) FROM cms_warranty)+(SELECT COUNT(*) FROM cms_backs)')->fetchColumn();
+$put0 = put('pms-eq/setup', ['table' => 'pms_equip', 'cols' => get('pms-eq/setup')[1]['selected']['guess'] ?? [], 'auto' => false]); // 지금까지 PMS 로 이어진 상태에서 CMS 로 바꿈
+$S = get('pms-eq/setup')[1];
+ok('설정: 같은 DB 의 CMS 고객장비운용현황을 알아봄 (워런티·백계약 표 포함)', ($S['cms']['ok'] ?? false) && $S['cms']['warranty'] && $S['cms']['backs'] && ($S['cms']['value'] ?? '') === '@cms', $S['cms'] ?? $S);
+eq('CMS 원본은 관리자만 고름', put('pms-eq/setup', ['table' => '@cms'], 'eng1')[0], 403);
+$r = put('pms-eq/setup', ['table' => '@cms', 'auto' => false]); ok('원본을 CMS 고객장비운용현황으로 (칸 고르기 없이)', $r[0] === 200 && ($r[1]['ready'] ?? false) === true, $r);
+eq('상태: 원본 이름 CMS', get('pms-eq/status', 'eng1')[1]['src'] ?? '', 'CMS');
+$eqid = function ($sn) use ($pdo) { return (int)$pdo->query("SELECT id FROM mrs_equipment WHERE serial LIKE '%$sn%' AND disposed_at IS NULL ORDER BY id LIMIT 1")->fetchColumn(); };
+$pidE = function ($pid) use ($pdo) { return (int)$pdo->query("SELECT id FROM mrs_equipment WHERE pms_eq_id='$pid'")->fetchColumn(); };
+$eB0 = $pidE('9002'); $eD0 = $pidE('9006'); $eH0 = $pidE('9001');
+ok('(준비) PMS 로 이어진 장비 3대 (9002 · 9006 SND555 · 9001 병원). 9002 는 앞 시험에서 MRS S/N 을 비운 장비', $eB0 && $eD0 && $eH0, [$eB0, $eD0, $eH0]);
+$p = post('pms-eq/sync', ['dry' => 1], 'eng1')[1];
+$nn = array_column($p['new'] ?? [], null, 'serial');
+ok('미리 보기: 워런티로만 있는 장비(SNWTY6)는 새로 가져오되 "워런티 장비(점검 대상 아님)"로 알림', isset($nn['SNWTY6']) && $nn['SNWTY6']['maint'] === false && $nn['SNWTY6']['warranty'] === true, $p['new'] ?? $p);
+ok('미리 보기: 워런티에서 유지보수로 넘어간 장비(SNW500)는 유지보수 대상 + 워런티', isset($nn['SNW500']) && $nn['SNW500']['maint'] === true && $nn['SNW500']['warranty'] === true, $nn);
+ok('미리 보기: PMS 로 이어져 있던 장비는 같은 고객·같은 S/N 으로 CMS 장비와 다시 이음 (새로 만들지 않음, 원본 번호 9006 → m102)', !isset($nn['SND555']) && (bool)array_filter($p['link'] ?? [], function ($x) use ($eD0) { return $x['id'] === $eD0 && strpos($x['by'], '원본 번호 9006 → m102') !== false; }), $p['link'] ?? $p);
+ok('미리 보기: MRS S/N 이 빈 PMS 장비(9002)는 CMS 장비와 이을 근거가 없어 CMS 장비(SNB100)를 새로 가져오고, 9002 는 대상에서 빠짐으로 알림', isset($nn['SNB100']) && in_array($eB0, array_column($p['gone'] ?? [], 'id'), true), [$nn['SNB100'] ?? null, $p['gone'] ?? null]);
+ok('갱신되어 다음 계약이 있는 예전 계약 줄·기타 매출 계약·만료된 워런티는 가져오지 않음', !isset($nn['SNOLDREN']) && !isset($nn['SNOTHER']) && !isset($nn['SNWEXP7']), array_keys($nn));
+eq('미리 보기는 아무것도 바꾸지 않음', [$eqid('SNWTY6'), (string)$pdo->query("SELECT pms_eq_id FROM mrs_equipment WHERE id=$eB0")->fetchColumn()], [0, '9002']);
+$p = post('pms-eq/sync', [], 'eng1')[1];
+$C = get("customers/$cPms", 'eng1')[1]; $ce = []; foreach ($C['equipment'] ?? [] as $e) $ce[$e['serial']] = $e;
+$b = $ce['SNB100'] ?? [];
+ok('유지보수 대상장비 + CMS 백계약: "백계약 중" 표시, 계약 정보(번호·업체·SLA·기간), 구분 유지보수로 고정', !empty($b['id']) && $b['bc'] === true && ($b['bc_info']['no'] ?? '') === 'BC-2026-001' && ($b['bc_info']['vendor'] ?? '') === '한국넷앱파트너' && ($b['bc_info']['sla'] ?? '') === '4H' && ($b['bc_info']['end'] ?? '') === '2027-12-31' && $b['equip_class'] === 'maint' && $b['pms_lock'] === true && $b['warranty'] === false && $b['pms_src'] === 'CMS', $b);
+$d5 = $ce['SND555'] ?? [];
+ok('CMS 백계약이 없으면 PMS 백계약(같은 S/N)으로 "백계약 중" (CMS 화면 규칙과 같음)', ($d5['id'] ?? 0) === $eD0 && $d5['bc'] === true && ($d5['bc_info']['from'] ?? '') === 'PMS 백계약' && ($d5['bc_info']['no'] ?? '') === 'PB-55', $d5);
+$w5 = $ce['SNW500'] ?? [];
+ok('워런티에서 유지보수로 넘어간 장비: 유지보수 대상장비 + 워런티 표시(만료일), 진행 형태 자체라 백계약 없음', $w5 && $w5['equip_class'] === 'maint' && $w5['warranty'] === true && $w5['warranty_end'] === '2027-06-30' && $w5['bc'] === false && $w5['pms_eq_id'] === 'w5' && $w5['installed_at'] === '2024-07-01', $w5);
+$w6 = $ce['SNWTY6'] ?? [];
+ok('워런티 장비: 구분 "워런티 장비"로 들어오고 점검 대상(유지보수) 아님, 워런티 표시는 항상, 구분은 잠그지 않음', $w6 && $w6['equip_class'] === 'warranty' && $w6['equip_class_label'] === '워런티 장비' && $w6['warranty'] === true && $w6['pms_lock'] === false && $w6['name'] === 'AFF C30 HA', $w6);
+ok('리셀러가 매출처인 워런티 장비도 사이트 이름으로 고객을 찾음', isset($ce['SNRES8']) && $ce['SNRES8']['equip_class'] === 'warranty', array_keys($ce));
+$r = put('equipment/' . $w6['id'], ['name' => $w6['name'], 'equip_class' => 'maint', 'serial' => $w6['serial'], 'model' => $w6['model'], 'vendor' => $w6['vendor']], 'eng1');
+ok('워런티 장비를 엔지니어가 유지보수 대상장비로 골라 넣을 수 있음 (선택 가능)', $r[0] === 200 && ($r[1]['equip_class'] ?? '') === 'maint' && ($r[1]['warranty'] ?? false) === true, $r);
+post('pms-eq/sync', [], 'eng1');
+eq('다시 동기화해도 엔지니어가 고른 구분 그대로, 워런티 표시도 그대로', array_values(array_intersect_key(get("customers/$cPms", 'eng1')[1]['equipment'][array_search('SNWTY6', array_column(get("customers/$cPms", 'eng1')[1]['equipment'], 'serial'))] ?? [], array_flip(['equip_class', 'warranty']))), ['maint', true]);
+$h = one_row($pdo, "SELECT maint_off_at, maint_off_reason, pms_gone_at FROM mrs_equipment WHERE id=$eH0");
+ok('해지된 CMS 계약의 장비는 지우지 않고 유지보수 중단 (사유: CMS 유지보수 대상에서 빠짐)', $h && $h['maint_off_at'] && strpos((string)$h['maint_off_reason'], 'CMS 유지보수 대상에서 빠짐') === 0 && $h['pms_gone_at'], $h);
+eq('같은 장비를 두 번 만들지 않음 (SNB100·SND555·SNW500 각 1대)', [(int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE serial='SNB100' AND disposed_at IS NULL")->fetchColumn(), (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE serial='SND555' AND disposed_at IS NULL")->fetchColumn(), (int)$pdo->query("SELECT COUNT(*) FROM mrs_equipment WHERE serial='SNW500'")->fetchColumn()], [1, 1, 1]);
+// CMS 에서 워런티 장비를 유지보수 계약으로 넘김 → 같은 장비(w6)가 유지보수 대상장비로
+$pdo->exec("UPDATE cms_warranty SET mnt_id=11 WHERE id=8");
+$pdo->exec("INSERT INTO cms_mnt_equip (id,mnt_id,src,warranty_id,maker,equip_name,model,serial_no,back_mode,w_start,w_end) VALUES (106,11,'warranty',8,'NetApp','E2824','E2824','SNRES8','back','2026-05-01','2029-05-01')");
+$e8 = $eqid('SNRES8'); post('pms-eq/sync', [], 'eng1'); $x8 = one_row($pdo, "SELECT id, equip_class, pms_eq_id, pms_maint, warranty_on FROM mrs_equipment WHERE serial='SNRES8'");
+ok('CMS 에서 워런티 장비가 유지보수 계약으로 넘어가면 같은 MRS 장비가 유지보수 대상장비로 (워런티 표시 유지)', $x8 && (int)$x8['id'] === $e8 && $x8['equip_class'] === 'maint' && (int)$x8['pms_maint'] === 1 && (int)$x8['warranty_on'] === 1 && $x8['pms_eq_id'] === 'w8', $x8);
+// 백계약 종료 → 표시 없어짐
+$pdo->exec("UPDATE cms_backs SET end_date='2025-12-31' WHERE id=1"); $p = post('pms-eq/sync', ['dry' => 1], 'eng1')[1];
+ok('미리 보기: 백계약이 끝나면 "백계약 중 → 없음"으로 바뀐다고 알림', (bool)array_filter($p['update'] ?? [], function ($u) { return (bool)array_filter($u['changes'], function ($c) { return $c['field'] === 'bc' && $c['to'] === '없음'; }); }), $p['update'] ?? $p);
+post('pms-eq/sync', [], 'eng1'); eq('백계약이 끝난 장비는 "백계약 중" 표시가 없어짐', (int)$pdo->query("SELECT bc_on FROM mrs_equipment WHERE pms_eq_id='m101'")->fetchColumn(), 0);
+eq('CMS 표는 읽기만 (시험이 넣은 줄만)', (int)$pdo->query('SELECT (SELECT COUNT(*) FROM cms_mnt_equip)+(SELECT COUNT(*) FROM cms_warranty)+(SELECT COUNT(*) FROM cms_backs)')->fetchColumn(), $cmsN + 1);
+has('감사 기록에 CMS 원본 설정', json_encode(get('audit?q=' . urlencode('CMS'), 'admin')[1], JSON_UNESCAPED_UNICODE), 'CMS 고객장비운용현황');
+put('pms-eq/setup', ['table' => '']);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (CMS 장비 동기화)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+
 section('AGGR 실 사용 · 스냅미러 상태 · 볼륨 스냅샷 용량·용도를 로그에서 (2026-12-17 "aggr은 로그에 aggr show와 aggr show -instance을보고 snapmirror는 관련 명령어 보고 snapshot과 vol status를 참조 하면 알수 있을 거다")');
 $r = post('customers', ['name' => '복제고객', 'address' => '서울 복제로 5']); $cS = (int)$r[1]['id'];
 $eS1 = (int)$mkEq($cS, 'SMA', ['serial' => 'SN-SM-1'])[1]['id']; $eS2 = (int)$mkEq($cS, 'SMB', ['serial' => 'SN-SM-2'])[1]['id'];

@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '45';
+const SCHEMA_V = '46';
 
 function cfg() {
     static $c = false;
@@ -279,6 +279,10 @@ function install_schema($pdo, $driver) {
     // v44 → v45: 센터(사이트)별 장비 배분. mrs_site.pms_name = 이어진 PMS 사이트 이름 (PMS 동기화가 그 이름의 센터에 장비를 처음 넣음)
     $add['mrs_site'] = ($add['mrs_site'] ?? []) + ['pms_name' => 'VARCHAR(100)'];
     $add['mrs_equipment'] += ['pms_eq_id' => 'VARCHAR(64)', 'pms_base' => 'TEXT', 'pms_synced_at' => 'VARCHAR(19)', 'pms_gone_at' => 'VARCHAR(19)', 'pms_echo' => 'INT NOT NULL DEFAULT 0'];
+    // v45 → v46 (MRS 2.1.0, 2026-12-19): CMS 고객장비운용현황 연동. 워런티·백계약 표시 (원본 표에서 받은 값)
+    //   pms_maint = 원본에서 유지보수 대상(구분 고정), warranty_on·warranty_end = 워런티 장비·종료일, bc_on·bc_info = 백계약 중·계약 정보 JSON(번호·벤더·SLA·기간)
+    $add['mrs_equipment'] += ['pms_maint' => 'INT NOT NULL DEFAULT 0', 'warranty_on' => 'INT NOT NULL DEFAULT 0', 'warranty_end' => 'VARCHAR(10)', 'bc_on' => 'INT NOT NULL DEFAULT 0', 'bc_info' => 'TEXT'];
+    $v46 = (int)get_setting('schema_v', '0') < 46;
     $v38 = (int)get_setting('schema_v', '0') < 38;
     $v30 = (int)get_setting('schema_v', '0') < 30;
     // v25 → v26: 현장 점검표 빈 양식 구성 저장 (mrs_sheet_preset 테이블)
@@ -292,7 +296,9 @@ function install_schema($pdo, $driver) {
         }
     };
     $addCols();
-    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','self','percall','adhoc')");
+    if (has_table('mrs_equipment')) q("UPDATE mrs_equipment SET equip_class='maint' WHERE equip_class IS NULL OR equip_class NOT IN ('maint','self','percall','adhoc','warranty')");
+    // v46: 예전에 PMS 동기화로 이어진 장비는 유지보수 대상(구분 고정) 그대로
+    if ($v46 && has_table('mrs_equipment')) q("UPDATE mrs_equipment SET pms_maint=1 WHERE pms_eq_id IS NOT NULL AND pms_eq_id<>'' AND pms_echo=0 AND (pms_gone_at IS NULL OR pms_gone_at='')");
     // v13 의 장비별 초기화 시점(cycle_from) → 그 전에 올린 로그·성능 파일을 '지난 점검'(used_report_id=0)으로 옮기고 열은 지움 (v14 로 올릴 때 한 번만)
     if ((int)get_setting('schema_v', '0') < 14 && has_table('mrs_equipment') && in_array('cycle_from', table_columns('mrs_equipment'), true)) {
         foreach (['mrs_log_file', 'mrs_perf_archive'] as $t) {

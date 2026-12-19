@@ -77,8 +77,12 @@ function eq_out($e) {
     // PMS 유지보수 대상장비와 이어진 장비 (v44): pms = 이어짐, pms_lock = 구분이 '유지보수 대상장비'로 고정, pms_base = 마지막으로 받은 PMS 값 (MRS 에서 고친 칸은 화면에서 표시)
     $pb = !empty($e['pms_eq_id']) ? (jd((string)($e['pms_base'] ?? ''), []) ?: []) : [];
     $d['pms'] = !empty($e['pms_eq_id']); $d['pms_eq_id'] = (string)($e['pms_eq_id'] ?? ''); $d['pms_echo'] = !empty($e['pms_echo']); $d['pms_gone'] = !empty($e['pms_gone_at']);
-    $d['pms_lock'] = $d['pms'] && !$d['pms_echo'] && !$d['pms_gone']; $d['pms_synced_at'] = substr((string)($e['pms_synced_at'] ?? ''), 0, 16);
+    $d['pms_maint'] = !empty($e['pms_maint']); $d['pms_lock'] = $d['pms'] && !$d['pms_echo'] && !$d['pms_gone'] && $d['pms_maint']; $d['pms_synced_at'] = substr((string)($e['pms_synced_at'] ?? ''), 0, 16);
     $d['pms_base'] = $d['pms_echo'] ? null : ($pb ?: null);
+    $d['pms_src'] = function_exists('pms_src_label') ? pms_src_label() : 'PMS';
+    // 워런티·백계약 (2.1.0): 구분과 상관없이 항상 표시. 종료일이 지나면 표시하지 않음
+    $we = (string)($e['warranty_end'] ?? ''); $d['warranty_end'] = $we; $d['warranty'] = !empty($e['warranty_on']) && ($we === '' || $we >= today());
+    $bi = jd((string)($e['bc_info'] ?? ''), []) ?: []; $d['bc_info'] = $bi ?: null; $d['bc'] = !empty($e['bc_on']) && (($bi['end'] ?? '') === '' || $bi['end'] >= today());
     return $d;
 }
 /* 로그에서 찾은 관리 IP 를 장비에 저장 (관리 IP 칸이 비어 있으면 클러스터 관리 IP 로 채움) */
@@ -139,6 +143,7 @@ function customer_out($cid, $detail = false) {
         'can_archive_logs' => can_archive_logs(me(), $cid), 'vendor_id' => (int)($c['vendor_id'] ?? 0) ?: null, 'vendor_name' => ($vv = vendor_resolve($c)) ? $vv['name'] : '',
         'disposed_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NOT NULL", [$cid]),
         'pms_eq_on' => function_exists('pms_eq_ready') && (bool)pms_eq_ready(), // PMS 장비 동기화가 켜져 있으면 장비 추가 기본 구분 = 자체 지원
+        'pms_eq_src' => function_exists('pms_src_label') ? pms_src_label() : 'PMS', // 2.1.0 원본 이름 (CMS·PMS)
         'linked' => (bool)$c['legacy_customer_id'], 'equipment_count' => (int)val("SELECT COUNT(*) FROM mrs_equipment WHERE customer_id=? AND disposed_at IS NULL", [$cid]),
         'contact_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_contact WHERE customer_id=?", [$cid]), 'scan_count' => (int)val("SELECT COUNT(*) FROM mrs_customer_scan WHERE customer_id=?", [$cid]) + (int)val("SELECT COUNT(*) FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE r.customer_id=? AND f.kind IN ('sheet','scan')", [$cid]), 'report_count' => (int)val("SELECT COUNT(*) FROM mrs_report WHERE customer_id=?", [$cid])];
     if ($detail) {
@@ -274,7 +279,8 @@ route('DELETE', 'contacts/(\d+)', function ($id) {
 // 장비 구분: 유지보수 대상장비(기본, PMS 대상장비) / 자체 지원 / 퍼콜(per-call) 대상장비 / 기타 장비
 // 2026-12-16 사용자 지시: "대상 밖은 임의 장비라기보다 자체 지원일 경우가 대부분이고 임의 장비는 극소수이니 등록시 구분 가능하도록", "임의 장비 보다 기타 장비로 해줘"
 //   → self(자체 지원) 추가, adhoc 이름은 '기타 장비' (저장 값 adhoc 은 그대로라 예전 장비도 그대로 기타 장비)
-const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'self' => '자체 지원', 'percall' => '퍼콜 대상장비', 'adhoc' => '기타 장비'];
+// 2026-12-19 (2.1.0) 사용자 "워런티는 무조건 대상이 아니라 선택가능하게": warranty = 워런티 장비 (CMS 에서 워런티로만 들어온 장비의 기본 구분, 유지보수 대상장비로 바꿀 수 있음)
+const EQ_CLASSES = ['maint' => '유지보수 대상장비', 'self' => '자체 지원', 'percall' => '퍼콜 대상장비', 'adhoc' => '기타 장비', 'warranty' => '워런티 장비'];
 // 유지보수 중단(maint_off_at) 장비는 새 보고서에 넣을 수 없음 (화면에서 고를 수 없고 서버에서도 막음)
 function eq_class($v) { $v = (string)$v; return isset(EQ_CLASSES[$v]) ? $v : 'maint'; }
 function eq_data($in) {
@@ -292,7 +298,7 @@ route('POST', 'customers/(\d+)/equipment', function ($cid) use ($in) { need('equ
             if (pms_serial_match($x['serial'], $d['serial'])) fail("같은 시리얼의 PMS 유지보수 대상장비 '{$x['name']}' 가 이미 있습니다. 그 장비를 고쳐 쓰세요.", 409);
     $d['equip_class'] = $d['equip_class'] ?? (function_exists('pms_eq_ready') && pms_eq_ready() ? 'self' : 'maint'); $id = ins('mrs_equipment', $d + ['customer_id' => (int)$cid, 'created_at' => now(), 'updated_at' => now()]); audit_eq('equipment.create', $id, $d['name'], EQ_CLASSES[$d['equip_class']]); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 // PMS 유지보수 대상장비는 구분이 '유지보수 대상장비'로 고정 (PMS 가 주). PMS 대상에서 빠졌거나 PMS 가 MRS 에서 가져간 줄과 이어진 것은 자유
-function eq_pms_locked($id) { $e = one("SELECT pms_eq_id, pms_echo, pms_gone_at FROM mrs_equipment WHERE id=?", [$id]); return $e && !empty($e['pms_eq_id']) && empty($e['pms_echo']) && empty($e['pms_gone_at']); }
+function eq_pms_locked($id) { $e = one("SELECT pms_eq_id, pms_echo, pms_gone_at, pms_maint FROM mrs_equipment WHERE id=?", [$id]); return $e && !empty($e['pms_eq_id']) && empty($e['pms_echo']) && empty($e['pms_gone_at']) && !empty($e['pms_maint']); } // 워런티로만 들어온 장비는 구분을 고를 수 있음
 function eq_site_check($d, $cid) { if (!empty($d['site_id']) && !site_get($d['site_id'], (int)$cid)) fail('이 고객의 사이트가 아닙니다.'); }
 route('PUT', 'equipment/(\d+)', function ($id) use ($in) { need('equipment.edit'); if (!($e0 = one("SELECT id, customer_id FROM mrs_equipment WHERE id=?", [$id]))) fail('장비를 찾을 수 없습니다.', 404); $d = eq_data($in); eq_site_check($d, $e0['customer_id']); if (eq_pms_locked($id)) $d['equip_class'] = 'maint'; upd('mrs_equipment', $d + ['updated_at' => now()], $id); audit_eq('equipment.update', $id, $d['name'], isset($d['equip_class']) ? '구분: ' . EQ_CLASSES[$d['equip_class']] : ''); out(eq_out(one("SELECT * FROM mrs_equipment WHERE id=?", [$id]))); });
 // 장비 이력: 등록 정보, 이 장비가 들어간 보고서, 등록·수정·구분 변경·파기 등 기록 (로그 보관함에서 장비를 펼칠 때)
