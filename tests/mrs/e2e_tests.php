@@ -1414,9 +1414,9 @@ ok('점검 이력 쪽: 대장의 지난 줄(고친 작업자·직접 추가한 �
 ok('장비별 의견 칸에는 견본 의견 대신 그 장비의 진단 내용, 종합 진단은 맨 뒤 [종합 의견] 쪽에', mb_strpos($wt, '견본의견') === false && mb_strpos((string)end($pg), '종합 의견') !== false && mb_strpos((string)end($pg), '종합 판정') !== false, mb_substr((string)end($pg), 0, 300));
 ok('"원본그림으로 하면 안되고": PDF 는 그림을 깔지 않고 글자·선으로 그림 (그림 개체 없음, 글자를 읽을 수 있음)', strpos($byF['pdf'], '/Subtype /Image') === false && strpos($byF['pdf'], '/Subtype/Image') === false && mb_strlen($wt) > 500);
 $pn = zip_names($byF['pptx'] ?? ''); $ps = (string)zip_part($byF['pptx'] ?? '', 'ppt/slides/slide3.xml'); $pT = squash(zip_text($byF['pptx'] ?? ''));
-ok('PPT 결과: 쪽마다 한 장, 표는 진짜 표(고칠 수 있는 칸), 바탕 그림 없음, 값이 들어 있음', count(preg_grep('#^ppt/slides/slide\d+\.xml$#', $pn)) === count($pg) - 1 && substr_count($ps, '<a:tbl>') === 5 && strpos($ps, '<p:pic>') === false && !preg_grep('#^ppt/media/#', $pn) && mb_strpos($pT, 'aggr0_PA_01') !== false && mb_strpos($pT, 'PDMODEL') === false && strpos($ps, 'C6D9F1') !== false, [count($pn), substr_count($ps, '<a:tbl>')]);
+ok('PPT 결과: 쪽마다 한 장, 표는 진짜 표(고칠 수 있는 칸), 바탕 그림 없음, 값이 들어 있음', count(preg_grep('#^ppt/slides/slide\d+\.xml$#', $pn)) === count($pg) - 1 && substr_count($ps, '<a:tbl>') === 5 && strpos($ps, '<p:pic>') === false && !preg_grep('#^ppt/media/(?!mrs_qr\.png$)#', $pn) && mb_strpos($pT, 'aggr0_PA_01') !== false && mb_strpos($pT, 'PDMODEL') === false && strpos($ps, 'C6D9F1') !== false, [count($pn), substr_count($ps, '<a:tbl>')]);
 $xn = zip_names($byF['xlsx'] ?? ''); $xT = squash(zip_text($byF['xlsx'] ?? '')); $x3 = (string)zip_part($byF['xlsx'] ?? '', 'xl/worksheets/sheet3.xml');
-ok('엑셀 결과: 쪽마다 시트 하나, 칸 병합·값이 들어 있고 그림 없음', count(preg_grep('#^xl/worksheets/sheet\d+\.xml$#', $xn)) === count($pg) - 1 && strpos($x3, '<mergeCell ') !== false && mb_strpos($xT, 'aggr0_PA_01') !== false && mb_strpos($xT, '양식고정문구 PD-55') !== false && mb_strpos($xT, 'PDMODEL') === false && !preg_grep('#^xl/(media|drawings)/#', $xn), [count($xn), mb_substr($xT, 0, 200)]);
+ok('엑셀 결과: 쪽마다 시트 하나, 칸 병합·값이 들어 있고 그림 없음', count(preg_grep('#^xl/worksheets/sheet\d+\.xml$#', $xn)) === count($pg) - 1 && strpos($x3, '<mergeCell ') !== false && mb_strpos($xT, 'aggr0_PA_01') !== false && mb_strpos($xT, '양식고정문구 PD-55') !== false && mb_strpos($xT, 'PDMODEL') === false && !preg_grep('#^xl/(media|drawings)/(?!(mrs_qr\.png|mrs_qr_drawing\.xml|_rels/mrs_qr_drawing\.xml\.rels)$)#', $xn), [count($xn), mb_substr($xT, 0, 200)]);
 ok('만든 PPT·엑셀은 깨지지 않은 XML', (function () use ($byF) { foreach (['pptx', 'xlsx'] as $k) foreach (zip_names($byF[$k]) as $n) if (preg_match('/\.(xml|rels)$/', $n)) { $d = new DOMDocument(); if (!@$d->loadXML((string)zip_part($byF[$k], $n))) return false; } return true; })());
 $stRow = function ($t) { return preg_match('/파워서플라이 (\S+) 디스크 상태 (\S+)/u', $t, $m) ? [$m[1], $m[2]] : null; };
 $vF = $visAll([$eF1, $eF2], [$eF1 => ['psu' => '비정상']]); $r = put("reports/$RF/finalize", ['visual_inspection' => $vF, 'final_comment' => 'PDF 양식 최종 의견'], 'eng1');
@@ -2323,6 +2323,29 @@ $r = get("qr/$noQ", 'view1'); ok('서명 뒤 휴대폰 화면에 종이 서명�
 $ui = ui_src();
 ok('화면: 무료 판독기(jsQR) 파일·라이선스가 들어 있음', is_file(dirname(__DIR__, 2) . '/mrs/assets/vendor/jsqr/jsQR.js') && is_file(dirname(__DIR__, 2) . '/mrs/assets/vendor/jsqr/LICENSE.txt'));
 ok('화면: 대시보드 [스캔 올리기 (QR 자동 인식)], 확인 창, 직접 고르기, #/qr 화면', mb_strpos($ui, '스캔 올리기 (QR 자동 인식)') !== false && mb_strpos($ui, 'function scanConfirm') !== false && mb_strpos($ui, 'function scanPick') !== false && mb_strpos($ui, 'qr: pageQr') !== false);
+section('모든 보고서 파일에 휴대폰용 QR (2026-12-20 "모든보고서에는 qr을 넣토록한다")');
+$allf = $pdo->query("SELECT f.id, f.report_id, f.file_format, f.kind, f.filename, r.report_no, r.revision FROM mrs_report_file f JOIN mrs_report r ON r.id=f.report_id WHERE f.kind IN ('standard','custom','form','signed')")->fetchAll(PDO::FETCH_ASSOC);
+$bad = []; $cnt = []; $xmlbad = [];
+foreach ($allf as $f) {
+    $b = (string)file_bytes($f['report_id'], $f['id']); $fmt = $f['file_format']; @$cnt[$f['kind'] . '/' . $fmt]++;
+    if (($dd = getenv('MRS_QR_DUMP')) && $fmt === 'pdf') { @mkdir($dd, 0777, true); file_put_contents($dd . '/' . $f['id'] . '.pdf', $b); }
+    if ($fmt === 'pdf') { if (strpos($b, '/Keywords (MRS-QR ') === false || strpos($b, '#/qr/' . $f['report_no']) === false) $bad[] = $f['filename']; continue; }
+    if (!in_array($fmt, ['pptx', 'xlsx', 'docx'], true)) continue;
+    $media = ['pptx' => 'ppt/media/mrs_qr.png', 'xlsx' => 'xl/media/mrs_qr.png', 'docx' => 'word/media/mrs_qr.png'][$fmt];
+    if (zip_part($b, $media) === null) { $bad[] = $f['filename']; continue; }
+    if ($dd = getenv('MRS_QR_DUMP')) { @mkdir($dd, 0777, true); file_put_contents($dd . '/' . $f['id'] . '.' . $fmt, $b); } // 손 확인용 (LibreOffice 로 열어 보기)
+    foreach (zip_names($b) as $n) if (preg_match('/\.(xml|rels)$/', $n)) { $d = new DOMDocument(); $xs = (string)zip_part($b, $n); if ($xs === '' || !@$d->loadXML($xs)) $xmlbad[] = $f['filename'] . ':' . $n; }
+}
+ok('시험 중 만든 모든 보고서 파일(표준·고객 양식·다시 그린 양식·서명본 / PDF·PPT·엑셀·워드)에 QR 이 들어감', !$bad && count($allf) > 20, ['빠진 파일' => array_slice($bad, 0, 10), '종류별' => $cnt]);
+ok('종류가 고루 시험됨 (표준 PPT·엑셀·PDF, 고객 양식, 서명본)', isset($cnt['standard/pptx'], $cnt['standard/xlsx'], $cnt['standard/pdf'], $cnt['signed/pdf']) && (isset($cnt['form/pptx']) || isset($cnt['custom/pptx']) || isset($cnt['custom/docx']) || isset($cnt['form/docx'])), $cnt);
+ok('QR 을 넣은 파일 안의 XML 이 모두 바른 꼴 (파일이 깨지지 않음)', !$xmlbad, array_slice($xmlbad, 0, 10));
+$fq = array_values(array_filter($allf, function ($f) use ($RQ) { return (int)$f['report_id'] === $RQ && $f['file_format'] === 'pptx'; }))[0] ?? null;
+ok('PPT 속 QR 그림을 무료 판독기로 읽으면 그 점검 건 주소', (function () use ($fq, $noQ) {
+    global $E2E; if (!$fq) return false; $png = zip_part((string)file_bytes($fq['report_id'], $fq['id']), 'ppt/media/mrs_qr.png'); if (!function_exists('imagecreatefromstring') || !$png) return true; // gd 없는 PC 는 넣었는지만
+    $im = imagecreatefromstring($png); $w = imagesx($im); $h = imagesy($im); $px = []; for ($y = 0; $y < $h; $y++) for ($x = 0; $x < $w; $x++) $px[] = imagecolorat($im, $x, $y) & 255;
+    $f = $E2E['dir'] . '/qrpng.json'; file_put_contents($f, json_encode(['w' => $w, 'h' => $h, 'p' => $px]));
+    $js = 'const jsQR=require(process.argv[1]);const x=JSON.parse(require("fs").readFileSync(process.argv[2]));const d=new Uint8ClampedArray(x.w*x.h*4);x.p.forEach((v,i)=>{d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255;});const o=jsQR(d,x.w,x.h);process.stdout.write(o?o.data:"");';
+    return shell_exec('node -e ' . escapeshellarg($js) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/mrs/assets/vendor/jsqr/jsQR.js') . ' ' . escapeshellarg($f) . ' 2>&1') === "https://www.datanex.io.kr/mrs/#/qr/$noQ"; })());
 put('settings', ['values' => ['site_url' => '']]);
 hasnt('서버 기록에 PHP 경고·오류가 없음 (QR)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
 hasnt('서버 기록에 PHP 경고가 없음 (QR, Warning)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Warning');

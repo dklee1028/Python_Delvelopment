@@ -1,5 +1,5 @@
 {
-    "cache": "2.3.0",
-    "hash": "c74cb042b93b1628427ad3606905a6b9322d09b373c83601046c99af2ec90772",
+    "cache": "2.4.0",
+    "hash": "bba0fb4f657b8d9f1e8aa72e55081ec3c2ea15e8d6cade081f58e7bd886e14b1",
     "note": "손으로 고치지 않습니다. php tests\/mrs\/version_lock.php 가 씁니다."
 }

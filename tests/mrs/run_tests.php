@@ -807,5 +807,12 @@ t('휴대폰 화면 길(qr/코드)·스캔 확인 길 모두 로그인+보고서
 t('등록은 원래 길로(서명본 sign-paper · 점검표 sheet-scan · 고객 scans) → 잠금·서명·승인 규칙 그대로, 기본은 종이 서명본', [strpos($qj, 'S.pendingScan = { id: +rep.id, file }') !== false, strpos($qj, '`reports/${rep.id}/sheet-scan`') !== false, strpos($qj, '`customers/${cust.id}/scans`') !== false, strpos($qa, "\$o[] = ['key' => 'sign'") < strpos($qa, "\$o[] = ['key' => 'sheet'"), strpos($qa, '!report_locked($r)') !== false], [true, true, true, true, true]);
 t('무료 판독기 jsQR(Apache-2.0)은 필요할 때만 불러옴(첫 화면 무겁지 않게), 사진·PDF 그림(JPEG·Flate) 읽기, 못 읽으면 직접 고르기', [strpos($qj, 'assets/vendor/jsqr/jsQR.js') !== false, strpos(file_get_contents(dirname($api) . '/index.php'), 'jsQR') === false, strpos($qj, '/DCTDecode') !== false && strpos($qj, 'DecompressionStream') !== false, strpos($qj, 'scanPick(file') !== false, strpos(file_get_contents(dirname($api) . '/assets/vendor/jsqr/LICENSE.txt'), 'Apache License') !== false], [true, true, true, true, true]);
 t('QR 주소가 너무 길면(버전 10 넘음) 번호만 넣어 보고서 만들기가 멈추지 않음', [strpos(file_get_contents("$api/inc/qr.php"), 'return strlen($u) <= 200 ? $u : $code;') !== false, count(qr_matrix(str_repeat('a', 200))) === 57], [true, true]);
+echo "\n[모든 보고서에 휴대폰용 QR (2026-12-20 \"모든보고서에는 qr을 넣토록한다\")]\n";
+require_once "$api/inc/qr_stamp.php";
+$png = qr_png('https://x.kr/mrs/#/qr/MRS-20261220-001'); $im = function_exists('imagecreatefromstring') ? @imagecreatefromstring($png) : true;
+t('QR 그림(PNG)은 PHP 만으로 만들고 그림 파일로 읽힘', [substr($png, 0, 8) === "\x89PNG\r\n\x1a\n", $im !== false], [true, true]);
+t('엑셀 QR 자리: 마지막 열이 넓고 위가 비면 그 열 안 오른쪽, 위에 글이 있으면 옆 칸, 열이 좁으면 옆 칸', [qr_xl_place('<cols><col min="1" max="8" width="13"/></cols><sheetData><row r="2"><c r="H2" s="4"/></row></sheetData>'), qr_xl_place('<sheetData><row r="3"><c r="D3" t="inlineStr"><is><t>x</t></is></c></row></sheetData>'), qr_xl_place('<cols><col min="1" max="4" width="20"/></cols><sheetData><row r="1"><c r="D1"><v>1</v></c></row></sheetData>')], [[7, 228600], [4, 91440], [4, 91440]]);
+$ps = file_get_contents("$api/inc/report_service.php"); $sg = file_get_contents("$api/inc/sign.php");
+t('보고서 파일을 만들 때(표준·고객 양식·다시 그린 양식·완료 보고서·서명본) 모두 QR 을 넣는 한 곳을 지남', [strpos($ps, 'Pdf::$docQr = qr_link(') !== false, strpos($ps, 'qr_stamp_made(') !== false, strpos($sg, 'Pdf::$docQr') !== false, strpos(file_get_contents("$api/index.php"), "'qr_stamp'") !== false], [true, true, true, true]);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);

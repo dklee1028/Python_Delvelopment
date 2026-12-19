@@ -231,7 +231,8 @@ function generate_files($r, $final) {
     $wp = $r['report_type'] === 'workplan';
     $rev = (int)($r['revision'] ?? 0);
     $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'])) . ($rev ? "_정정{$rev}" : '') . ($final ? '' : '_검토본');
-    $made = []; $warn = [];
+    $made = []; $warn = []; Pdf::$docQr = qr_link(report_no_disp($r)); // 2.4.0: 모든 보고서 파일에 휴대폰용 QR (PDF 는 그리는 동안, PPT·엑셀·워드는 아래에서)
+    try {
     build_pptx($ctx, "$dir/$stem.pptx"); $made[] = ['pptx', 'standard', "$stem.pptx"];
     build_xlsx($ctx, "$dir/$stem.xlsx"); $made[] = ['xlsx', 'standard', "$stem.xlsx"];
     try { build_pdf($ctx, "$dir/$stem.pdf"); $made[] = ['pdf', 'standard', "$stem.pdf"]; } // PDF 는 실패해도 PPT·엑셀은 그대로
@@ -260,6 +261,8 @@ function generate_files($r, $final) {
             if (empty($full['history']) && array_filter((array)($fspec['sections'] ?? []), function ($x) { return ($x['type'] ?? '') === 'table' && !empty($x['history']); })) $full['history'] = history_for_report($r, $full); // 양식의 점검 이력 표도 이력 대장에서 (포함 항목을 꺼 두었어도)
             [$fmade, $fwarn] = fb_build_all($fspec, $full, $dir, $fstem); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); }
     }
+    } finally { Pdf::$docQr = ''; }
+    qr_stamp_made($dir, $made, qr_link(report_no_disp($r)));
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,
         'stored_path' => "$rel/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);
