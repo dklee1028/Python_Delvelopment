@@ -20,6 +20,7 @@ const ROUTES = [
   ["fwrules", "버전·펌웨어 기준", I.doc, "report.view"],
   ["users", "사용자 · 권한", I.shield, "report.view"],
   ["settings", "시스템 설정", I.gear, "settings.manage"],
+  ["usage", "사용 기록 모니터링", I.dash, "@admin"], // 2.2.0: 화면 클릭 기록 — 관리자(역할)만 (사용자 2026-12-19 "관리자만 볼수 있도록")
 ];
 // 왼쪽 메뉴: 묶음 제목 + 가는 선으로 이어진 하위 메뉴 (트리 모양)
 const NAV_GROUPS = [
@@ -27,7 +28,7 @@ const NAV_GROUPS = [
   ["작업 일지", I.tool, ["wlnew", "incidents", "overdue", "worklog", "wlstats"]], // v31: 장애지원·작업지원·원격지원·부품교체·메일대응·기타 기록
   ["점검 · 보고서", I.doc, ["new", "reports"]],
   ["고객 · 장비", I.server, ["customers", "sitesplit", "logs", "collect", "templates"]],
-  ["관리", I.gear, ["fwrules", "users", "settings"]],
+  ["관리", I.gear, ["fwrules", "users", "settings", "usage"]],
 ];
 /* 2.0.0 샘플화면 디자인(사용자 2026-12-18 "샘플화면으로 디자인 해줘"): 왼쪽은 아이콘 위·글자 아래의 좁은 메뉴 줄(묶음 5개).
    묶음을 누르면 그 묶음의 첫 화면으로 가고, 마우스를 올리면 하위 메뉴가 옆으로 펼쳐집니다. 본문 위에는 같은 묶음의 하위 메뉴가 탭으로 보입니다. */
@@ -159,7 +160,7 @@ async function route() {
   mo.observe(view, { childList: true });
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
   if (my !== routeSeq) return;
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, sitesplit: pageSiteSplit, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident };
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, sitesplit: pageSiteSplit, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident, usage: pageUsage };
   const title = { report: "점검 건 · 보고서 상세", incident: "지원 건" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); if (my !== routeSeq) return; animate(view); a11yHeadings(view); if (r === "dashboard" || r === "worklog") wlqMount(view); }

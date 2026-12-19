@@ -190,3 +190,15 @@ CREATE INDEX ix_mrs_audit_at ON mrs_audit_log (at);
 CREATE INDEX ix_mrs_audit_tg ON mrs_audit_log (target);
 CREATE INDEX ix_mrs_rep_eq_e ON mrs_report_equipment (equipment_id);
 
+
+-- v50 (MRS 2.2.0, 2026-12-19): 화면 클릭 기록(관리자 전용 사용 기록 모니터링). 원본 · 날짜별 합계 · DB 안에 보관하는 기록 파일(엑셀, base64)
+CREATE TABLE IF NOT EXISTS mrs_click_log (id INT AUTO_INCREMENT PRIMARY KEY, at VARCHAR(19) NOT NULL, day VARCHAR(10) NOT NULL, user_id INT, user_name VARCHAR(110), role VARCHAR(20), page VARCHAR(60) NOT NULL DEFAULT '', page_title VARCHAR(100) NOT NULL DEFAULT '',
+  target VARCHAR(200) NOT NULL DEFAULT '', tag VARCHAR(20) NOT NULL DEFAULT '', area VARCHAR(20) NOT NULL DEFAULT '', x INT NOT NULL DEFAULT 0, y INT NOT NULL DEFAULT 0, vw INT NOT NULL DEFAULT 0, vh INT NOT NULL DEFAULT 0, flag VARCHAR(10) NOT NULL DEFAULT '', sess VARCHAR(20) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_click_day ON mrs_click_log (day);
+CREATE INDEX ix_mrs_click_pd ON mrs_click_log (page, day);
+CREATE INDEX ix_mrs_click_ud ON mrs_click_log (user_id, day);
+CREATE TABLE IF NOT EXISTS mrs_click_day (id INT AUTO_INCREMENT PRIMARY KEY, day VARCHAR(10) NOT NULL, page VARCHAR(60) NOT NULL DEFAULT '', target VARCHAR(200) NOT NULL DEFAULT '', user_id INT NOT NULL DEFAULT 0, n INT NOT NULL DEFAULT 0, n_rage INT NOT NULL DEFAULT 0, n_err INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_clickd_d ON mrs_click_day (day, page);
+CREATE TABLE IF NOT EXISTS mrs_click_file (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(200) NOT NULL, d_from VARCHAR(10), d_to VARCHAR(10), kind VARCHAR(10) NOT NULL DEFAULT 'manual', fmt VARCHAR(10) NOT NULL DEFAULT 'xlsx',
+  n_rows INT NOT NULL DEFAULT 0, size_bytes INT NOT NULL DEFAULT 0, content LONGTEXT, note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_name VARCHAR(110), created_at VARCHAR(19)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE INDEX ix_mrs_clickf_k ON mrs_click_file (kind, d_from);

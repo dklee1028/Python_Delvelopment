@@ -11,7 +11,7 @@ register_shutdown_function(function () {
 $MRS_INC = ['lib.php', 'routes'];
 foreach ($MRS_INC as $__f) if (!file_exists(__DIR__ . "/$__f")) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); echo json_encode(['detail' => "서버에 파일이 빠져 있습니다: api/$__f. 전체 묶음 zip 을 다시 올려 주세요."], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
 require __DIR__ . '/lib.php';
-$__miss = []; foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'form_fill', 'pdf_read', 'layout_form', 'log_values', 'vision_form', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'done_report', 'worklog', 'incident', 'wlextra'] as $f) if (is_file(__DIR__ . "/inc/$f.php")) require __DIR__ . "/inc/$f.php"; else $__miss[] = "api/inc/$f.php";
+$__miss = []; foreach (['catalog', 'parser', 'analyzer', 'ai', 'mailer', 'pptx_kit', 'pptx_report', 'pdf', 'pdf_report', 'xlsx', 'custom_template', 'report_service', 'perf', 'cdot_checks', 'mode7_checks', 'util', 'backup', 'inspect', 'approval', 'retention', 'os_risk', 'firmware', 'form_builder', 'form_fill', 'pdf_read', 'layout_form', 'log_values', 'vision_form', 'scan_read', 'kb_guide', 'parts', 'qr', 'sign', 'sign_page', 'include', 'diag_doc', 'done_report', 'worklog', 'incident', 'wlextra', 'usage'] as $f) if (is_file(__DIR__ . "/inc/$f.php")) require __DIR__ . "/inc/$f.php"; else $__miss[] = "api/inc/$f.php";
 if ($__miss) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); echo json_encode(['detail' => '서버에 파일이 빠져 있습니다: ' . implode(', ', $__miss) . '. 전체 묶음 zip 을 다시 올려 주세요.'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); exit; }
 @ini_set('display_errors', '0');
 @ini_set('log_errors', '1');
@@ -73,13 +73,14 @@ if ($public && strpos($path, 'public/') !== 0) fail('잘못된 요청입니다.'
 if ($path !== 'health') perf_cleanup(); // 보관 기한 지난 성능 아카이브 원본 자동 삭제 (6시간에 한 번)
 // 매달 5일 이후 첫 요청: 응답을 먼저 보낸 뒤 월간 백업을 만들어 관리자 메일로 보냅니다 (cron 없이)
 // 하루 첫 요청: 정기점검 예정 7일 전·기한 초과 알림, 하루 넘은 승인 대기 알림 메일
-if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due() || approval_remind_due() || retention_remind_due() || case_remind_due())) register_shutdown_function(function () {
+if ($path !== 'health' && (backup_monthly_due() || inspect_remind_due() || approval_remind_due() || retention_remind_due() || case_remind_due() || usage_archive_due())) register_shutdown_function(function () {
     while (ob_get_level()) @ob_end_flush(); @flush(); if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
     @ignore_user_abort(true); @set_time_limit(600);
     try { inspect_remind_run(); } catch (Throwable $e) { error_log('MRS 점검 알림 실패: ' . $e->getMessage()); }
     try { approval_remind_run(); } catch (Throwable $e) { error_log('MRS 승인 알림 실패: ' . $e->getMessage()); }
     try { retention_remind_run(); } catch (Throwable $e) { error_log('MRS 자료 정리 알림 실패: ' . $e->getMessage()); }
     try { case_remind_run(); } catch (Throwable $e) { error_log('MRS 멈춘 케이스 알림 실패: ' . $e->getMessage()); }
+    try { usage_archive_run(); } catch (Throwable $e) { error_log('MRS 사용 기록 보관 실패: ' . $e->getMessage()); } // 2.2.0: 지난달 클릭 기록 파일을 DB 에 보관, 오래된 원본 줄 정리
     backup_monthly_run();
 });
 
@@ -121,7 +122,7 @@ function route($m, $pat, $fn) { global $R; $R[] = [$m, '#^' . $pat . '$#', $fn];
 
 /* 길(route)은 기능별 파일에 있습니다. 위에서부터 차례로 등록하고, 먼저 등록한 길이 먼저 맞습니다.
    새 기능은 routes/ 에 파일을 하나 더 만들고 아래 목록에 이름만 넣으면 됩니다. */
-foreach (['auth_users', 'customers', 'logs', 'forms', 'collect', 'pms_sync', 'site_split', 'report_core', 'report_parts', 'reports', 'sign_sheet', 'settings'] as $rf) require __DIR__ . "/routes/$rf.php";
+foreach (['auth_users', 'customers', 'logs', 'forms', 'collect', 'pms_sync', 'site_split', 'report_core', 'report_parts', 'reports', 'sign_sheet', 'settings', 'usage'] as $rf) require __DIR__ . "/routes/$rf.php";
 worklog_routes($in); incident_routes($in); wlextra_routes($in); // 작업 일지 (v31) · 장애 건과 벤더 케이스 (v32)
 
 /* ---------- 실행 ---------- */

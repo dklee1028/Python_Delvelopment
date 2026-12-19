@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '49';
+const SCHEMA_V = '50';
 
 function cfg() {
     static $c = false;
@@ -196,6 +196,18 @@ function schema_sql($driver) {
     // v44: PMS 유지보수 대상장비 동기화 (2026-12-16). MRS 에서 지운 PMS 장비는 다시 가져오지 않게 적어 둠 (PMS 표는 바꾸지 않음)
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_pms_eq_skip (id $pk, pms_eq_id VARCHAR(64) NOT NULL, customer_id INT, name VARCHAR(100), serial VARCHAR(200), reason VARCHAR(200), by_user INT, created_at VARCHAR(19))$end";
     $t[] = "CREATE INDEX ix_mrs_pmsskip ON mrs_pms_eq_skip (pms_eq_id)";
+    // v50 (MRS 2.2.0, 2026-12-19 "클릭위치마다 로그를 남겨 데이타를 누적… 관리자만… 일/주/월/년간을 모니터링… 파일을 db에 보관하고 다운로드"):
+    //   mrs_click_log = 화면 클릭 하나하나(원본), mrs_click_day = 날짜·화면·누른 곳·사용자별 건수(오래 두는 합계), mrs_click_file = DB 안에 보관하는 기록 파일(엑셀, base64)
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_click_log (id $pk, at VARCHAR(19) NOT NULL, day VARCHAR(10) NOT NULL, user_id INT, user_name VARCHAR(110), role VARCHAR(20), page VARCHAR(60) NOT NULL DEFAULT '', page_title VARCHAR(100) NOT NULL DEFAULT '',
+        target VARCHAR(200) NOT NULL DEFAULT '', tag VARCHAR(20) NOT NULL DEFAULT '', area VARCHAR(20) NOT NULL DEFAULT '', x INT NOT NULL DEFAULT 0, y INT NOT NULL DEFAULT 0, vw INT NOT NULL DEFAULT 0, vh INT NOT NULL DEFAULT 0, flag VARCHAR(10) NOT NULL DEFAULT '', sess VARCHAR(20) NOT NULL DEFAULT '')$end";
+    $t[] = "CREATE INDEX ix_mrs_click_day ON mrs_click_log (day)";
+    $t[] = "CREATE INDEX ix_mrs_click_pd ON mrs_click_log (page, day)";
+    $t[] = "CREATE INDEX ix_mrs_click_ud ON mrs_click_log (user_id, day)";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_click_day (id $pk, day VARCHAR(10) NOT NULL, page VARCHAR(60) NOT NULL DEFAULT '', target VARCHAR(200) NOT NULL DEFAULT '', user_id INT NOT NULL DEFAULT 0, n INT NOT NULL DEFAULT 0, n_rage INT NOT NULL DEFAULT 0, n_err INT NOT NULL DEFAULT 0)$end";
+    $t[] = "CREATE INDEX ix_mrs_clickd_d ON mrs_click_day (day, page)";
+    $t[] = "CREATE TABLE IF NOT EXISTS mrs_click_file (id $pk, name VARCHAR(200) NOT NULL, d_from VARCHAR(10), d_to VARCHAR(10), kind VARCHAR(10) NOT NULL DEFAULT 'manual', fmt VARCHAR(10) NOT NULL DEFAULT 'xlsx',
+        n_rows INT NOT NULL DEFAULT 0, size_bytes INT NOT NULL DEFAULT 0, content " . ($my ? 'LONGTEXT' : 'TEXT') . ", note VARCHAR(300) NOT NULL DEFAULT '', created_by INT, created_name VARCHAR(110), created_at VARCHAR(19))$end";
+    $t[] = "CREATE INDEX ix_mrs_clickf_k ON mrs_click_file (kind, d_from)";
     $t[] = "CREATE TABLE IF NOT EXISTS mrs_setting (k VARCHAR(64) NOT NULL PRIMARY KEY, v TEXT, is_secret INT NOT NULL DEFAULT 0, updated_at VARCHAR(19), updated_by INT)$end";
     $ix = [
         'ix_mrs_cust_legacy ON mrs_customer (legacy_customer_id)', 'ix_mrs_contact_c ON mrs_customer_contact (customer_id)',

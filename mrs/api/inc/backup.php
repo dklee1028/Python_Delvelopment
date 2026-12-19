@@ -17,7 +17,11 @@ function backup_db_json() {
         ? array_column(all("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'mrs\\_%' ESCAPE '\\'"), 'name')
         : array_map(function ($r) { return array_values($r)[0]; }, all("SHOW TABLES LIKE 'mrs\\_%'"));
     $out = ['made_at' => now(), 'schema_v' => SCHEMA_V, 'tables' => []];
-    foreach ($tables as $t) if (preg_match('/^mrs_[a-z0-9_]+$/', $t)) $out['tables'][$t] = all("SELECT * FROM $t");
+    foreach ($tables as $t) if (preg_match('/^mrs_[a-z0-9_]+$/', $t)) {
+        // 2.2.0: 클릭 원본은 줄이 아주 많아질 수 있어 20만 줄이 넘으면 백업에서 뺌 (지난달까지는 DB 의 기록 파일 mrs_click_file 과 합계 mrs_click_day 에 남아 있음)
+        if ($t === 'mrs_click_log' && ($cn = (int)val("SELECT COUNT(*) FROM mrs_click_log")) > 200000) { $out['skipped'][$t] = "$cn rows"; continue; }
+        $out['tables'][$t] = all("SELECT * FROM $t");
+    }
     return json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 }
 
