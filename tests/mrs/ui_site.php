@@ -36,5 +36,40 @@ require_once __DIR__ . '/fx_repair.php';
 $cr = (int)post('customers', ['name' => '화면보정고객', 'address' => '서울 보정로 3'])[1]['id']; $er = (int)post("customers/$cr/equipment", ['name' => 'cl1', 'vendor' => 'NetApp', 'model' => 'AFF-A250'])[1]['id'];
 $rl0 = upload("customers/$cr/logs", ['equipment_id' => $er], 'cl1_mixed.txt', str_replace("3 entries were displayed.\n\ncl1::> df -h", "cl1::> df -h", str_replace("aggr2_data   10.00TB   9.00TB   10% online       3 cl1-02           raid_dp,\n                                                                   normal\n", "aggr2_data   10.00TB   9.0", fx_repair_logs()['swap'])));
 $rlog = (int)(get("customers/$cr/logs?equipment_id=$er")[1][0]['id'] ?? 0);
+// QR 화면 시험용 (2026-12-19 "핸드폰 카메라로 qr을 찍으면 파일을 보거나 다운로드… 스캔을 해서 올리면 해당 고객 점검 했던 해당일시를 인지"): 서명 확인 고객의 확정 보고서 하나와
+// 그 PDF 로 만든 '스캔' 파일들 — 그림(PNG, pdftoppm 으로 쪽을 그림처럼), 스캐너식 PDF(JPEG 한 장), Flate 회색 그림 PDF, MRS 가 만든 PDF 그대로
+// 다른 화면 시험이 고객 목록 순서로 달라지지 않게, 시험 맨 끝에 ui_tests.js 가 'qr' 한 줄을 보내면 그때 만듭니다
+function qr_fixture() {
+    global $E2E;
+    put('settings', ['values' => ['site_url' => $E2E['base']]]);
+    $cq = (int)post('customers', ['name' => '화면QR고객', 'address' => '서울 큐알로 7', 'report_mode' => 'sign', 'sign_types' => []])[1]['id'];
+    post("customers/$cq/contacts", ['name' => 'QR운영', 'email' => 'q-ops@example.com', 'sign_role' => 'ops', 'receive_reports' => true]); post("customers/$cq/assign", ['kind' => 'main']);
+    $eq = (int)post("customers/$cq/equipment", ['name' => 'UIQ', 'vendor' => 'NetApp', 'model' => 'FAS2720'])[1]['id'];
+    upload("customers/$cq/logs", ['equipment_id' => $eq], 'UIQ.txt', fx_log(['name' => 'UIQ', 'serials' => ['Q0000000011', 'Q0000000012'], 'date' => 'Mon Nov 23 10:00:00 2026']));
+    $rq = (int)post('reports', ['customer_id' => $cq, 'report_type' => 'regular', 'equipment_ids' => [$eq], 'sign_required' => true])[1]['id'];
+    post("reports/$rq/ai-advice", []); $xq = get("reports/$rq")[1]; put("reports/$rq/diagnosis", ['diagnosis' => $xq['ai_advice'] ?? '점검 결과 이상 없음', 'reviewed' => true]); post("reports/$rq/generate", []);
+    $vq = []; foreach (['hdd', 'psu', 'controller', 'syslog', 'sfp', 'logical', 'battery', 'volume', 'cache', 'partner_fw', 'fan', 'cable'] as $k) $vq[$eq][$k] = '정상';
+    put("reports/$rq/finalize", ['visual_inspection' => $vq, 'final_comment' => '화면 QR 시험']);
+    $xq = get("reports/$rq")[1]; $qf = []; $qd = $E2E['dir'] . '/qrfx'; @mkdir($qd);
+    $pq = array_values(array_filter($xq['files'] ?? [], function ($f) { return $f['format'] === 'pdf'; }))[0] ?? null;
+    if ($pq) {
+        $pdfb = (string)call('GET', "reports/$rq/files/{$pq['id']}")[1]; file_put_contents($qf['digital'] = "$qd/MRS보고서.pdf", $pdfb);
+        exec('pdftoppm -r 110 -png ' . escapeshellarg($qf['digital']) . ' ' . escapeshellarg("$qd/pg") . ' 2>&1'); $pngs = glob("$qd/pg*.png"); sort($pngs);
+        if ($pngs && function_exists('imagecreatefrompng')) {
+            copy(end($pngs), $qf['png'] = "$qd/서명본사진.png"); // 서명란 QR 은 마지막 쪽
+            $im = imagecreatefrompng($qf['png']); $qw = imagesx($im); $qh = imagesy($im); ob_start(); imagejpeg($im, null, 85); $jpg = ob_get_clean();
+            $gray = ''; for ($qy = 0; $qy < $qh; $qy++) for ($qx = 0; $qx < $qw; $qx++) { $qc = imagecolorat($im, $qx, $qy); $gray .= chr((int)((($qc >> 16) & 255) * 0.3 + (($qc >> 8) & 255) * 0.59 + ($qc & 255) * 0.11)); }
+            $mk = function ($img) use ($qw, $qh) { // 쪽 하나에 그림 한 장인 스캐너식 PDF (글자·MRS 표시 없음)
+                $o = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>",
+                    $img, "<< /Length 30 >>\nstream\nq 595 0 0 842 0 0 cm /Im1 Do Q\nendstream"]; $b = "%PDF-1.4\n"; $x = [];
+                foreach ($o as $i => $v) { $x[] = strlen($b); $b .= ($i + 1) . " 0 obj\n$v\nendobj\n"; }
+                $xr = strlen($b); $b .= "xref\n0 6\n0000000000 65535 f \n"; foreach ($x as $v) $b .= sprintf("%010d 00000 n \n", $v); return $b . "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n$xr\n%%EOF\n"; };
+            file_put_contents($qf['jpgpdf'] = "$qd/스캐너_JPEG.pdf", $mk("<< /Type /XObject /Subtype /Image /Width $qw /Height $qh /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " . strlen($jpg) . " >>\nstream\n$jpg\nendstream"));
+            $z = gzcompress($gray, 6); file_put_contents($qf['flatepdf'] = "$qd/스캐너_흑백Flate.pdf", $mk("<< /Type /XObject /Subtype /Image /Width $qw /Height $qh /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " . strlen($z) . " >>\nstream\n$z\nendstream"));
+        }
+    }
+    file_put_contents($qf['blank'] = "$qd/QR없는사진.png", fx_png(300, 200));
+    return ['customer' => $cq, 'report' => $rq, 'no' => $xq['report_no'] ?? '', 'date' => $xq['inspection_date'] ?? '', 'files' => $qf];
+}
 echo json_encode(['base' => $E2E['base'], 'repaircust' => $cr, 'repairlog' => $rlog, 'evreport' => $rv, 'visionform' => $fv, 'lvreport' => $rl, 'customer' => $c, 'equipment' => $e, 'equipment2' => $e2, 'incident' => (int)$w['incident_id'], 'overdue' => (int)$o['incident_id'], 'fillform' => $ff, 'pdfform' => $fp, 'pw' => E2E_PW]) . "\n"; flush();
-while (!feof(STDIN)) { if (fgets(STDIN) === false) usleep(200000); }
+while (!feof(STDIN)) { $l = fgets(STDIN); if ($l === false) { usleep(200000); continue; } if (trim($l) === 'qr') echo json_encode(qr_fixture(), JSON_UNESCAPED_UNICODE) . "\n"; }

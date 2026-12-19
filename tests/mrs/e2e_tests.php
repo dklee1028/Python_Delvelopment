@@ -2261,4 +2261,71 @@ hasnt('서버 기록에 PHP 경고·오류가 없음 (사용 기록)', (string)@
 hasnt('서버 기록에 PHP 경고가 없음 (사용 기록, Warning)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Warning');
 
 
+section('QR 로 점검 건 파일 보기 · 스캔 올리면 QR 로 고객·점검 건·점검일 찾기 (2026-12-19 "핸드폰 카메라로 qr을 찍으면 파일을 보거나 다운로드… 스캔을 해서 올리면 해당 고객 점검 했던 해당일시를 인지" · 답 "휴대폰 로그인 필수,서명본 그리고 무료판독기")');
+put('settings', ['values' => ['site_url' => 'https://www.datanex.io.kr/mrs/']]);
+$cQ = (int)post('customers', ['name' => 'QR고객', 'address' => '서울 QR로 1', 'report_mode' => 'sign', 'sign_types' => []])[1]['id'];
+post("customers/$cQ/contacts", ['name' => 'QR운영', 'email' => 'q-ops@example.com', 'sign_role' => 'ops', 'receive_reports' => true]); post("customers/$cQ/assign", ['kind' => 'main'], 'eng1');
+$q1 = (int)post("customers/$cQ/equipment", ['name' => 'QRSYS', 'vendor' => 'NetApp', 'model' => 'FAS2720'], 'eng1')[1]['id'];
+upload("customers/$cQ/logs", ['equipment_id' => $q1], 'QRSYS.txt', fx_log(['name' => 'QRSYS', 'serials' => ['Q0000000001', 'Q0000000002'], 'date' => 'Mon Nov 23 10:00:00 2026']), 'eng1');
+$r = post('reports', ['customer_id' => $cQ, 'report_type' => 'regular', 'equipment_ids' => [$q1], 'sign_required' => true], 'eng1'); $RQ = (int)$r[1]['id']; $mkDocs($RQ, [$q1]);
+put("reports/$RQ/finalize", ['visual_inspection' => $visAll([$q1]), 'final_comment' => 'QR 시험'], 'eng1');
+$dq = get("reports/$RQ")[1]; $noQ = $dq['report_no']; $dateQ = $dq['inspection_date'];
+$pq = array_values(array_filter($dq['files'], function ($f) { return $f['format'] === 'pdf' && $f['kind'] === 'report'; }))[0] ?? (array_values(array_filter($dq['files'], function ($f) { return $f['format'] === 'pdf'; }))[0] ?? null);
+$pqb = $pq ? (string)file_bytes($RQ, $pq['id']) : '';
+has('서명 확인 보고서 PDF 의 QR 에 MRS 주소가 들어감 (문서 정보 MRS-QR 로 확인)', $pqb, "/Keywords (MRS-QR https://www.datanex.io.kr/mrs/#/qr/$noQ)");
+$sh = (string)call('GET', "reports/$RQ/sheet", null, 'eng1')[1];
+has('현장 점검표(보고서 기준) QR 도 MRS 주소', $sh, "/Keywords (MRS-QR https://www.datanex.io.kr/mrs/#/qr/$noQ)");
+$shc = (string)call('GET', "customers/$cQ/sheet?type=regular", null, 'eng1')[1];
+has('현장 점검표(고객 기준) QR 은 고객 번호·출력일 주소', $shc, "/Keywords (MRS-QR https://www.datanex.io.kr/mrs/#/qr/MRS-SHEET-C$cQ-" . date('Ymd') . ")");
+ok('QR 그림 자체도 주소를 담음: 서버 QR 만들기 → 무료 판독기(jsQR)로 읽어 같은 주소 (node)', (function () use ($noQ) {
+    global $E2E; require_once dirname(__DIR__, 2) . '/mrs/api/inc/qr.php'; $u = "https://www.datanex.io.kr/mrs/#/qr/$noQ"; $f = $E2E['dir'] . '/qrm.json'; file_put_contents($f, json_encode(['t' => $u, 'm' => qr_matrix($u)]));
+    $js = 'const jsQR=require(process.argv[1]);const x=JSON.parse(require("fs").readFileSync(process.argv[2]));const n=x.m.length,s=4,q=4,W=(n+2*q)*s,d=new Uint8ClampedArray(W*W*4).fill(255);for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(x.m[r][c])for(let a=0;a<s;a++)for(let b=0;b<s;b++){const i=(((r+q)*s+a)*W+(c+q)*s+b)*4;d[i]=d[i+1]=d[i+2]=0;}const o=jsQR(d,W,W);process.stdout.write(o?o.data:"");';
+    $out = shell_exec('node -e ' . escapeshellarg($js) . ' ' . escapeshellarg(dirname(__DIR__, 2) . '/mrs/assets/vendor/jsqr/jsQR.js') . ' ' . escapeshellarg($f) . ' 2>&1');
+    return $out === $u; })());
+// 휴대폰 화면 (로그인 필수)
+eq('로그인하지 않으면 QR 화면 자료를 주지 않음 (공개 주소 없음)', get("qr/$noQ", 'nobody')[0], 401);
+$r = get("qr/$noQ", 'view1');
+ok('로그인한 조회자: 고객·점검 건·점검일·파일 목록', $r[0] === 200 && $r[1]['kind'] === 'report' && $r[1]['report']['id'] === $RQ && $r[1]['date'] === $dateQ && $r[1]['customer']['name'] === 'QR고객' && count($r[1]['files']) >= 3, $r[1]);
+$pf = array_values(array_filter($r[1]['files'] ?? [], function ($f) { return $f['format'] === 'pdf'; }))[0] ?? null;
+ok('QR 화면의 파일을 보고(PDF 바로 보기) 내려받음', $pf && $pf['viewable'] && strncmp((string)call('GET', "reports/$RQ/files/{$pf['id']}?view=1", null, 'view1')[1], '%PDF', 4) === 0);
+ok('PPT·엑셀도 목록에 있음 (내려받기)', count(array_intersect(['pptx', 'xlsx'], array_column($r[1]['files'] ?? [], 'format'))) === 2, array_column($r[1]['files'] ?? [], 'format'));
+ok('예전 종이(번호만 든 QR)·정정본 번호도 같은 점검 건', get("qr/$noQ-R1", 'view1')[1]['report']['id'] === $RQ);
+$r = get("qr/MRS-SHEET-C$cQ-" . str_replace('-', '', $dateQ), 'view1');
+ok('고객 점검표 QR: 고객과 그날 점검 건 목록', $r[0] === 200 && $r[1]['kind'] === 'sheet' && $r[1]['same_day'] === true && in_array($RQ, array_column(array_merge($r[1]['reports'], $r[1]['report'] ? [$r[1]['report']] : []), 'id'), true), $r[1]);
+eq('없는 번호는 찾을 수 없음', get('qr/MRS-19990101-999', 'view1')[0], 404);
+ok('QR 로 연 기록이 감사 기록에 남음', (int)$pdo->query("SELECT COUNT(*) FROM mrs_audit_log WHERE action='qr.open'")->fetchColumn() >= 2);
+// 스캔 올리기 전 확인 (QR → 고객·점검 건·점검일, 등록 방법)
+$r = post('scan/identify', ['qr' => "https://www.datanex.io.kr/mrs/#/qr/$noQ", 'name' => 'IMG_0001.jpg'], 'eng1');
+$ok = array_column($r[1]['options'] ?? [], 'ok', 'key');
+ok('브라우저가 읽은 QR → 고객·점검 건·점검일, 기본은 종이 서명본 (확정·서명 대기)', ($r[1]['found'] ?? false) && $r[1]['source'] === 'qr' && $r[1]['report']['id'] === $RQ && $r[1]['date'] === $dateQ && $r[1]['default'] === 'sign' && $ok['sign'] && !$ok['sheet'], $r[1]);
+$r = upload('scan/identify', ['name' => '스캔.pdf'], '스캔.pdf', $pqb, 'eng1', 'file');
+ok('브라우저가 못 읽은 MRS PDF 는 서버가 문서 정보(MRS-QR)로 찾음', ($r[1]['found'] ?? false) && $r[1]['source'] === 'pdf' && $r[1]['report']['id'] === $RQ, $r[1]);
+$r = post('scan/identify', ['qr' => '', 'name' => "서명본_{$noQ}.pdf"], 'eng1');
+ok('QR 이 없으면 파일 이름의 보고서 번호로', ($r[1]['found'] ?? false) && $r[1]['source'] === 'name' && $r[1]['report']['id'] === $RQ, $r[1]);
+$r = post('scan/identify', ['qr' => 'https://example.com/x', 'name' => 'scan001.pdf'], 'eng1');
+ok('못 찾으면 found=false (화면은 직접 고르기)', $r[0] === 200 && ($r[1]['found'] ?? null) === false, $r[1]);
+$r = post('scan/identify', ['qr' => 'MRS-19990101-999'], 'eng1');
+ok('읽었지만 없는 번호: 이유와 함께 found=false', ($r[1]['found'] ?? null) === false && mb_strpos((string)($r[1]['error'] ?? ''), '찾을 수 없') !== false, $r[1]);
+$RQ2 = (int)post('reports', ['customer_id' => $cQ, 'report_type' => 'special', 'equipment_ids' => [$q1]], 'eng1')[1]['id'];
+$r = post('scan/identify', ['qr' => get("reports/$RQ2")[1]['report_no']], 'eng1'); $ok = array_column($r[1]['options'] ?? [], 'ok', 'key');
+ok('확정 전 점검 건: 서명본은 막히고 현장 점검표 스캔이 기본', $r[1]['default'] === 'sheet' && !$ok['sign'] && $ok['sheet'], $r[1]);
+$r = post('scan/identify', ['qr' => $noQ], 'view1'); $ok = array_column($r[1]['options'] ?? [], 'ok', 'key');
+ok('조회자는 찾기만 되고 등록 방법은 모두 막힘', ($r[1]['found'] ?? false) && !$ok['sign'] && !$ok['sheet'] && !$ok['cust'] && $r[1]['default'] === '', $r[1]);
+eq('로그인하지 않으면 스캔 확인 불가', post('scan/identify', ['qr' => $noQ], 'nobody')[0], 401);
+$r = post('scan/identify', ['qr' => "MRS-SHEET-C$cQ-20200101"], 'eng1');
+ok('고객 점검표 QR 인데 가까운 날 점검 건이 없으면 고객 스캔 보관', ($r[1]['found'] ?? false) && $r[1]['kind'] === 'sheet' && !$r[1]['report'] && !$r[1]['reports'] && $r[1]['default'] === 'cust', $r[1]);
+// 확인 창에서 [종이 서명본으로 올리기] → 원래 길(sign-paper)
+$r = upload("reports/$RQ/sign-paper", ['signed_name' => 'QR서명자', 'send' => '0'], 'paper_qr.jpg', fx_png(300, 200), 'eng1', 'file');
+ok('QR 로 찾은 점검 건에 종이 서명본 등록 → 서명 완료', $r[0] === 200 && $r[1]['sign_status'] === 'done', [$r[0], detail($r)]);
+$r = post('scan/identify', ['qr' => $noQ], 'eng1'); $ok = array_column($r[1]['options'] ?? [], 'ok', 'key');
+ok('서명 뒤 같은 QR 을 다시 올리면 서명본·점검표 모두 막히고 고객 스캔 보관만 (잠금 규칙)', !$ok['sign'] && !$ok['sheet'] && $ok['cust'] && $r[1]['default'] === 'cust', $r[1]);
+$r = get("qr/$noQ", 'view1'); ok('서명 뒤 휴대폰 화면에 종이 서명본도 보임', in_array('scan', array_column($r[1]['files'] ?? [], 'kind'), true), array_column($r[1]['files'] ?? [], 'kind'));
+$ui = ui_src();
+ok('화면: 무료 판독기(jsQR) 파일·라이선스가 들어 있음', is_file(dirname(__DIR__, 2) . '/mrs/assets/vendor/jsqr/jsQR.js') && is_file(dirname(__DIR__, 2) . '/mrs/assets/vendor/jsqr/LICENSE.txt'));
+ok('화면: 대시보드 [스캔 올리기 (QR 자동 인식)], 확인 창, 직접 고르기, #/qr 화면', mb_strpos($ui, '스캔 올리기 (QR 자동 인식)') !== false && mb_strpos($ui, 'function scanConfirm') !== false && mb_strpos($ui, 'function scanPick') !== false && mb_strpos($ui, 'qr: pageQr') !== false);
+put('settings', ['values' => ['site_url' => '']]);
+hasnt('서버 기록에 PHP 경고·오류가 없음 (QR)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Undefined');
+hasnt('서버 기록에 PHP 경고가 없음 (QR, Warning)', (string)@file_get_contents($E2E['dir'] . '/server.log'), 'Warning');
+
+
 e2e_done();

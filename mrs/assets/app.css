@@ -1705,3 +1705,15 @@ table.t tbody tr:hover { background: #f7f9fb; }
 .us-areas em { position: absolute; left: 0; top: 0; bottom: 0; width: var(--w); background: rgba(25,105,165,.12); z-index: -1; }
 .us-areas span > :not(em) { position: relative; } .us-areas b { margin-left: auto; position: relative; }
 @media (max-width: 900px) { .us-list li { grid-template-columns: 1fr; } .us-range { min-width: 0; } }
+
+/* 2.3.0 QR 로 연 점검 건 (휴대폰 카메라 → #/qr/코드): 휴대폰에서 한 손으로 누르기 쉽게 큰 줄·큰 단추 */
+.qr-page { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.qr-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 14px; margin-top: 12px; }
+.qr-kv > div { display: flex; flex-direction: column; gap: 2px; }
+.qr-kv span { font-size: 12px; color: var(--muted, #6b7280); }
+.qr-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.qr-file { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; text-decoration: none; color: inherit; }
+.qr-file .grow { min-width: 0; }
+.qr-file .grow .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-file .btn { min-height: 40px; }
+@media (max-width: 560px) { .qr-file { flex-wrap: wrap; } .qr-file .grow { flex: 1 1 calc(100% - 50px); } .qr-file .btn { flex: 1 1 40%; justify-content: center; } }

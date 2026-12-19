@@ -211,7 +211,7 @@ function build_context($r) {
         'engineer' => $eng, 'equipments' => $eqs,
         'scope' => INSPECTION_SCOPE[$r['report_type']] ?? INSPECTION_SCOPE['regular'],
         'diagnosis' => $r['diagnosis'] ?: '', 'final_comment' => $r['final_comment'] ?: '(최종 Comment 미입력)',
-        'sign_signer' => (int)($r['sign_required'] ?? 0) ? (function ($cs) { foreach ($cs as $x) if (($x['sign_role'] ?? '') === 'ops') return trim($x['name'] . ' ' . ($x['position'] ?: '')); return ''; })($contacts) : '', 'sign_qr' => (int)($r['sign_required'] ?? 0) ? report_no_disp($r) : '', // 서명 확인 보고서: 종이 서명 시 보고서를 찾는 QR
+        'sign_signer' => (int)($r['sign_required'] ?? 0) ? (function ($cs) { foreach ($cs as $x) if (($x['sign_role'] ?? '') === 'ops') return trim($x['name'] . ' ' . ($x['position'] ?: '')); return ''; })($contacts) : '', 'sign_qr' => (int)($r['sign_required'] ?? 0) ? qr_link(report_no_disp($r)) : '', // 서명 확인 보고서: 종이 서명 시 보고서를 찾는 QR (2.3.0: MRS 주소 — 휴대폰으로 찍으면 로그인 뒤 그 점검 건 파일)
         'plan' => $plan, 'plan_title' => ($plan['title'] ?? '') ?: ($done ? done_title((string)$r['work_subtype']) : (WORK_SUBTYPES[$r['work_subtype']] ?? '작업') . ' 작업계획서'),
     ];
 }

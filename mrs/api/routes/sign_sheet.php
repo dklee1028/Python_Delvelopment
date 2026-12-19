@@ -171,7 +171,7 @@ route('GET', 'reports/(\d+)/sheet', function ($id) {
         q("UPDATE mrs_report SET field_out_at=?, field_out_mode=?, field_out_n=COALESCE(field_out_n,0)+1, updated_at=updated_at WHERE id=?", [now(), g('blank') ? 'blank' : 'log', (int)$id]);
         audit('report.field_out', $r['report_no'], g('blank') ? '빈 양식' : '로그 값 포함');
     }
-    sheet_send($c, report_eq_links($id), report_no_disp($r), report_no_disp($r), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r, sheet_sel_from_report(inc_report_items($r, $ctx)));
+    sheet_send($c, report_eq_links($id), report_no_disp($r), qr_link(report_no_disp($r)), 'report', $type, $r['engineer_id'] ?: me()['id'], $r['inspection_date'] ?? '', report_sheet_ctx($r), history_for_report($r, $ctx), $r, sheet_sel_from_report(inc_report_items($r, $ctx)));
 });
 /* 보고서에서 여는 점검표의 장비별 로그: 기본은 그 보고서에 쓴 로그, 출력 창에서 고르면(logs=) 고른 로그. 보고서 자체는 바뀌지 않습니다 */
 function report_sheet_ctx($r) {
@@ -239,7 +239,7 @@ route('GET', 'customers/(\d+)/sheet', function ($cid) {
     $type = ['regular' => '정기점검', 'special' => '특별점검', 'workplan' => '작업'][g('type')] ?? '정기점검';
     $code = 'MRS-SHEET-C' . (int)$cid . '-' . date('Ymd');
     $main = cust_assign($cid)[0];
-    sheet_send($c, $eqs, $code, $code, 'customer', $type, $main['id'] ?? $me['id']);
+    sheet_send($c, $eqs, $code, qr_link($code), 'customer', $type, $main['id'] ?? $me['id']);
 });
 
 /* ----- 고객 서명 페이지 (로그인 없음, sign.php → public/...) ----- */

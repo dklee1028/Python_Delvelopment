@@ -84,7 +84,7 @@ class TtfFont {
 }
 
 class Pdf {
-    public $W, $H, $pages = [], $p = -1; private $fonts = [], $cur = ['R', 10], $imgs = [];
+    public $W, $H, $pages = [], $p = -1, $qrMeta = ''; private $fonts = [], $cur = ['R', 10], $imgs = [];
     function __construct($landscape = false) { [$this->W, $this->H] = $landscape ? [842, 595] : [595, 842];
         $dir = dirname(__DIR__) . '/fonts/'; $this->fonts = ['R' => new TtfFont($dir . 'NanumSquareR.ttf'), 'B' => new TtfFont($dir . 'NanumSquareB.ttf')]; }
     /* 그림(로고·서명): 투명 배경은 흰색으로 채워 JPEG 로 넣습니다. GD 가 없으면 JPG 파일만 넣습니다 */
@@ -182,7 +182,7 @@ class Pdf {
         }
         $objs[$catalog - 1] = "<< /Type /Catalog /Pages $pagesId 0 R >>";
         $objs[$pagesId - 1] = "<< /Type /Pages /Kids [" . implode(' ', array_map(function ($k) { return "$k 0 R"; }, $kids)) . "] /Count " . count($kids) . " >>";
-        $info = $add("<< /Producer (MRS) /CreationDate (D:" . date('YmdHis') . ") >>");
+        $info = $add("<< /Producer (MRS) /CreationDate (D:" . date('YmdHis') . ")" . ($this->qrMeta !== '' ? " /Keywords (MRS-QR " . preg_replace('/[^A-Za-z0-9:\/._#\-]/', '', $this->qrMeta) . ")" : '') . " >>"); // QR 내용(2.3.0): 스캔 등록 때 PDF 그대로 올리면 서버가 바로 읽음
         $pdf = "%PDF-1.5\n%\xE2\xE3\xCF\xD3\n"; $xref = [];
         foreach ($objs as $i => $o) { $xref[] = strlen($pdf); $pdf .= ($i + 1) . " 0 obj\n$o\nendobj\n"; }
         $x = strlen($pdf); $pdf .= "xref\n0 " . (count($objs) + 1) . "\n0000000000 65535 f \n";
