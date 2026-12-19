@@ -358,10 +358,10 @@ echo "[장비 동기화] CMS·PMS 표는 읽기만 (2026-12-16 사용자 지시 
 $all = api_src($api) . file_get_contents("$api/lib.php"); foreach (glob("$api/inc/*.php") as $f) $all .= file_get_contents($f);
 t('MRS 코드 어디에도 pms_ 표를 쓰거나 바꾸는 SQL 이 없음 (INSERT·UPDATE·DELETE·ALTER·DROP)', preg_match_all('/(INSERT\s+INTO|UPDATE|DELETE\s+FROM|ALTER\s+TABLE|DROP\s+TABLE)\s+[`"]?pms_/i', $all), 0);
 $ps = file_get_contents("$api/routes/pms_sync.php");
-t('장비 동기화 원본은 CMS 고객장비운용현황 하나 (예전 PMS 장비 표 고르기·칸 짝 맞추기·[MRS 연동] 줄 잇기·PMS 사이트로 센터 만들기 코드가 남지 않음, 사용자 2026-12-19 "기존쓰레기가 남는 것이없도로 없애주기 바란다")',
-    [strpos($ps, 'if ($t !== \'\' && $t !== CMS_SRC) fail(') !== false, (bool)preg_match('/pms_tables|PMS_EQ_FIELDS|pms_ident|pms_eq_guess|pms_site_id|pms_echo|\'echo\'|site_new/', $ps)], [true, false]);
+t('장비 동기화 원본은 CMS 고객장비운용현황 하나 (예전 PMS 장비 표 고르기·칸 짝 맞추기·[MRS 연동] 줄 잇기·PMS 사이트 이름으로 센터 만들기 코드가 남지 않음(2.1.2 부터 센터는 CMS 설치 사이트), 사용자 2026-12-19 "기존쓰레기가 남는 것이없도로 없애주기 바란다")',
+    [strpos($ps, 'if ($t !== \'\' && $t !== CMS_SRC) fail(') !== false, (bool)preg_match('/pms_tables|PMS_EQ_FIELDS|pms_ident|pms_eq_guess|pms_site_id|pms_echo|\'echo\'/', $ps)], [true, false]);
 $cj = file_get_contents("$api/../assets/js/customers.js") . file_get_contents("$api/../assets/js/sitesplit.js");
-t('화면에도 예전 PMS 장비 연동 찌꺼기가 없음 (PMS 표 고르기·[MRS 연동] 표시·PMS 사이트 센터)', (bool)preg_match('/pms_echo|site_new|d\.tables|d\.fields|pms_name|pms_site|CMS·PMS/', $cj), false);
+t('화면에도 예전 PMS 장비 연동 찌꺼기가 없음 (PMS 표 고르기·[MRS 연동] 표시·PMS 사이트 이름 칸)', (bool)preg_match('/pms_echo|d\.tables|d\.fields|pms_name|pms_site|CMS·PMS/', $cj), false);
 $lb = file_get_contents("$api/lib.php");
 t('2.1.1 정리(v47): 안 쓰는 열 pms_echo·mrs_site.pms_name 을 지우고 다시 만들지 않음, 예전 번호 장비 정리는 사람이 [동기화 실행] 때만(clean)', [strpos($lb, 'DROP COLUMN pms_echo') !== false, strpos($lb, 'DROP COLUMN pms_name') !== false, (bool)preg_match("/'pms_echo' =>|'pms_name' =>/", $lb), strpos($ps, "!\$cid && !empty(\$in['clean'])") !== false, strpos($ps, "if (\$dry || !\$clean) continue;") !== false], [true, true, false, true, true]);
 preg_match_all('/^(.*)\n.*pms_eq_auto\(\);/m', api_src($api), $pa);

@@ -5,7 +5,7 @@
 date_default_timezone_set('Asia/Seoul');
 mb_internal_encoding('UTF-8');
 const MRS_VERSION = '1.0.0';
-const SCHEMA_V = '47';
+const SCHEMA_V = '48';
 
 function cfg() {
     static $c = false;
@@ -281,6 +281,9 @@ function install_schema($pdo, $driver) {
     // v45 → v46 (MRS 2.1.0, 2026-12-19): CMS 고객장비운용현황 연동. 워런티·백계약 표시 (원본 표에서 받은 값)
     //   pms_maint = 원본에서 유지보수 대상(구분 고정), warranty_on·warranty_end = 워런티 장비·종료일, bc_on·bc_info = 백계약 중·계약 정보 JSON(번호·벤더·SLA·기간)
     $add['mrs_equipment'] += ['pms_maint' => 'INT NOT NULL DEFAULT 0', 'warranty_on' => 'INT NOT NULL DEFAULT 0', 'warranty_end' => 'VARCHAR(10)', 'bc_on' => 'INT NOT NULL DEFAULT 0', 'bc_info' => 'TEXT'];
+    // v47 → v48 (MRS 2.1.2, 2026-12-19 "CMS동기화 기준값은 고객을 중심으로… CMS의 고객(사이트 기준)으로", 카드 답 "거래처 = 고객, 사이트 = 센터"):
+    //   mrs_customer.cms_partner_id = 이어진 CMS 거래처 번호, mrs_site.cms_site = 이어진 CMS 설치 사이트 이름 (CMS 동기화가 그 센터에 장비를 처음 넣음)
+    $add['mrs_customer'] += ['cms_partner_id' => 'INT']; $add['mrs_site'] = ($add['mrs_site'] ?? []) + ['cms_site' => 'VARCHAR(100)'];
     $v46 = (int)get_setting('schema_v', '0') < 46;
     $v47 = (int)get_setting('schema_v', '0') < 47;
     $v38 = (int)get_setting('schema_v', '0') < 38;

@@ -28,15 +28,18 @@ const PMS_OLD_REASON = 'CMS 에 없는 예전 PMS 연동 장비';
    - 유지보수 대상: cms_mnt_equip + 계약(cms_mnt_contracts). 해지·종료일 지난 계약은 대상 아님, 시작 전 계약은 대상 (갱신 계약). 갱신되어 다음 계약이 있는 예전 계약 줄은 뺌 (CMS 화면과 같음). 기타 매출(category=other) 계약은 뺌.
    - 워런티 장비: 유지보수로 넘어가지 않은 cms_warranty (state=active, 만료일이 오늘 이후). 유지보수 장비라도 워런티 만료일(장비 w_end → 워런티 줄)이 오늘 이후면 워런티 표시.
    - 백계약: 장비에 연결된 CMS 백계약(cms_backs, 종료일 오늘 이후). 없고 진행 형태가 '자체'가 아니면 PMS 백계약(pms_bcontract, 시리얼 같음·사용·종료일 오늘 이후) — CMS 화면의 'PMS 백계약 있음'과 같은 규칙.
-   - 고객: 계약 사이트의 공유 거래처(cms_partners.pms_customer_id = PMS 고객 번호 = MRS 기존 고객 DB 번호) → 없으면 사이트 이름이 꼭 하나 같은 고객.
+   - 고객 = CMS 거래처 (2.1.2, 사용자 2026-12-19 "CMS동기화 기준값은 고객을 중심으로 관리 되어야 한다 장비기준이 아니다", 카드 답 "거래처 = 고객, 사이트 = 센터"):
+     계약의 사이트 거래처(site_partner_id, 없으면 사이트 이름과 같은 거래처), 워런티는 사이트 이름과 같은 거래처. 장비가 없어도 계약·워런티가 살아 있으면 MRS 고객으로.
+     MRS 고객과는 mrs_customer.cms_partner_id 로 이어 둠 (처음 한 번만 PMS 고객 번호 → 같은 이름 → 새로 만들기). 거래처를 못 찾은 줄만 예전처럼 PMS 고객 번호·이름으로.
+   - 센터 = 계약의 설치 사이트 이름(site_name)이 거래처 이름과 다를 때 그 이름의 MRS 센터(mrs_site, cms_site 칸으로 이어 둠). 같으면 고객 자체라 센터 미지정.
    - 장비 번호: 워런티에서 넘어온 장비는 'w워런티번호'(워런티 → 유지보수로 넘어가도 같은 장비), 나머지는 'm장비줄번호'.
-   - CMS 장비명은 새 장비 이름으로만 씀 (수집기·엔지니어가 넣은 시스템명을 덮어쓰지 않음). CMS 사이트는 MRS 고객이라 센터를 만들지 않음. */
+   - CMS 장비명은 새 장비 이름으로만 씀 (수집기·엔지니어가 넣은 시스템명을 덮어쓰지 않음). */
 const CMS_SRC = '@cms';
 function cms_eq_ok() { return has_table('cms_mnt_equip') && has_table('cms_mnt_contracts'); }
 function cms_col($t, $c, $expr, $as) { static $cache = []; if (!isset($cache[$t])) $cache[$t] = has_table($t) ? table_columns($t) : []; return (in_array($c, $cache[$t], true) ? $expr : 'NULL') . " AS $as"; }
 function cms_eq_rows() {
     $today = today(); $o = [];
-    $hasW = has_table('cms_warranty'); $hasB = has_table('cms_backs'); $hasP = has_table('cms_partners');
+    $hasW = has_table('cms_warranty'); $hasB = has_table('cms_backs'); $hasP = has_table('cms_partners'); [$PT, $byName] = cms_partner_index();
     // PMS 백계약 (CMS 와 같은 규칙: 사용 중·종료일 오늘 이후, 시리얼 같음)
     $pmsbc = [];
     if (has_table('pms_bcontract')) foreach (all("SELECT * FROM pms_bcontract") as $b) {
@@ -44,7 +47,7 @@ function cms_eq_rows() {
         $c = ['no' => mb_substr((string)($b['contract_no'] ?? ''), 0, 80), 'vendor' => mb_substr((string)($b['vendor'] ?? ''), 0, 80), 'sla' => mb_substr((string)($b['sla'] ?? ''), 0, 40), 'start' => pms_date($b['start_date'] ?? ''), 'end' => $end, 'from' => 'PMS 백계약'];
         foreach (pms_serial_parts($b['serial_no'] ?? '') as $sn) $pmsbc[$sn] = $c; }
     $base = function ($pid, $r) { return ['pid' => $pid, 'name' => trim((string)$r['equip_name']), 'serial' => implode(', ', pms_serial_parts($r['serial_no'] ?? '')) ?: trim((string)$r['serial_no']),
-        'model' => trim((string)$r['model']), 'vendor' => trim((string)$r['maker']), 'os' => '', 'location' => trim((string)$r['location']), 'kind' => '']; };
+        'model' => trim((string)$r['model']), 'vendor' => trim((string)$r['maker']), 'os' => '', 'location' => trim((string)$r['location']), 'kind' => '', 'cpid' => 0, 'site' => '']; };
     // ① 유지보수 대상 장비
     $sel = ['e.id AS eid', cms_col('cms_mnt_equip', 'warranty_id', 'e.warranty_id', 'wid'), 'e.maker', 'e.equip_name', 'e.model', 'e.serial_no', 'e.location', cms_col('cms_mnt_equip', 'back_mode', 'e.back_mode', 'back_mode'),
         cms_col('cms_mnt_equip', 'w_start', 'e.w_start', 'ew_start'), cms_col('cms_mnt_equip', 'w_end', 'e.w_end', 'ew_end'),
@@ -62,6 +65,7 @@ function cms_eq_rows() {
         if ((string)$r['category'] === 'other') continue; // 기타 매출 계약은 장비 유지보수가 아님
         $pid = !empty($r['wid']) ? 'w' . (int)$r['wid'] : 'm' . (int)$r['eid'];
         $d = $base($pid, $r); $d['pcust'] = trim((string)($r['sp_pms'] ?? '')); $d['pcust_name'] = trim((string)$r['site_name']);
+        $d['cpid'] = cms_site_partner($r['spid'] ?? null, $r['site_name'], $PT, $byName); $d['site'] = cms_center_name($d['cpid'], $r['site_name'], $PT);
         $d['start'] = pms_date($r['start_date']); $d['end'] = pms_date($r['end_date']); $d['installed'] = pms_date($r['w_deliv'] ?? '');
         $d['maint'] = (string)$r['state'] !== 'terminated' && ($d['end'] === '' || $d['end'] >= $today);
         $d['w_start'] = pms_date(($r['ew_start'] ?? '') ?: ($r['ww_start'] ?? '')); $d['w_end'] = pms_date(($r['ew_end'] ?? '') ?: ($r['ww_end'] ?? ''));
@@ -84,6 +88,7 @@ function cms_eq_rows() {
             $d = $base($pid, $r);
             // 매출처가 사이트(최종 고객)와 같은 이름일 때만 그 거래처의 PMS 고객 번호를 씀 (리셀러 이름으로 잘못 붙지 않게)
             $d['pcust'] = $r['p_pms'] && collector_key((string)$r['p_name']) === collector_key((string)$r['site_name']) ? trim((string)$r['p_pms']) : ''; $d['pcust_name'] = trim((string)$r['site_name']);
+            $d['cpid'] = cms_site_partner(null, $r['site_name'], $PT, $byName) ?: ($r['partner_id'] && isset($PT[(int)$r['partner_id']]) && collector_key($PT[(int)$r['partner_id']]['company_name']) === collector_key((string)$r['site_name']) ? (int)$r['partner_id'] : 0);
             $d['start'] = ''; $d['end'] = ''; $d['installed'] = pms_date($r['delivery_date'] ?? '');
             $d['w_start'] = pms_date($r['w_start'] ?? ''); $d['w_end'] = pms_date($r['w_end'] ?? '');
             $d['maint'] = false; $d['warranty'] = (string)($r['state'] ?? 'active') === 'active' && $d['w_end'] !== '' && $d['w_end'] >= $today;
@@ -94,6 +99,60 @@ function cms_eq_rows() {
     return $o;
 }
 function pms_src_label() { return 'CMS'; } // 화면·메모 문구의 원본 이름
+const CMS_END_NOTE = 'CMS 계약·워런티가 모두 끝남';
+/* CMS 거래처 (지운 것 빼고): [번호 => 줄], [이름 열쇠 => [번호…]] */
+function cms_partner_index() {
+    static $x = null; if ($x !== null) return $x;
+    $PT = []; $by = [];
+    if (has_table('cms_partners')) { $pc = table_columns('cms_partners'); foreach (all('SELECT * FROM cms_partners' . (in_array('deleted_at', $pc, true) ? ' WHERE deleted_at IS NULL' : '')) as $r) { $r['pms_customer_id'] = (string)($r['pms_customer_id'] ?? ''); $PT[(int)$r['id']] = $r; $by[collector_key($r['company_name'])][] = (int)$r['id']; } }
+    return $x = [$PT, $by];
+}
+/* 계약의 사이트 거래처: site_partner_id, 없으면 사이트 이름과 이름이 꼭 하나 같은 거래처 (CMS 가 1.12.0 에서 채운 규칙과 같음) */
+function cms_site_partner($spid, $site, $PT, $by) { if ($spid && isset($PT[(int)$spid])) return (int)$spid; $h = $by[collector_key((string)$site)] ?? []; return count($h) === 1 ? $h[0] : 0; }
+/* 센터 이름: 설치 사이트 이름이 거래처 이름과 다를 때만 (같으면 고객 자체) */
+function cms_center_name($cpid, $site, $PT) { $site = mb_substr(trim((string)$site), 0, 100); return $cpid && $site !== '' && collector_key($site) !== collector_key($PT[$cpid]['company_name']) ? $site : ''; }
+/* CMS 고객(거래처)별 살아 있는지·센터 목록: 갱신된 옛 계약·기타 매출·지운 계약은 뺌. 장비 줄이 없어도 계약·워런티가 살아 있으면 고객 */
+function cms_customers($rows) {
+    [$PT, $by] = cms_partner_index(); $today = today(); $o = [];
+    $add = function ($cpid, $live, $center) use (&$o, $PT) { if (!$cpid) return; $o[$cpid] = $o[$cpid] ?? ['p' => $PT[$cpid], 'live' => false, 'sites' => []]; $o[$cpid]['live'] = $o[$cpid]['live'] || $live; if ($center !== '') $o[$cpid]['sites'][$center] = ($o[$cpid]['sites'][$center] ?? false) || $live; };
+    $mc = table_columns('cms_mnt_contracts'); $renew = in_array('renewed_to', $mc, true);
+    $q = 'SELECT m.site_name, m.state, m.end_date' . (in_array('site_partner_id', $mc, true) ? ', m.site_partner_id' : ', NULL AS site_partner_id') . (in_array('category', $mc, true) ? ', m.category' : ", '' AS category")
+        . ' FROM cms_mnt_contracts m' . ($renew ? ' LEFT JOIN cms_mnt_contracts nx ON nx.id=m.renewed_to AND nx.deleted_at IS NULL' : '') . ' WHERE m.deleted_at IS NULL' . ($renew ? ' AND nx.id IS NULL' : '');
+    foreach (all($q) as $r) { if ((string)$r['category'] === 'other') continue; $cp = cms_site_partner($r['site_partner_id'], $r['site_name'], $PT, $by); $end = pms_date($r['end_date']);
+        $add($cp, (string)$r['state'] !== 'terminated' && ($end === '' || $end >= $today), cms_center_name($cp, $r['site_name'], $PT)); }
+    foreach ($rows as $p) if ($p['target']) $add($p['cpid'], true, $p['site']); // 워런티 장비 (유지보수 계약 없이)
+    return $o;
+}
+/* CMS 거래처 → MRS 고객: 이어 둔 고객(cms_partner_id) → PMS 고객 번호로 이어진 고객 → 같은 이름 고객 → 새로 만들기 (PMS 고객이면 PMS 담당자도 가져옴) */
+function cms_mrs_customer($cp, $by, $dry, &$plan) {
+    $id = (int)$cp['id']; $nm = trim((string)$cp['company_name']);
+    if ($c = one("SELECT id FROM mrs_customer WHERE cms_partner_id=?", [$id])) return (int)$c['id'];
+    $link = function ($c, $how) use ($id, $nm, $dry, &$plan) { $plan['cust_link'][] = ['id' => (int)$c['id'], 'name' => $c['name'], 'cms' => $nm, 'by' => $how];
+        if (!$dry) { upd('mrs_customer', ['cms_partner_id' => $id, 'updated_at' => now()], $c['id']); audit('customer.link', $c['name'], "CMS 동기화: CMS 거래처 '$nm' 와 이음 ($how)"); } return (int)$c['id']; };
+    if ($cp['pms_customer_id'] !== '' && ($c = one("SELECT id, name FROM mrs_customer WHERE legacy_customer_id=? AND (cms_partner_id IS NULL OR cms_partner_id=0)", [$cp['pms_customer_id']]))) return $link($c, 'PMS 고객 번호');
+    $k = collector_key($nm); $h = array_values(array_filter(all("SELECT id, name FROM mrs_customer WHERE cms_partner_id IS NULL OR cms_partner_id=0"), function ($x) use ($k) { return collector_key($x['name']) === $k; }));
+    if (count($h) === 1) return $link($h[0], '같은 이름');
+    $plan['cust_new'][] = ['name' => $nm, 'pms' => $cp['pms_customer_id']];
+    if ($dry) return -1 - count($plan['cust_new']);
+    $src = $cp['pms_customer_id'] !== '' ? ($by['id'][$cp['pms_customer_id']] ?? null) : null;
+    if ($src && !one("SELECT id FROM mrs_customer WHERE legacy_customer_id=?", [$src['id']])) $cid = legacy_link_create($src, 'CMS 고객 동기화로 등록 (' . substr(now(), 0, 16) . ')');
+    else { $cid = (int)ins('mrs_customer', ['name' => mb_substr($nm, 0, 200), 'address' => mb_substr((string)($cp['address'] ?? ''), 0, 500), 'site' => '', 'memo' => 'CMS 고객 동기화로 등록 (' . substr(now(), 0, 16) . ')', 'created_at' => now(), 'updated_at' => now()]);
+        if (trim((string)($cp['contact_name'] ?? '')) !== '') ins('mrs_customer_contact', ['customer_id' => $cid, 'name' => mb_substr($cp['contact_name'], 0, 100), 'phone' => mb_substr((string)($cp['contact_phone'] ?? ''), 0, 50), 'email' => mb_substr((string)($cp['contact_email'] ?? ''), 0, 200), 'department' => '', 'position' => '', 'receive_reports' => !empty($cp['contact_email']) ? 1 : 0, 'is_primary' => 1, 'created_at' => now(), 'updated_at' => now()]); }
+    upd('mrs_customer', ['cms_partner_id' => $id], $cid); audit('customer.create', $nm, 'CMS 고객 동기화로 등록' . ($src ? ' · PMS 고객과 이음' : ''));
+    return (int)$cid;
+}
+/* CMS 설치 사이트 → 그 고객의 MRS 센터(mrs_site). 이어 둔 센터(cms_site) → 같은 이름 센터 → 새로 만들기 */
+function cms_center($cid, $cname, $name, $dry, &$plan) {
+    if ($name === '') return null;
+    if ($cid > 0 && ($id = val("SELECT id FROM mrs_site WHERE customer_id=? AND (cms_site=? OR name=?) ORDER BY CASE WHEN cms_site=? THEN 0 ELSE 1 END, id LIMIT 1", [$cid, $name, $name, $name]))) {
+        if (!$dry && !val("SELECT cms_site FROM mrs_site WHERE id=?", [$id])) upd('mrs_site', ['cms_site' => $name], $id);
+        return (int)$id; }
+    $k = $cid . '|' . $name; if (!isset($plan['_site'][$k])) { $plan['_site'][$k] = 1; $plan['site_new'][] = ['customer' => $cname, 'name' => $name]; }
+    if ($dry || $cid <= 0) return null;
+    $id = ins('mrs_site', ['customer_id' => $cid, 'name' => $name, 'note' => 'CMS 설치 사이트에서 가져옴', 'cms_site' => $name, 'created_at' => now(), 'updated_at' => now()]);
+    audit('site.add', $cname, $name . ' (CMS 고객 동기화)');
+    return (int)$id;
+}
 function pms_eq_map() {
     $m = jd((string)get_setting('pms_eq_map', ''), []); if (!is_array($m)) $m = [];
     $m += ['table' => '', 'auto' => 1];
@@ -146,11 +205,20 @@ function pms_base($e) { $b = jd((string)($e['pms_base'] ?? ''), []); return is_a
 function pms_old_key($k) { return !preg_match('/^[wm]\d+$/', (string)$k); } // CMS 번호(w12·m34)가 아니면 예전 PMS 장비 번호
 function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
     $m = pms_eq_map(); if (!pms_eq_ready($m)) fail('장비 동기화 설정이 끝나지 않았습니다. [설정 › 장비 동기화 (CMS 고객장비운용현황)]에서 켜 주세요. 이 DB 에 CMS 표(cms_mnt_equip · cms_mnt_contracts)가 있어야 합니다.');
-    if (!legacy_table()) fail('기존 고객 DB(PMS 고객 표)를 읽을 수 없습니다. [설정 › 기존 고객 DB 연동]을 확인해 주세요.');
-    $rows = cms_eq_rows(); $by = pms_cust_index();
-    $plan = ['new' => [], 'link' => [], 'update' => [], 'gone' => [], 'back' => [], 'conflict' => [], 'skipped' => [], 'cleanup' => [], 'same' => 0, 'not_target' => 0, 'cust_new' => [], 'cust_link' => [], 'no_customer' => []];
-    $only_legacy = null;
-    if ($only_cid) { $only_legacy = (string)val("SELECT legacy_customer_id FROM mrs_customer WHERE id=?", [$only_cid]); if ($only_legacy === '') return $plan; }
+    $rows = cms_eq_rows(); $by = pms_cust_index(); // 기존 고객 DB(PMS 고객 표)는 거래처를 못 찾은 줄·PMS 담당자 가져오기에만 씀
+    $plan = ['new' => [], 'link' => [], 'update' => [], 'gone' => [], 'back' => [], 'conflict' => [], 'skipped' => [], 'cleanup' => [], 'same' => 0, 'not_target' => 0, 'cust_new' => [], 'cust_link' => [], 'cust_end' => [], 'cust_back' => [], 'site_new' => [], 'no_customer' => []];
+    $cdry = $dry || $only_cid; // 고객 한 곳만 동기화할 때는 다른 고객·센터를 만들지 않음
+    // ① 고객(CMS 거래처) → MRS 고객, 설치 사이트 → 센터. 장비가 없어도 계약·워런티가 살아 있으면
+    $cps = cms_customers($rows); $cmap = [];
+    foreach ($cps as $cpid => $c) {
+        $x = one("SELECT id FROM mrs_customer WHERE cms_partner_id=?", [$cpid]);
+        if (!$c['live'] && !$x) continue; // 끝난 거래처를 새로 만들지 않음
+        if ($only_cid) { // 고객 한 곳만: 그 고객과 이어지는 거래처만 (다른 고객은 만들거나 잇지 않음)
+            $id = $x ? (int)$x['id'] : 0; if (!$x) { $t = []; $id = cms_mrs_customer($c['p'], $by, true, $t); if ($id === (int)$only_cid) cms_mrs_customer($c['p'], $by, $dry, $plan); }
+            $cmap[$cpid] = $id; if ($id !== (int)$only_cid) continue; }
+        else $cmap[$cpid] = $x ? (int)$x['id'] : cms_mrs_customer($c['p'], $by, $dry, $plan);
+        if ($c['live']) foreach ($c['sites'] as $sn => $lv) if ($lv) cms_center($cmap[$cpid], $c['p']['company_name'], $sn, $dry, $plan);
+    }
     $skip = []; foreach (all("SELECT pms_eq_id FROM mrs_pms_eq_skip") as $s) $skip[(string)$s['pms_eq_id']] = 1;
     $linked = []; foreach (all("SELECT * FROM mrs_equipment WHERE pms_eq_id IS NOT NULL AND pms_eq_id<>''") as $e) $linked[(string)$e['pms_eq_id']] = $e;
     // 원본 번호가 바뀐 장비 (예전 PMS 번호 → CMS 번호, CMS 계약 갱신으로 장비 줄이 새로 생김): 지금 CMS 에 없는 번호로 이어진 장비는 같은 고객의 같은 장비면 새 번호로 다시 이음
@@ -160,16 +228,16 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
     $seen = [];
     foreach ($rows as $pid => $p) {
         $pid = (string)$pid; // 배열 키가 숫자면 PHP 가 정수로 바꿈 → 번호는 늘 글자로
-        $src = pms_cust_src($p, $by);
-        if ($only_legacy !== null && (!$src || (string)$src['id'] !== $only_legacy)) continue;
+        if ($p['cpid']) { $cid = $cmap[$p['cpid']] ?? 0; $cname = $cps[$p['cpid']]['p']['company_name'] ?? ''; }
+        else { $src = pms_cust_src($p, $by); $cid = $src ? pms_mrs_customer($src, $cdry, $plan) : 0; $cname = $src ? $src['name'] : ''; } // 거래처를 못 찾은 줄: 예전처럼 PMS 고객 번호·이름으로
+        if ($only_cid && $cid !== (int)$only_cid) continue;
         $label = $p['name'] !== '' ? $p['name'] : (trim($p['model'] . ($p['serial'] !== '' ? ' (' . $p['serial'] . ')' : '')) ?: "$SRC #$pid");
         if (!$p['target']) { $plan['not_target']++; continue; }
         $seen[$pid] = 1;
         if (isset($skip[$pid]) && !isset($linked[$pid])) { $plan['skipped'][] = ['pid' => $pid, 'name' => $label]; continue; }
-        if (!$src) { $plan['no_customer'][] = ['pid' => $pid, 'name' => $label, 'customer' => $p['pcust'] !== '' ? $p['pcust'] : $p['pcust_name']]; continue; }
+        if (!$cid) { $plan['no_customer'][] = ['pid' => $pid, 'name' => $label, 'customer' => $p['pcust'] !== '' ? $p['pcust'] : $p['pcust_name']]; continue; }
         $e = $linked[$pid] ?? null; $how_link = '';
         if (!$e) {
-            $cid = pms_mrs_customer($src, $dry, $plan);
             $cands = $cid > 0 ? all("SELECT * FROM mrs_equipment WHERE customer_id=? AND (pms_eq_id IS NULL OR pms_eq_id='') AND disposed_at IS NULL ORDER BY id", [$cid]) : [];
             if ($p['serial'] !== '') foreach ($cands as $x) if (pms_serial_match($x['serial'], $p['serial'])) { $e = $x; $how_link = '시리얼'; break; }
             if (!$e && $cid > 0) { // 번호만 바뀐 장비: 같은 시리얼, 또는 MRS 시리얼이 비었으면 같은 모델이 꼭 하나
@@ -186,12 +254,13 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
                 $d = ['customer_id' => $cid, 'name' => pms_new_name($p, $cid), 'vendor' => mb_substr($p['vendor'], 0, 50), 'model' => mb_substr($p['model'], 0, 100), 'serial' => mb_substr($p['serial'], 0, 200),
                     'os_version' => mb_substr($p['os'], 0, 100), 'location' => mb_substr($p['location'], 0, 200), 'installed_at' => $p['installed'] !== '' && $p['installed'] <= today() ? $p['installed'] : null,
                     'memo' => $SRC . ($p['maint'] ? ' 유지보수 대상장비' : ' 워런티 장비') . '에서 가져옴', 'is_active' => 1, 'equip_class' => $p['maint'] ? 'maint' : 'warranty', 'pms_eq_id' => $pid,
-                    'pms_maint' => $p['maint'] ? 1 : 0, 'warranty_on' => $p['warranty'] ? 1 : 0, 'warranty_end' => $p['w_end'] ?: null, 'bc_on' => $p['bc'] ? 1 : 0, 'bc_info' => $p['bc'] ? je($p['bc']) : null, 'pms_base' => je(pms_base_of($p)), 'pms_synced_at' => now(), 'created_at' => now(), 'updated_at' => now()];
-                $plan['new'][] = ['pid' => $pid, 'name' => $d['name'], 'customer' => $src['name'], 'serial' => $p['serial'], 'maint' => $p['maint'], 'warranty' => $p['warranty'], 'w_end' => $p['w_end'], 'bc' => (bool)$p['bc']];
+                    'pms_maint' => $p['maint'] ? 1 : 0, 'warranty_on' => $p['warranty'] ? 1 : 0, 'warranty_end' => $p['w_end'] ?: null, 'bc_on' => $p['bc'] ? 1 : 0, 'bc_info' => $p['bc'] ? je($p['bc']) : null, 'pms_base' => je(pms_base_of($p)), 'pms_synced_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+                    'site_id' => $p['site'] !== '' ? cms_center($cid, $cname, $p['site'], $dry, $plan) : null];
+                $plan['new'][] = ['pid' => $pid, 'name' => $d['name'], 'customer' => $cname, 'site' => $p['site'], 'serial' => $p['serial'], 'maint' => $p['maint'], 'warranty' => $p['warranty'], 'w_end' => $p['w_end'], 'bc' => (bool)$p['bc']];
                 if (!$dry) { $id = ins('mrs_equipment', $d); audit_eq('equipment.create', $id, $d['name'], "$SRC 동기화" . ($who ? " ($who)" : '')); }
                 continue;
             }
-            $plan['link'][] = ['pid' => $pid, 'id' => (int)$e['id'], 'name' => $e['name'], 'by' => $how_link, 'customer' => $src['name']];
+            $plan['link'][] = ['pid' => $pid, 'id' => (int)$e['id'], 'name' => $e['name'], 'by' => $how_link, 'customer' => $cname];
             if (empty($e['_keep_base'])) $e['pms_base'] = ''; // 처음 잇는 장비: CMS 값이 모두 '바뀐 것'으로 보고 CMS 값을 씀 (CMS 가 주). 번호만 바뀐 장비는 지난 값 그대로 (MRS 에서 고친 값 유지)
         }
         // 값 맞추기: CMS 값이 지난번과 달라졌을 때만 덮어씀. 시스템명은 MRS 것 (수집기·엔지니어가 넣은 클러스터 이름 유지)
@@ -204,6 +273,11 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
         }
         if (trim((string)$e['os_version']) === '' && $p['os'] !== '') $d['os_version'] = mb_substr($p['os'], 0, 100);
         if (isset($e['_old']) && pms_old_key($e['_old']) && strpos((string)$e['memo'], 'PMS 유지보수 대상장비에서 가져옴') !== false) $d['memo'] = str_replace('PMS 유지보수 대상장비에서 가져옴', 'CMS 유지보수 대상장비 (예전 PMS 연동에서 옮김)', $e['memo']);
+        // 센터: CMS 설치 사이트가 바뀌었을 때(또는 MRS 에 센터가 없을 때)만 옮김. 엔지니어가 [센터별 장비 배분]에서 옮긴 것은 CMS 가 그대로면 그대로
+        if ($p['site'] !== '' && $cid > 0 && (array_key_exists('site', $base) ? $base['site'] !== $p['site'] : empty($e['site_id']))) {
+            $sid = cms_center((int)$e['customer_id'], $cname, $p['site'], $dry, $plan);
+            if ((string)$sid !== (string)($e['site_id'] ?? '') && ($sid || $dry)) { $d['site_id'] = $sid; $chg[] = ['field' => 'site', 'from' => (string)val("SELECT name FROM mrs_site WHERE id=?", [(int)$e['site_id']]), 'to' => $p['site'], 'edited' => false]; }
+        }
         // 워런티·백계약 표시 (원본 값 그대로). 유지보수 대상이면 구분 고정, 워런티로만 들어온 장비는 엔지니어가 고른 구분 그대로
         $wo = $p['warranty'] ? 1 : 0; $bo = $p['bc'] ? 1 : 0; $bj = $p['bc'] ? je($p['bc']) : null; $po = $p['maint'] ? 1 : 0;
         if ((int)($e['warranty_on'] ?? 0) !== $wo || (string)($e['warranty_end'] ?? '') !== (string)$p['w_end']) { $d['warranty_on'] = $wo; $d['warranty_end'] = $p['w_end'] ?: null; $chg[] = ['field' => 'warranty', 'from' => !empty($e['warranty_on']) ? '워런티 ' . ($e['warranty_end'] ?? '') : '아님', 'to' => $wo ? '워런티 ~' . $p['w_end'] : '아님', 'edited' => false]; }
@@ -212,8 +286,9 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
         if ($po && $e['equip_class'] !== 'maint' && empty($e['pms_gone_at'])) { $d['equip_class'] = 'maint'; $chg[] = ['field' => 'class', 'from' => EQ_CLASSES[eq_class($e['equip_class'])], 'to' => EQ_CLASSES['maint'], 'edited' => false]; }
         $back = !empty($e['pms_gone_at']);
         if ($back) { $d['pms_gone_at'] = null; if ($po) $d['equip_class'] = 'maint'; if (strpos((string)$e['maint_off_reason'], PMS_GONE_TAIL) !== false || strpos((string)$e['maint_off_reason'], PMS_OLD_REASON) !== false) { $d['maint_off_at'] = null; $d['maint_off_reason'] = null; } $plan['back'][] = ['id' => (int)$e['id'], 'name' => $e['name']]; }
-        if ((string)$e['customer_id'] !== (string)($src_cid = (int)val("SELECT id FROM mrs_customer WHERE legacy_customer_id=?", [$src['id']])) && $src_cid)
-            $plan['conflict'][] = ['pid' => $pid, 'name' => $e['name'], 'why' => "$SRC 에서는 고객이 '{$src['name']}' 입니다. MRS 에서 장비 고객을 확인해 주세요 (보고서 이력이 있어 자동으로 옮기지 않음).", 'equipment_id' => (int)$e['id']];
+        if ($cid > 0 && (int)$e['customer_id'] !== $cid)
+            $plan['conflict'][] = ['pid' => $pid, 'name' => $e['name'], 'why' => "$SRC 에서는 고객이 '$cname' 입니다. MRS 에서 장비 고객을 확인해 주세요 (보고서 이력이 있어 자동으로 옮기지 않음).", 'equipment_id' => (int)$e['id']];
+        if ($dry) unset($d['site_id']); // 미리 보기: 아직 없는 센터 번호를 적지 않음
         if ($chg) $plan['update'][] = ['id' => (int)$e['id'], 'name' => $e['name'], 'changes' => $chg];
         if (!$chg && !$back && !$how_link) $plan['same']++;
         if (!$dry) {
@@ -226,10 +301,10 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
     foreach ($linked as $pid => $e) {
         $pid = (string)$pid;
         if (isset($seen[$pid]) || $e['disposed_at']) continue;
-        if ($only_legacy !== null && (string)val("SELECT legacy_customer_id FROM mrs_customer WHERE id=?", [$e['customer_id']]) !== $only_legacy) continue;
+        if ($only_cid && (int)$e['customer_id'] !== (int)$only_cid) continue;
         // 예전 PMS 장비 번호로 이어진 채 CMS 와 이어지지 않은 장비 = 예전 연동 찌꺼기
         if (pms_old_key($pid)) {
-            if ($only_legacy !== null) continue; // 고객별·수집기 동기화에서는 건드리지 않음
+            if ($only_cid) continue; // 고객별·수집기 동기화에서는 건드리지 않음
             $u = eq_usage((int)$e['id']); $used = array_sum($u) > 0; $made = strpos((string)$e['memo'], 'PMS') !== false && strpos((string)$e['memo'], '가져옴') !== false;
             $act = !$used && $made ? 'delete' : 'unlink';
             $why = $act === 'delete' ? '예전 PMS 연동으로 만들어졌고 로그·보고서·작업 기록이 없음 → 지움'
@@ -255,14 +330,21 @@ function pms_eq_sync($dry = false, $only_cid = 0, $who = '', $clean = false) {
         if (!$dry) { $d = ['pms_gone_at' => now(), 'updated_at' => now(), 'pms_maint' => 0, 'warranty_on' => 0, 'bc_on' => 0]; if (!$e['maint_off_at']) $d += ['maint_off_at' => now(), 'maint_off_reason' => mb_substr($why, 0, 500)];
             upd('mrs_equipment', $d, $e['id']); audit_eq('equipment.maint_off', $e['id'], $e['name'], $why); }
     }
-    $plan['total'] = count($rows); $plan['dry'] = $dry; $plan['at'] = now(); $plan['cleaned'] = !$dry && $clean ? count($plan['cleanup']) : 0;
+    // ③ 계약·워런티가 모두 끝난 CMS 고객: 지우지 않고 '계약 종료' 표시 (사람이 누른 전체 [동기화 실행] 때만). 다시 살아나면 CMS 가 붙인 종료 표시만 풂
+    if (!$only_cid) foreach (all("SELECT id, name, cms_partner_id, contract_ended_at, contract_end_note FROM mrs_customer WHERE cms_partner_id IS NOT NULL AND cms_partner_id<>0") as $c) {
+        $live = !empty($cps[(int)$c['cms_partner_id']]['live']); $ended = !empty($c['contract_ended_at']);
+        if (!$live && !$ended) { $plan['cust_end'][] = ['id' => (int)$c['id'], 'name' => $c['name']]; if (!$dry && $clean) { upd('mrs_customer', ['contract_ended_at' => now(), 'contract_end_note' => CMS_END_NOTE . ' (' . today() . ' 동기화)', 'updated_at' => now()], $c['id']); audit('customer.contract_end', $c['name'], CMS_END_NOTE); } }
+        elseif ($live && $ended && strpos((string)$c['contract_end_note'], CMS_END_NOTE) === 0) { $plan['cust_back'][] = ['id' => (int)$c['id'], 'name' => $c['name']]; if (!$dry && $clean) { upd('mrs_customer', ['contract_ended_at' => null, 'contract_end_note' => null, 'updated_at' => now()], $c['id']); audit('customer.contract_resume', $c['name'], 'CMS 계약·워런티가 다시 살아남'); } }
+    }
+    unset($plan['_site']); $plan['customers'] = count(array_filter($cps, function ($c) { return $c['live']; }));
+    $plan['total'] = count($rows); $plan['dry'] = $dry; $plan['at'] = now(); $plan['cleaned'] = !$dry && $clean ? count($plan['cleanup']) + count($plan['cust_end']) + count($plan['cust_back']) : 0;
     if (!$dry && !$only_cid) {
-        set_setting('pms_eq_last', je(['at' => now(), 'by' => $who, 'new' => count($plan['new']), 'link' => count($plan['link']), 'update' => count($plan['update']), 'gone' => count($plan['gone']), 'back' => count($plan['back']), 'conflict' => count($plan['conflict']), 'cleanup' => $plan['cleaned'], 'total' => $plan['total']]));
-        audit('equipment.pms_sync', '', sprintf('%s 새로 %d · 이음 %d · 바뀜 %d · 대상 빠짐 %d · 돌아옴 %d · 확인 필요 %d · 예전 PMS 정리 %d', $SRC, count($plan['new']), count($plan['link']), count($plan['update']), count($plan['gone']), count($plan['back']), count($plan['conflict']), $plan['cleaned']));
+        set_setting('pms_eq_last', je(['at' => now(), 'by' => $who, 'new' => count($plan['new']), 'link' => count($plan['link']), 'update' => count($plan['update']), 'gone' => count($plan['gone']), 'back' => count($plan['back']), 'conflict' => count($plan['conflict']), 'cleanup' => $plan['cleaned'], 'total' => $plan['total'], 'customers' => $plan['customers'], 'cust_new' => count($plan['cust_new']), 'site_new' => count($plan['site_new'])]));
+        audit('equipment.pms_sync', '', sprintf('%s 고객 새로 %d · 센터 새로 %d · 장비 새로 %d · 이음 %d · 바뀜 %d · 대상 빠짐 %d · 돌아옴 %d · 확인 필요 %d · 예전 PMS 정리 %d', $SRC, count($plan['cust_new']), count($plan['site_new']), count($plan['new']), count($plan['link']), count($plan['update']), count($plan['gone']), count($plan['back']), count($plan['conflict']), $plan['cleaned']));
     }
     return $plan;
 }
-function pms_base_of($p) { $o = []; foreach (PMS_EQ_OWNED as $k => $n) $o[$k] = mb_substr((string)$p[$k], 0, $n); $o['start'] = $p['start']; $o['end'] = $p['end']; return $o; }
+function pms_base_of($p) { $o = []; foreach (PMS_EQ_OWNED as $k => $n) $o[$k] = mb_substr((string)$p[$k], 0, $n); $o['start'] = $p['start']; $o['end'] = $p['end']; $o['site'] = $p['site']; return $o; }
 /* 새 장비 이름: CMS 장비명 → 모델 → 시리얼 (같은 고객에 같은 이름이 있으면 시리얼을 붙임) */
 function pms_new_name($p, $cid) {
     $nm = $p['name'] !== '' ? $p['name'] : ($p['model'] !== '' ? $p['model'] : ($p['serial'] !== '' ? $p['serial'] : 'CMS 장비 #' . $p['pid']));
@@ -273,7 +355,7 @@ function pms_new_name($p, $cid) {
 /* 자동 동기화: 고객 목록·수집기 목록을 열 때 한 시간에 한 번 (조용히, 실패해도 화면은 그대로) */
 function pms_eq_auto() {
     static $done = false; if ($done) return; $done = true;
-    try { $m = pms_eq_map(); if (empty($m['auto']) || !pms_eq_ready($m) || !legacy_table()) return;
+    try { $m = pms_eq_map(); if (empty($m['auto']) || !pms_eq_ready($m)) return;
         $last = jd((string)get_setting('pms_eq_last', ''), []); if (!empty($last['at']) && strtotime($last['at']) > time() - 3600) return;
         set_setting('pms_eq_last', je(['at' => now()] + (array)$last)); // 동시에 여러 번 돌지 않게 먼저 적음
         pms_eq_sync(false, 0, '자동');
@@ -281,7 +363,7 @@ function pms_eq_auto() {
 }
 /* 한 고객만 (수집기 자동 등록·장비 직접 추가 전에): 그 고객의 CMS 장비를 먼저 가져와 같은 시리얼이면 그 장비를 쓰게 함 */
 function pms_eq_sync_customer($cid) {
-    try { if (!pms_eq_ready() || !legacy_table()) return false; pms_eq_sync(false, (int)$cid, '고객별'); return true; }
+    try { if (!pms_eq_ready()) return false; pms_eq_sync(false, (int)$cid, '고객별'); return true; }
     catch (Throwable $e) { error_log('MRS CMS 장비 동기화(고객): ' . $e->getMessage()); return false; }
 }
 /* MRS 에서 CMS 장비를 지우면 다시 가져오지 않게 적어 둠 */

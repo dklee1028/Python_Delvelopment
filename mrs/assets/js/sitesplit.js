@@ -29,7 +29,7 @@ async function pageSiteSplit(v, arg) {
         <span class="right"></span><a class="btn sm ghost" href="#/customers/${d.customer.id}">고객 화면</a>${d.can_site ? `<button class="btn sm" id="sp-addsite">＋ 센터 등록</button>` : ""}</div>
       <div class="sp-sites">
         <button class="sp-s${F.site === "all" ? " on" : ""}" data-site="all"><b>전체</b><span>${eqAll.length}대</span></button>
-        ${d.sites.map((s) => `<button class="sp-s${F.site === String(s.id) ? " on" : ""}" data-site="${s.id}" title="${esc(s.note || "")}"><b>${esc(s.name)}</b><span>${cnt(s.id)}대</span></button>`).join("")}
+        ${d.sites.map((s) => `<button class="sp-s${F.site === String(s.id) ? " on" : ""}" data-site="${s.id}" title="${esc(s.note || "")}"><b>${esc(s.name)}</b>${s.cms_site ? ' <span class="chip pms" title="CMS 계약의 설치 사이트로 만든 센터">CMS</span>' : ""}<span>${cnt(s.id)}대</span></button>`).join("")}
         <button class="sp-s none${F.site === "none" ? " on" : ""}" data-site="none"><b>센터 미지정</b><span class="${cnt(null) ? "t-red" : ""}">${cnt(null)}대</span></button></div>
       ${!d.sites.length ? `<div class="hint-box" style="margin:10px 0">${I.info}<span>이 고객에는 아직 센터(사이트)가 없습니다. 지역별 센터가 있으면 <b>[＋ 센터 등록]</b>으로 먼저 만들어 주세요. 센터가 한 곳뿐이면 나누지 않아도 됩니다.</span></div>` : ""}
       <div class="row" style="gap:10px;margin-top:10px;flex-wrap:wrap"><label class="small row" style="gap:6px"><input type="checkbox" id="sp-mo" ${F.maintOnly ? "checked" : ""}> 유지보수 대상장비만 (자체 지원·퍼콜·기타·유지보수 중단 장비 빼고)</label></div>
@@ -42,7 +42,7 @@ async function pageSiteSplit(v, arg) {
         <td class="small">${esc(e.location || "-")}</td>
         <td>${d.can_edit && d.sites.length ? `<select class="sp-one" data-e="${e.id}" aria-label="${esc(e.name)} 센터">${opts(e.site_id)}</select>` : e.site_id ? esc(siteName(e.site_id)) : '<span class="t-red small">미지정</span>'}</td></tr>`).join("")
         || `<tr><td colspan="7" class="empty">${F.site === "none" ? "센터가 정해지지 않은 장비가 없습니다. 배분이 끝났습니다." : "보일 장비가 없습니다."}</td></tr>`}</tbody></table></div>
-      <p class="small muted" style="margin-top:8px">CMS 장비 동기화로 새로 들어온 장비는 '센터 미지정'으로 들어오고, 여기서 옮긴 센터는 동기화해도 바뀌지 않습니다. 장비를 옮겨도 이미 만든 점검 건·점검 이력 대장은 바뀌지 않습니다.</p>`;
+      <p class="small muted" style="margin-top:8px">CMS 동기화가 CMS 계약의 설치 사이트 이름으로 센터를 만들고 장비를 처음 넣어 줍니다. 여기서 옮긴 장비는 CMS 설치 사이트가 바뀌지 않는 한 그대로 둡니다. 장비를 옮겨도 이미 만든 점검 건·점검 이력 대장은 바뀌지 않습니다.</p>`;
     const syncSel = () => { $("#sp-n", box) && ($("#sp-n", box).textContent = sel.size); $$("tr[data-e]", box).forEach((t) => t.classList.toggle("sel", sel.has(+t.dataset.e))); };
     $$("[data-site]", box).forEach((b) => b.onclick = () => { F.site = b.dataset.site; drawMain(); });
     $("#sp-mo", box).onchange = (e) => { F.maintOnly = e.target.checked; drawMain(); };
@@ -60,7 +60,7 @@ async function pageSiteSplit(v, arg) {
   };
   const reload = async () => { await Promise.all([loadList(), loadCust()]); drawList(); drawMain(); };
   await loadList(); await loadCust();
-  v.innerHTML = `<div class="card sp-help small">${I.info} <span>한 고객에 지역별 <b>센터(사이트)</b>가 여러 곳이면, 그 고객의 <b>유지보수 대상장비 전체</b>를 센터별로 나눕니다. 센터는 고객 화면의 <b>[사이트 · 점검 이력]</b>에서 등록한 사이트와 같고, 이 화면에서도 등록할 수 있습니다.${list.pms ? " CMS 장비 동기화로 새로 들어온 장비는 '센터 미지정'으로 들어옵니다." : ""}</span></div>
+  v.innerHTML = `<div class="card sp-help small">${I.info} <span>한 고객에 지역별 <b>센터(사이트)</b>가 여러 곳이면, 그 고객의 <b>유지보수 대상장비 전체</b>를 센터별로 나눕니다. 센터는 고객 화면의 <b>[사이트 · 점검 이력]</b>에서 등록한 사이트와 같고, 이 화면에서도 등록할 수 있습니다.${list.pms ? " CMS 동기화가 계약의 설치 사이트 이름으로 센터를 만들고 장비를 처음 넣어 줍니다." : ""}</span></div>
     <div class="sp-wrap"><div class="card sp-left"><input type="search" id="sp-q" placeholder="고객 검색" value="${esc(F.q)}"><div id="sp-cl" class="sp-cl"></div></div><div class="card sp-main" id="sp-main"></div></div>`;
   $("#sp-q", v).oninput = (e) => { F.q = e.target.value; drawList(); };
   drawList(); drawMain();
