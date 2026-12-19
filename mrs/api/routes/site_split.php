@@ -5,7 +5,7 @@
    사용자 지시 2026-12-17: "한사이트에 지역별로 센터가 있을 수 있다. 전체유지보수 대상장비를 센터별(사이트)로 배분하는 기능을 넣어 달라는 거야,
    기존에 사이트 등록하는 기능이 있잖아"
    - 센터 = 이미 있는 사이트(mrs_site, 고객 화면 [사이트 · 점검 이력]에서 등록). 장비의 소속은 mrs_equipment.site_id.
-   - PMS 장비 동기화가 PMS 사이트 이름으로 센터를 만들고 처음 넣어 줌. 그 뒤 여기서 옮긴 것은 PMS 사이트 이름이 바뀌지 않는 한 그대로 둠 (pms_sync.php).
+   - CMS 동기화(pms_sync.php, 2.1.2)가 CMS 계약의 설치 사이트 이름으로 센터를 만들고(mrs_site.cms_site) 처음 넣어 줌. 여기서 옮긴 것은 CMS 설치 사이트가 바뀌지 않는 한 그대로.
    - 장비를 옮겨도 이미 만든 점검 건·이력 줄의 대장은 바뀌지 않음 (점검 건은 mrs_report.site_id 를 따로 가짐). */
 if (!function_exists('route')) { http_response_code(404); exit; }
 
@@ -15,7 +15,7 @@ const SPLIT_MAINT = "e.equip_class='maint' AND (e.maint_off_at IS NULL OR e.main
 // 고객 목록: 고객마다 유지보수 대상장비 수, 센터 수, 센터가 정해지지 않은 장비 수
 route('GET', 'site-split', function () {
     need('customer.view');
-    if (function_exists('pms_eq_auto')) pms_eq_auto(); // PMS 사이트 이름도 한 시간에 한 번 새로 가져옴
+    if (function_exists('pms_eq_auto')) pms_eq_auto(); // CMS 고객·센터·장비를 한 시간에 한 번 새로 가져옴
     $st = []; foreach (all("SELECT customer_id, COUNT(*) n FROM mrs_site GROUP BY customer_id") as $s) $st[(int)$s['customer_id']] = (int)$s['n'];
     $eq = []; foreach (all("SELECT e.customer_id, COUNT(*) n, SUM(CASE WHEN " . SPLIT_MAINT . " THEN 1 ELSE 0 END) m,
             SUM(CASE WHEN " . SPLIT_MAINT . " AND (e.site_id IS NULL OR e.site_id=0) THEN 1 ELSE 0 END) mu, SUM(CASE WHEN e.site_id IS NULL OR e.site_id=0 THEN 1 ELSE 0 END) u
@@ -31,18 +31,18 @@ route('GET', 'site-split', function () {
 // 한 고객: 센터 목록과 장비 전체 (센터별 수 포함)
 route('GET', 'site-split/(\d+)', function ($cid) {
     $me = need('customer.view'); $c = one("SELECT id, name FROM mrs_customer WHERE id=?", [$cid]); if (!$c) fail('고객을 찾을 수 없습니다.', 404);
-    $eqs = all("SELECT e.id, e.name, e.model, e.serial, e.location, e.equip_class, e.maint_off_at, e.site_id, e.pms_eq_id, e.pms_gone_at, e.pms_base FROM mrs_equipment e WHERE e.customer_id=? AND e.disposed_at IS NULL ORDER BY e.name, e.id", [$cid]);
+    $eqs = all("SELECT e.id, e.name, e.model, e.serial, e.location, e.equip_class, e.maint_off_at, e.site_id, e.pms_eq_id, e.pms_gone_at FROM mrs_equipment e WHERE e.customer_id=? AND e.disposed_at IS NULL ORDER BY e.name, e.id", [$cid]);
     $cnt = []; $mc = [];
     foreach ($eqs as $e) { $k = (int)$e['site_id']; $cnt[$k] = ($cnt[$k] ?? 0) + 1; if ($e['equip_class'] === 'maint' && !$e['maint_off_at']) $mc[$k] = ($mc[$k] ?? 0) + 1; }
-    $sites = array_map(function ($s) use ($cnt, $mc) { return ['id' => (int)$s['id'], 'name' => $s['name'], 'note' => (string)$s['note'], 'pms_name' => (string)($s['pms_name'] ?? ''), 'eq' => $cnt[(int)$s['id']] ?? 0, 'maint' => $mc[(int)$s['id']] ?? 0]; },
+    $sites = array_map(function ($s) use ($cnt, $mc) { return ['id' => (int)$s['id'], 'name' => $s['name'], 'note' => (string)$s['note'], 'cms_site' => (string)($s['cms_site'] ?? ''), 'eq' => $cnt[(int)$s['id']] ?? 0, 'maint' => $mc[(int)$s['id']] ?? 0]; },
         all("SELECT * FROM mrs_site WHERE customer_id=? ORDER BY id", [$cid]));
     $ids = array_column($sites, 'id');
     out(['customer' => ['id' => (int)$c['id'], 'name' => $c['name']], 'sites' => $sites, 'unset' => ['eq' => $cnt[0] ?? 0, 'maint' => $mc[0] ?? 0],
         'can_edit' => in_array('equipment.edit', $me['perms'], true), 'can_site' => (bool)array_intersect(['report.edit', 'customer.edit'], $me['perms']),
-        'equipment' => array_map(function ($e) use ($ids) { $b = jd((string)$e['pms_base'], []); $sid = (int)$e['site_id'];
+        'equipment' => array_map(function ($e) use ($ids) { $sid = (int)$e['site_id'];
             return ['id' => (int)$e['id'], 'name' => $e['name'], 'model' => (string)$e['model'], 'serial' => (string)$e['serial'], 'location' => (string)$e['location'],
                 'class' => eq_class($e['equip_class']), 'class_label' => EQ_CLASSES[eq_class($e['equip_class'])], 'maint' => $e['equip_class'] === 'maint' && !$e['maint_off_at'], 'maint_off' => (bool)$e['maint_off_at'],
-                'site_id' => in_array($sid, $ids, true) ? $sid : null, 'pms' => !empty($e['pms_eq_id']) && empty($e['pms_gone_at']), 'pms_site' => is_array($b) ? (string)($b['site'] ?? '') : ''];
+                'site_id' => in_array($sid, $ids, true) ? $sid : null, 'pms' => !empty($e['pms_eq_id']) && empty($e['pms_gone_at'])];
         }, $eqs)]);
 });
 // 여러 장비를 한 센터로 옮기기 (site_id = 0 이면 '센터 미지정'으로)

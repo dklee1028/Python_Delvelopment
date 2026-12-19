@@ -1645,3 +1645,11 @@ table.t tbody tr:hover { background: #f7f9fb; }
 }
 /* 2.0.1: 하위 메뉴를 누르면 바로 닫힘 (마우스가 묶음을 벗어나면 .shut 이 풀림). 좁은 화면의 펼친 목록에는 쓰지 않음 */
 @media (min-width: 901px) { .side .ng.shut > .ng-c { display: none !important; } }
+
+/* ===== 2.1.0 CMS 고객장비운용현황 연동: 워런티 장비 구분 · 워런티 · 백계약 중 표시 ===== */
+.chip.eqc-warranty { background: rgba(124,58,237,.10); color: #6d28d9; }
+.chip.wty { background: rgba(124,58,237,.12); color: #6d28d9; font-weight: 600; margin-left: 2px; }
+.chip.bc { background: rgba(13,148,136,.12); color: #0f766e; font-weight: 600; margin-left: 2px; }
+:root[data-theme="dark"] .chip.eqc-warranty, :root[data-theme="dark"] .chip.wty { color: #c4b5fd; }
+:root[data-theme="dark"] .chip.bc { color: #5eead4; }
+.hint-box.warn { background: rgba(214,69,69,.06); border-color: rgba(214,69,69,.3); color: var(--red-t); }
