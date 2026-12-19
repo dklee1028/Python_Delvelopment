@@ -263,7 +263,7 @@ async function pageReport(v, id) {
     $("#sheet-open") && ($("#sheet-open").onclick = () => sheetDialog(null, R, { reload }));
     if (S.pendingScan && S.pendingScan.id === R.id) { const f = S.pendingScan.file; S.pendingScan = null; if ($("#sg-paper")) signPaperDialog(R, reload, f); else toast("이 보고서는 지금 종이 서명본을 올릴 수 없는 상태입니다.", "err"); }
     $("#sheet-up") && ($("#sheet-up").onchange = (e) => busy(e.target.parentElement, async () => {
-      const f = e.target.files[0]; e.target.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f);
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return; if (!(await qrMismatchOk(f, R))) return; const fd = new FormData(); fd.append("file", f);
       await api(`reports/${id}/sheet-scan`, { method: "POST", form: fd }); await reload("현장 점검표 스캔을 이 보고서에 붙였습니다.");
     }));
     $$("[data-sheetrep]", v).forEach((i) => i.onchange = async () => { const f = i.files[0]; i.value = ""; if (!f) return; const fd = new FormData(); fd.append("file", f); try { await api(`reports/${id}/files/${i.dataset.sheetrep}/replace`, { method: "POST", form: fd }); await reload("스캔 파일을 교체했습니다."); } catch (e) { toast(e.message, "err"); } });
@@ -655,6 +655,7 @@ function signPaperDialog(R, reload, preFile = null) {
     <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="sp-go">올리고 서명 완료</button></div>`);
   $("#sp-go", m).onclick = (e) => busy(e.target, async () => {
     const f = preFile || $("#sp-file", m).files[0]; if (!f) throw new Error("스캔 파일을 고르세요."); if (!$("#sp-nm", m).value.trim()) throw new Error("서명하신 분의 이름을 넣으세요.");
+    if (!preFile && !(await qrMismatchOk(f, R))) return; // 2.3.0: 스캔 QR 이 다른 보고서면 한 번 묻기
     const fd = new FormData(); fd.append("file", f); fd.append("signed_name", $("#sp-nm", m).value.trim()); fd.append("signed_title", $("#sp-ti", m).value.trim()); fd.append("signed_date", $("#sp-dt", m).value); fd.append("send", $("#sp-send", m).checked ? "1" : "0");
     const r = await api(`reports/${R.id}/sign-paper`, { method: "POST", form: fd });
     m.remove(); await reload(r.mail?.status === "failed" ? "서명본을 올렸지만 메일 발송은 실패했습니다: " + r.mail.error : r.mail?.status === "sent" ? "서명본을 올리고 발송했습니다." : "서명본을 올렸습니다."); confetti();

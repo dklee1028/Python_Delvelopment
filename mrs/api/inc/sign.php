@@ -152,7 +152,7 @@ function sign_build_pdf($r, $req) {
     $dir = report_dir($r['report_no']); $doc = $req['doc_file_id'] ? one("SELECT filename FROM mrs_report_file WHERE id=?", [$req['doc_file_id']]) : null;
     $stem = $doc ? preg_replace('/\.pdf$/i', '', $doc['filename']) : safe_stem(report_no_disp($r));
     $name = mb_substr($stem, 0, 120) . '_서명본.pdf';
-    build_pdf($ctx, "$dir/$name");
+    Pdf::$docQr = qr_link(report_no_disp($r)); try { build_pdf($ctx, "$dir/$name"); } finally { Pdf::$docQr = ''; } // 2.4.0: 서명본에도 휴대폰용 QR
     foreach (all("SELECT * FROM mrs_report_file WHERE report_id=? AND kind='signed'", [$r['id']]) as $f) { @unlink(data_dir() . '/' . $f['stored_path']); q("DELETE FROM mrs_report_file WHERE id=?", [$f['id']]); }
     $fid = ins('mrs_report_file', ['report_id' => (int)$r['id'], 'file_format' => 'pdf', 'kind' => 'signed', 'filename' => $name, 'stored_path' => 'reports/' . basename($dir) . "/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);
     return one("SELECT * FROM mrs_report_file WHERE id=?", [$fid]);

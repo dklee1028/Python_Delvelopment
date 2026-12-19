@@ -861,6 +861,60 @@ const section = (t) => console.log('\n[' + t + ']');
       await page.click('[data-ut="mon"]'); await page.waitForTimeout(900);
     }
 
+    section('QR 로 점검 건 보기 · 스캔 올리면 QR 자동 인식 (2026-12-19 "핸드폰 카메라로 qr을 찍으면 파일을 보거나 다운로드… 스캔을 해서 올리면 해당 고객 점검 했던 해당일시를 인지" · 답 "휴대폰 로그인 필수,서명본 그리고 무료판독기")');
+    {
+      const Q = await new Promise((res) => { let buf = ''; const on = (d) => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) { site.stdout.off('data', on); try { res(JSON.parse(buf.slice(0, i))); } catch (e) { res({ err: buf }); } } }; site.stdout.on('data', on); site.stdin.write('qr\n'); }), F = Q.files || {};
+      ok('시험 준비: 확정한 서명 확인 보고서와 그 PDF 로 만든 스캔 파일(사진·JPEG PDF·Flate PDF)', Q.no && F.png && F.jpgpdf && F.flatepdf && F.digital, Q);
+      const asFile = (f) => [{ name: path.basename(f), mimeType: /\.pdf$/i.test(f) ? 'application/pdf' : 'image/png', buffer: require('fs').readFileSync(f) }]; // 한글 경로를 그대로 주면 이 시험 브라우저가 파일을 안 넣음
+      const tryScan = async (file) => {
+        await go(page, '#/dashboard'); await page.waitForSelector('#dash-scan2', { state: 'attached', timeout: 8000 });
+        await page.setInputFiles('#dash-scan2', asFile(file));
+        await page.waitForSelector('.modal', { timeout: 20000 });
+        const t = (await page.innerText('.modal')).replace(/\s+/g, ' ');
+        const def = await page.evaluate(() => (document.querySelector('.modal [name=sc-k]:checked') || {}).value || '');
+        return { t, def };
+      };
+      const close = async () => { await page.evaluate(() => document.querySelectorAll('.modal-bg').forEach((m) => m.remove())); };
+      for (const [k, nm] of [['png', '사진(PNG) 속 QR'], ['jpgpdf', '스캐너식 PDF(JPEG 그림) 속 QR'], ['flatepdf', '흑백 PDF(Flate 그림) 속 QR'], ['digital', 'MRS 가 만든 PDF 그대로']]) {
+        const r = await tryScan(F[k]);
+        ok(`${nm} → 확인 창: 고객·보고서 번호·점검일, 기본은 종이 서명본`, /스캔 등록 확인/.test(r.t) && r.t.includes('화면QR고객') && r.t.includes(Q.no) && r.t.includes(Q.date) && r.def === 'sign', [r.def, r.t.slice(0, 300)]);
+        if (k === 'png') { ok('사진은 브라우저 판독기(jsQR)로 읽었다고 표시', /스캔 속 QR에서 찾았습니다/.test(r.t), r.t.slice(0, 120)); await page.waitForTimeout(700); await shot3(page, '110_QR_스캔등록_확인창.png').catch(() => {}); }
+        await close();
+      }
+      { const r = await page.evaluate(async () => { const b = await (await fetch('assets/vendor/jsqr/jsQR.js')).text(); return b.length > 100000 && typeof window.jsQR === 'function'; }); ok('무료 판독기(jsQR)는 스캔을 올릴 때 불러옴 (윈도우 크롬에 내장 판독기 없어도 됨)', r); }
+      await go(page, '#/dashboard'); await page.setInputFiles('#dash-scan2', asFile(F.blank)); await page.waitForSelector('.modal', { timeout: 20000 });
+      const pk = (await page.innerText('.modal')).replace(/\s+/g, ' ');
+      ok('QR 이 없는 사진 → 직접 고르기 창 (고객 → 점검 건)', /어느 고객 · 점검 건의 스캔인가요/.test(pk) && /찾지 못했습니다/.test(pk), pk.slice(0, 200));
+      await page.selectOption('#sp-c', String(Q.customer)); await page.waitForSelector('[name=sp-r]', { timeout: 8000 });
+      const pr = (await page.innerText('#sp-r')).replace(/\s+/g, ' ');
+      ok('고객을 고르면 그 고객의 점검 건과 등록 방법이 나옴', pr.includes(Q.no) && /고객 스캔 파일로 보관/.test(pr), pr.slice(0, 200));
+      await shot3(page, '111_QR_못읽으면_직접고르기.png').catch(() => {}); await close();
+      // 확인 창 [종이 서명본으로 올리기] → 보고서 화면의 원래 [종이 서명본 올리기] 창에 파일이 들어가 있음 → 올리면 서명 완료
+      await tryScan(F.png); await page.click('#sc-go'); await page.waitForSelector('#sp-go', { timeout: 15000 });
+      const sp = (await page.innerText('.modal')).replace(/\s+/g, ' ');
+      ok('[종이 서명본으로 올리기] → 그 점검 건 화면의 종이 서명본 창, 파일이 이미 들어가 있음', (await page.evaluate(() => location.hash)) === '#/report/' + Q.report && /종이 서명본 올리기/.test(sp) && sp.includes('서명본사진.png'), sp.slice(0, 200));
+      await page.uncheck('#sp-send'); await page.click('#sp-go'); await page.waitForTimeout(2500);
+      const st = await page.evaluate(async (id) => (await api('reports/' + id)).sign_status, Q.report);
+      ok('올리면 서명 완료 (원래 길·규칙 그대로)', st === 'done', st);
+      // 휴대폰: 카메라로 찍은 주소를 로그인 없이 열면 → 로그인 → 그 점검 건 파일 화면
+      const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, timezoneId: 'Asia/Seoul', locale: 'ko-KR', serviceWorkers: 'block' });
+      await mctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort()); const mp = await mctx.newPage(); const merr = []; mp.on('pageerror', (e) => merr.push(e.message));
+      await mp.goto(info.base + '#/qr/' + Q.no); await mp.waitForSelector('#lg-u', { timeout: 15000 });
+      ok('휴대폰으로 QR 주소를 열면 먼저 로그인 화면 (로그인 필수)', (await mp.$('.qr-page')) === null);
+      await mp.fill('#lg-u', 'admin'); await mp.fill('#lg-p', info.pw); await mp.click('#login-form button');
+      await mp.waitForSelector('.qr-page', { timeout: 15000 }); await mp.waitForTimeout(500);
+      const mt = (await mp.innerText('.qr-page')).replace(/\s+/g, ' ');
+      const links = await mp.$$eval('.qr-file a', (a) => a.map((x) => x.innerText.trim()));
+      ok('로그인하면 바로 그 점검 건: 고객·보고서 번호·점검일·파일(보기·내려받기)', mt.includes('화면QR고객') && mt.includes(Q.no) && mt.includes(Q.date) && links.filter((x) => x === '내려받기').length >= 3 && links.includes('보기') && /종이 스캔/.test(mt), [links, mt.slice(0, 300)]);
+      const wide = await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1 && [...document.querySelectorAll('.qr-file')].every((f) => f.getBoundingClientRect().right <= f.closest('.card').getBoundingClientRect().right + 1));
+      ok('휴대폰 폭에서 옆으로 넘치지 않음 (파일 줄이 카드 안에 들어감)', wide);
+      if (process.env.UI_SHOTS) await mp.screenshot({ path: path.join(process.env.UI_SHOTS, '112_휴대폰_QR로연_점검건.png'), fullPage: true });
+      const href = await mp.$eval('.qr-file a[download]', (a) => a.href); const st2 = await mp.evaluate(async (u) => (await fetch(u)).status, href);
+      ok('휴대폰에서 [내려받기] 주소가 열림', st2 === 200, st2);
+      ok('휴대폰 화면 스크립트 오류 없음', merr.length === 0, merr.join(' / '));
+      await mctx.close();
+    }
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));

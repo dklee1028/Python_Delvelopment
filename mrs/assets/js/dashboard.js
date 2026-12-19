@@ -20,7 +20,7 @@ async function pageDashboard(v) {
   v.innerHTML = `
   <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
     <div class="tabs right" style="margin:0;border:0" id="dsc">${[["all", "전체"], ...(d.can_team ? [["team", "우리 부서"]] : []), ["mine", "내 담당"]].map(([k, l]) => `<button data-ds="${k}" class="${S.dashScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    ${can("worklog.write") ? `<a class="btn primary sm wl-dashbtn" href="#/wlnew">${I.plus} 기록</a>` : ""}${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 점검 시작</a>' : ""}</div>
+    ${can("report.edit") || can("report.send") ? `<label class="btn sm" tabindex="0" id="dash-scan2-l" title="스캔·사진·PDF 를 올리면 QR 을 읽어 고객·점검 건·점검일을 찾고, 확인한 뒤 등록합니다 (2.3.0)">📎 스캔 올리기 (QR 자동 인식)<input type="file" id="dash-scan2" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}    ${can("worklog.write") ? `<a class="btn primary sm wl-dashbtn" href="#/wlnew">${I.plus} 기록</a>` : ""}${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 점검 시작</a>' : ""}</div>
   ${d.worklog ? incDashHtml(d.worklog.incidents) : ""}
   ${d.worklog && d.worklog.today_mine_n ? `<div class="card wl-today"><div class="row" style="gap:8px"><h3 style="margin:0">오늘 내 기록 <span class="muted" style="font-weight:400">${d.worklog.today_mine_n}건</span></h3><span class="small muted">이번 달 전체 ${d.worklog.month_n}건</span><a class="btn sm right" href="#/worklog">기록 조회</a></div>
     <ul class="eq-hist-ev" style="margin-top:8px">${d.worklog.today_mine.map((r) => `<li><span class="muted nowrap">${esc(r.work_at.slice(11))}</span> ${wlChip(r.kind)} <b>${esc(r.customer_name)}</b>${r.equipment_name ? " · " + esc(wlEqNames(r)) : ""} ${esc(r.body)}</li>`).join("")}</ul></div>` : ""}
@@ -44,7 +44,7 @@ async function pageDashboard(v) {
   ${inspectCard(d.inspect)}
   <div class="card" style="margin-top:12px"><h3>최근 보고서</h3>${reportTable(d.recent, true)}</div>
   ${(d.approvals || []).length ? `<div class="card appr-card" style="margin-top:12px"><h3>승인 대기 · 위험 판정 보고서 ${d.approvals_total || d.approvals.length}건${(d.approvals_total || 0) > d.approvals.length ? ` <span class="small muted">(오래된 ${d.approvals.length}건 표시)</span>` : ""}</h3><p class="small muted" style="margin:0 0 8px">승인해야 담당 엔지니어가 고객에게 보낼 수 있습니다. 줄을 눌러 내용을 확인하고 [승인]을 누르세요.</p>${reportTable(d.approvals, true)}</div>` : ""}
-  ${(d.sign_wait || []).length ? `<div class="card sg-card" style="margin-top:12px"><div class="row" style="margin-bottom:6px"><h3 style="margin:0">✍️ 고객 서명 대기 ${d.sign_wait_total || d.sign_wait.length}건</h3>${can("report.send") ? `<label class="btn sm right" tabindex="0" title="종이 서명본 스캔을 올리면 QR·파일 이름의 보고서 번호로 보고서를 찾아 줍니다">📎 서명본 스캔으로 찾기<input type="file" id="dash-scan" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div><p class="small muted" style="margin:0 0 8px">최종 확정했지만 고객 서명을 아직 받지 못한 보고서입니다. 줄을 눌러 서명 요청을 보내거나 종이 서명본을 올리세요.</p>${reportTable(d.sign_wait, true)}</div>` : ""}
+  ${(d.sign_wait || []).length ? `<div class="card sg-card" style="margin-top:12px"><div class="row" style="margin-bottom:6px"><h3 style="margin:0">✍️ 고객 서명 대기 ${d.sign_wait_total || d.sign_wait.length}건</h3>${can("report.send") ? `<label class="btn sm right" tabindex="0" title="종이 서명본 스캔을 올리면 QR 을 읽어 고객·점검 건·점검일을 찾아 줍니다">📎 서명본 스캔 올리기 (QR 자동 인식)<input type="file" id="dash-scan" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}</div><p class="small muted" style="margin:0 0 8px">최종 확정했지만 고객 서명을 아직 받지 못한 보고서입니다. 줄을 눌러 서명 요청을 보내거나 종이 서명본을 올리세요.</p>${reportTable(d.sign_wait, true)}</div>` : ""}
   ${d.attention.length ? `<div class="card" style="margin-top:12px"><h3>위험 판정 보고서</h3>${reportTable(d.attention, true)}</div>` : ""}
   ${(d.team || []).length ? `<div class="card" style="margin-top:12px"><h3>${S.me.role === "admin" || can("user.manage") ? "전체 담당자 현황" : "우리 부서 현황"}</h3><div style="overflow:auto"><table class="t"><thead><tr><th>담당자</th><th>부서</th><th style="text-align:center">정 담당 고객</th><th style="text-align:center">진행 중</th><th style="text-align:center">이번 달 완료</th><th style="text-align:center">위험 보고서</th><th style="text-align:center">위험 고객</th><th>최근 로그인</th></tr></thead><tbody>
     ${d.team.map((t) => `<tr class="click" data-eng="${t.id}"><td><b>${esc(t.name)}</b> <span class="small muted">${esc(t.title)} · ${esc(t.role_label)}</span></td><td class="small">${t.dept ? esc(t.dept) : '<span class="muted">-</span>'}</td>
@@ -66,27 +66,10 @@ async function pageDashboard(v) {
     else logListModal();
   });
   bindReportRows(v);
-  $("#dash-scan") && ($("#dash-scan").onchange = (e) => busy(e.target.parentElement, async () => { const f = e.target.files[0]; e.target.value = ""; if (f) await scanFind(f, d.sign_wait || []); }));
+  // 2.3.0: 스캔 올리기(QR 자동 인식, qrscan.js). 파일은 먼저 꺼내 두고 처리합니다 — busy() 가 단추 안(파일 칸 포함)을 잠깐 바꿔 그리므로 v 에 걸어 둠
+  v.addEventListener("change", (e) => { if (!["dash-scan", "dash-scan2"].includes(e.target.id)) return; const f = e.target.files[0], lab = e.target.closest("label"); e.target.value = ""; if (f) busy(lab, () => scanRegister(f)); });
   $$("[data-ds]", v).forEach((b) => b.onclick = () => { S.dashScope = b.dataset.ds; route(); });
   $$("[data-eng]", v).forEach((r) => r.onclick = () => { S.repEngineer = r.dataset.eng; location.hash = "#/reports"; });
-}
-// 종이 서명본 스캔 → 보고서 찾기: ① 사진이면 브라우저 QR 인식(지원할 때) ② 파일 이름의 보고서 번호 ③ 서명 대기 목록에서 고르기
-async function scanFind(file, waits) {
-  let no = "";
-  if (/^image\//.test(file.type) && "BarcodeDetector" in window) {
-    try { const bd = new BarcodeDetector({ formats: ["qr_code"] }); const img = await createImageBitmap(file); const codes = await bd.detect(img);
-      const hit = codes.map((c) => c.rawValue).find((x) => /MRS-\d{8}-\d{3}/.test(x)); if (hit) no = hit.match(/MRS-\d{8}-\d{3}(-R\d+)?/)[0]; } catch (_) {}
-  }
-  if (!no) { const mm = file.name.match(/MRS-\d{8}-\d{3}(-R\d+)?/i); if (mm) no = mm[0].toUpperCase(); }
-  let r = null;
-  if (no) { try { r = await api("reports/by-no/" + no); } catch (err) { toast(err.message, "err"); } }
-  const go = (rid) => { S.pendingScan = { id: +rid, file }; location.hash = "#/report/" + rid; };
-  if (r) { toast(`보고서 ${no} 를 찾았습니다. 서명하신 분 이름을 확인하고 올리세요.`, "ok"); return go(r.id); }
-  if (!waits.length) return toast("스캔에서 보고서 번호를 찾지 못했습니다. 보고서 화면에서 [종이 서명본 올리기]로 올려 주세요.", "err");
-  const m = modal(`<h3>어느 보고서의 서명본인가요?</h3><p class="small muted" style="margin-top:0">스캔에서 보고서 번호(QR)를 읽지 못했습니다. <b>${esc(file.name)}</b>를 붙일 보고서를 고르세요.</p>
-    <div class="sheet-eqs">${waits.map((x) => `<label class="file-row"><input type="radio" name="sf-r" value="${x.id}"><span class="grow"><b>${esc(x.title)}</b><div class="small muted mono">${esc(x.report_no)} · ${esc(x.customer_name)}</div></span></label>`).join("")}</div>
-    <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="sf-go">이 보고서에 올리기</button></div>`);
-  $("#sf-go", m).onclick = () => { const x = $("[name=sf-r]:checked", m); if (!x) return toast("보고서를 고르세요.", "err"); m.remove(); go(x.value); };
 }
 
 // 대시보드 '정기점검 진행' 카드: 이번 달 할 일 대비 끝난 곳, 기한 지난 곳, 작성 중인 곳

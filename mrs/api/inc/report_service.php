@@ -35,8 +35,9 @@ function report_date_from_logs($rid) {
     $d = (string)val("SELECT MAX(l.collected_at) FROM mrs_report_log_used u JOIN mrs_log_file l ON l.id=u.log_id WHERE u.report_id=? AND l.collected_src IS NOT NULL AND l.collected_src<>''", [$rid]);
     upd('mrs_report', ['inspection_date' => $d !== '' ? substr($d, 0, 10) : '', 'inspection_src' => $d !== '' ? 'log' : ''], $rid);
 }
-function run_analysis($r, $keepAuto = true) {
+function run_analysis($r, $keepAuto = true, $fieldFirst = false) {
     $links = report_eq_links($r['id']); $lids = report_log_ids($r['id']);
+    $old = (array)jd($r['analysis'] ?? '', []); // 로그 없이 현장 먼저 만든 점검 건(2026-12-20): 그 뒤에 올린 로그만 자동으로 씀 (전 점검 때 남은 로그를 집지 않게)
     $logs = $lids ? all('SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE id IN (' . implode(',', $lids) . ') ORDER BY collected_at') : [];
     $out = []; $per = []; $prev = $keepAuto ? (array)jd($r['analysis'] ?? '', []) : [];
     foreach ($links as $eq) {
@@ -49,11 +50,13 @@ function run_analysis($r, $keepAuto = true) {
                 [$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59']);
             if ($mine) $auto = true;
         }
+        $ff = $fieldFirst || !empty(($old[(string)$eq['id']] ?? [])['field_first']);
         if (!$mine) { // 이 장비 로그를 고르지 않았으면 아직 다른 보고서에 안 쓴 로그 중 점검일 기준 가장 최근 것을 자동으로 씁니다
             // 작업 일지 기록에 붙여 넣은 로그는 '지난 자료'로 보관되어 다른 보고서가 자동으로 집지 않습니다. 다만 이 보고서가 붙은 지원 건의 기록에 붙인 로그는 이 보고서가 씁니다
             $inc = (int)($r['incident_id'] ?? 0) ?: -1;
             $cw = " AND (used_report_id IS NULL OR used_report_id=? OR (src='worklog' AND incident_id=?))"; $ord = ' ORDER BY COALESCE(used_report_id=?, 0) DESC, collected_at DESC, id DESC LIMIT 1'; $rp = [(int)$r['id'], $inc, (int)$r['id']];
             $cw .= ' AND kind IS NULL';
+            if ($ff) { $cw .= ' AND created_at>=?'; $rp = [(int)$r['id'], $inc, (string)$r['created_at'], (int)$r['id']]; }
             $lg = one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=? AND collected_at<=?$cw$ord", array_merge([$eq['id'], ($r['inspection_date'] ?: today()) . ' 23:59:59'], $rp))
                 ?: one("SELECT id, equipment_id, collected_at, parsed FROM mrs_log_file WHERE equipment_id=?$cw$ord", array_merge([$eq['id']], $rp));
             if ($lg) { $mine = [$lg]; $auto = true;
@@ -76,7 +79,7 @@ function run_analysis($r, $keepAuto = true) {
         $a['findings'] = parts_for_findings($a['findings'], $parsed, $a['parts']['disks']); // 장애·이상 진단에 관련 부품 P/N (AI 진단이 조치 방법에 씀)
         // 고객 양식의 성능 칸(CPU·지연·IOPS 등)에 쓸 성능 아카이브: 특별점검이 아니어도 고객 양식을 쓰면 읽음 (표준 보고서 내용은 그대로)
         $perfLv = !$perf && !empty($r['form_id']) && (int)($r['include_perf'] ?? 1) ? perf_for_equipment($eq['id'], $r['inspection_date'], $r['id']) : null;
-        $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf, 'perf_lv' => $perfLv];
+        $out[(string)$eq['id']] = ['parsed' => $parsed, 'analysis' => $a, 'log_ids' => array_map(function ($l) { return (int)$l['id']; }, $mine), 'auto_logs' => $auto, 'perf' => $perf, 'perf_lv' => $perfLv] + ($ff ? ['field_first' => true] : []);
         $per[] = $a;
     }
     $st = $per ? overall_status($per) : '';
@@ -211,7 +214,7 @@ function build_context($r) {
         'engineer' => $eng, 'equipments' => $eqs,
         'scope' => INSPECTION_SCOPE[$r['report_type']] ?? INSPECTION_SCOPE['regular'],
         'diagnosis' => $r['diagnosis'] ?: '', 'final_comment' => $r['final_comment'] ?: '(최종 Comment 미입력)',
-        'sign_signer' => (int)($r['sign_required'] ?? 0) ? (function ($cs) { foreach ($cs as $x) if (($x['sign_role'] ?? '') === 'ops') return trim($x['name'] . ' ' . ($x['position'] ?: '')); return ''; })($contacts) : '', 'sign_qr' => (int)($r['sign_required'] ?? 0) ? report_no_disp($r) : '', // 서명 확인 보고서: 종이 서명 시 보고서를 찾는 QR
+        'sign_signer' => (int)($r['sign_required'] ?? 0) ? (function ($cs) { foreach ($cs as $x) if (($x['sign_role'] ?? '') === 'ops') return trim($x['name'] . ' ' . ($x['position'] ?: '')); return ''; })($contacts) : '', 'sign_qr' => (int)($r['sign_required'] ?? 0) ? qr_link(report_no_disp($r)) : '', // 서명 확인 보고서: 종이 서명 시 보고서를 찾는 QR (2.3.0: MRS 주소 — 휴대폰으로 찍으면 로그인 뒤 그 점검 건 파일)
         'plan' => $plan, 'plan_title' => ($plan['title'] ?? '') ?: ($done ? done_title((string)$r['work_subtype']) : (WORK_SUBTYPES[$r['work_subtype']] ?? '작업') . ' 작업계획서'),
     ];
 }
@@ -231,7 +234,8 @@ function generate_files($r, $final) {
     $wp = $r['report_type'] === 'workplan';
     $rev = (int)($r['revision'] ?? 0);
     $stem = safe_stem("{$date}_{$ctx['customer']['name']}_" . ($wp ? $ctx['plan_title'] : $ctx['report']['type_label'])) . ($rev ? "_정정{$rev}" : '') . ($final ? '' : '_검토본');
-    $made = []; $warn = [];
+    $made = []; $warn = []; Pdf::$docQr = qr_link(report_no_disp($r)); // 2.4.0: 모든 보고서 파일에 휴대폰용 QR (PDF 는 그리는 동안, PPT·엑셀·워드는 아래에서)
+    try {
     build_pptx($ctx, "$dir/$stem.pptx"); $made[] = ['pptx', 'standard', "$stem.pptx"];
     build_xlsx($ctx, "$dir/$stem.xlsx"); $made[] = ['xlsx', 'standard', "$stem.xlsx"];
     try { build_pdf($ctx, "$dir/$stem.pdf"); $made[] = ['pdf', 'standard', "$stem.pdf"]; } // PDF 는 실패해도 PPT·엑셀은 그대로
@@ -260,6 +264,8 @@ function generate_files($r, $final) {
             if (empty($full['history']) && array_filter((array)($fspec['sections'] ?? []), function ($x) { return ($x['type'] ?? '') === 'table' && !empty($x['history']); })) $full['history'] = history_for_report($r, $full); // 양식의 점검 이력 표도 이력 대장에서 (포함 항목을 꺼 두었어도)
             [$fmade, $fwarn] = fb_build_all($fspec, $full, $dir, $fstem); foreach ($fmade as [$fmt, $name]) $made[] = [$fmt, 'form', $name]; $warn = array_merge($warn, $fwarn); }
     }
+    } finally { Pdf::$docQr = ''; }
+    qr_stamp_made($dir, $made, qr_link(report_no_disp($r)));
     $rel = 'reports/' . basename($dir);
     foreach ($made as [$fmt, $kind, $name]) ins('mrs_report_file', ['report_id' => $r['id'], 'file_format' => $fmt, 'kind' => $kind, 'filename' => $name,
         'stored_path' => "$rel/$name", 'size_bytes' => filesize("$dir/$name"), 'created_at' => now()]);

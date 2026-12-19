@@ -132,10 +132,31 @@ function qr_penalty($m, $n) {
 }
 /* PDF 에 QR 그리기 (x, y = 왼쪽 위, size = 한 변, 흰 여백 포함) */
 function pdf_qr($pdf, $text, $x, $y, $size) {
-    $m = qr_matrix($text); $n = count($m); $q = $size / ($n + 4);
+    $m = qr_matrix($text); $n = count($m); $q = $size / ($n + 4); if (property_exists($pdf, 'qrMeta')) $pdf->qrMeta = (string)$text;
     $pdf->rect($x, $y, $size, $size, 'FFFFFF');
     for ($r = 0; $r < $n; $r++) { $c = 0;
         while ($c < $n) { if (!$m[$r][$c]) { $c++; continue; } $s = $c; while ($c < $n && $m[$r][$c]) $c++;
             $pdf->rect($x + (2 + $s) * $q, $y + (2 + $r) * $q, ($c - $s) * $q + 0.05, $q + 0.05, '111111'); }
     }
+}
+
+/* ───── 휴대폰으로 찍는 QR (MRS 2.3.0, 사용자 2026-12-19 "핸드폰 카메라로 qr을 찍으면 파일을 보거나 다운로드… 스캔을 해서 올리면 해당 고객 점검 했던 해당일시를 인지") ─────
+   QR 안에는 MRS 주소 + 코드가 들어갑니다: https://www.datanex.io.kr/mrs/#/qr/MRS-20261208-001
+   - 휴대폰 카메라로 찍으면 MRS 가 열리고, 로그인한 사람만(권한 확인) 그 점검 건의 파일을 보고 내려받습니다. 로그인 없이 열리는 공개 주소는 만들지 않습니다.
+   - 코드 종류: 보고서 번호(MRS-YYYYMMDD-NNN, 정정본은 -Rn) / 고객 기준 현장 점검표(MRS-SHEET-C{고객}-{YYYYMMDD})
+   - 2.2.0 이전에 인쇄한 종이의 QR 은 코드만 들어 있습니다. 스캔해서 올리면 똑같이 읽히고, 휴대폰으로 찍으면 글자만 보입니다. */
+const QR_PATH = '#/qr/';
+function qr_link($code) { $u = site_url() . QR_PATH . $code; return strlen($u) <= 200 ? $u : $code; } // 아주 긴 주소는 QR(버전 10까지)에 안 들어가 번호만
+/* 글(QR 내용·PDF 안 표시·파일 이름)에서 MRS 코드 찾기 → ['kind' => 'report', 'code', 'no'] | ['kind' => 'sheet', 'code', 'cid', 'date'] | null */
+function qr_code_parse($text) {
+    $t = (string)$text;
+    if (preg_match('/MRS-SHEET-C(\d+)-(\d{4})(\d{2})(\d{2})/i', $t, $m) && checkdate((int)$m[3], (int)$m[4], (int)$m[2]))
+        return ['kind' => 'sheet', 'code' => strtoupper($m[0]), 'cid' => (int)$m[1], 'date' => "$m[2]-$m[3]-$m[4]"];
+    if (preg_match('/MRS-\d{8}-\d{3,}(?:-R\d+)?/i', $t, $m)) return ['kind' => 'report', 'code' => strtoupper($m[0]), 'no' => strtoupper($m[0])];
+    return null;
+}
+/* MRS 가 만든 PDF 에는 QR 내용을 문서 정보(Keywords)에도 넣어 둡니다 → 그림을 읽지 않고도 서버가 바로 찾음 (종이로 스캔한 PDF 에는 없음) */
+function qr_from_pdf_bytes($bytes) {
+    if (preg_match('#/Keywords \(MRS-QR ([^)\s]{1,300})\)#', (string)$bytes, $m)) return $m[1];
+    return '';
 }

@@ -160,8 +160,8 @@ async function route() {
   mo.observe(view, { childList: true });
   if (!S.catalog && !S.offline) S.catalog = await api("catalog").catch(() => null);
   if (my !== routeSeq) return;
-  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, sitesplit: pageSiteSplit, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident, usage: pageUsage };
-  const title = { report: "점검 건 · 보고서 상세", incident: "지원 건" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
+  const pages = { collect: pageCollect, dashboard: pageDashboard, new: pageNew, reports: pageReports, report: pageReport, customers: pageCustomers, sitesplit: pageSiteSplit, logs: pageLogs, templates: pageTemplates, users: pageUsers, settings: pageSettings, fwrules: pageFwRules, wlnew: pageWlNew, worklog: pageWorklog, wlstats: pageWlStats, overdue: pageOverdue, incidents: pageIncidents, incident: pageIncident, usage: pageUsage, qr: pageQr };
+  const title = { report: "점검 건 · 보고서 상세", incident: "지원 건", qr: "QR 로 연 점검 건" }[r] || (ROUTES.find((x) => x[0] === r) || [, "MRS"])[1];
   $("#page-title").textContent = title;
   try { await (pages[r] || pageDashboard)(view, arg); if (my !== routeSeq) return; animate(view); a11yHeadings(view); if (r === "dashboard" || r === "worklog") wlqMount(view); }
   catch (e) { if (my === routeSeq) view.innerHTML = `<div class="missing">${esc(e.message)}</div>`; }
