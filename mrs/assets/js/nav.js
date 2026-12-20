@@ -79,6 +79,7 @@ addEventListener("hashchange", () => route());
 const SA = window.MRS_STANDALONE || null;
 async function boot() {
   try { document.documentElement.dataset.theme = localStorage.getItem("mrs-theme") || "light"; } catch (_) {}
+  seasonApply(); // 2.5.0 계절·명절 테마 (season.js)
   if (SA) { S.me = SA.me; S.offline = true; S.standalone = true; OFF.persist(); return render(); }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   try { S.me = await api("auth/me"); OFF.saveMe(); }
@@ -103,6 +104,7 @@ function render() {
         <span class="who" title="${esc(S.me.full_name || S.me.username)} · ${esc(S.me.role_label)}"><i class="st-dot${S.offline ? " off" : ""}" aria-hidden="true"></i><span class="who-t"><b>${esc(S.me.full_name || S.me.username)}</b><small>${esc(S.me.role_label)}</small></span></span>
         ${S.standalone ? "" : `<button class="tlk" id="install-btn">${I.down} 내 PC에 MRS 설치</button>`}
         ${S.offline ? '<span class="chip warning">오프라인</span>' : '<button class="tlk" id="mysign-btn" title="보고서·점검표 서명란에 넣을 내 서명을 미리 등록합니다">내 서명</button><button class="tlk" id="pw-btn">비밀번호</button>'}
+        <button class="tlk tlk-i" id="season-btn" data-ssn-set title="계절 · 명절 테마 (켜기 · 끄기 · 둘러보기)" aria-label="계절 · 명절 테마 설정">${I.leaf}</button>
         <button class="tlk tlk-i" id="theme-btn" title="밝게 / 어둡게" aria-label="화면 테마 바꾸기">${I.moon}</button>
         ${S.offline ? "" : '<button class="tlk" id="logout-btn">로그아웃</button>'}
       </div>
