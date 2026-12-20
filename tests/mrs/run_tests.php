@@ -816,22 +816,20 @@ $ps = file_get_contents("$api/inc/report_service.php"); $sg = file_get_contents(
 t('보고서 파일을 만들 때(표준·고객 양식·다시 그린 양식·완료 보고서·서명본) 모두 QR 을 넣는 한 곳을 지남', [strpos($ps, 'Pdf::$docQr = qr_link(') !== false, strpos($ps, 'qr_stamp_made(') !== false, strpos($sg, 'Pdf::$docQr') !== false, strpos(file_get_contents("$api/index.php"), "'qr_stamp'") !== false], [true, true, true, true]);
 echo "\n[계절 · 명절 테마 (2026-12-20 \"1월~12월, 구정(전7일부터), 추석(전7일부터), 크리스마스(전7일부터), 창립기념일 11월2일(1일전)… 자동으로 바뀌도록\")]\n";
 $sj = file_get_contents(dirname($api) . '/assets/js/season.js');
-preg_match_all('/(\d{4}): \{ seol: \["([\d-]+)", "([\d-]+)"\], chuseok: \["([\d-]+)", "([\d-]+)"\] \}/', $sj, $sm, PREG_SET_ORDER);
-$lun = []; foreach ($sm as $r) $lun[(int)$r[1]] = [$r[2], $r[3], $r[4], $r[5]];
-/* 한국천문연구원 음력 자료(설 1월 1일·추석 8월 15일 양력)와 관공서 공휴일 규정의 대체공휴일로 확인한 값 */
-t('설·추석 양력 날짜표 2026~2035 (당일·연휴 마지막 날, 대체공휴일 포함)', $lun, [
-  2026 => ['2026-02-17', '2026-02-18', '2026-09-25', '2026-09-26'], 2027 => ['2027-02-07', '2027-02-09', '2027-09-15', '2027-09-16'],
-  2028 => ['2028-01-27', '2028-01-28', '2028-10-03', '2028-10-05'], 2029 => ['2029-02-13', '2029-02-14', '2029-09-22', '2029-09-24'],
-  2030 => ['2030-02-03', '2030-02-05', '2030-09-12', '2030-09-13'], 2031 => ['2031-01-23', '2031-01-24', '2031-10-01', '2031-10-02'],
-  2032 => ['2032-02-11', '2032-02-12', '2032-09-19', '2032-09-21'], 2033 => ['2033-01-31', '2033-02-02', '2033-09-08', '2033-09-09'],
-  2034 => ['2034-02-19', '2034-02-21', '2034-09-27', '2034-09-28'], 2035 => ['2035-02-08', '2035-02-09', '2035-09-16', '2035-09-18']]);
-t('기간 규칙: 설·추석 7일 전부터, 크리스마스 12/18~12/25, 창립기념일 11/1~11/2, 명절·기념일이 월 테마보다 먼저', [strpos($sj, 'const SEASON_PRE_DAYS = 7;') !== false, strpos($sj, 'md >= "12-18" && md <= "12-25"') !== false, strpos($sj, 'md >= "11-01" && md <= "11-02"') !== false, strpos($sj, 'return "m" + (+ymd.slice(5, 7));') > strpos($sj, 'return k; } }')], [true, true, true, true]);
+preg_match_all('/^  (\d{4}): \["([\d-]+)", "([\d-]+)"\],$/m', $sj, $sm, PREG_SET_ORDER);
+$lun = []; foreach ($sm as $r) $lun[(int)$r[1]] = [$r[2], $r[3]];
+/* 2.6.0 (2026-12-20 "PMS 에서 … 만든것 처럼 똑같이"): 2025~2050, 한국천문연구원 음력 자료 기준 설(음력 1/1)·추석(음력 8/15) 양력 날짜 */
+t('설·추석 양력 날짜표 2025~2050 (26해, 경계 해 값)', [count($lun), min(array_keys($lun)), max(array_keys($lun)), $lun[2025], $lun[2026], $lun[2027], $lun[2033], $lun[2050]],
+  [26, 2025, 2050, ['2025-01-29', '2025-10-06'], ['2026-02-17', '2026-09-25'], ['2027-02-07', '2027-09-15'], ['2033-01-31', '2033-09-08'], ['2050-01-23', '2050-09-30']]);
+t('기간 규칙: 설·추석 7일 전 ~ 다음 날, 크리스마스 12/18~12/25, 창립기념일 11/1~11/2, 명절·기념일이 월 테마보다 먼저', [strpos($sj, 'const SEASON_PRE_DAYS = 7, SEASON_POST_DAYS = 1;') !== false, strpos($sj, 'md >= "12-18" && md <= "12-25"') !== false, strpos($sj, 'md >= "11-01" && md <= "11-02"') !== false, strpos($sj, 'return "m" + (+ymd.slice(5, 7));') > strpos($sj, 'if (d) return d[0];')], [true, true, true, true]);
 t('한국 시각(UTC+9) 기준, 10분마다·창을 다시 볼 때 저절로 바뀜', [strpos($sj, 'Date.now() : +now) + 9 * 3600e3') !== false, strpos($sj, 'setInterval(seasonTick, 10 * 60e3)') !== false, strpos($sj, '"visibilitychange"') !== false], [true, true, true]);
 $keys = []; preg_match_all('/^  (m\d+|seol|chuseok|xmas|found): \{ tag:/m', $sj, $km); $ak = []; preg_match_all('/^    (m\d+|seol|chuseok|xmas|found): `/m', $sj, $am);
 t('테마 16가지(1~12월·설·추석·크리스마스·창립기념일) 모두 글과 그림이 있음', [count($km[1]), count($am[1])], [16, 16]);
 t('바깥 그림·CDN 없음 (SVG·CSS 만, 운영은 순수 PHP 호스팅)', preg_match('#https?://|url\((?!\#)|<image|\.png|\.jpg#i', $sj), 0);
 t('season.js 가 화면 목록과 sw.js 목록에 core 바로 뒤로 들어감', [js_files($api)[1] ?? '', strpos(file_get_contents(dirname($api) . '/sw.js'), '"core", "season", "nav"') !== false], ['season', true]);
 $jsx = js_src($api); $cssx = file_get_contents(dirname($api) . '/assets/app.css');
+t('PMS 와 같은 문구·장식: 창립 "DATANEX 창립을 축하합니다"·꽃가루, 크리스마스 "Merry Christmas."·전구 줄, 설 "새해 복 많이 받으세요."·색동 띠, 추석 "풍성하고 넉넉한 한가위 되세요.", 월 12가지 주제', [strpos($sj, 'title: "DATANEX 창립을 축하합니다"') !== false && strpos($sj, 'fx: "confetti"') !== false, strpos($sj, 'title: "Merry Christmas."') !== false && strpos($sj, 'deco: "lights"') !== false, strpos($sj, 'title: "새해 복 많이 받으세요."') !== false && strpos($sj, 'deco: "band"') !== false, strpos($sj, 'title: "풍성하고 넉넉한 한가위 되세요."') !== false, preg_match_all('/tag: "(\d+)월 · (일출|매화|새싹|벚꽃|가정의 달|장맛비|바다|불꽃놀이|가을 하늘|단풍|은행잎|첫눈)"/u', $sj)], [true, true, true, true, 12]);
+t('월별 업무 안내 12줄(MRS 유지보수 점검용), 큰 월 숫자(04 APRIL), D-day', [preg_match('/const SEASON_TODO = \[("[^"]+",?\s*){12}\];/u', $sj), strpos($sj, 'SEASON_MONTH_EN') !== false, strpos($sj, '`${nm} D-${n}`') !== false && strpos($sj, '`내일은 ${nm}입니다`') !== false && strpos($sj, '`오늘은 ${nm}입니다`') !== false], [1, true, true]);
 t('대시보드 맨 위 띠·로그인 화면에 쓰고, 끄기는 PC 마다 저장, 움직임 줄이기 설정이면 떨어지는 것 숨김', [strpos($jsx, 'v.innerHTML = `${seasonBannerHtml()}') !== false, strpos($jsx, 'const ssn = seasonLoginHtml();') !== false, strpos($sj, '"mrs-season-off"') !== false, strpos($cssx, '@media (prefers-reduced-motion: reduce) { .ssn-fx { display: none; } }') !== false], [true, true, true, true]);
 echo "\n$n 개 중 " . ($n - $fail) . " 개 통과" . ($fail ? ", $fail 개 실패\n" : "\n");
 exit($fail ? 1 : 0);
