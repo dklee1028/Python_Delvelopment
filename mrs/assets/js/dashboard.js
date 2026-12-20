@@ -17,7 +17,7 @@ async function pageDashboard(v) {
     return Object.entries(g).map(([k, rows]) => [k, rows, cnt(rows)]).sort((a, b) => b[2].c - a[2].c || b[2].w - a[2].w || b[1].length - a[1].length); })();
   const ST = { ...Object.fromEntries(Object.keys(STATUS).map((k) => [k, [STATUS[k], COLOR[k], TCOLOR[k]]])), nolog: ["로그 없음", "#b8c2ce", "var(--muted)"] };
   const risky = E.filter((x) => x.status === "critical" || x.status === "warning");
-  v.innerHTML = `
+  v.innerHTML = `${seasonBannerHtml()}
   <div class="row dash-head"><b style="font-size:15px">${hi}, ${esc(S.me.full_name || S.me.username)}님</b><span class="small muted">이번 달 보고서 ${d.this_month}건</span>
     <div class="tabs right" style="margin:0;border:0" id="dsc">${[["all", "전체"], ...(d.can_team ? [["team", "우리 부서"]] : []), ["mine", "내 담당"]].map(([k, l]) => `<button data-ds="${k}" class="${S.dashScope === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${can("report.edit") || can("report.send") ? `<label class="btn sm" tabindex="0" id="dash-scan2-l" title="스캔·사진·PDF 를 올리면 QR 을 읽어 고객·점검 건·점검일을 찾고, 확인한 뒤 등록합니다 (2.3.0)">📎 스캔 올리기 (QR 자동 인식)<input type="file" id="dash-scan2" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" hidden></label>` : ""}    ${can("worklog.write") ? `<a class="btn primary sm wl-dashbtn" href="#/wlnew">${I.plus} 기록</a>` : ""}${can("report.create") ? '<a class="btn primary sm" href="#/new">＋ 점검 시작</a>' : ""}</div>

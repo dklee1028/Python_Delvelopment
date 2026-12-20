@@ -4,10 +4,11 @@
 
 // ───────────────────────── 로그인 ─────────────────────────
 function renderLogin() {
+  seasonApply(); const ssn = seasonLoginHtml(); // 2.5.0: 계절·명절 테마 (season.js) — 배경과 카드 위 작은 띠
   $("#app").innerHTML = `
-  <main class="login"><div class="orb a"></div><div class="orb b"></div>
+  <main class="login${ssn.k ? " ssn-on" : ""}"><div class="orb a"></div><div class="orb b"></div>${ssn.bg}
     <form class="login-card" id="login-form">
-      <div class="row"><img class="mrs" src="assets/icons/mrs-192.png" alt="MRS"><img class="logo right" src="assets/img/logo_color.png" alt="DATANEX"></div>
+      ${ssn.ribbon}<div class="row"><img class="mrs" src="assets/icons/mrs-192.png" alt="MRS"><img class="logo right" src="assets/img/logo_color.png" alt="DATANEX"></div>
       <h1>Maintenance Report System</h1>
       <p class="muted" style="margin:4px 0 18px">로그만 넣으면, 컨설턴트 수준의 보고서가 완성됩니다.</p>
       <label class="f" for="lg-u">아이디</label><input type="text" id="lg-u" name="username" autocomplete="username" required autofocus>

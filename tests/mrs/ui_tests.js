@@ -915,6 +915,41 @@ const section = (t) => console.log('\n[' + t + ']');
       await mctx.close();
     }
 
+    section('계절 · 명절 테마 (2026-12-20 "1월~12월, 구정(전7일부터), 추석(전7일부터), 크리스마스(전7일부터), 창립기념일 11월2일(1일전)… 자동으로 바뀌도록")');
+    {
+      const keyOf = await page.evaluate(() => Object.fromEntries(['2026-12-17', '2026-12-18', '2026-12-25', '2026-12-26', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03', '2027-01-30', '2027-01-31', '2027-02-09', '2027-02-10', '2026-09-17', '2026-09-18', '2026-09-26', '2026-09-27', '2033-01-23', '2033-01-24', '2033-02-02', '2026-03-15', '2026-07-01', '2035-02-01'].map((d) => [d, seasonKeyFor(d)])));
+      const want = { '2026-12-17': 'm12', '2026-12-18': 'xmas', '2026-12-25': 'xmas', '2026-12-26': 'm12', '2026-10-31': 'm10', '2026-11-01': 'found', '2026-11-02': 'found', '2026-11-03': 'm11', '2027-01-30': 'm1', '2027-01-31': 'seol', '2027-02-09': 'seol', '2027-02-10': 'm2', '2026-09-17': 'm9', '2026-09-18': 'chuseok', '2026-09-26': 'chuseok', '2026-09-27': 'm9', '2033-01-23': 'm1', '2033-01-24': 'seol', '2033-02-02': 'seol', '2026-03-15': 'm3', '2026-07-01': 'm7', '2035-02-01': 'seol' };
+      ok('날짜별 테마: 크리스마스 12/18~25, 창립 11/1~2, 설·추석 7일 전~연휴 끝(대체공휴일 포함, 해 넘어가는 2033 설 포함), 그 밖은 월', JSON.stringify(keyOf) === JSON.stringify(want), keyOf);
+      ok('한국 시각 기준: 미국 시각으로 12/17 오전 10:30(= 한국 12/18 00:30)이면 크리스마스', await page.evaluate(() => seasonKeyFor(seasonToday(Date.parse('2026-12-17T15:30:00Z')))) === 'xmas');
+      // 날이 바뀌면 다시 열지 않아도 저절로: 한국 시각 12/17 23:55 에 열어 둔 대시보드가 12/18 이 되면 크리스마스로
+      const sctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, timezoneId: 'America/New_York', locale: 'ko-KR', serviceWorkers: 'block' });
+      await sctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort()); const sp = await sctx.newPage(); const serr = []; sp.on('pageerror', (e) => serr.push(e.message));
+      await sp.clock.install({ time: new Date('2026-12-17T23:50:00+09:00') });
+      await sp.goto(info.base); await sp.waitForSelector('#lg-u');
+      ok('로그인 화면에도 테마 (12/17 = 12월 겨울 띠)', (await sp.$eval('.login', (e) => e.classList.contains('ssn-on'))) && /12월/.test(await sp.innerText('.ssn-ribbon')));
+      await sp.fill('#lg-u', 'admin'); await sp.fill('#lg-p', info.pw); await sp.click('#login-form button');
+      await sp.waitForSelector('.ssn-banner', { timeout: 15000 });
+      const b1 = await sp.$eval('.ssn-banner', (e) => e.dataset.ssn);
+      await sp.clock.runFor(12 * 60e3); await sp.waitForTimeout(800);
+      const b2 = await sp.$eval('.ssn-banner', (e) => e.dataset.ssn).catch(() => '');
+      ok('대시보드 맨 위 띠가 자정을 넘기면 새로 고치지 않아도 바뀜 (m12 → xmas), 위 흰 띠 아래 색 줄도', b1 === 'm12' && b2 === 'xmas' && (await sp.evaluate(() => document.documentElement.dataset.season)) === 'xmas', [b1, b2]);
+      const lay = await sp.evaluate(() => { const b = document.querySelector('.ssn-banner').getBoundingClientRect(), h = document.querySelector('.dash-head').getBoundingClientRect(); return b.height <= 150 && h.top >= b.bottom; });
+      ok('띠는 높이 150px 이하, 업무 단추 줄 위에 있음 (업무 화면을 가리지 않음)', lay);
+      await sp.click('#season-btn'); await sp.waitForSelector('.ssn-pick');
+      ok('설정 창: 16가지 테마 둘러보기 + 기간(크리스마스 12/18 ~ 12/25)', (await sp.$$('.ssn-pick [data-pick]')).length === 16 && /12\/18 ~ 12\/25/.test(await sp.innerText('.ssn-pick')));
+      await sp.click('[data-pick="chuseok"]'); await sp.waitForTimeout(300);
+      ok('둘러보기를 누르면 띠가 그 테마로 (미리보기 표시)', (await sp.$eval('.ssn-banner', (e) => e.dataset.ssn)) === 'chuseok' && /미리보기/.test(await sp.innerText('.ssn-banner')));
+      if (process.env.UI_SHOTS) await sp.screenshot({ path: path.join(process.env.UI_SHOTS, '120_계절테마_설정창.png') });
+      await sp.click('#ssn-today'); await sp.uncheck('#ssn-on'); await sp.waitForTimeout(300);
+      ok('끄면 띠·색 줄이 사라지고, 새로 열어도 꺼진 채 (이 PC 에 저장)', (await sp.$('.ssn-banner')) === null && !(await sp.evaluate(() => document.documentElement.dataset.season)));
+      await sp.click('.modal [data-close]'); await sp.reload(); await sp.waitForSelector('.dash-head', { timeout: 15000 });
+      ok('새로 고친 뒤에도 꺼져 있고 [테마] 단추로 다시 켤 수 있음', (await sp.$('.ssn-banner')) === null && (await sp.$('#season-btn')) !== null);
+      await sp.click('#season-btn'); await sp.check('#ssn-on'); await sp.waitForTimeout(300);
+      ok('다시 켜면 오늘 테마 띠가 돌아옴', (await sp.$eval('.ssn-banner', (e) => e.dataset.ssn).catch(() => '')) === 'xmas');
+      ok('테마 화면 스크립트 오류 없음', serr.length === 0, serr.join(' / '));
+      await sctx.close();
+    }
+
     ok('시험 내내 스크립트 오류·서버 오류 없음', errs.length === 0 && m.errs.length === 0, errs.concat(m.errs).join(' / '));
   } catch (e) { fail++; console.log('  FAIL 시험이 중간에 멈춤: ' + e.message); }
   console.log(`\n${n} 개 중 ${n - fail} 개 통과` + (fail ? `, ${fail} 개 실패` : ''));
